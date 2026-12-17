@@ -38,3 +38,37 @@ describe('noteLines', () => {
     expect(noteLines('First release.')).toEqual([])
   })
 })
+
+import { compareForkVersions, isNewerForkVersion } from './update'
+
+describe('fork version comparison', () => {
+  it('orders fork revisions', () => {
+    expect(compareForkVersions('2.4.1-yux2004.2', '2.4.1-yux2004.1')).toBeGreaterThan(0)
+    expect(isNewerForkVersion('2.4.2-yux2004.1', '2.4.1-yux2004.9')).toBe(true)
+    expect(isNewerForkVersion('2.4.1-yux2004.1', '2.4.1-yux2004.1')).toBe(false)
+    expect(isNewerForkVersion('2.4.1', '2.4.1-yux2004.1')).toBe(false)
+  })
+})
+
+describe('upstream versions are never fork updates', () => {
+  it('rejects upstream and malformed candidates', () => {
+    expect(isNewerForkVersion('2.4.2', '2.4.1-yux2004.1')).toBe(false)
+    expect(isNewerForkVersion('3.0.0', '2.4.1-yux2004.1')).toBe(false)
+    expect(isNewerForkVersion('2.4.1-yux2004', '2.4.1-yux2004.1')).toBe(false)
+    expect(isNewerForkVersion('v2.4.1-yux2004.2', '2.4.1-yux2004.1')).toBe(true)
+  })
+})
+
+describe('fork version guard edges', () => {
+  it('a fork candidate is not an update over an upstream install', () => {
+    expect(isNewerForkVersion('2.4.1-yux2004.2', '2.4.1')).toBe(false)
+    expect(isNewerForkVersion('2.4.1-yux2004.2', '99.0.0')).toBe(false)
+  })
+
+  it('orders huge and zero-padded components exactly', () => {
+    expect(
+      compareForkVersions('2.4.1-yux2004.10000000000000000001', '2.4.1-yux2004.10000000000000000000'),
+    ).toBeGreaterThan(0)
+    expect(compareForkVersions('02.04.01-yux2004.01', '2.4.1-yux2004.1')).toBe(0)
+  })
+})

@@ -53,7 +53,7 @@ export function addSeaTiles(folder: string, index: SeaIndex): void {
 
 /** Fetches the list at `address` of the tiles in `folder` and takes it in. */
 export async function loadSeaTiles(folder: string, address: string): Promise<void> {
-  const response = await fetch(address, { cache: 'no-store' })
+  const response = await fetch(address, { cache: 'no-store', signal: AbortSignal.timeout(10_000) })
   if (!response.ok) throw new Error(`${response.status} ${address}`)
   addSeaTiles(folder, (await response.json()) as SeaIndex)
 }

@@ -147,7 +147,7 @@ fn main() {
             .or_else(|| panic.downcast_ref::<&str>().map(|text| (*text).to_owned()))
             .or_else(|| panic.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "an error WestPlay didn't expect".into());
-        Said::Failed(Failure::Error { error: format!("WestPlay couldn't make it ({what})") })
+        Said::Failed(Failure::Error { error: format!("YestPlay couldn't make it ({what})") })
     });
     say(ended);
 }

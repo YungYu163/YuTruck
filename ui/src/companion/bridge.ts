@@ -25,19 +25,31 @@ export function windowInFront(): Promise<boolean> {
 
 /** Listens to one of the app's events; returns how to stop. */
 export function on<T>(event: string, handler: (payload: T) => void): () => void {
-  if (IN_APP) {
-    const unlisten = listen<T>(event, (message) => handler(message.payload))
-    return () => {
-      unlisten.then((stop) => stop())
-    }
-  }
-  let stop: (() => void) | null = null
   let stopped = false
-  loadPreview().then((p) => {
-    if (!stopped) stop = p.subscribe(event, handler as (payload: unknown) => void)
-  })
+  let stop: (() => void) | null = null
+  let retry: ReturnType<typeof setTimeout> | null = null
+  const subscribe = (attempt: number) => {
+    if (stopped) return
+    const listening = IN_APP
+      ? listen<T>(event, (message) => handler(message.payload))
+      : loadPreview().then((p) => p.subscribe(event, handler as (payload: unknown) => void))
+    listening.then(
+      (unlisten) => {
+        if (stopped) unlisten()
+        else stop = unlisten
+      },
+      (error: unknown) => {
+        // A failed subscription must not silently freeze status/settings for the whole run:
+        // retry with backoff, capped, for as long as the listener is wanted.
+        if (attempt === 0) console.error(`Listening for ${event} failed`, error)
+        if (!stopped) retry = setTimeout(() => subscribe(attempt + 1), Math.min(30_000, 1000 * 2 ** attempt))
+      },
+    )
+  }
+  subscribe(0)
   return () => {
     stopped = true
+    if (retry !== null) clearTimeout(retry)
     stop?.()
   }
 }

@@ -278,19 +278,28 @@ export function buildingMeshes(map: maplibregl.Map, address: string, appearance:
   let again: ReturnType<typeof setTimeout> | null = null
   let drawn = 0
 
-  void fetch(`${address}/index.json`)
-    .then((response) => (response.ok ? response.json() : []))
-    .then((list: [number, number][]) => {
-      known = new Set(list.map(([x, y]) => `${x}/${y}` as Key))
-      looked = -Infinity
-    })
-    .catch(() => {
-      known = new Set()
-    })
+  const loadIndex = (attempt: number) => {
+    void fetch(`${address}/index.json`, { signal: AbortSignal.timeout(15_000) })
+      .then((response) => {
+        if (!response.ok) throw new Error(String(response.status))
+        return response.json() as Promise<[number, number][]>
+      })
+      .then((list) => {
+        known = new Set(list.map(([x, y]) => `${x}/${y}` as Key))
+        looked = -Infinity
+      })
+      .catch(() => {
+        // A transient failure (map still building, file service not ready) retries instead of
+        // losing the whole layer until the page reloads.
+        if (attempt < 3) setTimeout(() => loadIndex(attempt + 1), 5000 * (attempt + 1))
+        else known = new Set()
+      })
+  }
+  loadIndex(0)
 
   function loadTile(key: Key, x: number, y: number) {
     loading.add(key)
-    void fetch(`${address}/${x}/${y}.bin`)
+    void fetch(`${address}/${x}/${y}.bin`, { signal: AbortSignal.timeout(15_000) })
       .then(gunzipped)
       .then((bytes) => {
         const tile = bytes && readTile(x, y, bytes)
@@ -307,7 +316,7 @@ export function buildingMeshes(map: maplibregl.Map, address: string, appearance:
 
   function loadModel(id: number) {
     loadingModels.add(id)
-    void fetch(`${address}/models/${id}.bin`)
+    void fetch(`${address}/models/${id}.bin`, { signal: AbortSignal.timeout(15_000) })
       .then(gunzipped)
       .then((bytes) => {
         const model = bytes && readModel(bytes)

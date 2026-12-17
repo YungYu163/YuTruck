@@ -57,24 +57,31 @@ export function useDemo(): {
   useEffect(() => {
     let active = true
     let held: boolean | null = null
+    let asking = false
     const follow = () => {
-      inFront().then((front) => {
-        const away = !front
-        if (!active || away === held) return
-        held = away
-        document.documentElement.toggleAttribute('data-away', away)
-        send({ type: 'away', away })
-        call('room_held', { held: away }).catch((error: unknown) => console.error('Not logged', error))
-      }, console.error)
+      if (asking) return
+      asking = true
+      inFront()
+        .then((front) => {
+          const away = !front
+          if (!active || away === held) return
+          held = away
+          document.documentElement.toggleAttribute('data-away', away)
+          send({ type: 'away', away })
+          call('room_held', { held: away }).catch((error: unknown) => console.error('Not logged', error))
+        }, console.error)
+        .finally(() => {
+          asking = false
+        })
     }
     follow()
-    const asking = window.setInterval(follow, 1000)
+    const timer = window.setInterval(follow, 1000)
     window.addEventListener('focus', follow)
     window.addEventListener('blur', follow)
     document.addEventListener('visibilitychange', follow)
     return () => {
       active = false
-      window.clearInterval(asking)
+      window.clearInterval(timer)
       window.removeEventListener('focus', follow)
       window.removeEventListener('blur', follow)
       document.removeEventListener('visibilitychange', follow)

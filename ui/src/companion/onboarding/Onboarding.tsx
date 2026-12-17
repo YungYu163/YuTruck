@@ -24,6 +24,8 @@ import {
   youtubeSignIn,
   youtubeSignOut,
 } from '../useHostStatus'
+import { etaLabel } from '../mapEta'
+import { useMapProgress } from '../mapProgress'
 import { DEFAULT_KEY, type SettingsState } from '../useSettings'
 import { memoryNote } from '../pages/page'
 import { companionWords } from '../pages/words'
@@ -53,7 +55,6 @@ import {
   RoomText,
   useChecking,
   useGameRunning,
-  useGlidingProgress,
   useSignOut,
   useWords,
   WordsContext,
@@ -780,7 +781,8 @@ function Install({
 function MapStep({ status, next, back }: { status: HostStatus | null; next(): void; back?: () => void }) {
   const map = status?.map ?? { state: 'unknown' as const }
   const building = map.state === 'building' ? map : null
-  const shown = useGlidingProgress(building?.done ?? null, building?.stage ?? null)
+  const progress = useMapProgress(status)
+  const shown = progress.shown
   // Seen building on this visit: once it's ready, its stages stay up, all ticked.
   const [watched, setWatched] = useState(false)
   if (building && !watched) setWatched(true)
@@ -797,7 +799,7 @@ function MapStep({ status, next, back }: { status: HostStatus | null; next(): vo
     map.state === 'building'
       ? {
           title: w.banners.building,
-          detail: `${w.stages[map.stage].now} · ${percent(words, shown)}`,
+          detail: `${w.stages[map.stage].now} · ${percent(words, shown)}${etaLabel(progress.etaSeconds) ? ` · ${etaLabel(progress.etaSeconds)}` : ''}`,
           progress: shown,
         }
       : map.state === 'ready'

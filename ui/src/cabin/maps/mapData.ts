@@ -112,26 +112,87 @@ export function showMapAt(base: string | null, built: number | null): void {
 
 const loading = new Map<string, Promise<MapData | null>>()
 
+const finitePair = (value: unknown): value is [number, number] =>
+  Array.isArray(value) && value.length === 2 && value.every((each) => Number.isFinite(each))
+const finiteQuad = (value: unknown): value is [number, number, number, number] =>
+  Array.isArray(value) && value.length === 4 && value.every((each) => Number.isFinite(each))
+
+/** A manifest with the fields the map cannot draw without; anything else is a failed load, not a crash.
+ * Optional fields, when present, must be of the shape the map code reads them as: a half-written
+ * manifest (the builder still writing it) must fail the load and be retried, not crash a screen
+ * that trusts `labels` to be a list or `scale` to divide by. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function validManifest(manifest: any): boolean {
+  if (manifest === null || typeof manifest !== 'object') return false
+  const name = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value !== '')
+  const world = manifest.world
+  return (
+    Number.isFinite(manifest.minzoom) &&
+    Number.isFinite(manifest.maxzoom) &&
+    manifest.minzoom >= 0 &&
+    manifest.maxzoom >= manifest.minzoom &&
+    manifest.maxzoom <= 30 &&
+    finiteQuad(manifest.bounds) &&
+    manifest.bounds[0] < manifest.bounds[2] &&
+    manifest.bounds[1] < manifest.bounds[3] &&
+    Math.abs(manifest.bounds[0]) <= 180 &&
+    Math.abs(manifest.bounds[2]) <= 180 &&
+    Math.abs(manifest.bounds[1]) <= 90 &&
+    Math.abs(manifest.bounds[3]) <= 90 &&
+    finitePair(manifest.centre) &&
+    Math.abs(manifest.centre[0]) <= 180 &&
+    Math.abs(manifest.centre[1]) <= 90 &&
+    (manifest.labels === undefined || Array.isArray(manifest.labels)) &&
+    (manifest.scale === undefined || (Number.isFinite(manifest.scale) && manifest.scale > 0)) &&
+    name(manifest.tiles) &&
+    name(manifest.surfaces) &&
+    name(manifest.meshes) &&
+    name(manifest.signs) &&
+    name(manifest.places) &&
+    name(manifest.countries) &&
+    name(manifest.seaTiles) &&
+    (world === undefined ||
+      world === null ||
+      (typeof world === 'object' &&
+        typeof world.file === 'string' &&
+        finiteQuad(world.bounds) &&
+        (world.cut === undefined ||
+          (Array.isArray(world.cut) &&
+            world.cut.length === 4 &&
+            world.cut.every((side: unknown) => side === null || Number.isFinite(side))))))
+  )
+}
+
 /** The map at `base`, each build of it loaded once. */
 function load(base: string, built: number | null): Promise<MapData | null> {
   const key = `${base}#${built ?? ''}`
   let map = loading.get(key)
   if (!map) {
-    map = fetch(`${base}/map.json`, { cache: 'no-store' })
+    map = fetch(`${base}/map.json`, { cache: 'no-store', signal: AbortSignal.timeout(10_000) })
       .then((response) => (response.ok ? response.json() : null))
       .then(async (manifest) => {
-        if (!manifest) return manifest
+        if (!validManifest(manifest)) return null
         // The export's own folder (each export writes a new one), or `tiles` from before it named one.
         const folder = `${base}/${manifest.tiles ?? 'tiles'}`
         // Its tiles of open sea alone, listed and not written (seaTiles.ts): known before the map asks for any.
-        if (manifest.seaTiles) await loadSeaTiles(folder, `${base}/${manifest.seaTiles}`)
-        return { manifest, folder }
+        // If that list cannot be read, the map still draws from its plain tiles (missing sea tiles
+        // read as empty); losing the whole map over the sea list would be worse.
+        let sea = false
+        if (manifest.seaTiles) {
+          try {
+            await loadSeaTiles(folder, `${base}/${manifest.seaTiles}`)
+            sea = true
+          } catch {
+            sea = false
+          }
+        }
+        return { manifest, folder, sea }
       })
       .then((read) => {
         if (!read) return null
-        const { manifest, folder } = read
+        const { manifest, folder, sea } = read
         return {
-          tiles: manifest.seaTiles ? seaTilesUrl(folder) : `${folder}/{z}/{x}/{y}.pbf`,
+          tiles: sea ? seaTilesUrl(folder) : `${folder}/{z}/{x}/{y}.pbf`,
           surfaces: manifest.surfaces ? `${base}/${manifest.surfaces}/{z}/{x}/{y}.pbf` : null,
           raised: manifest.surfaces ? `${base}/${manifest.surfaces}/raised` : null,
           meshes: manifest.meshes ? `${base}/${manifest.meshes}` : null,
@@ -147,13 +208,21 @@ function load(base: string, built: number | null): Promise<MapData | null> {
               }
             : null,
           centre: manifest.centre,
-          labels: manifest.labels ?? [],
+          labels: (manifest.labels ?? []).filter(
+            (label: MapLabel) =>
+              label && typeof label.name === 'string' && typeof label.kind === 'string' && finitePair(label.at),
+          ),
           places: manifest.places ? `${base}/${manifest.places}` : null,
           countries: manifest.countries ? `${base}/${manifest.countries}` : null,
           scale: manifest.scale ?? ETS2_SCALE,
         }
       })
       .catch(() => null)
+    // A failed load is not cached for ever: the next mount or host word retries (the map may have
+    // finished building, or the host's file service may have recovered).
+    void map.then((data) => {
+      if (data === null && loading.get(key) === map) loading.delete(key)
+    })
     loading.set(key, map)
   }
   return map
@@ -184,6 +253,16 @@ export function useMapData(): MapData | null | undefined {
   const built = useMapFolder((state) => state.built)
   const key = `${base}#${built ?? ''}`
   const [loaded, setLoaded] = useState<{ key: string; data: MapData | null } | null>(null)
+  // Bumped when the host names the map again after a failed load, so the retry the cache allows
+  // actually reaches this hook instead of leaving it showing no map until a remount.
+  const [attempt, setAttempt] = useState(0)
+  useEffect(
+    () =>
+      onMapChange(() => {
+        if (loaded?.key === key && loaded.data === null) setAttempt((count) => count + 1)
+      }),
+    [loaded, key],
+  )
   useEffect(() => {
     if (!base) return
     let current = true
@@ -191,7 +270,7 @@ export function useMapData(): MapData | null | undefined {
     return () => {
       current = false
     }
-  }, [base, built, key])
+  }, [base, built, key, attempt])
   if (base === null || base === undefined) return base
   return loaded?.key === key ? loaded.data : undefined
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatGameTime, formatTripDistance, formatTripTime, roadSpeed } from './format'
+import { formatGameTime, formatGear, formatTripDistance, formatTripTime, roadSpeed } from './format'
 
 const words = { minutes: (m: number) => `${m} min`, hours: (h: number, m: string) => `${h}:${m} hrs` }
 
@@ -50,5 +50,16 @@ describe('trip', () => {
   it('shows the truck’s speed in km/h, or mph in miles', () => {
     expect(roadSpeed(25)).toBe(90)
     expect(roadSpeed(-25, true)).toBe(56)
+  })
+})
+
+describe('invalid telemetry values', () => {
+  it('never formats NaN or infinity into the cab', () => {
+    expect(roadSpeed(Number.NaN)).toBe(0)
+    expect(roadSpeed(Number.POSITIVE_INFINITY)).toBe(0)
+    expect(formatTripDistance(Number.NaN)).toBe('0 m')
+    expect(formatTripDistance(-50)).toBe('0 m')
+    expect(formatGameTime(Number.NaN)).toBe('00:00')
+    expect(formatGear(Number.NaN)).toBe('N')
   })
 })

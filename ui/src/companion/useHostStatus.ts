@@ -1,6 +1,7 @@
 import { call, on } from './bridge'
 import type { GameKind } from './setup'
 import { useEffect, useState } from 'react'
+import { hostFreshness, type HostFreshness } from './hostFreshness'
 import { followRound } from './mapRound'
 
 /** Emitted by the Tauri backend about once per second (mirrors `westplay_host::Status`). */
@@ -100,11 +101,35 @@ export type MapStatus =
   /** Another profile's map, to make after the maps before it. */
   | { state: 'queued' }
 
+let lastStatusAt: number | null = null
+
+/** Milliseconds since the host last sent status (`null`: never this run), for diagnostics. */
+export function hostStatusAgeMs(now = Date.now()): number | null {
+  return lastStatusAt === null ? null : Math.max(0, now - lastStatusAt)
+}
+
+const startedAt = Date.now()
+
+/** Host status freshness, rechecked every second so a silent host stops looking live. */
+export function useHostFreshness(): { freshness: HostFreshness; ageSeconds: number | null } {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  const ageMs = hostStatusAgeMs(now)
+  return {
+    freshness: hostFreshness(ageMs, now - startedAt),
+    ageSeconds: ageMs === null ? null : Math.floor(ageMs / 1000),
+  }
+}
+
 /** Latest host status, or `null` until the first update arrives. */
 export function useHostStatus(): HostStatus | null {
   const [status, setStatus] = useState<HostStatus | null>(null)
   useEffect(() => {
     return on<HostStatus>('host-status', (next) => {
+      lastStatusAt = Date.now()
       followRound(next)
       setStatus(next)
     })

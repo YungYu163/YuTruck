@@ -1,7 +1,9 @@
 import type { IconStyle } from '../shared/customize'
 import type { Equalizer } from '../shared/host'
 import { call, on } from './bridge'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { recordDiagnosticError } from './diagnostics'
+import { SerialQueue } from './settingsQueue'
 
 /** The player's settings. Mirrors `westplay_host::settings::Settings`; the app owns and saves them. */
 export interface Settings {
@@ -112,26 +114,66 @@ export interface SettingsState {
 export function useSettings(): SettingsState {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const saves = useRef(new SerialQueue())
+  const sequence = useRef(0)
 
   useEffect(() => {
     let active = true
-    call<Settings>('get_settings').then((loaded) => active && setSettings(loaded))
-    const stop = on<Settings>('settings-changed', setSettings)
+    let retry: ReturnType<typeof setTimeout> | null = null
+    const load = (attempt: number) => {
+      const mine = sequence.current
+      call<Settings>('get_settings').then(
+        (loaded) => {
+          if (!active || sequence.current !== mine) return
+          setSettings(loaded)
+          setError(null)
+        },
+        (e: unknown) => {
+          if (!active) return
+          recordDiagnosticError(e)
+          setError(String(e))
+          // The host may still be starting: a few quiet retries with backoff before leaving the
+          // companion without settings (a single retry one second on was easy to outlast).
+          if (attempt < 4) retry = setTimeout(() => load(attempt + 1), Math.min(8000, 1000 * 2 ** attempt))
+        },
+      )
+    }
+    load(0)
+    const stop = on<Settings>('settings-changed', (changed) => {
+      sequence.current += 1
+      setSettings(changed)
+    })
     return () => {
       active = false
+      if (retry !== null) clearTimeout(retry)
       stop()
     }
   }, [])
 
   const update = useCallback(async (next: Settings) => {
+    const mine = ++sequence.current
     setSettings(next)
-    try {
-      setSettings(await call<Settings>('update_settings', { settings: next }))
-      setError(null)
-    } catch (e) {
-      setError(String(e))
-      setSettings(await call<Settings>('get_settings'))
-    }
+    await saves.current.run(async () => {
+      try {
+        const saved = await call<Settings>('update_settings', { settings: next })
+        // A newer optimistic change (or a settings-changed event) wins over this older response.
+        if (sequence.current === mine) {
+          setSettings(saved)
+          setError(null)
+        }
+      } catch (e) {
+        recordDiagnosticError(e)
+        if (sequence.current === mine) setError(String(e))
+        // Roll back to what the app actually kept; if even that fails, keep the optimistic value and
+        // the error above rather than an unhandled rejection.
+        try {
+          const kept = await call<Settings>('get_settings')
+          if (sequence.current === mine) setSettings(kept)
+        } catch (rollbackError) {
+          recordDiagnosticError(rollbackError)
+        }
+      }
+    })
   }, [])
 
   return { settings, update, error }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useMapData } from './mapData'
+import { onMapChange, useMapData } from './mapData'
 import { metresBetween } from './projection'
 
 /**
@@ -41,15 +41,49 @@ export interface Destination {
   also?: string
 }
 
+const KINDS: ReadonlySet<string> = new Set([
+  'fuel',
+  'service',
+  'garage',
+  'dealer',
+  'company',
+  'parking',
+  'hotel',
+  'recruitment',
+  'weigh',
+  'ferry',
+  'train',
+  'city',
+])
+
 const loading = new Map<string, Promise<Destination[] | null>>()
 
 /** The places of a map (its `places` file), each loaded once. */
 function loadPlaces(url: string): Promise<Destination[] | null> {
   let places = loading.get(url)
   if (!places) {
-    places = fetch(url)
-      .then((response) => (response.ok ? (response.json() as Promise<Destination[]>) : null))
+    places = fetch(url, { signal: AbortSignal.timeout(15_000) })
+      .then((response) => (response.ok ? (response.json() as Promise<unknown>) : null))
+      .then((data) =>
+        Array.isArray(data)
+          ? (data as Destination[]).filter(
+              (place) =>
+                place &&
+                KINDS.has(place.kind) &&
+                (place.name === undefined || typeof place.name === 'string') &&
+                (place.localized === undefined || typeof place.localized === 'string') &&
+                (place.city === undefined || typeof place.city === 'string') &&
+                typeof place.node === 'string' &&
+                Array.isArray(place.at) &&
+                place.at.length === 2 &&
+                place.at.every((each) => Number.isFinite(each)),
+            )
+          : null,
+      )
       .catch(() => null)
+    void places.then((data) => {
+      if (data === null && loading.get(url) === places) loading.delete(url)
+    })
     loading.set(url, places)
   }
   return places
@@ -61,6 +95,15 @@ export function usePlaces(): Destination[] | null | undefined {
   const map = useMapData()
   const url = map?.places ?? null
   const [loaded, setLoaded] = useState<{ url: string; places: Destination[] | null } | null>(null)
+  // As the map itself: a failed load retries when the host names the map again, not only on remount.
+  const [attempt, setAttempt] = useState(0)
+  useEffect(
+    () =>
+      onMapChange(() => {
+        if (loaded?.url === url && loaded.places === null) setAttempt((count) => count + 1)
+      }),
+    [loaded, url],
+  )
   useEffect(() => {
     if (!url) return
     let current = true
@@ -68,7 +111,7 @@ export function usePlaces(): Destination[] | null | undefined {
     return () => {
       current = false
     }
-  }, [url])
+  }, [url, attempt])
   if (map === undefined) return undefined
   if (!url) return null
   return loaded?.url === url ? loaded.places : undefined

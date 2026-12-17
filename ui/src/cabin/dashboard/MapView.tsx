@@ -1,5 +1,8 @@
+import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { formatGameTime, formatTripDistance, formatTripTime, roadSpeed } from '../../shared/format'
+import { formatTripDistance, formatTripTime, roadSpeed } from '../../shared/format'
+import { formatDeadline } from './destination'
+import { nextOverSpeed } from './speedState'
 import { hvtMapMessage } from '../maps/blockedMap'
 import { GuidanceCard } from '../maps/GuidanceCard'
 import { DashboardMapControls, MapControls } from '../maps/MapControls'
@@ -29,6 +32,9 @@ export function MapView({ interactive = false }: { interactive?: boolean }) {
   const hvtMap = useLive((state) => state.hvtMap)
   const chosen = useLive((state) => state.chosenLanguage)
   const text = useText()
+  const [over, setOver] = useState(false)
+  const nextOver = nextOverSpeed(over, speed, limit)
+  if (nextOver !== over) setOver(nextOver)
 
   if (hvtMap) {
     return (
@@ -83,7 +89,7 @@ export function MapView({ interactive = false }: { interactive?: boolean }) {
                   {limit}
                 </div>
               )}
-              {speed > 0 && <div className={`speed-badge${limit > 0 && speed > limit ? ' over' : ''}`}>{speed}</div>}
+              {speed > 0 && <div className={`speed-badge${over ? ' over' : ''}`}>{speed}</div>}
             </div>
           </div>
           {interactive && <GuidanceCard variant="banner" />}
@@ -108,7 +114,14 @@ function TripPill() {
   const trip = useLive(
     useShallow((state) => {
       const telemetry = state.telemetry
-      if (!telemetry || telemetry.navigationDistance <= 0) return null
+      if (
+        !telemetry ||
+        !Number.isFinite(telemetry.navigationDistance) ||
+        telemetry.navigationDistance <= 0 ||
+        !Number.isFinite(telemetry.navigationTime) ||
+        telemetry.navigationTime < 0
+      )
+        return null
       const minutes = telemetry.navigationTime / 60
       const stop = state.route
         ? nextStop(
@@ -121,7 +134,12 @@ function TripPill() {
         : null
       const total = formatTripTime(minutes, text)
       return [
-        formatGameTime(Math.round(cabClock(telemetry, state.clockShift) + minutes), clock),
+        formatDeadline(
+          Math.round(cabClock(telemetry, state.clockShift) + minutes),
+          cabClock(telemetry, state.clockShift),
+          text.days,
+          clock,
+        ),
         stop ? `${formatTripTime(stop.minutes, text)} | ${total}` : total,
         formatTripDistance(telemetry.navigationDistance, text.decimal, state.mph),
       ]

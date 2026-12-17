@@ -1199,6 +1199,30 @@ body,
   height: 100%;
 }
 
+.cp-load-error {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  max-width: 520px;
+  text-align: center;
+}
+.cp-load-error p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.cp-load-error button {
+  border: 1px solid rgb(255 255 255 / 0.28);
+  border-radius: 999px;
+  padding: 9px 22px;
+  background: rgb(255 255 255 / 0.12);
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.cp-load-error button:hover {
+  background: rgb(255 255 255 / 0.2);
+}
+
 .yp-shell > .cp-blank {
   background:
     radial-gradient(620px 420px at 88% -8%, rgb(18 181 203 / 0.2), transparent 64%),
@@ -1333,4 +1357,19 @@ body,
 .cp-row,
 .cp-lit {
   border-radius: 12px;
+}
+
+.cp-settings-error {
+  position: absolute;
+  left: 18px;
+  bottom: 18px;
+  z-index: 70;
+  max-width: 420px;
+  padding: 10px 14px;
+  border: 1px solid rgb(255 120 120 / 0.45);
+  border-radius: 12px;
+  background: rgb(70 18 24 / 0.92);
+  color: #ffd7d7;
+  font: 13px/1.45 'Instrument Sans Variable', sans-serif;
+  overflow-wrap: anywhere;
 }

@@ -121,7 +121,7 @@ function union(a: Area, b: Area): Area {
 }
 
 async function read(url: string): Promise<unknown> {
-  const answer = await fetch(url, { cache: 'no-store' })
+  const answer = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(8_000) })
   if (!answer.ok) throw new Error(`${answer.status}`)
   return answer.json()
 }

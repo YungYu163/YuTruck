@@ -1,6 +1,7 @@
 import { useContext, useState } from 'react'
 import { hvtMapMessage } from '../../cabin/maps/blockedMap'
 import { Button, Checking, Group, MapProgress, mapOf, Note, Panel, ProfileRow, Row, Switch, Tick } from '../room/parts'
+import { etaLabel } from '../mapEta'
 import { GAME_NAMES, type ProfileCheck, prepareMapsAgain } from '../setup'
 import { banner, WordsContext } from '../room/room'
 import { GLOW, useScreenAt } from '../room/screen'
@@ -48,7 +49,7 @@ export function MapPage(props: PageProps) {
     building
       ? {
           title: w.banners.building,
-          detail: `${w.stages[building.stage].now} · ${percent(words, shown)}`,
+          detail: `${w.stages[building.stage].now} · ${percent(words, shown)}${etaLabel(mapProgress.etaSeconds) ? ` · ${etaLabel(mapProgress.etaSeconds)}` : ''}`,
           progress: shown,
         }
       : map.state === 'waitingForGame'

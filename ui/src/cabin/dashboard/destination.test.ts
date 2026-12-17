@@ -51,7 +51,9 @@ describe('destinationView', () => {
     const late = destinationView({ ...job, deliveryTime: now - 10 }, null, convoy, [], text, 0)
     expect(late?.late).toBe(true)
     // A route's arrival, 3 h on by the cab clock.
-    expect(destinationView(null, [0, 0], convoy, [label('Bari', 0)], text, 0)?.detail).toBe('04:11 arrival · 3:00 hrs')
+    expect(destinationView(null, [0, 0], convoy, [label('Bari', 0)], text, 0)?.detail).toBe(
+      '04:11 arrival · 3:00 hrs',
+    )
     // Out of a session (no offset sent): the game's own time.
     expect(cabClock(telemetry, 0)).toBe(now)
   })
@@ -73,6 +75,19 @@ describe('destinationView', () => {
     const late = destinationView({ ...job, deliveryTime: now - 10 }, null, telemetry, [], text, 0)
     expect(late?.detail).toBe('Late · 214 km')
     expect(late?.late).toBe(true)
+  })
+
+  it('warns before the deadline when the ETA is already past it', () => {
+    // Deadline in 2 h 35 min, route takes 3 h: projected 25 min late, deadline not yet passed.
+    const view = destinationView({ ...job, deliveryTime: now + 155 }, null, telemetry, [], text, 0)
+    expect(view?.late).toBe(true)
+    expect(view?.detail).toBe('Late 25 min · 214 km')
+    // Exactly on time is not late; without a route there is no projection.
+    expect(destinationView({ ...job, deliveryTime: now + 180 }, null, telemetry, [], text, 0)?.late).toBe(false)
+    expect(
+      destinationView({ ...job, deliveryTime: now + 155 }, null, { ...telemetry, navigationDistance: 0 }, [], text, 0)
+        ?.late,
+    ).toBe(false)
   })
 
   it('shows the pickup with the cargo before it is loaded', () => {
@@ -114,5 +129,41 @@ describe('helpers', () => {
   it('finds the nearest city, by the name the map shows', () => {
     expect(nearestCity([4000, 0], [label('Bari', 1000), label('Τάραντας', 5000, 'Taranto')])).toBe('Τάραντας')
     expect(nearestCity([0, 0], [])).toBeNull()
+  })
+})
+
+describe('destination invalid numbers', () => {
+  it('never shows an undefined weekday for negative or non-finite times', () => {
+    expect(formatDeadline(-60, 0, text.days)).toBe('Sun 23:00')
+    expect(formatDeadline(Number.NaN, now, text.days)).toBe('00:00')
+  })
+
+  it('does not project lateness or an arrival from a NaN route time', () => {
+    const nanTime = { ...telemetry, navigationTime: Number.NaN }
+    const view = destinationView({ ...job, deliveryTime: now + 155 }, null, nanTime, [], text, 0)
+    expect(view?.late).toBe(false)
+    expect(view?.detail).not.toContain('NaN')
+    expect(destinationView(null, [0, 0], nanTime, [label('Bari', 0)], text, 0)).toBeNull()
+  })
+
+  it('formats invalid job numbers as zero, not NaN', () => {
+    const pickup = destinationView(
+      { ...job, cargoLoaded: false, cargoMass: Number.NaN },
+      null,
+      telemetry,
+      [],
+      text,
+      0,
+    )
+    expect(pickup?.detail).toBe('Tomatoes · 0.0 t')
+    const noRoute = destinationView(
+      { ...job, plannedDistanceKm: Number.NaN },
+      null,
+      { ...telemetry, navigationDistance: 0 },
+      [],
+      text,
+      0,
+    )
+    expect(noRoute?.detail).toContain('0 km')
   })
 })

@@ -1187,7 +1187,21 @@ export function isInHost(): boolean {
 export function subscribeHostMessages(listener: (message: HostMessage) => void): () => void {
   const webview = window.chrome?.webview
   if (!webview) return () => {}
-  const onMessage = (event: { data: HostMessage }) => listener(event.data)
+  const reported = new Set<string>()
+  const onMessage = (event: { data: HostMessage }) => {
+    // One malformed message (a newer plugin, a half-written state) must not break dispatch of the
+    // rest: telemetry keeps flowing even if, say, a route message throws in its handler.
+    try {
+      if (!event.data || typeof event.data.type !== 'string') return
+      listener(event.data)
+    } catch (error) {
+      const kind = event.data?.type ?? 'unknown'
+      if (!reported.has(kind)) {
+        reported.add(kind)
+        console.error(`host message ${kind} failed`, error)
+      }
+    }
+  }
   webview.addEventListener('message', onMessage)
   webview.postMessage({ type: 'ready' })
   return () => webview.removeEventListener('message', onMessage)

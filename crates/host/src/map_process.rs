@@ -99,7 +99,7 @@ fn here(request: &Request, builds: &Builds, said: &mut dyn FnMut(Said)) -> Said 
     }));
     built.unwrap_or_else(|panic| {
         let what = crate::maps::panic_message(&*panic);
-        Said::Failed(Failure::Error { error: format!("WestPlay couldn't make it ({what})") })
+        Said::Failed(Failure::Error { error: format!("YestPlay couldn't make it ({what})") })
     })
 }
 

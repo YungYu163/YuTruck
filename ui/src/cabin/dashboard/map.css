@@ -121,7 +121,7 @@
   padding: 10px 24px;
   border-radius: 999px;
   white-space: nowrap;
-  font-size: calc(24px * var(--text-scale, 1));
+  font-size: calc(27px * var(--text-scale, 1));
   font-weight: 500;
   /* Liquid Glass over the map (liquidGlass.css), its own tint the look's. */
   color: #fff;
@@ -156,7 +156,7 @@
    the real sign's are narrower (owner 2026-11-13: grown with the Text Size, two digits touched the ring at its 100%
    and three ran through it). */
 .speed-limit {
-  --sign: 66px;
+  --sign: 80px;
   width: var(--sign);
   height: var(--sign);
   box-sizing: border-box;
@@ -164,7 +164,7 @@
   display: grid;
   place-items: center;
   background: #fff;
-  border: calc(var(--sign) * 7 / 66) solid #e3141b;
+  border: calc(var(--sign) * 8 / 80) solid #e3141b;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
   color: #111;
   font-size: calc(var(--sign) * 0.38);
@@ -179,8 +179,8 @@
 }
 
 .speed-badge {
-  width: 74px;
-  height: 74px;
+  width: 88px;
+  height: 88px;
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -189,7 +189,7 @@
   transition:
     color var(--motion-duration) var(--motion-ease),
     background-color var(--motion-duration) var(--motion-ease);
-  font-size: 30px;
+  font-size: 36px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -268,13 +268,13 @@
   }
 
   .dashboard .speed-limit {
-    --sign: 46px;
+    --sign: 56px;
   }
 
   .dashboard .speed-badge {
-    width: 52px;
-    height: 52px;
-    font-size: calc(21px * var(--text-scale, 1));
+    width: 62px;
+    height: 62px;
+    font-size: calc(25px * var(--text-scale, 1));
   }
 
   .dashboard .map-controls {

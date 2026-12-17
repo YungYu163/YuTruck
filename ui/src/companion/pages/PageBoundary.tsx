@@ -1,4 +1,5 @@
 import { Component, Fragment, type ErrorInfo, type ReactNode } from 'react'
+import { recordDiagnosticError } from '../diagnostics'
 import { Button, Note, Panel } from '../room/parts'
 
 interface Props {
@@ -26,12 +27,14 @@ interface State {
 export class PageBoundary extends Component<Props, State> {
   state: State = { error: null, attempt: 0, autoRetried: false }
   private timer: ReturnType<typeof setTimeout> | null = null
+  private stableTimer: ReturnType<typeof setTimeout> | null = null
 
   static getDerivedStateFromError(error: Error): Partial<State> {
     return { error }
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
+    recordDiagnosticError(error)
     console.error('companion: a page failed', error, info.componentStack)
     if (this.state.autoRetried || this.timer !== null) return
     this.timer = setTimeout(() => {
@@ -40,8 +43,19 @@ export class PageBoundary extends Component<Props, State> {
     }, 1000)
   }
 
+  componentDidUpdate(_props: Props, previous: State) {
+    // After an automatic retry has rendered stably, a later unrelated failure gets its own retry.
+    if (previous.error && !this.state.error && this.state.autoRetried && this.stableTimer === null) {
+      this.stableTimer = setTimeout(() => {
+        this.stableTimer = null
+        if (!this.state.error) this.setState({ autoRetried: false })
+      }, 5000)
+    }
+  }
+
   componentWillUnmount() {
     if (this.timer !== null) clearTimeout(this.timer)
+    if (this.stableTimer !== null) clearTimeout(this.stableTimer)
   }
 
   private retry = () => {

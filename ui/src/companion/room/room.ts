@@ -44,7 +44,17 @@ export function useGameRunning(): boolean | null {
   const [running, setRunning] = useState<boolean | null>(null)
   useEffect(() => {
     let active = true
-    const look = () => gameRunning().then((now) => active && setRunning(now))
+    let asking = false
+    const look = () => {
+      if (asking) return
+      asking = true
+      gameRunning()
+        .then((now) => active && setRunning(now))
+        .catch(() => active && setRunning(null))
+        .finally(() => {
+          asking = false
+        })
+    }
     look()
     const timer = window.setInterval(look, 2000)
     return () => {
@@ -111,6 +121,19 @@ export function useWords(): Words {
 /** How far (0 to 1) the shown progress may glide past the builder's last word. */
 const GLIDE_AHEAD = 0.03
 
+/** Builder progress as a sane fraction: a non-finite or out-of-range word must not turn the bar
+ * (and its percent label) into NaN or run it backwards. */
+export function clampProgress(done: number | null): number | null {
+  if (done === null || !Number.isFinite(done)) return null
+  return Math.min(1, Math.max(0, done))
+}
+
+/** Where the glide settles: ahead of the builder's word, never behind it (a stage whose end the
+ * word has already passed must not drag the shown progress backwards tick after tick). */
+export function glideCeiling(done: number, ends: number): number {
+  return Math.max(done, Math.min(done + GLIDE_AHEAD, done + (ends - done) * 0.94))
+}
+
 /** Each stage's end, as the builder shares a build out (crates/mapdata/src/export.rs `share`: `READING`, `TILES`,
  * `SAVING`), and about how long it takes (the base map, normal effort, 2026-11-12). */
 export const MAP_STAGES: { stage: MapStage; ends: number; seconds: number }[] = [
@@ -126,7 +149,12 @@ export const MAP_STAGES: { stage: MapStage; ends: number; seconds: number }[] = 
  * builder does. `build` names the build shown: another one starts again from where it is (the maps made one
  * after another), as the same one does when the builder's word goes back (it started over: `startedOver`).
  */
-export function useGlidingProgress(done: number | null, stage: MapStage | null, build: string | null = null): number {
+export function useGlidingProgress(
+  rawDone: number | null,
+  stage: MapStage | null,
+  build: string | null = null,
+): number {
+  const done = clampProgress(rawDone)
   const [shown, setShown] = useState(done ?? 0)
   const [following, setFollowing] = useState(build)
   const [last, setLast] = useState(done)
@@ -143,13 +171,18 @@ export function useGlidingProgress(done: number | null, stage: MapStage | null, 
     const { ends, seconds } = MAP_STAGES.find((known) => known.stage === stage) ?? MAP_STAGES[0]
     // Toward the stage's end, but never more than a few points past what the builder last said (a long
     // stretch between its words had it race far ahead, 2026-10-21).
-    const ceiling = Math.min(done + GLIDE_AHEAD, done + (ends - done) * 0.94)
+    const ceiling = glideCeiling(done, ends)
     // Each 200 ms, a share of what's left: 95% of the way in about the stage's time.
     const rate = 1 - Math.exp(-0.2 / (seconds / 3))
-    const timer = window.setInterval(
-      () => setShown((now) => Math.max(now, done) + (ceiling - Math.max(now, done)) * rate),
-      200,
-    )
+    const timer = window.setInterval(() => {
+      // A hidden companion needs no 5 fps progress repaint; the next host status catches it up.
+      if (document.hidden) return
+      setShown((now) => {
+        const base = Math.max(now, done)
+        const next = base + (ceiling - base) * rate
+        return ceiling - next < 0.0001 ? ceiling : next
+      })
+    }, 200)
     return () => window.clearInterval(timer)
   }, [done, stage])
   return Math.max(shown, done ?? 0)

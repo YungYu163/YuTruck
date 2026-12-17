@@ -1,3 +1,5 @@
+import { useEffect, useState } from 'react'
+import { estimateSecondsLeft, type ProgressSample } from './mapEta'
 import { mapKey, pending as notDone, roundShown } from './mapRound'
 import { useGlidingProgress } from './room/room'
 import type { HostStatus, MapStatus } from './useHostStatus'
@@ -24,7 +26,12 @@ export interface MapProgress {
   making: number
   /** The round's progress, as shown: the bar's number and the sidebar's. */
   shown: number
+  /** Estimated seconds left for the round, once progress has moved enough to estimate (`null`: too early). */
+  etaSeconds: number | null
 }
+
+/** ETA samples for the round being prepared (module-level: status rerenders the hook every second). */
+let etaSamples: ProgressSample[] = []
 
 export function useMapProgress(status: HostStatus | null): MapProgress {
   const map = status?.map ?? { state: 'unknown' as const }
@@ -36,12 +43,36 @@ export function useMapProgress(status: HostStatus | null): MapProgress {
   // finished while one waited: review of 2026-11-11, minor 32).
   const pending = others.some((each) => notDone(each.status))
   const making = useGlidingProgress(building?.done ?? null, building?.stage ?? null, buildingWhich)
+  const shown = roundShown(status, making) ?? making
+  // ETA samples follow the round as shown (status arrives about once a second). Keep ninety seconds:
+  // long enough to smooth stage changes, short enough to follow a faster/slower stretch.
+  // Sample the builder's raw round progress, only while a map is actually building: waiting/queued
+  // time and the gliding display animation would both distort the rate.
+  const rawShown = building ? (roundShown(status, building.done) ?? building.done) : null
+  useEffect(() => {
+    if (rawShown === null) {
+      etaSamples = []
+      return
+    }
+    const now = Date.now()
+    const last = etaSamples.at(-1)
+    if (last && Math.abs(last.progress - rawShown) < 0.001 && now - last.at < 5000) return
+    etaSamples = [...etaSamples.filter((sample) => now - sample.at <= 90_000), { at: now, progress: rawShown }]
+  }, [rawShown])
+  // A slow tick while building, so a stalled build's ETA expires instead of freezing.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!building) return
+    const timer = window.setInterval(() => setNow(Date.now()), 5000)
+    return () => window.clearInterval(timer)
+  }, [building])
   return {
     building,
     buildingWhich,
     pending,
     finished: map.state === 'ready' && !pending,
     making,
-    shown: roundShown(status, making) ?? making,
+    shown,
+    etaSeconds: building ? estimateSecondsLeft(etaSamples, now) : null,
   }
 }

@@ -1,7 +1,8 @@
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 
 function minuteOfDay(gameTime: number): number {
-  return ((gameTime % 1440) + 1440) % 1440
+  if (!Number.isFinite(gameTime)) return 0
+  return ((Math.floor(gameTime) % 1440) + 1440) % 1440
 }
 
 /**
@@ -27,11 +28,14 @@ export function formatGameTime(gameTime: number, style: ClockStyle = HOURS_24): 
 
 /** "Thu 14:22" */
 export function formatGameClock(gameTime: number): string {
-  return `${DAYS[Math.floor(gameTime / 1440) % 7]} ${formatGameTime(gameTime)}`
+  const day = Number.isFinite(gameTime) ? ((Math.floor(gameTime / 1440) % 7) + 7) % 7 : 0
+  return `${DAYS[day]} ${formatGameTime(gameTime)}`
 }
 
 /** "3", "N", "R1" */
 export function formatGear(displayedGear: number): string {
+  if (!Number.isFinite(displayedGear)) return 'N'
+  displayedGear = Math.trunc(displayedGear)
   if (displayedGear > 0) return String(displayedGear)
   if (displayedGear < 0) return `R${-displayedGear}`
   return 'N'
@@ -43,6 +47,7 @@ const FOOT = 0.3048
 
 /** Truck speed (m/s, negative when reversing) as whole km/h, or whole mph in miles (`mph`: the profile's units). */
 export function roadSpeed(speed: number, mph = false): number {
+  if (!Number.isFinite(speed)) return 0
   return Math.round(Math.abs(speed) * (mph ? 3600 / MILE : 3.6))
 }
 
@@ -54,7 +59,7 @@ export interface TimeWords {
 
 /** A trip's time left (game minutes) as Apple shows it: "12 min", "1:05 hrs". */
 export function formatTripTime(minutes: number, words: TimeWords): string {
-  const whole = Math.max(0, Math.round(minutes))
+  const whole = Number.isFinite(minutes) ? Math.max(0, Math.round(minutes)) : 0
   if (whole < 60) return words.minutes(whole)
   return words.hours(Math.floor(whole / 60), String(whole % 60).padStart(2, '0'))
 }
@@ -64,6 +69,7 @@ export function formatTripTime(minutes: number, words: TimeWords): string {
  * profile's units): "500 ft" under a tenth of a mile (to the nearest 10 ft, from 100 ft the nearest 50), then
  * "0.4 mi", "9.4 mi", "133 mi". */
 export function formatTripDistance(metres: number, decimal = '.', mph = false): string {
+  if (!Number.isFinite(metres) || metres < 0) metres = 0
   if (mph) {
     const feet = metres / FOOT
     if (feet < 100) return `${Math.max(0, Math.round(feet / 10) * 10)} ft`

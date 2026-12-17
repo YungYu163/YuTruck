@@ -3,14 +3,7 @@ import type { CustomLayerInterface, CustomRenderMethodInput } from 'maplibre-gl'
 import type { Appearance } from '../state/appearance'
 import { METRES_PER_DEGREE } from './projection'
 import type { RaisedLine, SurfaceAt } from './route'
-import {
-  OVER_ROUTE_LAYER,
-  ROUTE_LOWEST_LAYER,
-  SURFACE_SOURCE,
-  raisedColours,
-  routeColours,
-  routeWidth,
-} from './style'
+import { OVER_ROUTE_LAYER, ROUTE_LOWEST_LAYER, SURFACE_SOURCE, raisedColours, routeColours, routeWidth } from './style'
 
 /**
  * The roads at their real heights, where one passes over another: MapLibre can't draw these (a line has no height, a
@@ -283,19 +276,28 @@ export function raisedRoads(map: maplibregl.Map, address: string, appearance: ()
   let routeRuns: { first: number; count: number }[] = []
   let routeOrigin: [number, number] = [0, 0]
 
-  void fetch(`${address}/index.json`)
-    .then((response) => (response.ok ? response.json() : []))
-    .then((list: [number, number][]) => {
-      known = new Set(list.map(([x, y]) => `${x}/${y}` as Key))
-      looked = -Infinity
-    })
-    .catch(() => {
-      known = new Set()
-    })
+  const loadIndex = (attempt: number) => {
+    void fetch(`${address}/index.json`, { signal: AbortSignal.timeout(15_000) })
+      .then((response) => {
+        if (!response.ok) throw new Error(String(response.status))
+        return response.json() as Promise<[number, number][]>
+      })
+      .then((list) => {
+        known = new Set(list.map(([x, y]) => `${x}/${y}` as Key))
+        looked = -Infinity
+      })
+      .catch(() => {
+        // A transient failure (map still building, file service not ready) retries instead of
+        // losing the whole layer until the page reloads.
+        if (attempt < 3) setTimeout(() => loadIndex(attempt + 1), 5000 * (attempt + 1))
+        else known = new Set()
+      })
+  }
+  loadIndex(0)
 
   function load(key: Key, x: number, y: number) {
     loading.add(key)
-    void fetch(`${address}/${x}/${y}.bin`)
+    void fetch(`${address}/${x}/${y}.bin`, { signal: AbortSignal.timeout(15_000) })
       .then((response) =>
         response.ok && response.body
           ? new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()

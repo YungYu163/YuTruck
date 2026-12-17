@@ -2,6 +2,7 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEf
 import { type SignedIn, useAskOnce, useSignedIn } from './accounts'
 import { appVersion, call, PREVIEW_TUTORIAL } from './bridge'
 import { BRAND } from './brand'
+import { installDiagnosticCapture, recordDiagnosticError } from './diagnostics'
 import { Onboarding } from './onboarding/Onboarding'
 import { chosenLanguage, percent, type Words, wordsFor } from './onboarding/words'
 import { About } from './pages/About'
@@ -33,7 +34,7 @@ import './companion.css'
 import { defaultMapAddress, GAME_KINDS, GAME_SHORT_NAMES, type GameCheck, type SetupState, setupState } from './setup'
 import { FILES_BASE, useCustomizations } from './customize'
 import { type Offer, useUpdateOffer } from './update'
-import { type HostStatus, useHostStatus } from './useHostStatus'
+import { type HostStatus, useHostFreshness, useHostStatus } from './useHostStatus'
 import { useKeyName } from './keys'
 import { DEFAULT_KEY, type SettingsState, useSettings } from './useSettings'
 import { WindowChrome } from './YestWindow'
@@ -45,17 +46,35 @@ import { WindowChrome } from './YestWindow'
  * screen what it's about (its app, its banner, the cursor using it), as the onboarding's steps did.
  */
 export function Companion() {
+  installDiagnosticCapture()
   const status = useHostStatus()
   const settings = useSettings()
   const [setup, setSetup] = useState<SetupState | null>(null)
   const [setupError, setSetupError] = useState<string | null>(null)
+  const [setupAttempt, setSetupAttempt] = useState(0)
   // After the onboarding, its tutorial (from its start, or skipped to its end), before setup's finished.
   const [tutorial, setTutorial] = useState<'lesson' | 'launch' | null>(PREVIEW_TUTORIAL)
   useEffect(() => {
-    setupState()
-      .then(setSetup)
-      .catch((e: unknown) => setSetupError(String(e)))
-  }, [])
+    let active = true
+    Promise.race([
+      setupState(),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('YestPlay 主機無回應，請重試')), 15_000)),
+    ]).then(
+      (loaded) => {
+        if (!active) return
+        setSetup(loaded)
+        setSetupError(null)
+      },
+      (e: unknown) => {
+        if (!active) return
+        recordDiagnosticError(e)
+        setSetupError(String(e))
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [setupAttempt])
   useShowWhenReady(setup !== null || setupError !== null)
   // Over the onboarding or the room, whichever is up: a map's preparation stopped by the game starting.
   const [gameStopped, closeGameStopped] = useGameStopped(status)
@@ -63,7 +82,24 @@ export function Companion() {
   if (!setup)
     return (
       <WindowChrome>
-        <div className="cp-blank">{setupError ?? 'YestPlay 載入中…'}</div>
+        <div className="cp-blank">
+          {setupError ? (
+            <div className="cp-load-error">
+              <p>{setupError}</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSetupError(null)
+                  setSetupAttempt((attempt) => attempt + 1)
+                }}
+              >
+                重試
+              </button>
+            </div>
+          ) : (
+            'YestPlay 載入中…'
+          )}
+        </div>
       </WindowChrome>
     )
   const over = gameStopped && (
@@ -90,7 +126,7 @@ export function Companion() {
     <WindowChrome>
       <Room
         setup={setup}
-        refreshSetup={() => setupState().then(setSetup, () => {})}
+        refreshSetup={() => setupState().then(setSetup, recordDiagnosticError)}
         status={status}
         settings={settings}
         tutorial={tutorial}
@@ -341,6 +377,11 @@ function Room({
       style={{ '--section-glow': SECTION_GLOW[section] } as CSSProperties}
       onPointerMove={tilt}
     >
+      {settings.error && phase === 'room' && (
+        <div className="cp-settings-error" role="alert">
+          {settings.error}
+        </div>
+      )}
       <TruckScreen frame={demo.frame} ready={demo.ready} pose={pose} glow={glow} banner={banner} scanning={scanning}>
         <GlassCursor
           x={cursor?.x ?? 640}
@@ -462,6 +503,7 @@ function SectionList({
   const [lit, setLit] = useState<{ top: number; height: number } | null>(null)
   const version = useVersion()
   const state = screenState(status)
+  const host = useHostFreshness()
   const keyName = useKeyName(settings.settings?.interaction.key ?? DEFAULT_KEY, words)
 
   useLayoutEffect(() => {
@@ -507,7 +549,9 @@ function SectionList({
           <span className="cp-tagline">{cw.brand.tagline}</span>
           <span className="cp-state" data-state={state}>
             <i />
-            {cw.state[state]}
+            {host.freshness === 'stale'
+              ? `主機無回應${host.ageSeconds ? ` ${host.ageSeconds}s` : ''}`
+              : cw.state[state]}
           </span>
         </span>
       </header>

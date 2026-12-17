@@ -19,10 +19,13 @@ const grids = new Map<string, Promise<CountryGrid | null>>()
 function loadGrid(url: string): Promise<CountryGrid | null> {
   let grid = grids.get(url)
   if (!grid) {
-    grid = fetch(url)
+    grid = fetch(url, { signal: AbortSignal.timeout(15_000) })
       .then((response) => (response.ok ? response.json() : null))
       .then(parseGrid)
       .catch(() => null)
+    void grid.then((data) => {
+      if (data === null && grids.get(url) === grid) grids.delete(url)
+    })
     grids.set(url, grid)
   }
   return grid
@@ -36,6 +39,7 @@ export function followTimeZone(): () => void {
   // as each comes.
   let grid: CountryGrid | null = null
   let gridFrom: string | null | undefined
+  let gridLoading = false
   const apply = () => {
     const { timeZones, telemetry, clockShift } = useLive.getState()
     const shift = timeZones && grid && telemetry ? clockShiftAt(grid, telemetry.x, telemetry.z) : 0
@@ -45,9 +49,13 @@ export function followTimeZone(): () => void {
   const followMap = async () => {
     const map = await loadMapData()
     const from = map?.countries ?? null
-    if (from === gridFrom) return
+    // The same map again after its grid failed to load retries; only a grid in hand (or no grid
+    // to load, or one already loading) makes the host's word a no-op.
+    if (from === gridFrom && (from === null || grid !== null || gridLoading)) return
     gridFrom = from
+    gridLoading = true
     const loaded = from ? await loadGrid(from) : null
+    gridLoading = false
     // Another map meanwhile: its own load sets it.
     if (gridFrom !== from) return
     grid = loaded
