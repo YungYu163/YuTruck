@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="YestPlay">
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#073b4c"/>
+      <stop offset=".58" stop-color="#087f8c"/>
+      <stop offset="1" stop-color="#12b5cb"/>
+    </linearGradient>
+    <linearGradient id="road" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#b9f3ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#ground)"/>
+  <path d="M18 104c24-8 34-22 46-38 12 16 22 30 46 38" fill="none" stroke="#ffb703" stroke-width="7" stroke-linecap="round" opacity=".92"/>
+  <path d="M31 25l33 38 33-38M64 63v42" fill="none" stroke="url(#road)" stroke-width="13" stroke-linecap="round" stroke-linejoin="round"/>
+  <g stroke="#dffaff" stroke-width="4" stroke-linecap="round">
+    <path d="M96 18v22M86 24l20 10M106 24L86 34"/>
+  </g>
+  <circle cx="96" cy="29" r="4" fill="#ffb703"/>
+</svg>

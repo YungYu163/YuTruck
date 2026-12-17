@@ -1,0 +1,47 @@
+/* Reefer app: centred temperature and status over two rows of oversized controls,
+   matching the large-button cab layout. Original addition, GPL-3.0-or-later. */
+.reefer-app {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; height: 100%;
+  box-sizing: border-box; padding: 28px 42px 24px; overflow: hidden; color: #102a35;
+  background:
+    radial-gradient(90% 85% at 22% 0%, rgba(251,207,232,.92), transparent 62%),
+    radial-gradient(95% 90% at 92% 105%, rgba(254,215,170,.92), transparent 62%),
+    radial-gradient(80% 75% at 95% 0%, rgba(186,230,253,.9), transparent 65%),
+    linear-gradient(145deg, #e0f2fe, #f8fafc 52%, #fce7f3);
+}
+.reefer-main {
+  display: flex; flex-direction: column; align-items: center;
+  width: 100%; min-width: 0; text-align: center;
+}
+.reefer-app h2 {
+  margin: 0; color: #405a68; font-size: 52px; font-weight: 700; line-height: 1.15;
+}
+.reefer-temp {
+  font-size: 190px; font-weight: 800; line-height: 1.02; letter-spacing: -2px;
+}
+.reefer-state {
+  max-width: 100%; overflow: hidden; color: #405a68;
+  font-size: 46px; font-weight: 650; line-height: 1.2;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* The three everyday controls are giant; less-used controls remain large below. */
+.reefer-dock {
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: 180px 140px; gap: 24px;
+  width: 100%;
+}
+.reefer-dock button {
+  display: flex; align-items: center; justify-content: center;
+  min-width: 0; padding: 0 18px; border: 0; border-radius: 48px;
+  background: rgba(255,255,255,.96); color: #073b4c; cursor: pointer;
+  font-size: 72px !important; font-weight: 800; line-height: 1.1; white-space: nowrap;
+  box-shadow: 0 12px 30px rgba(15,23,42,.13);
+}
+.reefer-dock button:nth-child(n+4) {
+  border-radius: 55px; font-size: 64px !important;
+}
+.reefer-dock button[data-kind='power'] { background: #07566b; color: #fff; }
+.reefer-dock button:active { background: #0ea5e9; color: #fff; transform: scale(.98); }
+
+.reefer-dock button span { font-size: inherit; line-height: 1; }

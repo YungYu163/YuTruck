@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YestPlay by YUX2004</title>
+  </head>
+  <body style="margin:0;background:#062a36;color:#dffaff;font-family:system-ui,sans-serif">
+    <div id="root"><div style="display:grid;place-items:center;height:100vh;font-size:20px">YestPlay 載入中…</div></div>
+    <script>
+      window.addEventListener('error', function (event) {
+        var root = document.getElementById('root')
+        if (root && root.textContent.indexOf('載入中') !== -1) {
+          root.innerHTML = '<div style="padding:32px;line-height:1.6"><h2>YestPlay 載入失敗</h2><pre style="white-space:pre-wrap">' + String(event.message || event.error || 'Unknown error') + '</pre></div>'
+        }
+      })
+    </script>
+    <script type="module" src="/src/companion/main.tsx"></script>
+  </body>
+</html>

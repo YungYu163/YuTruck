@@ -1,0 +1,14 @@
+{
+  "name": "yestplay",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-windows.ps1",
+    "postinstall": "npm --prefix ui install",
+    "build:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-windows.ps1"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.1"
+  }
+}
