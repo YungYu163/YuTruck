@@ -2,7 +2,7 @@
   "name": "yestplay-ui",
   "private": true,
   "license": "GPL-3.0-or-later",
-  "version": "2.4.1-yux2004.1",
+  "version": "2.4.2-yux2004.2",
   "type": "module",
   "scripts": {
     "dev": "vite",

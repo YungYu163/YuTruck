@@ -4,10 +4,8 @@
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; height: 100%;
   box-sizing: border-box; padding: 28px 42px 24px; overflow: hidden; color: #102a35;
   background:
-    radial-gradient(90% 85% at 22% 0%, rgba(251,207,232,.92), transparent 62%),
-    radial-gradient(95% 90% at 92% 105%, rgba(254,215,170,.92), transparent 62%),
-    radial-gradient(80% 75% at 95% 0%, rgba(186,230,253,.9), transparent 65%),
-    linear-gradient(145deg, #e0f2fe, #f8fafc 52%, #fce7f3);
+    radial-gradient(90% 80% at 85% 0%, rgba(186,230,253,.55), transparent 60%),
+    linear-gradient(160deg, #eef6fb 0%, #f7fbfd 48%, #e2eef6 100%);
 }
 .reefer-main {
   display: flex; flex-direction: column; align-items: center;
@@ -28,20 +26,132 @@
 /* The three everyday controls are giant; less-used controls remain large below. */
 .reefer-dock {
   display: grid; grid-template-columns: repeat(3, 1fr);
-  grid-template-rows: 180px 140px; gap: 24px;
+  grid-template-rows: 180px 140px; gap: 20px;
   width: 100%;
 }
 .reefer-dock button {
-  display: flex; align-items: center; justify-content: center;
-  min-width: 0; padding: 0 18px; border: 0; border-radius: 48px;
-  background: rgba(255,255,255,.96); color: #073b4c; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; gap: 20px;
+  min-width: 0; padding: 0 18px; border: 1px solid rgba(7,59,76,.10); border-radius: 22px;
+  background: linear-gradient(180deg, #ffffff, #eef4f8); color: #073b4c; cursor: pointer;
   font-size: 72px !important; font-weight: 800; line-height: 1.1; white-space: nowrap;
-  box-shadow: 0 12px 30px rgba(15,23,42,.13);
+  box-shadow: 0 8px 22px rgba(15,23,42,.10), inset 0 1px 0 rgba(255,255,255,.9);
 }
 .reefer-dock button:nth-child(n+4) {
-  border-radius: 55px; font-size: 64px !important;
+  border-radius: 22px; font-size: 64px !important;
 }
-.reefer-dock button[data-kind='power'] { background: #07566b; color: #fff; }
+.reefer-dock button[data-kind='power'] { background: linear-gradient(150deg, #0e7d99, #07566b); color: #fff; border-color: rgba(7,86,107,.35); }
 .reefer-dock button:active { background: #0ea5e9; color: #fff; transform: scale(.98); }
 
 .reefer-dock button span { font-size: inherit; line-height: 1; }
+.reefer-btn-icon { width: 58px; height: 58px; flex: 0 0 auto; }
+.reefer-dock button[data-kind='power'] .reefer-btn-icon { width: 84px; height: 84px; }
+
+/* Cold-chain HUD: one slim capsule at the top centre of the cab screen.
+   Cargo and target, the single next manual action, four progress dots,
+   and two small buttons. It never covers the main screen. */
+.reefer-hud-wrap {
+  position: fixed; top: 20px; left: 0; right: 0; z-index: 90;
+  display: flex; justify-content: center; pointer-events: none;
+}
+.reefer-hud {
+  display: flex; align-items: center; gap: 22px; pointer-events: auto; cursor: pointer;
+  max-width: calc(100% - 56px); box-sizing: border-box; padding: 14px 16px 14px 34px;
+  border-radius: 999px; color: #e0f7ff;
+  background: rgba(4, 42, 56, .92);
+  box-shadow: 0 14px 36px rgba(0,0,0,.35), inset 0 0 0 2px rgba(125,211,252,.35);
+  backdrop-filter: blur(10px);
+}
+.reefer-hud.is-ready, .reefer-hud.is-perfect {
+  background: rgba(6, 78, 59, .94);
+  box-shadow: 0 14px 36px rgba(0,0,0,.35), inset 0 0 0 2px rgba(110,231,183,.55);
+}
+.reefer-hud.is-warm {
+  background: rgba(92, 32, 18, .94);
+  box-shadow: 0 14px 36px rgba(0,0,0,.35), inset 0 0 0 2px rgba(252,165,165,.55);
+}
+.reefer-hud-main {
+  display: flex; align-items: baseline; gap: 20px; min-width: 0; white-space: nowrap;
+}
+.reefer-hud-main strong { font-size: 38px; font-weight: 800; line-height: 1.15; }
+.reefer-hud-instruction { color: #fbbf24; font-size: 34px; font-weight: 750; line-height: 1.15; }
+.reefer-hud.is-ready .reefer-hud-instruction,
+.reefer-hud.is-perfect .reefer-hud-instruction { color: #6ee7b7; }
+.reefer-hud-dots { display: flex; gap: 7px; flex: 0 0 auto; }
+.reefer-hud-dots span {
+  width: 11px; height: 11px; border-radius: 50%;
+  background: rgba(255,255,255,.28);
+}
+.reefer-hud-dots span.is-done { background: #38bdf8; }
+.reefer-hud-dots span.is-current { background: #f59e0b; box-shadow: 0 0 0 4px rgba(245,158,11,.35); }
+.reefer-hud button {
+  flex: 0 0 auto; border: 0; border-radius: 999px; cursor: pointer;
+  font-weight: 800; line-height: 1;
+}
+.reefer-hud-open {
+  padding: 16px 28px; background: #0ea5e9; color: #fff; font-size: 32px;
+}
+.reefer-hud-close {
+  width: 58px; height: 58px; padding: 0;
+  background: rgba(255,255,255,.16); color: #e0f7ff; font-size: 38px;
+}
+.reefer-hud button:active { transform: scale(.96); }
+
+/* The same strip inside the reefer app, above the big dock buttons. */
+.reefer-app.has-job-card { gap: 14px; padding-top: 18px; }
+.reefer-app.has-job-card .reefer-temp { font-size: 138px; }
+.reefer-app.has-job-card .reefer-state { font-size: 40px; }
+.reefer-app.has-job-card .reefer-dock { grid-template-rows: 152px 120px; }
+.reefer-job-strip {
+  display: flex; align-items: center; gap: 22px; width: 100%; box-sizing: border-box;
+  padding: 18px 36px; border-radius: 999px; color: #e0f7ff; white-space: nowrap;
+  background: linear-gradient(135deg, #073b4c, #07566b 58%, #0e7490);
+  box-shadow: 0 12px 30px rgba(7,59,76,.28);
+}
+.reefer-job-strip.is-ready { background: linear-gradient(135deg, #064e3b, #047857); }
+.reefer-job-strip.is-ready .reefer-hud-instruction { color: #6ee7b7; }
+.reefer-job-strip strong { font-size: 40px; font-weight: 800; line-height: 1.15; }
+.reefer-job-strip .reefer-hud-instruction { font-size: 36px; }
+.reefer-job-strip .reefer-hud-dots { margin-left: auto; }
+.reefer-job-strip .reefer-hud-dots span { background: rgba(255,255,255,.30); }
+.reefer-job-strip .reefer-hud-dots span.is-done { background: #ffffff; }
+.reefer-job-strip .reefer-hud-dots span.is-current { background: rgba(255,255,255,.65); box-shadow: 0 0 0 4px rgba(255,255,255,.22); }
+
+/* Manual cargo precool: freight-market GPS creates no accepted job, so the
+   driver picks the cargo type here and the same guidance strip/HUD follows. */
+.reefer-manual-open {
+  width: 100%; padding: 22px 36px; border: 2px dashed rgba(7,86,107,.35); border-radius: 999px;
+  background: rgba(255,255,255,.65); color: #07566b; cursor: pointer;
+  font-size: 40px; font-weight: 800; line-height: 1.15;
+}
+.reefer-manual-open:active { background: #0ea5e9; color: #fff; }
+.reefer-strip-actions { display: flex; gap: 12px; margin-left: 6px; }
+.reefer-strip-actions button {
+  padding: 12px 24px; border: 0; border-radius: 999px; cursor: pointer;
+  background: rgba(255,255,255,.18); color: #e0f7ff; font-size: 30px; font-weight: 800; line-height: 1;
+}
+.reefer-strip-actions button:active { background: rgba(255,255,255,.4); }
+.reefer-manual-picker {
+  display: flex; flex-direction: column; gap: 16px; width: 100%;
+}
+.reefer-manual-title {
+  text-align: center; color: #073b4c; font-size: 44px; font-weight: 800; line-height: 1.15;
+}
+.reefer-manual-grid {
+  display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: 132px 132px; gap: 18px; width: 100%;
+}
+.reefer-manual-grid button {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  border: 1px solid rgba(7,59,76,.10); border-radius: 22px; cursor: pointer;
+  background: linear-gradient(180deg, #ffffff, #eef4f8); color: #073b4c;
+  box-shadow: 0 8px 22px rgba(15,23,42,.10), inset 0 1px 0 rgba(255,255,255,.9);
+}
+.reefer-manual-grid button span { font-size: 52px; font-weight: 800; line-height: 1.1; }
+.reefer-manual-grid button strong { color: #0e7490; font-size: 44px; font-weight: 800; line-height: 1.1; }
+.reefer-manual-grid button:active { background: #0ea5e9; color: #fff; transform: scale(.98); }
+.reefer-manual-grid button:active strong { color: #fff; }
+.reefer-manual-cancel {
+  align-self: center; padding: 16px 56px; border: 1px solid rgba(7,59,76,.16); border-radius: 22px;
+  background: rgba(255,255,255,.8); color: #405a68; cursor: pointer;
+  font-size: 40px; font-weight: 800; line-height: 1.15;
+}
+.reefer-manual-cancel:active { background: #e2eef6; }
