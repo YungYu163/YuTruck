@@ -21,7 +21,7 @@ import { Setup } from './pages/Setup'
 import { Support } from './pages/Support'
 import { LanguageSheet } from './pages/LanguageSheet'
 import { UninstallSheet } from './pages/UninstallSheet'
-import { FinishUpdate, UpdateSheet } from './pages/UpdateSheet'
+import { FinishUpdate } from './pages/FinishUpdate'
 import { GameStoppedSheet } from './pages/GameStoppedSheet'
 import { useGameStopped } from './gameStopped'
 import { type CompanionWords, companionWords, type SectionId } from './pages/words'
@@ -33,7 +33,6 @@ import { useDemo } from './room/useDemo'
 import './companion.css'
 import { defaultMapAddress, GAME_KINDS, GAME_SHORT_NAMES, type GameCheck, type SetupState, setupState } from './setup'
 import { FILES_BASE, useCustomizations } from './customize'
-import { type Offer, useUpdateOffer } from './update'
 import { type HostStatus, useHostFreshness, useHostStatus } from './useHostStatus'
 import { useKeyName } from './keys'
 import { DEFAULT_KEY, type SettingsState, useSettings } from './useSettings'
@@ -221,12 +220,8 @@ function Room({
   // The language sheet (Setup).
   const [choosingLanguage, setChoosingLanguage] = useState(false)
   const [leavingPc, setLeavingPc] = useState(false)
-  // An update found, offered in its sheet once per version (Later puts it off; About opens it again).
-  const update = useUpdateOffer()
   // The player's wallpapers and icon sets, for Customize and the room's screen.
   const { custom, refresh: refreshCustom } = useCustomizations()
-  const [updateShown, setUpdateShown] = useState(false)
-  const offered = useRef<string | null>(null)
   const root = useRef<HTMLDivElement>(null)
   const tiltFrame = useRef<number | null>(null)
   const tiltValue = useRef('')
@@ -340,11 +335,6 @@ function Room({
     else open(TOUR[at + 1])
   }
   const roomShown = phase === 'tour' || phase === 'room'
-  useEffect(() => {
-    if (!update || phase !== 'room' || offered.current === update.version) return
-    offered.current = update.version
-    setUpdateShown(true)
-  }, [update, phase])
 
   // The maps being prepared, worked out once: the Map page's bar and the sidebar show the same.
   const mapProgress = useMapProgress(status)
@@ -360,8 +350,6 @@ function Room({
     signedIn,
     uninstall: () => setUninstalling(true),
     chooseLanguage: () => setChoosingLanguage(true),
-    update,
-    showUpdate: () => setUpdateShown(true),
     custom,
     refreshCustom,
     tutorial: () => setPhase('lesson'),
@@ -424,7 +412,6 @@ function Room({
                 signedIn={signedIn}
                 settings={settings}
                 setup={setup}
-                update={update}
                 mapProgress={mapProgress}
               />
             )}
@@ -459,9 +446,6 @@ function Room({
             {uninstalling && (
               <UninstallSheet cw={cw} close={() => setUninstalling(false)} farewell={() => setLeavingPc(true)} />
             )}
-            {updateShown && update && !uninstalling && (
-              <UpdateSheet cw={cw} offer={update} close={() => setUpdateShown(false)} />
-            )}
             {phase === 'room' && <FinishUpdate cw={cw} setup={setup} />}
             {over}
           </ScreenContext.Provider>
@@ -485,7 +469,6 @@ function SectionList({
   signedIn,
   settings,
   setup,
-  update,
   mapProgress,
 }: {
   section: SectionId
@@ -496,7 +479,6 @@ function SectionList({
   signedIn: SignedIn
   settings: SettingsState
   setup: SetupState
-  update: Offer | null
   mapProgress: MapProgress
 }) {
   const list = useRef<HTMLElement>(null)
@@ -535,7 +517,7 @@ function SectionList({
     setup: GAME_KINDS.filter((kind) => setup.games.some((game) => game.kind === kind))
       .map((kind) => GAME_SHORT_NAMES[kind])
       .join(' & '),
-    about: update ? cw.update.badge : version,
+    about: version,
     support: '',
   }
 
