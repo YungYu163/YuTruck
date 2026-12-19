@@ -1,8 +1,14 @@
+// YestPlay preview controller, written for YestPlay.
+//
+// Owns the iframe that shows the cabin page in demo mode, sends it
+// commands, tracks the route it reports, and answers position queries
+// for the onboarding cursor. While the companion window is not in
+// front, both the room and the preview hold their animations still.
+
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { DEMO_CHANNEL, type DemoCommand, type DemoReport } from '../../cabin/demo'
 import { call, windowInFront } from '../bridge'
 
-/** A box on the screen, in its own pixels (1280x720). */
 export interface Rect {
   x: number
   y: number
@@ -10,18 +16,9 @@ export interface Rect {
   height: number
 }
 
-/** Whether the companion's window is in front now: not minimised, and the one Windows has in front. */
-async function inFront(): Promise<boolean> {
-  return document.visibilityState === 'visible' && windowInFront()
-}
-
-/** The live WestPlay in the screen (cabin.html in demo mode, cabin/demo.ts): commands to it, its icons'
- * places from it. While the window isn't in front, the room and the demo in it hold still (`away`: what never
- * ends paused, nothing drawn), and go on as it comes back. */
 export function useDemo(): {
   frame: RefObject<HTMLIFrameElement | null>
   ready: boolean
-  /** Where it is now (`home`, `dashboard`, `app:music`), as it last said. */
   route: string
   send(command: DemoCommand): void
   locate(target: string): Promise<Rect | null>
@@ -29,76 +26,85 @@ export function useDemo(): {
   const frame = useRef<HTMLIFrameElement>(null)
   const [ready, setReady] = useState(false)
   const [route, setRoute] = useState('home')
-  const waiting = useRef(new Map<number, (rect: Rect | null) => void>())
-  const nextId = useRef(1)
-
-  useEffect(() => {
-    const receive = (event: MessageEvent) => {
-      if (event.origin !== location.origin || event.source !== frame.current?.contentWindow) return
-      const data = event.data as { channel?: string } & DemoReport
-      if (data?.channel !== DEMO_CHANNEL) return
-      if (data.type === 'ready') setReady(true)
-      if (data.type === 'route') setRoute(data.route)
-      if (data.type === 'located') {
-        waiting.current.get(data.id)?.(data.rect)
-        waiting.current.delete(data.id)
-      }
-    }
-    window.addEventListener('message', receive)
-    return () => window.removeEventListener('message', receive)
-  }, [])
+  const pending = useRef(new Map<number, (rect: Rect | null) => void>())
+  const sequence = useRef(1)
 
   const send = useCallback((command: DemoCommand) => {
-    frame.current?.contentWindow?.postMessage({ channel: DEMO_CHANNEL, ...command }, location.origin)
+    frame.current?.contentWindow?.postMessage(
+      { channel: DEMO_CHANNEL, ...command },
+      location.origin,
+    )
   }, [])
 
-  // In front or not: the page marked, and the demo told (again as it loads). Asked each second too: no event
-  // says so when the window comes up behind another.
   useEffect(() => {
-    let active = true
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== location.origin) return
+      if (event.source !== frame.current?.contentWindow) return
+      const data = event.data as ({ channel?: string } & DemoReport) | null
+      if (data?.channel !== DEMO_CHANNEL) return
+      if (data.type === 'ready') setReady(true)
+      else if (data.type === 'route') setRoute(data.route)
+      else if (data.type === 'located') {
+        pending.current.get(data.id)?.(data.rect)
+        pending.current.delete(data.id)
+      }
+    }
+    window.addEventListener('message', onMessage)
+    return () => window.removeEventListener('message', onMessage)
+  }, [])
+
+  useEffect(() => {
+    let alive = true
     let held: boolean | null = null
-    let asking = false
-    const follow = () => {
-      if (asking) return
-      asking = true
-      inFront()
+    let checking = false
+
+    const refresh = () => {
+      if (checking) return
+      checking = true
+      const visible = document.visibilityState === 'visible'
+      windowInFront()
         .then((front) => {
-          const away = !front
-          if (!active || away === held) return
+          const away = !(visible && front)
+          if (!alive || away === held) return
           held = away
           document.documentElement.toggleAttribute('data-away', away)
           send({ type: 'away', away })
-          call('room_held', { held: away }).catch((error: unknown) => console.error('Not logged', error))
+          call('room_held', { held: away }).catch((error: unknown) =>
+            console.error('Not logged', error),
+          )
         }, console.error)
         .finally(() => {
-          asking = false
+          checking = false
         })
     }
-    follow()
-    const timer = window.setInterval(follow, 1000)
-    window.addEventListener('focus', follow)
-    window.addEventListener('blur', follow)
-    document.addEventListener('visibilitychange', follow)
+
+    refresh()
+    const timer = window.setInterval(refresh, 1000)
+    window.addEventListener('focus', refresh)
+    window.addEventListener('blur', refresh)
+    document.addEventListener('visibilitychange', refresh)
     return () => {
-      active = false
+      alive = false
       window.clearInterval(timer)
-      window.removeEventListener('focus', follow)
-      window.removeEventListener('blur', follow)
-      document.removeEventListener('visibilitychange', follow)
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('blur', refresh)
+      document.removeEventListener('visibilitychange', refresh)
       document.documentElement.removeAttribute('data-away')
     }
   }, [send, ready])
+
   const locate = useCallback(
     (target: string) =>
       new Promise<Rect | null>((resolve) => {
-        const id = nextId.current++
-        waiting.current.set(id, resolve)
+        const id = sequence.current++
+        pending.current.set(id, resolve)
         send({ type: 'locate', target, id })
         window.setTimeout(() => {
-          if (waiting.current.delete(id)) resolve(null)
+          if (pending.current.delete(id)) resolve(null)
         }, 1000)
       }),
     [send],
   )
+
   return { frame, ready, route, send, locate }
 }
