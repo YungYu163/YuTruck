@@ -6,7 +6,6 @@
 mod customize;
 mod maps;
 mod setup;
-mod update;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -203,9 +202,6 @@ fn main() {
     let open_request = Arc::new(OpenRequest::default());
     let accounts = Arc::new(AccountRequests::default());
     let app = tauri::Builder::default()
-        // YestPlay does not register the upstream updater plugin: its config is intentionally absent,
-        // so registering it would make Tauri fail while deserializing `plugins.updater`.
-        .manage(update::Updates::default())
         .manage(WestplayOpen(open_request.clone()))
         .manage(Accounts(accounts.clone()))
         .register_asynchronous_uri_scheme_protocol(maps::SCHEME, maps::serve)
@@ -232,9 +228,6 @@ fn main() {
             customize::add_icon_set,
             customize::remove_wallpaper,
             customize::remove_icon_set,
-            update::update_offer,
-            update::look_for_update,
-            update::install_update,
             get_settings,
             update_settings,
             key_name,
@@ -282,7 +275,6 @@ fn main() {
             app.manage(SettingsStore { file, shared });
             app.manage(setup);
             app.manage(std::sync::Mutex::new(host));
-            update::watch(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -295,8 +287,8 @@ fn main() {
     });
 }
 
-/// Stops the host, so its WebView2 shuts down cleanly with the app (it quitting, or an update's installer
-/// about to replace it). Once: a stopped host has nothing left to stop.
+/// Stops the host, so its WebView2 shuts down cleanly with the app quitting. Once: a stopped host has
+/// nothing left to stop.
 fn stop_host(app: &AppHandle) {
     if let Some(host) = app.try_state::<std::sync::Mutex<Host>>() {
         let mut host = host.lock().unwrap_or_else(|e| e.into_inner());
