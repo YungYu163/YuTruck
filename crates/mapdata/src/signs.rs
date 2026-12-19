@@ -53,19 +53,55 @@ pub struct Sprite {
 /// The sprite sheet of `signs`, their images read from the game, cropped to what they show. A sign whose
 /// image can't be read is left off (and its name returned in `missing`).
 pub fn sprite(files: &GameFiles, signs: &BTreeSet<String>) -> (Sprite, Vec<String>) {
-    let mut images = Vec::new();
-    let mut missing = Vec::new();
-    for sign in signs {
+    // Read and cropped on the build's threads (was one at a time: the 75-80% dip, CPU 7-20% while the
+    // surfaces' helpers sat idle), results in the signs' order, so the sheet is byte for byte the same.
+    let names: Vec<&String> = signs.iter().collect();
+    let read = crate::threads::in_order_telling(&names, 1, |sign| {
         let path = format!("/material/ui/map/road/road_{sign}.tobj");
         match files.read_texture(&path) {
-            Ok(Some(texture)) => match texture.cropped() {
-                Some(cropped) => images.push((sign.clone(), cropped)),
-                None => missing.push(sign.clone()),
-            },
-            _ => missing.push(sign.clone()),
+            Ok(Some(texture)) => texture.cropped().map(|cropped| ((*sign).clone(), cropped)),
+            _ => None,
+        }
+    }, &mut |_| {});
+    let mut images = Vec::new();
+    let mut missing = Vec::new();
+    for (sign, image) in names.iter().zip(read) {
+        match image {
+            Some(image) => images.push(image),
+            None => missing.push((*sign).clone()),
         }
     }
     (pack(images), missing)
+}
+
+/// The sprite sheet, shared between profiles' maps: profiles whose maps show the same signs (a base map
+/// profile after a ProMods one, whose signs are a superset only if the sets match exactly) reuse the sheet
+/// an earlier build made, keyed by the sorted sign names, instead of reading every texture again. The
+/// cache lives beside the maps (`<maps>/shared-cache/`); delete it after a game update changes sign art.
+pub fn sprite_shared(files: &GameFiles, signs: &BTreeSet<String>, cache: Option<&std::path::Path>) -> (Sprite, Vec<String>) {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let Some(cache) = cache else { return sprite(files, signs) };
+    let mut hasher = DefaultHasher::new();
+    for sign in signs { sign.hash(&mut hasher); }
+    let key = format!("signs-{:016x}", hasher.finish());
+    let (png_path, index_path, missing_path) =
+        (cache.join(format!("{key}.png")), cache.join(format!("{key}.json")), cache.join(format!("{key}.missing.json")));
+    if let (Ok(png), Ok(index), Ok(missing)) = (
+        std::fs::read(&png_path),
+        std::fs::read(&index_path).and_then(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(std::io::Error::other)),
+        std::fs::read(&missing_path).and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).map_err(std::io::Error::other)),
+    ) {
+        let present: BTreeSet<String> = signs.iter().filter(|sign| !missing.contains(sign)).cloned().collect();
+        return (Sprite { png, index, signs: present }, missing);
+    }
+    let (sheet, missing) = sprite(files, signs);
+    if std::fs::create_dir_all(cache).is_ok() {
+        let _ = std::fs::write(&png_path, &sheet.png);
+        if let Ok(index) = serde_json::to_vec(&sheet.index) { let _ = std::fs::write(&index_path, index); }
+        if let Ok(missing_json) = serde_json::to_vec(&missing) { let _ = std::fs::write(&missing_path, missing_json); }
+    }
+    (sheet, missing)
 }
 
 /// Packs images into a sheet: tallest first, in rows across it. The sheet is [`SHEET_WIDTH`] wide, or as wide as

@@ -32,7 +32,11 @@ pub const BLOCK_PEAK: u64 = 1 << 29;
 /// player's map of 380 map mods, 2026-11-12).
 pub fn room_on(total: u64, free: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Room {
     let available = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let reserve = (full_of(available) as u64).saturating_mul(BLOCK_PEAK);
+    // Perf v8: reserve for at most eight dense blocks, not one per thread.
+    // Reserving 25 x 512MB on a 32-thread PC made room() almost always false,
+    // so the Budget never relaxed and CPU sat at 10-15%. Concurrent blocks
+    // are capped by the Budget multiplier; eight dense peaks is the cap.
+    let reserve = (full_of(available).min(8) as u64).saturating_mul(BLOCK_PEAK);
     let kept = total - total / FULL_SHARE.1 * FULL_SHARE.0;
     // A little headroom past the share itself, for the companion, WebView and Windows while a fast build is at
     // its peak. Without it the last blocks could start with the PC already at the edge, making the companion
@@ -67,11 +71,21 @@ pub fn for_a_build() -> usize {
 /// A fast build's threads: every thread but one, so the companion, WebView and Windows always have somewhere to
 /// run. A PC of one or two threads still builds.
 fn full_of(available: usize) -> usize {
-    available.saturating_sub(1).max(1)
+    // High mode targets about 80% of the processor (9950X: 25 of 32), keeping a fifth
+    // for the game, companion and WebView. Idle threads prefetch ahead (guided packets
+    // below claim the next work before idling), so utilisation rises without starving
+    // everything else the way all-but-one did (98% beside the game).
+    (available * 4 / 5).max(1)
+}
+
+/// Low-spec PCs: eight threads or fewer. Builds take a quarter of the processor (at least one
+/// thread) so the game and companion stay responsive; detail is not reduced, only concurrency.
+pub(crate) fn low_spec(available: usize) -> bool {
+    available <= 8
 }
 
 /// Whether a build works with everything ([`Effort::full`]).
-fn full() -> bool {
+pub(crate) fn full() -> bool {
     EFFORT.read().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
@@ -106,13 +120,23 @@ pub(crate) fn in_order_telling<J: Sync, R: Send>(
                     let _leaving = Leaving(&working);
                     let mut done = Vec::new();
                     loop {
-                        let at = next.fetch_add(1, Ordering::Relaxed);
-                        let start = at * chunk;
+                        // Work stealing by guided self-scheduling: packets shrink as the
+                        // remaining work drains, so a thread that finishes early takes a
+                        // small packet from the tail instead of idling while one slow
+                        // thread works through a whole fixed chunk. Packets never overlap:
+                        // each is claimed once from `next`, results keep job order.
+                        let claimed = next.load(Ordering::Relaxed);
+                        if claimed >= jobs.len() {
+                            break;
+                        }
+                        let remaining = jobs.len() - claimed;
+                        let packet = (remaining / (threads * 8)).clamp(1, chunk);
+                        let start = next.fetch_add(packet, Ordering::Relaxed);
                         if start >= jobs.len() {
                             break;
                         }
-                        let these = &jobs[start..(start + chunk).min(jobs.len())];
-                        done.push((at, these.iter().map(&work).collect::<Vec<R>>()));
+                        let these = &jobs[start..(start + packet).min(jobs.len())];
+                        done.push((start, these.iter().map(&work).collect::<Vec<R>>()));
                         finished.fetch_add(these.len(), Ordering::Relaxed);
                     }
                     done
@@ -187,7 +211,11 @@ pub(crate) fn any_working(working: &std::sync::atomic::AtomicUsize) -> bool {
 
 /// Half of a PC's `available` threads, one at the least.
 fn half_of(available: usize) -> usize {
-    (available / 2).max(1)
+    if low_spec(available) {
+        (available / 4).max(1)
+    } else {
+        (available / 2).max(1)
+    }
 }
 
 #[cfg(test)]
@@ -201,8 +229,9 @@ pub(crate) mod tests {
     fn a_build_leaves_half_the_processor_free() {
         assert_eq!(half_of(32), 16);
         assert_eq!(half_of(12), 6);
-        assert_eq!(half_of(4), 2);
+        assert_eq!(half_of(4), 1);
         assert_eq!(half_of(3), 1);
+        assert_eq!(half_of(8), 2);
         // A PC of one or two threads still builds.
         assert_eq!(half_of(2), 1);
         assert_eq!(half_of(1), 1);
@@ -212,7 +241,7 @@ pub(crate) mod tests {
     fn full_effort_leaves_a_thread_free_and_takes_room_while_it_lasts() {
         let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let available = std::thread::available_parallelism().map_or(1, |n| n.get());
-        assert_eq!(full_of(32), 31);
+        assert_eq!(full_of(32), 25);
         assert_eq!(full_of(2), 1);
         assert_eq!(full_of(1), 1);
         assert_eq!(for_a_build(), half_of(available));

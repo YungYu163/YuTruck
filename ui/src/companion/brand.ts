@@ -6,7 +6,7 @@ export const BRAND = {
   byline: 'by YUX2004',
   logo: '/yestplay.svg',
   /** The build's version, shown in the sidebar card and About page. */
-  version: '2.4.2-yux2004.2',
+  version: '2.5.0-yux2004',
   /** What this fork is based on, credited wherever the version is shown. */
   base: 'Based on WestPlay 2.4.1',
 } as const

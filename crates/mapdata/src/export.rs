@@ -316,6 +316,54 @@ fn scale_in(mbd: &[u8]) -> Option<f32> {
     (1.0..=100.0).contains(&scale).then_some(scale)
 }
 
+
+/// Layered loading provenance (perf v10): which mount each sector file came
+/// from, so a later diff layer can tell exactly which sectors a map mod
+/// overrode over the base layer, without guessing. Names only, no paths.
+fn sector_layers(files: &GameFiles, map: &str) -> serde_json::Value {
+    let dir = format!("/map/{map}");
+    let mut sectors = serde_json::Map::new();
+    if let Ok(list) = files.list(&dir) {
+        for file in list {
+            if file.ends_with(".base") || file.ends_with(".aux") || file.ends_with(".data") {
+                let from = files
+                    .source(&format!("{dir}/{file}"))
+                    .and_then(|path| path.file_name())
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                sectors.insert(file, json!(from));
+            }
+        }
+    }
+    // Perf v11 sector diff plan: sectors whose source is not a base-game
+    // archive are the mod-overridden (diff) sectors; their 8 neighbours are
+    // the boundary buffer that must also be recomputed, everything else is
+    // reusable from the base layer. Recorded for verification before any
+    // tile reuse is trusted.
+    let mut overridden: Vec<String> = Vec::new();
+    let mut buffer: std::collections::BTreeSet<String> = Default::default();
+    let coord = |name: &str| -> Option<(i32, i32)> {
+        let stem = name.strip_prefix("sec")?.split('.').next()?;
+        let (x, y) = stem.split_at(5);
+        Some((x.parse().ok()?, y.parse().ok()?))
+    };
+    for (file, from) in &sectors {
+        let from = from.as_str().unwrap_or_default();
+        let base = from.is_empty() || from.starts_with("base") || from.starts_with("dlc") || from == "core.scs";
+        if !base {
+            overridden.push(file.clone());
+            if let Some((x, y)) = coord(file) {
+                for dx in -1..=1 { for dy in -1..=1 {
+                    if dx != 0 || dy != 0 { buffer.insert(format!("sec{:+05}{:+05}", x + dx, y + dy)); }
+                } }
+            }
+        }
+    }
+    overridden.sort();
+    let buffer: Vec<String> = buffer.into_iter().collect();
+    json!({ "sectors": sectors, "diff": { "overridden": overridden, "buffer": buffer } })
+}
+
 /// Exports `options.map` from `files` into `out`, telling `progress` along the way.
 pub fn export(
     files: &GameFiles,
@@ -415,7 +463,8 @@ pub fn export(
     }
     // The road number signs, their images from the game in one sheet.
     crate::phases::mark("signs, world picture");
-    let (sprite, missing_signs) = signs::sprite(files, &signs::road_signs(&map));
+    let shared_cache = out.parent().map(|maps| maps.join("shared-cache"));
+    let (sprite, missing_signs) = signs::sprite_shared(files, &signs::road_signs(&map), shared_cache.as_deref());
     // The game's picture of its world, for a map whose world doesn't lie in the sea: its sea held to it, its sea and
     // the land beyond its edges drawn beyond the area by the cab (world_picture.rs), if it fits this map's roads.
     let picture = if options.sea_by_nearest { WorldPicture::read(files, &options.map)? } else { None };
@@ -632,6 +681,7 @@ pub fn export(
         // The game's picture of its world (world_picture.rs): its file (the sea in it), where it lies and where its
         // land is cut off; `null` without one: the cab draws the sea all round the map then.
         "world": world.as_ref().map(|world| json!({ "file": format!("{folder}/{WORLD_FILE}"), "bounds": world_bounds(world), "cut": world_cut(world) })),
+        "layers": sector_layers(files, &options.map),
         "source": options.source,
         "leftOut": options.left_out,
     });

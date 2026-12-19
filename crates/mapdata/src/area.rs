@@ -1282,48 +1282,55 @@ fn painted_water(map: &Map, definitions: &Definitions, surfaces: &Surfaces, boun
             open: false,
         })
         .collect();
-    for item in map.items.iter().filter(|item| bounds.overlaps(&item.bounds)) {
-        match &item.data {
-            ItemData::Terrain { start_node, end_node, right, left, relief, research } => {
-                let (Some(start), Some(end)) = (map.nodes.get(start_node), map.nodes.get(end_node)) else { continue };
-                for (side, relief, sign) in [(right, &relief[0], 1.0), (left, &relief[1], -1.0)] {
-                    if has_water(&side.grid) {
-                        pieces.extend(strip_ground(definitions, (start, end, research.length), 0.0, side, relief, sign).water);
-                    }
+    // Each item's painted water on the build's threads (was one at a time at area's start: the 75-80%
+    // dip), merged in the items' order, so the pieces are as one thread would have made them.
+    let drawn: Vec<usize> = (0..map.items.len()).filter(|&index| bounds.overlaps(&map.items[index].bounds)).collect();
+    let per_item = crate::threads::in_order_telling(&drawn, 64, |&index| {
+        let item = &map.items[index];
+        let mut out: Vec<WaterPiece> = Vec::new();
+    match &item.data {
+        ItemData::Terrain { start_node, end_node, right, left, relief, research } => {
+            let (Some(start), Some(end)) = (map.nodes.get(start_node), map.nodes.get(end_node)) else { return out };
+            for (side, relief, sign) in [(right, &relief[0], 1.0), (left, &relief[1], -1.0)] {
+                if has_water(&side.grid) {
+                    out.extend(strip_ground(definitions, (start, end, research.length), 0.0, side, relief, sign).water);
                 }
             }
-            ItemData::BezierPatch { node, control_points, grid } => {
-                let Some(node) = map.nodes.get(node) else { continue };
-                if has_water(grid) {
-                    pieces.extend(patch_ground(definitions, node, control_points, grid).water);
-                }
-            }
-            // Rivers laid as curve models.
-            ItemData::Curve { start_node, end_node, length, linear, subcurves, .. } => {
-                let (Some(start), Some(end)) = (map.nodes.get(start_node), map.nodes.get(end_node)) else { continue };
-                for sub in subcurves {
-                    let Some(curve) = definitions.water_curves.get(&sub.model) else { continue };
-                    let reach = curve.variations.get(&sub.variation).copied().unwrap_or(curve.whole);
-                    let (quads, outline) = surface::river(start, end, *length, *linear, sub, reach);
-                    pieces.push(WaterPiece { quads, shapes: vec![vec![outline]], open: true });
-                }
-            }
-            ItemData::Road { look, start_node, end_node, relief, length, .. } => {
-                let (Some(start), Some(end)) = (map.nodes.get(start_node), map.nodes.get(end_node)) else { continue };
-                let Some(terrain) = map.road_terrain.get(&item.uid) else { continue };
-                let width =
-                    definitions.road_looks.get(look).map_or(UNKNOWN_LOOK_WIDTH, |look| look.width() + look.offset);
-                let from = surfaces.ground_from.get(&item.uid).copied().unwrap_or([width / 2.0; 2]);
-                let sides = [(&terrain.right, &relief[0], 1.0, from[0]), (&terrain.left, &relief[1], -1.0, from[1])];
-                for (side, relief, sign, inner) in sides {
-                    if has_water(&side.grid) {
-                        pieces.extend(strip_ground(definitions, (start, end, *length), inner, side, relief, sign).water);
-                    }
-                }
-            }
-            _ => {}
         }
+        ItemData::BezierPatch { node, control_points, grid } => {
+            let Some(node) = map.nodes.get(node) else { return out };
+            if has_water(grid) {
+                out.extend(patch_ground(definitions, node, control_points, grid).water);
+            }
+        }
+        // Rivers laid as curve models.
+        ItemData::Curve { start_node, end_node, length, linear, subcurves, .. } => {
+            let (Some(start), Some(end)) = (map.nodes.get(start_node), map.nodes.get(end_node)) else { return out };
+            for sub in subcurves {
+                let Some(curve) = definitions.water_curves.get(&sub.model) else { return out };
+                let reach = curve.variations.get(&sub.variation).copied().unwrap_or(curve.whole);
+                let (quads, outline) = surface::river(start, end, *length, *linear, sub, reach);
+                out.push(WaterPiece { quads, shapes: vec![vec![outline]], open: true });
+            }
+        }
+        ItemData::Road { look, start_node, end_node, relief, length, .. } => {
+            let (Some(start), Some(end)) = (map.nodes.get(start_node), map.nodes.get(end_node)) else { return out };
+            let Some(terrain) = map.road_terrain.get(&item.uid) else { return out };
+            let width =
+                definitions.road_looks.get(look).map_or(UNKNOWN_LOOK_WIDTH, |look| look.width() + look.offset);
+            let from = surfaces.ground_from.get(&item.uid).copied().unwrap_or([width / 2.0; 2]);
+            let sides = [(&terrain.right, &relief[0], 1.0, from[0]), (&terrain.left, &relief[1], -1.0, from[1])];
+            for (side, relief, sign, inner) in sides {
+                if has_water(&side.grid) {
+                    out.extend(strip_ground(definitions, (start, end, *length), inner, side, relief, sign).water);
+                }
+            }
+        }
+        _ => {}
     }
+        out
+    }, &mut |_| {});
+    pieces.extend(per_item.into_iter().flatten());
     // A piece with a point that isn't a place (not finite: a damaged item's) can't be drawn anywhere.
     pieces.retain(|piece| {
         piece.quads.iter().flatten().flatten().all(|v| v.is_finite())

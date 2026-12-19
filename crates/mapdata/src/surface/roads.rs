@@ -412,6 +412,12 @@ impl Network {
             let same_way = from.1 != other.1;
             same_section(&sections[&from.0], &sections[&other.0], same_way).then_some(other)
         };
+        // Perf v7: joint geometry for every road end in parallel (the chain
+        // walk below stays serial, it is only hash lookups).
+        let joint_jobs: Vec<(usize, bool)> = order.iter().flat_map(|&i| [(i, false), (i, true)]).collect();
+        let joints: HashMap<(usize, bool), [f64; 4]> = crate::threads::in_order_telling(&joint_jobs, 64, |&(index, arrives)| {
+            ((index, arrives), joint(index, &sections[&index], arrives))
+        }, &mut |_| {}).into_iter().collect();
         let mut placed: HashMap<usize, (u32, f64, bool)> = HashMap::new();
         let mut chains: Vec<Chain> = Vec::new();
         for &first in &order {
@@ -451,8 +457,8 @@ impl Network {
             let swap = |d: [f64; 4], forward: bool| if forward { d } else { [d[1], d[0], d[3], d[2]] };
             let (head, head_way) = list[0];
             let (tail, tail_way) = list[list.len() - 1];
-            let at_start = swap(joint(head, &sections[&head], !head_way), head_way);
-            let at_end = swap(joint(tail, &sections[&tail], tail_way), tail_way);
+            let at_start = swap(joints[&(head, !head_way)], head_way);
+            let at_end = swap(joints[&(tail, tail_way)], tail_way);
             let edges = std::array::from_fn(|k| Edge { start: at_start[k], end: at_end[k] });
             chains.push(Chain { length: along.max(1e-3), edges });
         }
@@ -623,10 +629,10 @@ pub fn shape(
 
 /// The sections of `map`'s roads, by item index, with their looks' classes.
 pub fn road_sections(map: &Map, definitions: &Definitions, looks: &Looks) -> Vec<(usize, Section)> {
-    map.items
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| {
+    // Perf v7: per-item section lookup in parallel, merged in map order.
+    let jobs: Vec<usize> = (0..map.items.len()).collect();
+    crate::threads::in_order_telling(&jobs, 64, |&index| {
+            let item = &map.items[index];
             let ItemData::Road { look, sides, city_sidewalks, flags, .. } = &item.data else { return None };
             // Hidden from the game's map, a road is still there: only a secret one has to be found first.
             if flags.secret || !definitions.road_looks.contains_key(look) {
@@ -635,8 +641,7 @@ pub fn road_sections(map: &Map, definitions: &Definitions, looks: &Looks) -> Vec
             let table = looks.get(*look)?;
             let sidewalks = city_sidewalks.map_or([0.0, 0.0], sidewalk_widths);
             Some((index, looks.section(table, sides, sidewalks)?))
-        })
-        .collect()
+    }, &mut |_| {}).into_iter().flatten().collect()
 }
 
 #[cfg(test)]

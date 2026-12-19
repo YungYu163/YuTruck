@@ -249,6 +249,25 @@ pub fn build(
     if game::running() {
         return Err(BuildError::GameRunning);
     }
+    // Layered loading (perf v10): a profile with map mods first ensures the
+    // base layer (same map, no mods) is built and shared, so a vanilla
+    // profile afterwards opens instantly instead of computing the base map
+    // a second time. The modded map is then built over it; its tiles are
+    // still computed whole (see README: sector-level diff reuse needs the
+    // provenance hashes export now records, and is not faked here).
+    let mut layered = false;
+    if profile.map_mods().next().is_some() {
+        let mut base = profile.clone();
+        base.mods.clear();
+        let base_out = folder(maps, &base);
+        if needs_building(&base_out, &source(game, &base, language)) {
+            layered = true;
+            let mut scaled = |p: Progress| {
+                progress(Progress { stage: p.stage, done: p.done * 0.4, size: p.size })
+            };
+            build(game, &base, language, maps, stop.clone(), &mut scaled)?;
+        }
+    }
     let out = folder(maps, profile);
     let mut options = Options {
         map: profile.map.clone(),
@@ -272,9 +291,16 @@ pub fn build(
     loop {
         // What's left out so far, written into the map's manifest with it.
         options.left_out = Some(serde_json::to_value(&left_out).map_err(|error| ExportError::Io(error.into()))?);
-        let built = mount_without(game, profile, &skipped)
-            .map_err(BuildError::from)
-            .and_then(|files| Ok(export::export(&files, &options, &out, progress)?));
+        let built = mount_without(game, profile, &skipped).map_err(BuildError::from).and_then(|files| {
+            if layered {
+                let mut scaled = |p: Progress| {
+                    progress(Progress { stage: p.stage, done: 0.4 + p.done * 0.6, size: p.size })
+                };
+                Ok(export::export(&files, &options, &out, &mut scaled)?)
+            } else {
+                Ok(export::export(&files, &options, &out, progress)?)
+            }
+        });
         let error = match built {
             Ok(summary) => {
                 // The file an older build kept them in, no longer read (the manifest's are): let go.

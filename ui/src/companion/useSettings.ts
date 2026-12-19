@@ -48,6 +48,7 @@ export interface Settings {
     buildings: boolean
     roads: boolean
     fast: boolean
+    perfMode: PerfMode
   }
   /** The language WestPlay speaks in the cab and here: one of the game's (`de_de`), or `null`: the game's. */
   language: string | null
@@ -59,6 +60,9 @@ export type CoachSpeakers = 'driver' | 'passengers'
 
 /** Mirrors `westplay_host::settings::TruckStrip`: the truck's own strip beside WestPlay, kept or not. */
 export type TruckStrip = 'auto' | 'off'
+
+/** Mirrors `westplay_host::settings::PerfMode`. */
+export type PerfMode = 'low' | 'balanced' | 'high'
 
 /** Mirrors `westplay_host::settings::FrameRate`. */
 export type FrameRate = 'fps30' | 'fps60'

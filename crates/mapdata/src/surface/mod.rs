@@ -371,7 +371,11 @@ fn tunnel_prefabs(
         let joined: Vec<usize> = nodes.iter().filter_map(|node| road_ends.get(node)).flatten().map(|end| end.0).collect();
         joined.len() > 1 && joined.iter().all(|road| roads.contains(road))
     };
-    keys.iter().filter(|&(&index, key)| in_tubes(index, key) == Some(true) || between_roads(index)).map(|(&index, _)| index).collect()
+    // Perf v7: per-junction tube test in parallel.
+    let jobs: Vec<(usize, ModelKey)> = keys.iter().map(|(&i, k)| (i, k.clone())).collect();
+    crate::threads::in_order_telling(&jobs, 1, |(index, key)| {
+        (in_tubes(*index, key) == Some(true) || between_roads(*index)).then_some(*index)
+    }, &mut |_| {}).into_iter().flatten().collect()
 }
 
 /// Whether an item is on the game's own map.
@@ -659,6 +663,9 @@ impl Cells {
 /// bar still (the review of 2026-11-11, minor 9).
 pub(super) struct Budget {
     limit: usize,
+    /// Perf v8 pipeline: high mode relaxes the budget and drops turn order,
+    /// so finished stages/blocks never leave helpers idle at a boundary.
+    relaxed: bool,
     /// The items being worked on, and whose turn it is.
     state: Mutex<(usize, usize)>,
     freed: std::sync::Condvar,
@@ -666,8 +673,13 @@ pub(super) struct Budget {
 
 impl Budget {
     pub(super) fn of(blocks: &[((u32, u32), Vec<u32>)]) -> Self {
-        let limit = blocks.iter().map(|(_, items)| items.len()).max().unwrap_or(0).max(1);
-        Self { limit, state: Mutex::new((0, 0)), freed: std::sync::Condvar::new() }
+        let largest = blocks.iter().map(|(_, items)| items.len()).max().unwrap_or(0).max(1);
+        // High mode: up to eight largest-blocks' worth of items at once
+        // (memory tradeoff: dense blocks peak ~512MB, room() still bypasses
+        // further only while free memory allows). Balanced/low keep v7 limit.
+        let relaxed = crate::threads::full();
+        let limit = if relaxed { largest.saturating_mul(8) } else { largest };
+        Self { limit, relaxed, state: Mutex::new((0, 0)), freed: std::sync::Condvar::new() }
     }
 
     /// Room for block `turn` of `items`, once it's its turn and there's room (or `stop` is set): given back as the
@@ -682,14 +694,14 @@ impl Budget {
             let mut state = lock();
             let (taken, next) = *state;
             let fits = taken == 0 || taken + items <= self.limit || room || stop.load(Ordering::Relaxed);
-            if next == turn && fits {
-                *state = (taken + items, next + 1);
+            if (next == turn || self.relaxed) && fits {
+                *state = (taken + items, next.max(turn + 1));
                 drop(state);
                 self.freed.notify_all();
                 return Taken { budget: self, items };
             }
             // Its turn, but no room: whether a build working with everything has the memory for it.
-            if next == turn && asked.is_none_or(|at| at.elapsed() >= ASK_EVERY) {
+            if (next == turn || self.relaxed) && asked.is_none_or(|at| at.elapsed() >= ASK_EVERY) {
                 drop(state);
                 room = crate::threads::room();
                 asked = Some(std::time::Instant::now());
@@ -739,20 +751,27 @@ struct Scene<'a> {
     tunnels: &'a HashSet<usize>,
     /// The roads ending at each node, and whether they arrive at it.
     road_ends: &'a HashMap<u64, Vec<(usize, bool)>>,
-    drawings: Mutex<HashMap<DrawKey, Arc<Drawing>>>,
+    drawings: Mutex<HashMap<DrawKey, Arc<std::sync::OnceLock<Arc<Drawing>>>>>,
     /// What's kept of models with water: their water seen from above.
     pools: &'a HashMap<u64, Vec<Own3>>,
 }
 
 impl Scene<'_> {
     fn drawing(&self, key: DrawKey, sorted: &Sorted, prefab: &Prefab) -> Arc<Drawing> {
-        if let Some(known) = self.drawings.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
-            return known.clone();
-        }
-        let classes = lane_classes(prefab, &sorted.reach, &key.1);
-        let drawn = Arc::new(sorted.draw(&classes, &key.1, &key.2, f64::from(key.3) * REACH_STEP, prefab));
-        self.drawings.lock().unwrap_or_else(|e| e.into_inner()).insert(key, drawn.clone());
-        drawn
+        // Single-flight: the first thread to claim a key draws it; others wait on the same
+        // cell and share the result, instead of each drawing the same junction in parallel.
+        let cell = self
+            .drawings
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(key.clone())
+            .or_insert_with(|| Arc::new(std::sync::OnceLock::new()))
+            .clone();
+        cell.get_or_init(|| {
+            let classes = lane_classes(prefab, &sorted.reach, &key.1);
+            Arc::new(sorted.draw(&classes, &key.1, &key.2, f64::from(key.3) * REACH_STEP, prefab))
+        })
+        .clone()
     }
 
     /// How far a place's ways through reach past their lanes, in [`REACH_STEP`]s: as far as the roads meeting it reach past
@@ -1357,14 +1376,18 @@ fn road_lines(scene: &Scene) -> Vec<RoadLine> {
     // next.
     let mut roads: Vec<(&usize, &(roads::Section, roads::OnChain))> = scene.network.roads.iter().collect();
     roads.sort_unstable_by_key(|(index, _)| **index);
-    for (&index, (section, _)) in roads {
-        let ItemData::Road { look, start_node, end_node, length, .. } = &map.items[index].data else { continue };
+    // Perf v7: road lines per road in parallel, merged in map order.
+    let road_jobs: Vec<usize> = roads.iter().map(|(index, _)| **index).collect();
+    let per_road = crate::threads::in_order_telling(&road_jobs, 64, |&index| {
+        let mut lines = Vec::new();
+        let (section, _) = &scene.network.roads[&index];
+        let ItemData::Road { look, start_node, end_node, length, .. } = &map.items[index].data else { return lines };
         let (Some(a), Some(b), Some(road)) = (map.nodes.get(start_node), map.nodes.get(end_node), definitions.road_looks.get(look)) else {
-            continue;
+            return lines;
         };
         // Tracks show only as surfaces: the game leaves most of them off its map, so as lines they'd be bits.
         if road.class == RoadClass::Rail {
-            continue;
+            return lines;
         }
         let length = f64::from(*length);
         let steps = ((length / LINE_STEP).ceil() as usize).clamp(2, 200);
@@ -1388,20 +1411,23 @@ fn road_lines(scene: &Scene) -> Vec<RoadLine> {
                 }
             }
         }
-    }
+        lines
+    }, &mut |_| {});
+    for part in per_road { lines.extend(part); }
     // The map's order, so the export is reproducible.
     lines.sort_by(|a, b| {
         let key = |line: &RoadLine| line.points.first().map_or((0.0, 0.0), |p| (p[0], p[1]));
         let (ka, kb) = (key(a), key(b));
         ka.0.total_cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
     });
-    let mut indexes: Vec<&usize> = scene.keys.keys().collect();
+    let mut indexes: Vec<usize> = scene.keys.keys().copied().collect();
     indexes.sort_unstable();
-    for &index in indexes {
-        let Some((nodes, origin, model)) = prefab_nodes(&map.items[index]) else { continue };
-        let Some(prefab) = scene.prefabs.get(&model) else { continue };
+    let per_junction = crate::threads::in_order_telling(&indexes, 1, |&index| {
+        let mut lines = Vec::new();
+        let Some((nodes, origin, model)) = prefab_nodes(&map.items[index]) else { return lines };
+        let Some(prefab) = scene.prefabs.get(&model) else { return lines };
         let Some(placed) = nodes.first().and_then(|uid| map.nodes.get(uid)).and_then(|at| Placed::new(prefab, origin, at)) else {
-            continue;
+            return lines;
         };
         let count = prefab.nodes.len();
         let (classes, _) = scene.classes.at_prefab(index, nodes, origin, count, scene.on_node);
@@ -1428,7 +1454,9 @@ fn road_lines(scene: &Scene) -> Vec<RoadLine> {
                 lines.push(RoadLine { tunnel: scene.tunnels.contains(&index), ..RoadLine::junction(points, class) });
             }
         }
-    }
+        lines
+    }, &mut |_| {});
+    for part in per_junction { lines.extend(part); }
     lines
 }
 
@@ -1486,11 +1514,12 @@ pub fn write(
     let paints = Paints::load(files, &materials);
     let looks = Looks::load(files, &materials, &rules);
     let corners = CornerModels::load(files);
-    let pools: HashMap<u64, Vec<Own3>> = definitions
-        .water_models
-        .iter()
-        .map(|(model, path)| (*model, water::model_water(files, &materials, path)))
-        .collect();
+    // Single-thread stages split into packets (perf v5): idle threads steal tail
+    // packets via in_order_telling, results keep original order.
+    let pool_jobs: Vec<(u64, _)> = definitions.water_models.iter().map(|(m, path)| (*m, path.clone())).collect();
+    let pools: HashMap<u64, Vec<Own3>> = crate::threads::in_order_telling(&pool_jobs, 1, |(model, path)| {
+        (*model, water::model_water(files, &materials, path))
+    }, &mut |_| {}).into_iter().collect();
     let tables = Tables { files, definitions, materials, rules, paints, looks, corners };
     let threads = crate::threads::for_a_build();
     // The prefabs in reach, and what sorts each.
@@ -1498,6 +1527,23 @@ pub fn write(
         b[0] <= bounds[2] + margin && b[2] >= bounds[0] - margin && b[1] <= bounds[3] + margin && b[3] >= bounds[1] - margin
     };
     crate::phases::mark("surfaces: junction keys");
+    // Perf v6: look signatures (file reads + face sorting) for every distinct
+    // (model, look) in parallel packets; assembly below stays in map order,
+    // so keys/near and the alike mapping are identical to the serial version.
+    let mut wanted: Vec<(u64, u64)> = Vec::new();
+    for item in &map.items {
+        let ItemData::Prefab { model, flags, .. } = &item.data else { continue };
+        if !overlaps(&item.bounds, 4000.0) || flags.secret { continue; }
+        let look = map.prefab_data.get(&item.uid).map_or(0, |data| data.look);
+        wanted.push((*model, look));
+    }
+    wanted.sort_unstable(); wanted.dedup();
+    let signatures: HashMap<(u64, u64), Option<u64>> = crate::threads::in_order_telling(&wanted, 1, |&(model, look)| {
+        let sorts_as = definitions.prefab_models.get(&model)
+            .and_then(|path| files.read(path).ok().flatten())
+            .map(|pmd| faces::look_signature(files, &tables.materials, &tables.rules, &pmd, look));
+        ((model, look), sorts_as)
+    }, &mut |_| {}).into_iter().collect();
     let mut keys: HashMap<usize, ModelKey> = HashMap::new();
     let mut near: Vec<usize> = Vec::new();
     let mut looks_alike: HashMap<(u64, u64), u64> = HashMap::new();
@@ -1521,24 +1567,20 @@ pub fn write(
         let look = data.map_or(0, |data| data.look);
         // Looks that sort the same (most only change a texture's colour) are one look here.
         let look = *looks_alike.entry((*model, look)).or_insert_with(|| {
-            let Some(path) = definitions.prefab_models.get(model) else { return look };
-            let Some(pmd) = files.read(path).ok().flatten() else { return look };
-            let sorts_as = faces::look_signature(files, &tables.materials, &tables.rules, &pmd, look);
+            let Some(sorts_as) = signatures.get(&(*model, look)).copied().flatten() else { return look };
             *alike.entry((*model, sorts_as)).or_insert(look)
         });
         keys.insert(index, ModelKey { model: *model, variant: *variant, look, corners: corner_models, parts: parts.clone() });
     }
     crate::phases::mark("surfaces: junction prefabs");
-    let mut prefabs: HashMap<u64, Arc<Prefab>> = HashMap::new();
-    for &index in &near {
-        let Some((_, _, model)) = prefab_nodes(&map.items[index]) else { continue };
-        if !prefabs.contains_key(&model)
-            && let Some(path) = definitions.prefab_paths.get(&model)
-            && let Some(parsed) = files.read(path).ok().flatten().and_then(|bytes| prefab::parse(&bytes).ok())
-        {
-            prefabs.insert(model, Arc::new(parsed));
-        }
-    }
+    let mut models: Vec<u64> = near.iter().filter_map(|&i| prefab_nodes(&map.items[i]).map(|(_, _, m)| m)).collect();
+    models.sort_unstable(); models.dedup();
+    let prefabs: HashMap<u64, Arc<Prefab>> = crate::threads::in_order_telling(&models, 1, |model| {
+        definitions.prefab_paths.get(model)
+            .and_then(|path| files.read(path).ok().flatten())
+            .and_then(|bytes| prefab::parse(&bytes).ok())
+            .map(|parsed| (*model, Arc::new(parsed)))
+    }, &mut |_| {}).into_iter().flatten().collect();
     crate::phases::mark("surfaces: junctions sorted");
     progress(share::SORTED);
     let parking = string_to_token(PARKING).unwrap_or(0);
@@ -1549,9 +1591,8 @@ pub fn write(
     let next = AtomicUsize::new(0);
     let sorted_list: Mutex<Vec<(ModelKey, Arc<Sorted>)>> = Mutex::new(Vec::new());
     // Keys sorted from the same pieces sort the same: each sorted once, by what it's sorted from (37% of the base
-    // game's keys were the same as another's, owner 2026-11-06). Two threads on the same one at once both sort it
-    // (the same), the first kept.
-    let by_pieces: Mutex<HashMap<u128, Arc<Sorted>>> = Mutex::new(HashMap::new());
+    // game's keys were the same as another's, owner 2026-11-06), single-flight so no two threads sort it at once.
+    let by_pieces: Mutex<HashMap<u128, Arc<std::sync::OnceLock<Arc<Sorted>>>>> = Mutex::new(HashMap::new());
     let working = AtomicUsize::new(threads);
     let sorted_count = AtomicUsize::new(0);
     std::thread::scope(|scope| {
@@ -1571,11 +1612,17 @@ pub fn write(
                     };
                     let from = SortedFrom::read(prefab, files, &tables.materials, &tables.corners, key, path);
                     let fingerprint = from.fingerprint();
-                    let known = by_pieces.lock().unwrap_or_else(|e| e.into_inner()).get(&fingerprint).cloned();
-                    let sorted = known.unwrap_or_else(|| {
-                        let sorted = Arc::new(Sorted::of(prefab, &tables.rules, from, parking));
-                        by_pieces.lock().unwrap_or_else(|e| e.into_inner()).entry(fingerprint).or_insert(sorted).clone()
-                    });
+                    // Single-flight: identical pieces are sorted once; other threads wait
+                    // and share, rather than sorting the same junction in parallel.
+                    let cell = by_pieces
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .entry(fingerprint)
+                        .or_insert_with(|| Arc::new(std::sync::OnceLock::new()))
+                        .clone();
+                    let sorted = cell
+                        .get_or_init(|| Arc::new(Sorted::of(prefab, &tables.rules, from, parking)))
+                        .clone();
                     sorted_list.lock().unwrap_or_else(|e| e.into_inner()).push((key.clone(), sorted));
                 }
             });
@@ -1592,14 +1639,17 @@ pub fn write(
     progress(share::LANES);
     crate::phases::mark("surfaces: lane reach, classes");
     let sorted: HashMap<ModelKey, Arc<Sorted>> = sorted_list.into_inner().unwrap_or_else(|e| e.into_inner()).into_iter().collect();
-    let reaches: HashMap<u64, sort::LaneReach> = prefabs.iter().map(|(model, prefab)| (*model, sort::lane_reach(prefab))).collect();
+    let prefab_list: Vec<(u64, Arc<Prefab>)> = prefabs.iter().map(|(m, p)| (*m, p.clone())).collect();
+    let reaches: HashMap<u64, sort::LaneReach> = crate::threads::in_order_telling(&prefab_list, 1, |(model, prefab)| (*model, sort::lane_reach(prefab)), &mut |_| {}).into_iter().collect();
     let classes = Classes::new(map, definitions, &prefabs, &reaches, &near);
+    // Perf v6: node lists per junction in parallel, merged in near order.
+    let node_lists = crate::threads::in_order_telling(&near, 64, |&index| {
+        prefab_nodes(&map.items[index]).map(|(nodes, ..)| nodes.to_vec()).unwrap_or_default()
+    }, &mut |_| {});
     let mut on_node: HashMap<u64, Vec<usize>> = HashMap::new();
-    for &index in &near {
-        if let Some((nodes, ..)) = prefab_nodes(&map.items[index]) {
-            for n in nodes {
-                on_node.entry(*n).or_default().push(index);
-            }
+    for (&index, nodes) in near.iter().zip(&node_lists) {
+        for n in nodes {
+            on_node.entry(*n).or_default().push(index);
         }
     }
     let on_prefab: HashSet<u64> = on_node.keys().copied().collect();
@@ -1607,9 +1657,16 @@ pub fn write(
     progress(share::SECTIONS);
     let sections = roads::road_sections(map, definitions, &tables.looks);
     let by_index: HashMap<usize, roads::Section> = sections.iter().cloned().collect();
+    // Perf v6: road ends per section in parallel, merged in section order.
+    let ends = crate::threads::in_order_telling(&sections, 64, |(index, _)| {
+        match &map.items[*index].data {
+            ItemData::Road { start_node, end_node, .. } => Some((*end_node, *start_node)),
+            _ => None,
+        }
+    }, &mut |_| {});
     let mut road_ends: HashMap<u64, Vec<(usize, bool)>> = HashMap::new();
-    for (index, _) in &sections {
-        if let ItemData::Road { start_node, end_node, .. } = &map.items[*index].data {
+    for ((index, _), ends) in sections.iter().zip(&ends) {
+        if let Some((end_node, start_node)) = ends {
             road_ends.entry(*end_node).or_default().push((*index, true));
             road_ends.entry(*start_node).or_default().push((*index, false));
         }
@@ -1660,8 +1717,11 @@ pub fn write(
     let network = Network::new(&map.items, sections, &on_prefab, &joint);
     crate::phases::mark("surfaces: tunnels");
     progress(share::TUNNELS);
-    let mut tubes = Tubes::default();
-    for item in &map.items {
+    // Perf v6: tunnel tube geometry per curve in parallel packets, added in
+    // map order so the tube set is identical to the serial version.
+    let curve_jobs: Vec<usize> = (0..map.items.len()).collect();
+    let tube_work = crate::threads::in_order_telling(&curve_jobs, 64, |&index| {
+        let item = &map.items[index];
         if let ItemData::Curve { model, start_node, end_node, length, .. } = &item.data
             && definitions.tunnel_curves.contains(model)
             && let (Some(a), Some(b)) = (map.nodes.get(start_node), map.nodes.get(end_node))
@@ -1670,8 +1730,12 @@ pub fn write(
             let points: Vec<([f64; 3], [f64; 2])> = (0..=steps).map(|i| frame(a, b, f64::from(*length), i as f64 / steps as f64, false)).collect();
             let line: Vec<[f32; 2]> = points.iter().map(|(p, _)| [p[0] as f32, p[2] as f32]).collect();
             let heights: Vec<f32> = points.iter().map(|(p, _)| p[1] as f32).collect();
-            tubes.add(&line, &heights);
-        }
+            Some((line, heights))
+        } else { None }
+    }, &mut |_| {});
+    let mut tubes = Tubes::default();
+    for tube in tube_work.into_iter().flatten() {
+        tubes.add(&tube.0, &tube.1);
     }
     let mut tunnels = tunnel_roads(map, definitions);
     tunnels.extend(tunnel_prefabs(map, &prefabs, &sorted, &keys, &tubes, &tunnels, &road_ends));
@@ -1699,84 +1763,101 @@ pub fn write(
     progress(share::FOOTPRINTS);
     let mut junctions: Vec<(usize, &ModelKey)> = keys.iter().map(|(&index, key)| (index, key)).collect();
     junctions.sort_unstable_by_key(|&(index, _)| index);
-    let mut footprints = Vec::with_capacity(keys.len());
-    for &(index, key) in &junctions {
-        let (Some(sorted), Some(prefab)) = (sorted.get(key), prefabs.get(&key.model)) else { continue };
-        let Some((nodes, origin, _)) = prefab_nodes(&map.items[index]) else { continue };
-        let Some(placed) = nodes.first().and_then(|uid| map.nodes.get(uid)).and_then(|at| Placed::new(prefab, origin, at)) else {
-            continue;
-        };
-        footprints.push(sorted.hull.iter().map(|v| placed.world(v.map(f64::from)).map(|c| c as f32)).collect());
-    }
-    // The terrain at prefabs' edges: land as a prefab's, water to be painted with the rest.
-    let mut edge_water = Vec::new();
-    for &(index, _) in &junctions {
+    // Footprints and edge water per junction in parallel packets, merged in
+    // junction order so output is identical to the single-thread version.
+    let junction_work = crate::threads::in_order_telling(&junctions, 1, |&(index, key)| {
+        let mut prints: Vec<Vec<[f32; 3]>> = Vec::new();
+        let mut waters: Vec<Vec<[[f32; 3]; 4]>> = Vec::new();
+        if let (Some(sorted), Some(prefab)) = (sorted.get(key), prefabs.get(&key.model)) {
+            if let Some((nodes, origin, _)) = prefab_nodes(&map.items[index]) {
+                if let Some(placed) = nodes.first().and_then(|uid| map.nodes.get(uid)).and_then(|at| Placed::new(prefab, origin, at)) {
+                    prints.push(sorted.hull.iter().map(|v| placed.world(v.map(f64::from)).map(|c| c as f32)).collect());
+                }
+            }
+        }
         scene.edges(index, &mut |side, relief, points, prefab, placed| {
             let mut water = Vec::new();
             ground::edge_ground(definitions, &tables.paints, side, relief, points, &prefab.nodes, &|v| placed.world(v), &mut |quad, is_water| {
                 let corners = quad.map(|c| c.map(|v| v as f32));
-                if is_water {
-                    water.push(corners);
-                } else {
-                    footprints.push(corners.to_vec());
-                }
+                if is_water { water.push(corners); } else { prints.push(corners.to_vec()); }
             });
-            if !water.is_empty() {
-                edge_water.push(water);
-            }
+            if !water.is_empty() { waters.push(water); }
         });
-    }
+        (prints, waters)
+    }, &mut |_| {});
+    let mut footprints = Vec::with_capacity(keys.len());
+    let mut edge_water = Vec::new();
+    for (prints, waters) in junction_work { footprints.extend(prints); edge_water.extend(waters); }
     // Items by the blocks they reach, and by the cells they're in.
     crate::phases::mark("surfaces: blocks");
-    let mut blocks: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
-    for (index, item) in map.items.iter().enumerate() {
+    // Perf v6: block membership per item in parallel packets, merged in item
+    // order so each block's item list is identical to the serial version.
+    let item_jobs: Vec<usize> = (0..map.items.len()).collect();
+    let membership = crate::threads::in_order_telling(&item_jobs, 64, |&index| {
+        let item = &map.items[index];
         let drawn = match &item.data {
             ItemData::Road { .. } | ItemData::Prefab { .. } | ItemData::Terrain { .. } | ItemData::BezierPatch { .. } => true,
             ItemData::Model { model, .. } => pools.contains_key(model),
             _ => false,
         };
-        if !drawn {
-            continue;
-        }
-        if !overlaps(&item.bounds, 0.0) {
-            continue;
+        if !drawn || !overlaps(&item.bounds, 0.0) {
+            return Vec::new();
         }
         if matches!(&item.data, ItemData::Road { flags, .. } | ItemData::Prefab { flags, .. } if flags.secret) {
-            continue;
+            return Vec::new();
         }
         let [x0, y0] = tile::tile_of(item.bounds[0] as f64 - tile::REACH, item.bounds[1] as f64 - tile::REACH, BLOCK_ZOOM);
         let [x1, y1] = tile::tile_of(item.bounds[2] as f64 + tile::REACH, item.bounds[3] as f64 + tile::REACH, BLOCK_ZOOM);
+        let mut tiles = Vec::new();
         for x in x0..=x1 {
             for y in y0..=y1 {
-                blocks.entry((x, y)).or_default().push(index as u32);
+                tiles.push((x, y));
             }
+        }
+        tiles
+    }, &mut |_| {});
+    let mut blocks: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
+    for (index, tiles) in membership.iter().enumerate() {
+        for tile in tiles {
+            blocks.entry(*tile).or_default().push(index as u32);
         }
     }
     // The service areas, and which blocks each is waiting for: its ground is worked out from the paving they find, as the
     // last of them is done with it.
-    crate::phases::mark("surfaces: service places");
-    let mut places_in: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
-    let mut gathering = Vec::new();
-    for points in service::places(&service_points(map, &near, &keys, &prefabs, parking)) {
-        let reach = service::reach_of(&points);
-        let [tx0, ty0] = tile::tile_of(reach[0], reach[1], BLOCK_ZOOM);
-        let [tx1, ty1] = tile::tile_of(reach[2], reach[3], BLOCK_ZOOM);
-        let mut left = 0;
-        for tile in (tx0..=tx1).flat_map(|x| (ty0..=ty1).map(move |y| (x, y))) {
-            if blocks.contains_key(&tile) {
-                places_in.entry(tile).or_default().push(gathering.len() as u32);
-                left += 1;
-            }
-        }
-        gathering.push(Mutex::new(Gathering { reach, points, left, found: Vec::new() }));
-    }
-    // Each by its place (by when its last block was drawn they'd come in the threads' order).
+    // Perf v8 pipeline overlap: service-place gathering (single-threaded)
+    // runs beside the parallel heights stage instead of before it, so the
+    // stage boundary no longer drops CPU to single digits. Same inputs,
+    // same order, same output; only when it runs changes.
     let service_areas: Mutex<Vec<(u32, service::Area)>> = Mutex::new(Vec::new());
-    let blocks: Vec<((u32, u32), Vec<u32>)> = blocks.into_iter().collect();
-    crate::phases::mark("surfaces: heights");
+    let mut blocks: Vec<((u32, u32), Vec<u32>)> = blocks.into_iter().collect();
+    blocks.sort_unstable_by_key(|(_, items)| std::cmp::Reverse(items.len()));
+    crate::phases::mark("surfaces: heights + service places");
     progress(share::HEIGHTS);
-    let heights = raised::heights(&scene, &blocks, threads, stop, &mut |done| {
-        progress(share::HEIGHTS + (share::BLOCKS - share::HEIGHTS) * done)
+    let tiles: std::collections::HashSet<(u32, u32)> = blocks.iter().map(|(tile, _)| *tile).collect();
+    let (heights, places_in, gathering) = std::thread::scope(|scope| {
+        let service = scope.spawn(|| {
+            let mut places_in: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
+            let mut gathering = Vec::new();
+            for points in service::places(&service_points(map, &near, &keys, &prefabs, parking)) {
+                let reach = service::reach_of(&points);
+                let [tx0, ty0] = tile::tile_of(reach[0], reach[1], BLOCK_ZOOM);
+                let [tx1, ty1] = tile::tile_of(reach[2], reach[3], BLOCK_ZOOM);
+                let mut left = 0;
+                for tile in (tx0..=tx1).flat_map(|x| (ty0..=ty1).map(move |y| (x, y))) {
+                    if tiles.contains(&tile) {
+                        places_in.entry(tile).or_default().push(gathering.len() as u32);
+                        left += 1;
+                    }
+                }
+                gathering.push(Mutex::new(Gathering { reach, points, left, found: Vec::new() }));
+            }
+            (places_in, gathering)
+        });
+        let heights = raised::heights(&scene, &blocks, threads, stop, &mut |done| {
+            progress(share::HEIGHTS + (share::BLOCKS - share::HEIGHTS) * done)
+        });
+        let (places_in, gathering) = service.join().expect("service places");
+        (heights, places_in, gathering)
     });
     crate::phases::mark("surfaces: block pass");
     let looking_at = audit.and_then(|audit| audit.lock().unwrap_or_else(|e| e.into_inner()).looking_at);

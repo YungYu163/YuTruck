@@ -40,10 +40,22 @@ export function nextRound(round: MapRound, maps: ProfileMap[]): MapRound {
  */
 export function roundProgress(round: MapRound, maps: ProfileMap[], making: number): number | null {
   if (round.length === 0) return null
+  const makingMap = maps.find((each) => each.status.state === 'building')
   const share = (key: string) => {
-    const status = maps.find((each) => mapKey(each) === key)?.status
+    const each = maps.find((map) => mapKey(map) === key)
+    const status = each?.status
     if (!status) return 1
     if (status.state === 'building') return making
+    // Perf v14: a queued profile sharing the base layer is not at 0 — the
+    // build in progress is making that shared layer first (its first 40%).
+    // Counting it as 0 halved the round total (two profiles at 100%/97%
+    // showed 49%). Mirror MapPage's synced display here.
+    if (status.state === 'queued' && makingMap && each && (makingMap.map ?? each.map) === each.map) {
+      const makingMods = (makingMap.mapMods ?? []).length > 0
+      const mods = (each.mapMods ?? []).length > 0
+      if (!mods && makingMods) return Math.min(making / 0.4, 1)
+      if (mods && !makingMods) return making * 0.4
+    }
     return pending(status) ? 0 : 1
   }
   return round.reduce((sum, key) => sum + share(key), 0) / round.length

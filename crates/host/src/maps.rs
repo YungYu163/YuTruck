@@ -1121,7 +1121,27 @@ fn carry_out(
     }
     // Asked for again: done (or, failing, kept as a failure).
     again.remove(&want.folder);
+    // Layered loading (perf v13): building a modded map first built (or
+    // found ready) the shared base layer, so a vanilla profile of the same
+    // map asked to prepare again in the same round is already ready: its
+    // ask is done too, not built a second time from 0% (Yu, 2026-12-19:
+    // both profiles showed 100%, then the vanilla map loaded all over).
+    for other in wants {
+        if base_ready_after(want, other) {
+            again.remove(&other.folder);
+        }
+    }
     (update(&states), true)
+}
+
+/// Whether `other`'s map is the shared base layer `built`'s build ensured:
+/// the same map, `built` with map mods, `other` without, and `other`'s map
+/// already built from what it would be built from now.
+fn base_ready_after(built: &Want, other: &Want) -> bool {
+    built.profile.map_mods().next().is_some()
+        && other.profile.map == built.profile.map
+        && other.profile.map_mods().next().is_none()
+        && !map::needs_building(&other.folder, &other.source)
 }
 
 /// Looks whether the game has started every [`GAME_LOOK_EVERY`] (by `running`) while a build goes on (until
@@ -1379,6 +1399,45 @@ mod tests {
             truckersmp: false,
             promods: false,
         }
+    }
+
+    /// Perf v13: a modded build ensures the shared base layer, so the vanilla
+    /// profile of the same map is ready after it and isn't built again; a
+    /// vanilla map not built yet, or another map, is not.
+    #[test]
+    fn a_modded_build_leaves_the_vanilla_base_ready() {
+        let root = std::env::temp_dir().join(format!("yestplay-base-ready-{}", std::process::id()));
+        let base_folder = root.join("europe-base");
+        std::fs::create_dir_all(&base_folder).unwrap();
+        std::fs::write(base_folder.join("map.json"), r#"{ "source": { "mods": [] } }"#).unwrap();
+        let mut modded = a_want(&["profiles/1"], "maps/europe-modded", true);
+        modded.profile.mods = vec![profiles::Mod {
+            package: "promods".into(),
+            name: "ProMods".into(),
+            files: None,
+            categories: Vec::new(),
+            author: None,
+            map: profiles::MapContent {
+                sectors: vec!["europe".into()],
+                definitions: true,
+                hidden: false,
+            },
+            problem: None,
+        }];
+        let mut vanilla = a_want(&["profiles/2"], "maps/europe-base", true);
+        vanilla.folder = base_folder.clone();
+        assert!(base_ready_after(&modded, &vanilla), "same map, base built: ready");
+        // Not built yet: still to build.
+        let unbuilt = a_want(&["profiles/3"], "maps/europe-unbuilt", true);
+        assert!(!base_ready_after(&modded, &unbuilt));
+        // Another map: not this build's base layer.
+        let mut other_map = a_want(&["profiles/4"], "maps/grandutopia-base", true);
+        other_map.folder = base_folder.clone();
+        other_map.profile.map = "grandutopia".into();
+        assert!(!base_ready_after(&modded, &other_map));
+        // A vanilla build ensures no base layer for a modded profile.
+        assert!(!base_ready_after(&vanilla, &modded));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// Each profile's map and map mods go to the companion with its map's state, as worked out from the profile at

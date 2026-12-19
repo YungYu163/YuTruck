@@ -77,12 +77,30 @@ pub struct MapSettings {
     /// four fifths of the PC's memory (`westplay_mapdata::threads::FULL_SHARE`), for PCs with plenty of both
     /// (owner 2026-11-06). Off: half the processor, the memory kept low.
     pub fast: bool,
+    /// Performance tier chosen by the player: low / balanced / high. Applies presets for
+    /// buildings, fast preparation and frame rate; each can still be changed afterwards.
+    #[serde(deserialize_with = "lenient")]
+    pub perf_mode: PerfMode,
 }
 
 impl Default for MapSettings {
     fn default() -> Self {
-        Self { buildings: true, roads: true, fast: true }
+        // Low-spec PCs (eight threads or fewer) start without 3D buildings and without
+        // fast preparation; both can be turned back on on the Map page.
+        let low_spec = std::thread::available_parallelism().map_or(1, |n| n.get()) <= 8;
+        Self { buildings: !low_spec, roads: true, fast: false, perf_mode: if low_spec { PerfMode::Low } else { PerfMode::Balanced } }
     }
+}
+
+/// Performance tier (companion Map page): Low keeps the game responsive on weak PCs,
+/// Balanced is the default, High uses more threads and full detail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PerfMode {
+    Low,
+    #[default]
+    Balanced,
+    High,
 }
 
 /// The sound the players play: its tone (the cab's Settings › Equalizer), the same in every truck. As iOS's
@@ -334,7 +352,7 @@ pub struct Binding {
 }
 
 /// How WestPlay sits on the truck's screen.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ScreenSettings {
     #[serde(deserialize_with = "lenient")]
@@ -342,6 +360,16 @@ pub struct ScreenSettings {
     /// How often the cab page's frames are published to the game (the companion's Truck Screen page).
     #[serde(deserialize_with = "lenient")]
     pub frame_rate: FrameRate,
+}
+
+impl Default for ScreenSettings {
+    fn default() -> Self {
+        // Low-spec PCs (eight threads or fewer) start at 30 fps: half the frame publishing work.
+        // The player can still choose 60 on the Truck Screen page; a saved choice always wins.
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+        let frame_rate = if threads <= 8 { FrameRate::Fps30 } else { FrameRate::Fps60 };
+        Self { truck_strip: TruckStrip::default(), frame_rate }
+    }
 }
 
 /// The cab screen's frame rate. Sixty is the established default; thirty halves the frame publishing and
@@ -543,7 +571,7 @@ mod tests {
                 volume_up: Binding { key: KeyCode::new(0x6b).unwrap(), with_interaction_key: false },
                 ..Keybinds::default()
             },
-            screen: ScreenSettings { truck_strip: TruckStrip::Off },
+            screen: ScreenSettings { truck_strip: TruckStrip::Off, ..ScreenSettings::default() },
             look: LookSettings {
                 wallpaper: Some("custom:Dusk".into()),
                 icon_set: Some("Retro".into()),
@@ -555,7 +583,7 @@ mod tests {
                 custom: true,
                 coach: CoachSpeakers::Passengers,
             },
-            map: MapSettings { buildings: false, roads: false, fast: true },
+            map: MapSettings { buildings: false, roads: false, fast: true, perf_mode: PerfMode::High },
             language: LanguageCode::new("pt_br"),
         };
         let json = to_json(&settings);
@@ -590,7 +618,7 @@ mod tests {
         // Files from before the truck strip was a setting keep it on Auto.
         assert_eq!(partial.screen.truck_strip, TruckStrip::Auto);
         // And from before the frame rate could be chosen: the established sixty.
-        assert_eq!(partial.screen.frame_rate, FrameRate::Fps60);
+        assert_eq!(partial.screen.frame_rate, ScreenSettings::default().frame_rate);
         assert_eq!(FrameRate::Fps30.fps(), 30);
         // And from before the GPU was: WestPlay picks it.
         assert_eq!(partial.graphics.gpu, None);
@@ -622,7 +650,7 @@ mod tests {
             parse(r#"{"screen": {"truckStrip": "sideways", "frameRate": "fps144"}, "interaction": {"key": "rightCtrl"}}"#)
                 .unwrap();
         assert_eq!(settings.screen.truck_strip, TruckStrip::Auto);
-        assert_eq!(settings.screen.frame_rate, FrameRate::Fps60);
+        assert_eq!(settings.screen.frame_rate, ScreenSettings::default().frame_rate);
         assert_eq!(settings.interaction.key.virtual_key(), 0xa3);
         // A key no keyboard has, and a binding missing its key: their defaults.
         let settings =

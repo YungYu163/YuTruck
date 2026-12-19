@@ -1,7 +1,6 @@
 import { useContext, useState } from 'react'
 import { hvtMapMessage } from '../../cabin/maps/blockedMap'
 import { Button, Checking, Group, MapProgress, mapOf, Note, Panel, ProfileRow, Row, Switch, Tick } from '../room/parts'
-import { etaLabel } from '../mapEta'
 import { GAME_NAMES, type ProfileCheck, prepareMapsAgain } from '../setup'
 import { banner, WordsContext } from '../room/room'
 import { GLOW, useScreenAt } from '../room/screen'
@@ -49,7 +48,7 @@ export function MapPage(props: PageProps) {
     building
       ? {
           title: w.banners.building,
-          detail: `${w.stages[building.stage].now} · ${percent(words, shown)}${etaLabel(mapProgress.etaSeconds) ? ` · ${etaLabel(mapProgress.etaSeconds)}` : ''}`,
+          detail: `${w.stages[building.stage].now} · ${percent(words, shown)}`,
           progress: shown,
         }
       : map.state === 'waitingForGame'
@@ -127,6 +126,14 @@ export function MapPage(props: PageProps) {
       {(building || (watched && finished)) && (
         <MapProgress shown={shown} stage={building?.stage ?? null} finished={!building && finished} />
       )}
+      {building && (
+        <Group place={4}>
+          <Row
+            title="基礎層同步準備中"
+            detail="原版與 MOD 存檔共用同一基礎層，進度同步顯示；基礎層完成後，原版存檔直接就緒，MOD 存檔只繼續差異部分。"
+          />
+        </Group>
+      )}
       {map.state === 'ready' && !watched && !building && (
         <Group place={4}>
           <Row
@@ -155,6 +162,36 @@ export function MapPage(props: PageProps) {
       )}
       {map.state === 'failed' && <Note tone="bad">{map.error}</Note>}
       {map.state === 'notAllowed' && <Note tone="bad">{hvtMapMessage(code)}</Note>}
+      {settings && (
+        <Group title="效能模式" place={4}>
+          {(
+            [
+              ['low', '低配', '較少執行緒、關 3D 建築、30fps，遊戲優先流暢'],
+              ['balanced', '平衡', '一半執行緒、建築開啟、60fps（預設）'],
+              ['high', '高配', '更多執行緒快速準備（約 80% CPU，閒置執行緒超前預算）、細節全開、60fps'],
+            ] as const
+          ).map(([mode, title, detail]) => (
+            <Row
+              key={mode}
+              title={title}
+              detail={detail}
+              accessory={settings.map.perfMode === mode ? <Tick done /> : undefined}
+              onClick={() =>
+                update({
+                  ...settings,
+                  map: {
+                    ...settings.map,
+                    perfMode: mode,
+                    buildings: mode !== 'low',
+                    fast: mode === 'high',
+                  },
+                  screen: { ...settings.screen, frameRate: mode === 'low' ? 'fps30' : 'fps60' },
+                })
+              }
+            />
+          ))}
+        </Group>
+      )}
       {settings && (
         <Group place={4}>
           <Row
@@ -207,11 +244,38 @@ export function MapPage(props: PageProps) {
                 [
                   ...check.profiles.map((profile) => {
                     const map = maps.find((each) => each.dir === profile.dir)
+                    const live = map ? livePlaying(profile, map) : profile
+                    // Progress sync (perf v12): profiles sharing the base layer
+                    // move together. The host builds one map at a time and
+                    // marks the rest queued with no percentage, so a vanilla
+                    // profile waiting on the shared base layer looked stuck
+                    // while the modded profile built that very layer first
+                    // (scaled to its first 40%). Show the queued profile the
+                    // same base-layer progress: vanilla queued behind a
+                    // modded build is at done/0.4 of its own map; a modded
+                    // profile queued behind the vanilla base build is at
+                    // done*0.4 of its layered total. Once the base layer is
+                    // done the vanilla profile is ready without rebuilding.
+                    let status = map?.status
+                    if (building && status?.state === 'queued') {
+                      const making = maps.find((each) => each.status.state === 'building')
+                      const makingMods = (making?.mapMods ?? []).length > 0
+                      const liveMods = live.mapMods.length > 0
+                      if (making && (making.map ?? live.map) === live.map) {
+                        const done =
+                          !liveMods && makingMods
+                            ? Math.min(building.done / 0.4, 1)
+                            : liveMods && !makingMods
+                              ? building.done * 0.4
+                              : building.done
+                        status = { state: 'building', done, stage: building.stage }
+                      }
+                    }
                     return (
                       <ProfileRow
                         key={profile.dir}
-                        profile={map ? livePlaying(profile, map) : profile}
-                        map={map?.status}
+                        profile={live}
+                        map={status}
                         leftOut={map?.leftOut}
                       />
                     )

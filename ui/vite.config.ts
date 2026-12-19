@@ -1,6 +1,6 @@
 /// <reference types="vitest/config" />
-import { createReadStream, existsSync, readFileSync, readdirSync } from 'node:fs'
-import { extname, resolve, sep } from 'node:path'
+import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { extname, join, resolve, sep } from 'node:path'
 import react from '@vitejs/plugin-react'
 import { type Plugin, defineConfig } from 'vite'
 
@@ -46,6 +46,36 @@ function noPlaceholders(): Plugin {
  */
 function devMap(): Plugin {
   const ROOT = resolve(import.meta.dirname, 'public/dev-map')
+  // Perf v14: in `npx tauri dev` the companion preview / cabin page in a
+  // plain browser asks Vite for /dev-map/map.json, but the prepared map
+  // lives in the app's local data folder (maps/<folder>/map.json), so it
+  // 404'd and the cab screen went white. Fall back to the newest prepared
+  // map there (override with YESTPLAY_MAPS_DIR). Serve-only; release
+  // builds never include this.
+  const preparedRoot = (): string | null => {
+    const candidates: string[] = []
+    if (process.env.YESTPLAY_MAPS_DIR) candidates.push(process.env.YESTPLAY_MAPS_DIR)
+    const local = process.env.LOCALAPPDATA
+    if (local) {
+      try {
+        for (const app of readdirSync(local)) candidates.push(join(local, app, 'maps'))
+      } catch { /* no local app data: dev-map only */ }
+    }
+    let best: { dir: string; at: number } | null = null
+    for (const maps of candidates) {
+      try {
+        for (const folder of readdirSync(maps)) {
+          const dir = join(maps, folder)
+          const manifest = join(dir, 'map.json')
+          if (existsSync(manifest)) {
+            const at = statSync(manifest).mtimeMs
+            if (!best || at > best.at) best = { dir, at }
+          }
+        }
+      } catch { /* not a maps folder */ }
+    }
+    return best?.dir ?? null
+  }
   const TILE = /\/tiles(?:-\d+)?\/\d+\/\d+\/\d+\.pbf$/
   const TYPES: Record<string, string> = {
     '.pbf': 'application/x-protobuf',
@@ -62,15 +92,21 @@ function devMap(): Plugin {
         const file = resolve(ROOT, `.${path.slice('/dev-map'.length)}`)
         const type = TYPES[extname(file)]
         if (!file.startsWith(ROOT + sep) || !type) return next()
-        if (!existsSync(file)) {
-          response.statusCode = TILE.test(path) ? 204 : 404
-          response.end()
-          return
+        let served = file
+        if (!existsSync(served)) {
+          const prepared = preparedRoot()
+          const fallback = prepared ? resolve(prepared, `.${path.slice('/dev-map'.length)}`) : null
+          if (fallback && fallback.startsWith(prepared + sep) && existsSync(fallback)) served = fallback
+          else {
+            response.statusCode = TILE.test(path) ? 204 : 404
+            response.end()
+            return
+          }
         }
         response.setHeader('Content-Type', type)
         // A new export is a new folder, but the manifest naming it is rewritten in place.
         response.setHeader('Cache-Control', 'no-cache')
-        createReadStream(file).pipe(response)
+        createReadStream(served).pipe(response)
       })
     },
   }
