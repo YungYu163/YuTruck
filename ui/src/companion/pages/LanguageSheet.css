@@ -1,0 +1,260 @@
+/* YestPlay 語言選擇（companion 重寫第一頁，風格修正第二輪）：
+   根因：外殼同時掛 .cp-sheet 與 .cp-lang-sheet，兩者同為單一 class 優先級，
+   而 companion.css 在 Companion.tsx 中較 LanguageSheet.css 後載入，
+   故 .cp-sheet 的深灰底 rgb(30 30 33) 勝出，卡片等獨有 class 則正常生效。
+   修法：外殼用雙 class .cp-sheet.cp-lang-sheet（優先級 0,2,0），
+   子元件一律加 .cp-lang-sheet 前綴，不論載入次序都勝過 .cp-sheet 規則。
+   與 companion 現有主題同一套：深 petrol 底、冰青卡片、琥珀高亮左條，
+   圓角與左欄／頁面卡片一致（大圓角＋右下小角的自家幾何）。
+   只覆寫本頁外殼與元件，不動其他頁面、不改開啟邏輯。 */
+
+.cp-sheet.cp-lang-sheet {
+  gap: 12px;
+  border: 1px solid rgb(125 225 242 / 0.2);
+  border-radius: 24px;
+  background:
+    radial-gradient(420px 260px at 92% -10%, rgb(18 181 203 / 0.22), transparent 64%),
+    radial-gradient(360px 300px at -14% 112%, rgb(255 183 3 / 0.1), transparent 62%),
+    linear-gradient(160deg, rgb(6 45 59 / 0.98), rgb(3 25 35 / 0.98));
+  box-shadow:
+    0 30px 80px rgb(0 0 0 / 0.55),
+    inset 0 1px 0 rgb(255 255 255 / 0.09);
+  color: var(--text);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.cp-lang-sheet .cp-lang-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.cp-lang-sheet .cp-lang-badge {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid rgb(125 225 242 / 0.28);
+  border-radius: 14px 14px 14px 5px;
+  background: linear-gradient(150deg, rgb(8 127 140 / 0.95), rgb(4 39 54 / 0.95));
+  box-shadow:
+    0 8px 24px rgb(18 181 203 / 0.28),
+    inset 0 1px 0 rgb(255 255 255 / 0.14);
+  color: #8fe7f5;
+}
+
+.cp-lang-sheet .cp-lang-badge svg {
+  width: 26px;
+  height: 26px;
+}
+
+.cp-lang-sheet .cp-lang-head h2 {
+  margin: 2px 0 4px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+
+.cp-lang-sheet .cp-lang-head p {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+
+/* 目前選用的語言：琥珀提示卡，與左欄黃色版本卡同一語言。 */
+.cp-lang-sheet .cp-lang-current {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid rgb(255 183 3 / 0.22);
+  border-radius: 14px 14px 14px 5px;
+  background: rgb(255 183 3 / 0.07);
+  color: #ffd166;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.cp-lang-sheet .cp-lang-current small {
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.cp-lang-sheet .cp-lang-search {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  height: 48px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 14px 14px 14px 5px;
+  background: rgb(5 35 47 / 0.88);
+  color: var(--text-dim);
+  transition: border-color 160ms ease;
+}
+
+.cp-lang-sheet .cp-lang-search:focus-within {
+  border-color: rgb(125 225 242 / 0.5);
+  outline: 2px solid rgb(255 183 3 / 0.55);
+  outline-offset: -2px;
+}
+
+.cp-lang-sheet .cp-lang-search svg {
+  flex-shrink: 0;
+  width: 19px;
+  height: 19px;
+  color: #8fe7f5;
+}
+
+.cp-lang-sheet .cp-lang-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  outline: none;
+}
+
+.cp-lang-sheet .cp-lang-search input::placeholder {
+  color: var(--text-faint);
+}
+
+.cp-lang-sheet .cp-lang-search button {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgb(125 225 242 / 0.18);
+  border-radius: 9px 9px 9px 3px;
+  background: rgb(18 181 203 / 0.14);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.cp-lang-sheet .cp-lang-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(46vh, 400px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(127 231 220 / 0.38) transparent;
+  padding-right: 2px;
+}
+
+.cp-lang-sheet .cp-lang-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  padding: 9px 14px;
+  border: 1px solid rgb(125 225 242 / 0.13);
+  border-radius: 16px 16px 16px 5px;
+  background: rgb(5 35 47 / 0.88);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease;
+}
+
+.cp-lang-sheet .cp-lang-row:hover {
+  border-color: rgb(125 225 242 / 0.28);
+  background: rgb(9 57 72 / 0.92);
+}
+
+.cp-lang-sheet .cp-lang-row:active {
+  background: rgb(18 181 203 / 0.24);
+}
+
+/* 選中狀態與左欄 cp-lit 一致：冰青漸層＋琥珀左條。 */
+.cp-lang-sheet .cp-lang-row[data-selected] {
+  border-color: rgb(125 225 242 / 0.34);
+  background: linear-gradient(90deg, rgb(18 181 203 / 0.34), rgb(18 181 203 / 0.12));
+  box-shadow:
+    inset 3px 0 0 #ffb703,
+    inset 0 1px 0 rgb(255 255 255 / 0.1);
+  color: #fff;
+}
+
+.cp-lang-sheet .cp-lang-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cp-lang-sheet .cp-lang-row-text b {
+  overflow: hidden;
+  font-size: 16px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cp-lang-sheet .cp-lang-row-text small {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+
+.cp-lang-sheet .cp-lang-check {
+  flex-shrink: 0;
+  width: 21px;
+  height: 21px;
+  color: #ffb703;
+}
+
+.cp-lang-sheet .cp-lang-empty {
+  margin: 0;
+  padding: 22px 0;
+  text-align: center;
+  color: var(--text-faint);
+  font-size: 15px;
+}
+
+.cp-lang-sheet .cp-lang-done {
+  min-width: 120px;
+  height: 44px;
+  padding: 0 26px;
+  border: 1px solid rgb(125 225 242 / 0.3);
+  border-radius: 14px 14px 14px 5px;
+  background: linear-gradient(150deg, rgb(8 127 140 / 0.95), rgb(6 82 101 / 0.98));
+  box-shadow:
+    0 10px 28px rgb(18 181 203 / 0.3),
+    inset 0 1px 0 rgb(255 255 255 / 0.16);
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    transform 200ms ease,
+    filter 200ms ease;
+}
+
+.cp-lang-sheet .cp-lang-done:hover {
+  filter: brightness(1.12);
+  transform: scale(1.02);
+}
+
+.cp-lang-sheet .cp-lang-done:active {
+  transform: scale(0.97);
+}
+
+.cp-lang-sheet .cp-lang-done:focus-visible {
+  outline: 2px solid #ffb703;
+  outline-offset: 2px;
+}
