@@ -92,7 +92,7 @@ body,
   -webkit-tap-highlight-color: transparent;
   /* Instrument Sans writes Latin only; Inter, close to it, gives Cyrillic and Greek (each loaded only
      when a page uses it). Other scripts come from Windows' own fonts. */
-  font-family: 'Instrument Sans Variable', 'Inter Variable', sans-serif;
+  font-family: 'Instrument Sans Variable', 'Inter Variable', 'Microsoft JhengHei UI', 'Microsoft YaHei UI', 'PingFang TC', 'PingFang SC', 'Noto Sans TC', 'Noto Sans SC', sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 

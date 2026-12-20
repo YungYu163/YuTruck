@@ -50,7 +50,7 @@ button {
   padding: 40px;
   color: rgb(235 235 245 / 0.6);
   font:
-    13px/1.45 'Instrument Sans Variable',
+    13px/1.45 'Instrument Sans Variable', 'Microsoft JhengHei UI', 'Microsoft YaHei UI', 'PingFang TC', 'PingFang SC', 'Noto Sans TC', 'Noto Sans SC',
     sans-serif;
 }
 
@@ -1370,6 +1370,6 @@ body,
   border-radius: 12px;
   background: rgb(70 18 24 / 0.92);
   color: #ffd7d7;
-  font: 13px/1.45 'Instrument Sans Variable', sans-serif;
+  font: 13px/1.45 'Instrument Sans Variable', 'Microsoft JhengHei UI', 'Microsoft YaHei UI', 'PingFang TC', 'PingFang SC', 'Noto Sans TC', 'Noto Sans SC', sans-serif;
   overflow-wrap: anywhere;
 }

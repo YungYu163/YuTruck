@@ -77,7 +77,7 @@
   background: var(--room);
   color: var(--text);
   color-scheme: dark;
-  font-family: 'Instrument Sans Variable', 'Inter Variable', sans-serif;
+  font-family: 'Instrument Sans Variable', 'Inter Variable', 'Microsoft JhengHei UI', 'Microsoft YaHei UI', 'PingFang TC', 'PingFang SC', 'Noto Sans TC', 'Noto Sans SC', sans-serif;
   -webkit-font-smoothing: antialiased;
   user-select: none;
   perspective: 1500px;

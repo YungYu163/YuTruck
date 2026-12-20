@@ -6,7 +6,7 @@ import { words as spain } from './es_es'
 export const words: CompanionWords = {
   ...spain,
   brand: {
-    tagline: 'Another road for the cab screen',
+    tagline: 'Otra vía a la cabina',
     fork: 'Unofficial GPL fork of WestPlay 2.4.1 · Original copyright and licence retained',
     reeferTitle: 'Native reefer control',
     reeferText: 'Temperature, setpoint, power, mode, defrost and pre-cool live in Home — no Safari workaround.',
