@@ -1,11 +1,14 @@
 import { openSupportPage } from '../useHostStatus'
-import { Button, Note, Panel } from '../room/parts'
+import { Button, Panel } from '../room/parts'
 import { GLOW, useScreenAt } from '../room/screen'
 import type { PageProps } from './page'
+import './Support.css'
 
 /**
- * Support me: WestPlay is free, and its development can be supported on its maker's Kreosus page, which opens
- * in the player's browser. On the room's screen, Home.
+ * YestPlay companion 重寫第二頁：支持原作者。
+ * 入口與行為保留原有做法——按鈕在瀏覽器開啟原作者的 Kreosus 頁；
+ * 頁面另加地區支援政策說明，讓玩家一眼看清支援範圍。
+ * 預覽房間螢幕維持 Home，與原頁一致。
  */
 export function Support({ cw }: PageProps) {
   const w = cw.support
@@ -22,7 +25,13 @@ export function Support({ cw }: PageProps) {
         </Button>
       }
     >
-      <Note tone="calm">{w.note}</Note>
+      <div className="cp-support">
+        <section className="cp-support-card cp-support-policy" aria-label={w.policy.title}>
+          <h2>{w.policy.title}</h2>
+          <p>{w.policy.text}</p>
+        </section>
+        <p className="cp-support-note">{w.note}</p>
+      </div>
     </Panel>
   )
 }

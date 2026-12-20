@@ -357,5 +357,9 @@ export const words: CompanionWords = {
     sub: 'YestPlay 是非官方 GPL 分支。此按钮用于在 Kreosus 支持 WestPlay 原作者，并非支持 YUX2004。',
     button: '在 Kreosus 支持 WestPlay',
     note: '会在浏览器打开 Kreosus。',
+    policy: {
+      title: '支持地区',
+      text: '目前支持香港、澳门及海外地区；中国内地暂不提供支持服务。',
+    },
   },
 }

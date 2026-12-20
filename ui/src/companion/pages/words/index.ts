@@ -273,6 +273,9 @@ export interface CompanionWords {
     sub: string
     button: string
     note: string
+    /** YestPlay's regional support policy. Optional in a language file until translated;
+     * `companionWords` fills in the English below. */
+    policy?: { title: string; text: string }
   }
 }
 
@@ -335,6 +338,10 @@ const PERF_ENGLISH: PerfWords = {
     detail: 'More threads for faster preparation (about 80% CPU, idle threads work ahead), full detail, 60fps',
   },
 }
+const POLICY_ENGLISH = {
+  title: 'Support regions',
+  text: 'Support is currently available in Hong Kong, Macau and overseas regions. Support services are not currently available in mainland China.',
+}
 const BASE_LAYER_ENGLISH = {
   title: 'Shared base layer preparing',
   detail:
@@ -344,6 +351,7 @@ const BASE_LAYER_ENGLISH = {
 /** Companion words with the map page's YestPlay-only words always present (English where untranslated). */
 export type ResolvedCompanionWords = CompanionWords & {
   map: CompanionWords['map'] & { perf: PerfWords; baseLayer: { title: string; detail: string } }
+  support: CompanionWords['support'] & { policy: { title: string; text: string } }
 }
 
 /** The companion's words in the game's language `code` (`tr_tr`), English for one without. */
@@ -351,13 +359,14 @@ const RESOLVED = new Map<string, ResolvedCompanionWords>()
 
 export function companionWords(code: string): ResolvedCompanionWords {
   const words = WORDS[code] ?? WORDS.en_us
-  if (words.map.perf && words.map.baseLayer) return words as ResolvedCompanionWords
+  if (words.map.perf && words.map.baseLayer && words.support.policy) return words as ResolvedCompanionWords
   const key = WORDS[code] ? code : 'en_us'
   const cached = RESOLVED.get(key)
   if (cached) return cached
   const resolved: ResolvedCompanionWords = {
     ...words,
     map: { ...words.map, perf: words.map.perf ?? PERF_ENGLISH, baseLayer: words.map.baseLayer ?? BASE_LAYER_ENGLISH },
+    support: { ...words.support, policy: words.support.policy ?? POLICY_ENGLISH },
   }
   RESOLVED.set(key, resolved)
   return resolved

@@ -1,0 +1,50 @@
+/* YestPlay 支持原作者頁（companion 重寫第二頁）：
+   與 companion 深 petrol 主題同一套——冰青卡片、琥珀高亮左條、
+   大圓角＋右下小角。class 一律加 .cp-support 前綴且為本頁獨有，
+   不與 companion.css 既有規則衝突，不受 CSS 載入次序影響。
+   只樣式化本頁卡片，不動其他頁面、不改開啟邏輯。 */
+
+.cp-support {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cp-support .cp-support-card {
+  padding: 16px 18px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 16px 16px 16px 5px;
+  background:
+    radial-gradient(360px 200px at 92% -20%, rgb(18 181 203 / 0.16), transparent 64%),
+    linear-gradient(160deg, rgb(6 45 59 / 0.92), rgb(3 25 35 / 0.92));
+  box-shadow:
+    inset 3px 0 0 #ffb703,
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+  color: var(--text);
+}
+
+.cp-support .cp-support-card h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: #ffd166;
+}
+
+.cp-support .cp-support-card p {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.cp-support .cp-support-note {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid rgb(125 225 242 / 0.13);
+  border-radius: 14px 14px 14px 5px;
+  background: rgb(5 35 47 / 0.88);
+  font-size: 14.5px;
+  line-height: 1.55;
+  color: var(--text-dim);
+}

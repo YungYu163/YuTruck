@@ -367,5 +367,9 @@ export const words: CompanionWords = {
     sub: 'YestPlay is an unofficial GPL fork. Donations through this button go to the original WestPlay author on Kreosus, not to YUX2004.',
     button: 'Support WestPlay on Kreosus',
     note: 'Kreosus opens in your browser.',
+    policy: {
+      title: 'Support regions',
+      text: 'Support is currently available in Hong Kong, Macau and overseas regions. Support services are not currently available in mainland China.',
+    },
   },
 }
