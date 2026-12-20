@@ -1,64 +1,30 @@
 import type { Words } from '.'
 import { words as spain } from './es_es'
 
-/** Spanish (Latin America): Spain's Spanish, with Latin American usage where it differs (no "ha" perfect
- * for what just happened, "computadora", "mouse", "presionar", Spotify's "playlists"). */
+/** Latin American Spanish over the Spain text: computadora instead of PC, mouse, presionar, and
+ * Spotify's playlists. Everything else is inherited as written. */
 export const words: Words = {
   ...spain,
   locale: 'es-419',
   game: {
     ...spain.game,
-    found: 'YestPlay encontró el juego en esta computadora.',
-    foundMany: 'El juego está instalado en más de un lugar. Elige el que usas para jugar.',
-    foundBoth: 'YestPlay encontró los dos juegos en esta computadora y se instalará en ambos.',
-    missing: 'YestPlay no encontró el juego. Elige la carpeta donde está instalado, la que contiene base.scs.',
-    closeToGoOn: { ...spain.game.closeToGoOn, title: 'Primero cierra el juego.' },
-  },
-  check: {
-    ...spain.check,
-    unreadable: {
-      one: 'No se pudo leer {n} mod de mapa, así que sus cambios no aparecerán',
-      other: 'No se pudieron leer {n} mods de mapa, así que sus cambios no aparecerán',
-    },
-  },
-  install: {
-    ...spain.install,
-    banners: {
-      ...spain.install.banners,
-      failed: { title: 'La instalación falló', text: 'Tienes los detalles a la izquierda' },
-    },
-    closeToInstall: { ...spain.install.closeToInstall, title: 'Primero cierra el juego.' },
-    inUse: { ...spain.install.inUse, title: 'Primero cierra el juego.' },
-    declined: {
-      title: 'No se concedió el permiso.',
-      text: 'Sin él no se puede instalar el plugin. Vuelve a intentarlo y elige «Sí».',
-    },
-    pluginFailed: 'No se pudo instalar el plugin.',
-    modFailed: 'No se pudieron preparar las pantallas de YestPlay a partir de los archivos del juego.',
-    noDocuments: 'No se encontró la carpeta Documentos.',
-  },
-  map: {
-    ...spain.map,
-    banners: {
-      ...spain.map.banners,
-      failed: { title: 'No se pudo preparar el mapa', text: 'YestPlay lo volverá a intentar más tarde' },
-    },
-    waiting: { ...spain.map.waiting, title: 'Primero cierra el juego.' },
+    found: 'Encontrado: tu juego está instalado en esta computadora.',
+    foundBoth: 'Los dos juegos están en esta computadora, así que YestPlay configurará cada uno.',
   },
   controls: {
     ...spain.controls,
-    title: 'Mantén presionado para usar la pantalla',
-    sub: 'Mientras mantengas presionada esta tecla, el mouse maneja la pantalla del camión. Al soltarla, vuelves a mirar por la cabina como siempre.',
+    title: 'Mantén presionada una tecla, toma la pantalla',
+    sub: 'Mantén presionada esta tecla y el mouse maneja la pantalla de la cabina. Suéltala y mirar alrededor de la cabina vuelve a funcionar como siempre.',
     keys: {
       leftAlt: 'Alt izquierda',
       rightCtrl: 'Ctrl derecha',
-      mouseBack: 'Botón Atrás del mouse',
-      mouseForward: 'Botón Adelante del mouse',
+      mouseBack: 'Botón atrás del mouse',
+      mouseForward: 'Botón adelante del mouse',
     },
   },
   spotify: {
     ...spain.spotify,
-    sub: 'Opcional. Inicia sesión para escuchar Spotify en la pantalla del camión, con tus playlists y tu biblioteca. El inicio de sesión se hace en otra ventana de Spotify, y YestPlay nunca ve los datos de tu cuenta.',
+    sub: 'Totalmente opcional. Al iniciar sesión, Spotify suena en la pantalla de la cabina, con tus playlists y tu biblioteca. Spotify gestiona el inicio en su propia ventana; tus datos de cuenta nunca llegan a YestPlay.',
   },
   launch: {
     ...spain.launch,
@@ -66,8 +32,8 @@ export const words: Words = {
       spain.launch.steps[0],
       spain.launch.steps[1],
       {
-        title: 'A la carretera',
-        text: 'Mantén presionada tu tecla para usar la pantalla y suéltala para mirar por la cabina. ¡Buen viaje!',
+        title: 'A rodar',
+        text: 'Mantén presionada tu tecla elegida cuando la pantalla de la cabina necesite tu mouse; suéltala para mirar alrededor. ¡Buen viaje!',
       },
     ],
   },

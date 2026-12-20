@@ -1,7 +1,7 @@
 import type { Words } from '.'
 import { words as cyrillic } from './sr_sr'
 
-/** Serbian Cyrillic's letters in Latin, one for one (as the game's own `sr_sp` is its `sr_sr`). */
+/** Slova srpske ćirilice na latinici, jedno za jedno (kao što je i igrin `sr_sp` njegov `sr_sr`). */
 const LATIN: Record<string, string> = {
   А: 'A',
   Б: 'B',
@@ -65,7 +65,7 @@ const LATIN: Record<string, string> = {
   ш: 'š',
 }
 
-/** {@link LATIN} through a value: its strings, and the strings in its arrays and objects. */
+/** {@link LATIN} kroz vrednost: njene niske, i niske u njenim nizovima i objektima. */
 export function latin<T>(value: T): T {
   if (typeof value === 'string') return [...value].map((letter) => LATIN[letter] ?? letter).join('') as T
   if (Array.isArray(value)) return value.map(latin) as T
@@ -75,5 +75,5 @@ export function latin<T>(value: T): T {
   return value
 }
 
-/** Serbian, in Latin letters (the game's `sr_sp`). */
+/** Srpski, latinicom (igrin `sr_sp`). */
 export const words: Words = { ...latin(cyrillic), locale: 'sr-Latn-RS' }

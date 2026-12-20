@@ -1,36 +1,37 @@
 import type { Words } from '.'
 import { words as france } from './fr_fr'
 
-/** French (Canada): France's French, with Québec's usage where it differs ("plugiciel", a game that "roule"). */
+/** Canadian French over the France text: plugiciel where France says plug-in, a game that roule,
+ * and a dossier personnalisé. */
 export const words: Words = {
   ...france,
   locale: 'fr-CA',
   summary: { ...france.summary, chosen: 'Dossier personnalisé' },
   install: {
     ...france.install,
-    sub: 'YestPlay ajoute au jeu un plugiciel qui charge ses écrans à chaque partie : rien à activer dans le Gestionnaire de mods. Les fichiers du jeu restent intacts, et la désinstallation de YestPlay retire tout.',
+    sub: 'Un petit plugiciel entre dans votre jeu et charge les écrans de cabine YestPlay chaque fois que vous conduisez : rien à activer dans le Gestionnaire de mods. Rien du jeu lui-même n’est modifié, et désinstaller YestPlay retire tout.',
     plugin: 'Plugiciel',
     banners: {
       ...france.install.banners,
-      inUse: { title: 'Fermez le jeu', text: 'Il utilise le plugiciel' },
+      inUse: { title: 'Fermez le jeu', text: 'Le plugiciel est occupé' },
     },
     closeToInstall: {
       title: 'Fermez d’abord le jeu.',
-      text: 'YestPlay ne peut pas s’installer pendant que le jeu roule.',
+      text: 'L’installation ne peut pas avancer pendant que le jeu roule.',
     },
     inUse: {
       title: 'Fermez d’abord le jeu.',
-      text: 'Le jeu utilise le fichier du plugiciel, qui ne peut pas être remplacé tant qu’il roule.',
+      text: 'Le fichier du plugiciel est en cours d’utilisation, impossible de le remplacer tant que le jeu roule.',
     },
     needsAdministrator: {
-      title: 'Autorisation d’administrateur requise.',
-      text: 'Le jeu se trouve dans un dossier protégé. Windows demandera l’autorisation une seule fois, uniquement pour copier le plugiciel. Choisissez « Oui ».',
+      title: 'L’autorisation d’administrateur est requise.',
+      text: 'Votre jeu se trouve dans un dossier protégé. Windows demandera une fois, uniquement pour copier le plugiciel : choisissez Oui.',
     },
     declined: {
       title: 'L’autorisation a été refusée.',
-      text: 'Le plugiciel ne peut pas être installé sans elle. Réessayez et choisissez « Oui ».',
+      text: 'Sans elle, le plugiciel reste dehors. Réessayez et choisissez Oui.',
     },
-    pluginFailed: 'Le plugiciel n’a pas pu être installé.',
-    noPlugin: 'Le plugiciel manque dans cette copie de YestPlay. Réinstallez YestPlay.',
+    pluginFailed: 'L’installation du plugiciel a échoué.',
+    noPlugin: 'Le plugiciel est absent de cette copie de YestPlay. Réinstaller YestPlay devrait régler cela.',
   },
 }

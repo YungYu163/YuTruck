@@ -1,6 +1,6 @@
 import type { Strings } from '.'
 import { strings as polish } from './pl_pl'
 
-/** Silesian: Polish's words for now, as the companion's (Silesian's speakers read Polish, and a poorly written
- * Silesian would be worse than none: it waits for a native speaker). Polish's dates and numbers. */
+/** Silesian rides on the Polish text for now: its readers read Polish, and guessed Silesian would
+ * serve them worse than honest Polish until a native speaker can write it. Polish dates and numbers. */
 export const strings: Strings = { ...polish, locale: 'pl-PL' }

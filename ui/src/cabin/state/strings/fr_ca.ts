@@ -1,8 +1,8 @@
 import type { Strings } from '.'
 import { strings as france } from './fr_fr'
 
-/** French (Canada): France's French, with Québec's usage where it differs (the game's "traversier" and
- * "halte routière", Apple's "Balados"). */
+/** Canadian French: the France text underneath, with Québec's words where they differ — the game's
+ * traversier and halte routière, and Balados for podcasts. */
 export const strings: Strings = {
   ...france,
   locale: 'fr-CA',
