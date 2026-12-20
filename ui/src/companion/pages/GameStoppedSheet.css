@@ -1,0 +1,134 @@
+/* YestPlay 地圖準備已停止彈窗（companion 重寫第四頁）：
+   與 companion 深 petrol 主題同一套——深青外殼、冰青邊框、
+   琥珀高亮、大圓角＋右下小角的自家幾何。
+   class 一律加 .cp-gamestopped 前綴且為本頁獨有，不掛 .cp-sheet，
+   因此不受 companion.css 載入次序影響（避免重演 LanguageSheet
+   外殼被深灰底覆蓋的問題）。只樣式化本彈窗，不動其他頁面、
+   不改開啟邏輯。 */
+
+.cp-gamestopped-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: rgb(2 18 26 / 0.55);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  animation: cp-gamestopped-veil 400ms ease both;
+}
+
+@keyframes cp-gamestopped-veil {
+  from {
+    opacity: 0;
+  }
+}
+
+.cp-gamestopped {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(420px, calc(100vw - 48px));
+  padding: 24px;
+  border: 1px solid rgb(125 225 242 / 0.2);
+  border-radius: 24px 24px 24px 8px;
+  background:
+    radial-gradient(420px 260px at 92% -10%, rgb(18 181 203 / 0.22), transparent 64%),
+    radial-gradient(360px 300px at -14% 112%, rgb(255 183 3 / 0.1), transparent 62%),
+    linear-gradient(160deg, rgb(6 45 59 / 0.98), rgb(3 25 35 / 0.98));
+  box-shadow:
+    0 30px 80px rgb(0 0 0 / 0.55),
+    inset 3px 0 0 #ffb703,
+    inset 0 1px 0 rgb(255 255 255 / 0.09);
+  color: var(--text);
+  animation: cp-gamestopped-in 650ms var(--spring, ease) both;
+}
+
+@keyframes cp-gamestopped-in {
+  from {
+    opacity: 0;
+    transform: translateY(26px) scale(0.96);
+  }
+}
+
+.cp-gamestopped .cp-gamestopped-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.cp-gamestopped .cp-gamestopped-badge {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid rgb(255 209 102 / 0.35);
+  border-radius: 14px 14px 14px 5px;
+  background: linear-gradient(150deg, rgb(146 98 4 / 0.55), rgb(74 48 2 / 0.55));
+  box-shadow:
+    0 8px 24px rgb(255 183 3 / 0.18),
+    inset 0 1px 0 rgb(255 255 255 / 0.14);
+  color: #ffd166;
+}
+
+.cp-gamestopped .cp-gamestopped-badge svg {
+  width: 24px;
+  height: 24px;
+}
+
+.cp-gamestopped .cp-gamestopped-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  color: #fff;
+}
+
+.cp-gamestopped .cp-gamestopped-text {
+  margin: 0;
+  font-size: 15.5px;
+  line-height: 1.65;
+  color: var(--text);
+}
+
+.cp-gamestopped .cp-gamestopped-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+.cp-gamestopped .cp-gamestopped-ok {
+  flex: 0 0 auto;
+  margin-left: auto;
+  min-width: 112px;
+  height: 46px;
+  padding: 0 28px;
+  border: 0;
+  border-radius: 99px;
+  background: linear-gradient(160deg, #ffd166, #ffb703);
+  color: #2a1c00;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgb(255 183 3 / 0.25);
+  transition:
+    transform 300ms ease,
+    box-shadow 300ms ease;
+}
+
+.cp-gamestopped .cp-gamestopped-ok:hover {
+  transform: scale(1.03);
+}
+
+.cp-gamestopped .cp-gamestopped-ok:active {
+  transform: scale(0.96);
+}
+
+.cp-gamestopped .cp-gamestopped-ok:focus-visible {
+  outline: 2px solid #8fe7f5;
+  outline-offset: 3px;
+}
