@@ -5,7 +5,7 @@ import type { Customizations } from '../../shared/customize'
 import type { MapProgress } from '../mapProgress'
 import type { HostStatus } from '../useHostStatus'
 import type { SettingsState } from '../useSettings'
-import type { CompanionWords } from './words'
+import type { CompanionWords, ResolvedCompanionWords } from './words'
 
 /** What each of the companion's pages is given. */
 export interface PageProps {
@@ -14,7 +14,7 @@ export interface PageProps {
   setup: SetupState
   /** What's set up read again (a game installed into from the Setup page). */
   refreshSetup(): void
-  cw: CompanionWords
+  cw: ResolvedCompanionWords
   /** What a check of each game set up found (the Setup and Map pages show it), by its folder, once checked. */
   checks: Record<string, GameCheck>
   /** The maps being prepared, as the Map page's bar and the sidebar show them (mapProgress.ts). */

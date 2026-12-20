@@ -128,10 +128,7 @@ export function MapPage(props: PageProps) {
       )}
       {building && (
         <Group place={4}>
-          <Row
-            title="基礎層同步準備中"
-            detail="原版與 MOD 存檔共用同一基礎層，進度同步顯示；基礎層完成後，原版存檔直接就緒，MOD 存檔只繼續差異部分。"
-          />
+          <Row title={cw.map.baseLayer.title} detail={cw.map.baseLayer.detail} />
         </Group>
       )}
       {map.state === 'ready' && !watched && !building && (
@@ -163,12 +160,12 @@ export function MapPage(props: PageProps) {
       {map.state === 'failed' && <Note tone="bad">{map.error}</Note>}
       {map.state === 'notAllowed' && <Note tone="bad">{hvtMapMessage(code)}</Note>}
       {settings && (
-        <Group title="效能模式" place={4}>
+        <Group title={cw.map.perf.title} place={4}>
           {(
             [
-              ['low', '低配', '較少執行緒、關 3D 建築、30fps，遊戲優先流暢'],
-              ['balanced', '平衡', '一半執行緒、建築開啟、60fps（預設）'],
-              ['high', '高配', '更多執行緒快速準備（約 80% CPU，閒置執行緒超前預算）、細節全開、60fps'],
+              ['low', cw.map.perf.low.title, cw.map.perf.low.detail],
+              ['balanced', cw.map.perf.balanced.title, cw.map.perf.balanced.detail],
+              ['high', cw.map.perf.high.title, cw.map.perf.high.detail],
             ] as const
           ).map(([mode, title, detail]) => (
             <Row

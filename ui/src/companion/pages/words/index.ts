@@ -8,6 +8,14 @@
  *
  * The translations other than English and Turkish were written without a native speaker's review yet.
  */
+/** The performance mode picker on the map page: its heading and the three modes. */
+export interface PerfWords {
+  title: string
+  low: { title: string; detail: string }
+  balanced: { title: string; detail: string }
+  high: { title: string; detail: string }
+}
+
 export interface CompanionWords {
   sections: Record<SectionId, string>
   /** YestPlay's fork identity: tagline, attribution and its native reefer feature. */
@@ -164,6 +172,11 @@ export interface CompanionWords {
     /** Waiting for memory to be free: the page's title, the screen's banner, and the note (`{needed}`,
      * `{free}`: gigabytes). */
     memory: { title: string; banner: { title: string; text: string }; note: { title: string; text: string } }
+    /** YestPlay's performance mode picker and the shared base-layer note. Optional in a language file
+     * until it is translated; `companionWords` fills in the English below, so the page never shows
+     * another language's words. */
+    perf?: PerfWords
+    baseLayer?: { title: string; detail: string }
   }
   setup: {
     title: string
@@ -312,9 +325,42 @@ const WORDS: Record<string, CompanionWords> = Object.fromEntries(
   ),
 )
 
+/** English for the map page's YestPlay-only words, for a language that hasn't translated them yet. */
+const PERF_ENGLISH: PerfWords = {
+  title: 'Performance mode',
+  low: { title: 'Low', detail: 'Fewer threads, 3D buildings off, 30fps — the game stays smooth first' },
+  balanced: { title: 'Balanced', detail: 'Half the threads, buildings on, 60fps (default)' },
+  high: {
+    title: 'High',
+    detail: 'More threads for faster preparation (about 80% CPU, idle threads work ahead), full detail, 60fps',
+  },
+}
+const BASE_LAYER_ENGLISH = {
+  title: 'Shared base layer preparing',
+  detail:
+    'Vanilla and modded profiles share one base layer and their progress moves together. Once it is ready, vanilla profiles are done at once and modded ones only continue with their differences.',
+}
+
+/** Companion words with the map page's YestPlay-only words always present (English where untranslated). */
+export type ResolvedCompanionWords = CompanionWords & {
+  map: CompanionWords['map'] & { perf: PerfWords; baseLayer: { title: string; detail: string } }
+}
+
 /** The companion's words in the game's language `code` (`tr_tr`), English for one without. */
-export function companionWords(code: string): CompanionWords {
-  return WORDS[code] ?? WORDS.en_us
+const RESOLVED = new Map<string, ResolvedCompanionWords>()
+
+export function companionWords(code: string): ResolvedCompanionWords {
+  const words = WORDS[code] ?? WORDS.en_us
+  if (words.map.perf && words.map.baseLayer) return words as ResolvedCompanionWords
+  const key = WORDS[code] ? code : 'en_us'
+  const cached = RESOLVED.get(key)
+  if (cached) return cached
+  const resolved: ResolvedCompanionWords = {
+    ...words,
+    map: { ...words.map, perf: words.map.perf ?? PERF_ENGLISH, baseLayer: words.map.baseLayer ?? BASE_LAYER_ENGLISH },
+  }
+  RESOLVED.set(key, resolved)
+  return resolved
 }
 
 export function companionLanguages(): string[] {

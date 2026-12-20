@@ -149,6 +149,16 @@ export const words: CompanionWords = {
     fast: '加快地图准备',
     fastDetail: '使用除一个以外的全部处理器执行绪，以及最多 80% 内存，为 YestPlay 与 Windows 留下运作空间。适合两方面资源都充裕的电脑。',
     inCab: '驾驶室内',
+    perf: {
+      title: '性能模式',
+      low: { title: '低配', detail: '较少线程、关闭 3D 建筑、30fps，游戏优先流畅' },
+      balanced: { title: '平衡', detail: '一半线程、建筑开启、60fps（默认）' },
+      high: { title: '高配', detail: '更多线程快速准备（约 80% CPU，空闲线程提前计算）、细节全开、60fps' },
+    },
+    baseLayer: {
+      title: '基础层同步准备中',
+      detail: '原版与 MOD 存档共用同一基础层，进度同步显示；基础层完成后，原版存档直接就绪，MOD 存档只继续差异部分。',
+    },
     built: '于 {date} 完成准备',
     notBuilt: '仍未准备',
     profiles: '你的玩家档案',
