@@ -2,51 +2,70 @@ import { useEffect, useState } from 'react'
 import { useLive } from '../state/store'
 import { GROWS_FROM_KMH, mapGrows, UNTOUCHED_MS } from './mapGrows'
 
-/** What counts as using the screen: the pointer moved (the interaction key held), pressed, the wheel, a key. */
-const USES = ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const
+/**
+ * Input that counts as the driver using the screen: pointer movement (which
+ * only happens while the interaction key is held), a press, the wheel, or a
+ * key press.
+ */
+const ACTIVITY_EVENTS = ['pointermove', 'pointerdown', 'wheel', 'keydown'] as const
 
-/** When the screen was last used (the page's clock, ms): the page coming up counts as a use. */
-let lastUse = performance.now()
-const usedListeners = new Set<() => void>()
+/**
+ * Page-clock timestamp of the most recent activity. Loading the page counts
+ * as activity, so the map cannot grow the instant the dashboard appears.
+ * Tracked at module level because the screen can be touched while no
+ * dashboard is mounted, and that touch must still reset the idle timer.
+ */
+let lastActivityAt = performance.now()
+
+type ActivityListener = () => void
+const activityListeners = new Set<ActivityListener>()
+
+function noteActivity(): void {
+  lastActivityAt = performance.now()
+  for (const listener of activityListeners) listener()
+}
+
 if (typeof window !== 'undefined') {
-  for (const use of USES) {
-    window.addEventListener(
-      use,
-      () => {
-        lastUse = performance.now()
-        for (const listener of usedListeners) listener()
-      },
-      { passive: true, capture: true },
-    )
+  for (const eventName of ACTIVITY_EVENTS) {
+    window.addEventListener(eventName, noteActivity, { passive: true, capture: true })
   }
 }
 
 /**
- * Whether the Dashboard's map has grown to fill it (Dashboard.tsx), while `on`: the truck driving at 30 km/h or
- * more and the screen untouched 30 s (owner 2026-11-03). Any use of the screen, or the truck slowing below it,
- * brings the widgets back.
+ * Whether the dashboard map should currently be expanded to fill the panel.
+ *
+ * Expansion requires the feature to be switched on, the truck to be moving
+ * at {@link GROWS_FROM_KMH} or faster, and the screen to have been left
+ * alone for {@link UNTOUCHED_MS}. Touching the screen or slowing down
+ * shrinks the map back and brings the widgets with it.
  */
 export function useMapGrown(on: boolean): boolean {
-  const fast = useLive((state) => Math.abs(state.telemetry?.speed ?? 0) * 3.6 >= GROWS_FROM_KMH)
-  const [grown, setGrown] = useState(false)
+  const fastEnough = useLive((state) => Math.abs(state.telemetry?.speed ?? 0) * 3.6 >= GROWS_FROM_KMH)
+  const [idleLongEnough, setIdleLongEnough] = useState(false)
+
   useEffect(() => {
-    if (!on || !fast) {
-      setGrown(false)
+    if (!on || !fastEnough) {
+      setIdleLongEnough(false)
       return
     }
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const check = () => {
-      clearTimeout(timer)
-      const untouched = performance.now() - lastUse
-      setGrown(mapGrows(true, GROWS_FROM_KMH, untouched))
-      if (untouched < UNTOUCHED_MS) timer = setTimeout(check, UNTOUCHED_MS - untouched)
+    let wakeUp: ReturnType<typeof setTimeout> | undefined
+    const reevaluate = () => {
+      clearTimeout(wakeUp)
+      const untouchedMs = performance.now() - lastActivityAt
+      // Speed and the on/off switch are already known-good in this branch,
+      // so the shared predicate is asked only about the idle duration.
+      setIdleLongEnough(mapGrows(true, GROWS_FROM_KMH, untouchedMs))
+      if (untouchedMs < UNTOUCHED_MS) {
+        wakeUp = setTimeout(reevaluate, UNTOUCHED_MS - untouchedMs)
+      }
     }
-    check()
-    usedListeners.add(check)
+    reevaluate()
+    activityListeners.add(reevaluate)
     return () => {
-      clearTimeout(timer)
-      usedListeners.delete(check)
+      clearTimeout(wakeUp)
+      activityListeners.delete(reevaluate)
     }
-  }, [on, fast])
-  return on && fast && grown
+  }, [on, fastEnough])
+
+  return on && fastEnough && idleLongEnough
 }

@@ -1,10 +1,18 @@
-/** How long the screen goes untouched before the Dashboard's map grows, ms (owner 2026-10-22). */
+/** Idle time, in milliseconds, before the dashboard map takes over the whole panel. */
 export const UNTOUCHED_MS = 30_000
-/** From how fast (km/h) it grows (owner 2026-11-03: "after we pass 30 km/h"; stopping, no need for it). */
+
+/** Road speed, in km/h, from which that takeover is allowed at all. */
 export const GROWS_FROM_KMH = 30
 
-/** Whether the Dashboard's map grows now: `on` (the setting, and widgets to make room from), the truck at `kmh`
- * (either way) of [`GROWS_FROM_KMH`] or more, the screen untouched `untouchedMs` of [`UNTOUCHED_MS`] or more. */
+/**
+ * Decide whether the map may expand right now. Three things must line up: the
+ * feature is enabled (and there are widgets to displace), the truck is moving
+ * at least {@link GROWS_FROM_KMH} in either direction, and nobody has touched
+ * the screen for at least {@link UNTOUCHED_MS}.
+ */
 export function mapGrows(on: boolean, kmh: number, untouchedMs: number): boolean {
-  return on && Math.abs(kmh) >= GROWS_FROM_KMH && untouchedMs >= UNTOUCHED_MS
+  if (!on) return false
+  const movingFastEnough = Math.abs(kmh) >= GROWS_FROM_KMH
+  const leftAloneLongEnough = untouchedMs >= UNTOUCHED_MS
+  return movingFastEnough && leftAloneLongEnough
 }

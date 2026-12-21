@@ -1,29 +1,39 @@
 import { describe, expect, it } from 'vitest'
 import { type NowPlayingSource, shownSource } from './nowPlaying'
 
-const none: Record<NowPlayingSource, boolean> = { video: false, spotify: false, appleMusic: false, youtubeMusic: false }
-const only = (...sources: NowPlayingSource[]) => ({ ...none, ...Object.fromEntries(sources.map((s) => [s, true])) })
+const allOff: Record<NowPlayingSource, boolean> = {
+  video: false,
+  spotify: false,
+  appleMusic: false,
+  youtubeMusic: false,
+}
 
-describe("the Dashboard's Now Playing", () => {
-  it('shows what plays, the video first when two do', () => {
-    expect(shownSource(only('appleMusic'), only('video', 'appleMusic'), null)).toBe('appleMusic')
-    expect(shownSource(only('video', 'appleMusic'), only('video', 'appleMusic'), null)).toBe('video')
+function flags(...on: NowPlayingSource[]): Record<NowPlayingSource, boolean> {
+  const result = { ...allOff }
+  for (const source of on) result[source] = true
+  return result
+}
+
+describe('shownSource', () => {
+  it('prefers whatever is playing, video winning a tie', () => {
+    expect(shownSource(flags('appleMusic'), flags('video', 'appleMusic'), null)).toBe('appleMusic')
+    expect(shownSource(flags('video', 'appleMusic'), flags('video', 'appleMusic'), null)).toBe('video')
   })
 
-  it('keeps the song between two songs, not the paused video under it', () => {
-    // Apple Music played; for a moment between songs nothing plays, and a paused video is there.
-    expect(shownSource(none, only('video', 'appleMusic'), 'appleMusic')).toBe('appleMusic')
+  it('keeps the last song through the gap before the next one', () => {
+    // Nothing playing for a moment, a paused video waiting underneath.
+    expect(shownSource(allOff, flags('video', 'appleMusic'), 'appleMusic')).toBe('appleMusic')
   })
 
-  it('shows what played last once it is paused, while it still has something', () => {
-    expect(shownSource(none, only('video', 'spotify'), 'spotify')).toBe('spotify')
-    // Gone (signed out, say): the first that has something.
-    expect(shownSource(none, only('video'), 'spotify')).toBe('video')
+  it('keeps the last source while paused, until it empties', () => {
+    expect(shownSource(allOff, flags('video', 'spotify'), 'spotify')).toBe('spotify')
+    // Signed out / emptied: fall back to the first source with content.
+    expect(shownSource(allOff, flags('video'), 'spotify')).toBe('video')
   })
 
-  it('shows the first that has something when nothing has played, and Not Playing with nothing at all', () => {
-    expect(shownSource(none, only('appleMusic', 'youtubeMusic'), null)).toBe('appleMusic')
-    expect(shownSource(none, none, null)).toBeNull()
-    expect(shownSource(none, none, 'spotify')).toBeNull()
+  it('falls back to the first loaded source, then to nothing', () => {
+    expect(shownSource(allOff, flags('appleMusic', 'youtubeMusic'), null)).toBe('appleMusic')
+    expect(shownSource(allOff, allOff, null)).toBeNull()
+    expect(shownSource(allOff, allOff, 'spotify')).toBeNull()
   })
 })

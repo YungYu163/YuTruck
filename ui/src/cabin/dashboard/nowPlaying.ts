@@ -1,24 +1,33 @@
-/** What the Dashboard's Now Playing can show: YouTube's video, the Spotify app, Apple Music (the Music app),
- * YouTube Music. In this order when two play at once. */
+/**
+ * Sources the Now Playing widget can present, in the order they win when
+ * several of them are audible at the same time: video first, then the three
+ * music players.
+ */
 export const NOW_PLAYING_ORDER = ['video', 'spotify', 'appleMusic', 'youtubeMusic'] as const
 
 export type NowPlayingSource = (typeof NOW_PLAYING_ORDER)[number]
 
 /**
- * What Now Playing shows: what plays (in `NOW_PLAYING_ORDER` when more than one does); nothing playing, what
- * played last while it still has something (a song paused, or between two songs, stays shown rather than a
- * paused video taking its place for the moment); else the first that has something; else nothing (`null`: Not
- * Playing).
+ * Pick which source Now Playing presents.
+ *
+ * A source that is actually playing always wins, with ties settled by
+ * {@link NOW_PLAYING_ORDER}. When nothing is playing, the source heard most
+ * recently keeps the slot for as long as it still has content loaded, which
+ * stops a paused video from stealing the widget during the gap between two
+ * songs. Failing that, the first source holding anything is shown, and if
+ * every source is empty the result is `null` (the widget's idle face).
  */
 export function shownSource(
   playing: Record<NowPlayingSource, boolean>,
   has: Record<NowPlayingSource, boolean>,
   last: NowPlayingSource | null,
 ): NowPlayingSource | null {
-  return (
-    NOW_PLAYING_ORDER.find((each) => playing[each]) ??
-    (last !== null && has[last] ? last : undefined) ??
-    NOW_PLAYING_ORDER.find((each) => has[each]) ??
-    null
-  )
+  for (const source of NOW_PLAYING_ORDER) {
+    if (playing[source]) return source
+  }
+  if (last !== null && has[last]) return last
+  for (const source of NOW_PLAYING_ORDER) {
+    if (has[source]) return source
+  }
+  return null
 }

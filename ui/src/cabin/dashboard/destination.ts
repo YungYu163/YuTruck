@@ -7,23 +7,39 @@ import type { Point } from '../maps/route'
 import type { Strings } from '../state/strings'
 
 /**
- * Where the truck is headed, for the Dashboard's destination widget: the job (its pickup, then its
- * delivery, as the game reports it: companies and cities in the game's language), or else where the game's
- * route ends (a point the player put on the map: named after the nearest city), or nothing.
+ * Everything the dashboard's destination widget needs for one frame: a small
+ * heading saying what kind of stop this is, the place itself, an optional
+ * line under it, a detail line, and whether the delivery is running late.
+ *
+ * The stop comes from the current job when there is one (the pickup before
+ * loading, the delivery afterwards, with company and city names as the game
+ * reports them). Without a job it falls back to the end of the game's route,
+ * named after the closest city on the map. With neither, there is no view.
  */
 export interface DestinationView {
-  /** What it is: "Delivery", "Pickup", "Destination". */
+  /** Heading word, e.g. the localised "Delivery", "Pickup" or "Destination". */
   kicker: string
   title: string
-  /** The city under a company's name. */
+  /** City shown beneath a company title; `null` when the title stands alone. */
   subtitle: string | null
-  /** The deadline and distance, the cargo, or the arrival and distance. */
+  /** Deadline/arrival plus distance, or the cargo line at pickup. */
   detail: string
-  /** Past the delivery deadline. */
+  /** True once the delivery deadline is missed or projected to be missed. */
   late: boolean
 }
 
-/** A day of the week (day 0 is a Monday) and the time (by the clock's `style`), or only the time if it's today. */
+const MINUTES_PER_DAY = 1440
+
+/** Whole days elapsed at a game timestamp (minutes since the epoch Monday). */
+function dayNumber(minutes: number): number {
+  return Math.floor(minutes / MINUTES_PER_DAY)
+}
+
+/**
+ * Render a deadline as a clock time, prefixed with its weekday (day 0 of the
+ * game calendar is a Monday) unless it falls on the same day as `now`.
+ * Non-finite inputs degrade to the bare formatted time.
+ */
 export function formatDeadline(
   deadline: number,
   now: number,
@@ -32,22 +48,133 @@ export function formatDeadline(
 ): string {
   const time = formatGameTime(deadline, style)
   if (!Number.isFinite(deadline) || !Number.isFinite(now)) return time
-  const day = ((Math.floor(deadline / 1440) % 7) + 7) % 7
-  return Math.floor(deadline / 1440) === Math.floor(now / 1440) ? time : `${days[day] ?? ''} ${time}`.trim()
+  if (dayNumber(deadline) === dayNumber(now)) return time
+  const weekday = ((dayNumber(deadline) % 7) + 7) % 7
+  const dayName = days[weekday] ?? ''
+  return `${dayName} ${time}`.trim()
 }
 
-/** The city nearest `at` (game metres), by its name as the map shows it; `null` without any. */
+/**
+ * Name of the city label closest to a point given in game metres, spelled
+ * the way the map itself spells it. Non-city labels are ignored, the first
+ * label wins an exact tie, and the result is `null` when no city is known.
+ */
 export function nearestCity(at: Point, labels: readonly MapLabel[]): string | null {
   const target = toLngLat(at[0], at[1])
-  let best: { label: MapLabel; distance: number } | null = null
+  let closest: MapLabel | null = null
+  let closestDistance = Number.POSITIVE_INFINITY
   for (const label of labels) {
     if (label.kind !== 'city') continue
     const distance = metresBetween(target, label.at)
-    if (!best || distance < best.distance) best = { label, distance }
+    if (closest === null || distance < closestDistance) {
+      closest = label
+      closestDistance = distance
+    }
   }
-  return best && labelLines(best.label.name, best.label.localized).first
+  if (closest === null) return null
+  return labelLines(closest.name, closest.localized).first
 }
 
+/** A finite, strictly positive reading, or `null` when the value is unusable. */
+function positiveOrNull(value: number | undefined): number | null {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? value : null
+}
+
+/** Company over city when both are known; otherwise the city alone. */
+function placeLines(company: string, city: string): { title: string; subtitle: string | null } {
+  return company ? { title: company, subtitle: city } : { title: city, subtitle: null }
+}
+
+interface RouteFigures {
+  /** Metres of route remaining, when navigation reports a usable figure. */
+  metresLeft: number | null
+  /** Minutes of route remaining, when navigation reports a usable figure. */
+  minutesLeft: number | null
+}
+
+function routeFigures(telemetry: Telemetry | null): RouteFigures {
+  const metresLeft = positiveOrNull(telemetry?.navigationDistance)
+  const rawSeconds = telemetry?.navigationTime
+  const minutesLeft =
+    rawSeconds !== undefined && Number.isFinite(rawSeconds) && rawSeconds >= 0 ? rawSeconds / 60 : null
+  return { metresLeft, minutesLeft }
+}
+
+/** Pickup face: where to collect, and what is waiting there. */
+function pickupView(job: JobInfo, text: Strings): DestinationView {
+  const massKg = positiveOrNull(job.cargoMass) ?? 0
+  const tonnes = (massKg / 1000).toFixed(1).replace('.', text.decimal)
+  const cargoLine = job.cargo ? `${job.cargo} · ${tonnes} t` : `${tonnes} t`
+  return {
+    kicker: text.pickup,
+    ...placeLines(job.sourceCompany, job.sourceCity),
+    detail: cargoLine,
+    late: false,
+  }
+}
+
+interface DeliveryContext {
+  /** The player's own game time; lateness is judged against this. */
+  now: number
+  /** Cab clock reading; displayed times follow this (Convoy/time-zone aware). */
+  cab: number
+  route: RouteFigures
+  text: Strings
+  clock: ClockStyle
+  mph: boolean
+}
+
+/** Delivery face: where the load goes, by when, and how far is left. */
+function deliveryView(job: JobInfo, ctx: DeliveryContext): DestinationView {
+  const { now, cab, route, text, clock, mph } = ctx
+
+  const plannedKm = positiveOrNull(job.plannedDistanceKm) ?? 0
+  let distance: string
+  if (route.metresLeft !== null) {
+    distance = formatTripDistance(route.metresLeft, text.decimal, mph)
+  } else if (mph) {
+    distance = `${Math.round((plannedKm * 1000) / 1609.344)} mi`
+  } else {
+    distance = `${plannedKm} km`
+  }
+
+  const hasDeadline = job.deliveryTime > 0
+  // Minutes to spare at the current ETA; negative means the load will be
+  // late even though the deadline itself has not passed yet, which is worth
+  // warning about while there is still time to hurry.
+  const slack =
+    hasDeadline && route.metresLeft !== null && route.minutesLeft !== null
+      ? job.deliveryTime - (now + route.minutesLeft)
+      : null
+  const late = hasDeadline && (now > job.deliveryTime || (slack !== null && slack < 0))
+
+  let deadlineText: string | null = null
+  if (hasDeadline) {
+    if (!late) {
+      // Shift the deadline onto the cab clock so it reads in the same frame
+      // as the "today" it is compared against.
+      const shown = formatDeadline(job.deliveryTime + (cab - now), cab, text.days, clock)
+      deadlineText = text.arriveBy(shown)
+    } else if (slack !== null && slack < 0 && now <= job.deliveryTime) {
+      deadlineText = `${text.late} ${formatTripTime(-slack, text)}`
+    } else {
+      deadlineText = text.late
+    }
+  }
+
+  return {
+    kicker: text.delivery,
+    ...placeLines(job.destinationCompany, job.destinationCity),
+    detail: deadlineText ? `${deadlineText} · ${distance}` : distance,
+    late,
+  }
+}
+
+/**
+ * Build the destination widget's view for the current frame, or `null` when
+ * there is nothing to head towards. See {@link DestinationView} for the
+ * job-versus-route precedence.
+ */
 export function destinationView(
   job: JobInfo | null,
   routeEnd: Point | null,
@@ -58,70 +185,25 @@ export function destinationView(
   clock: ClockStyle = HOURS_24,
   mph = false,
 ): DestinationView | null {
-  // Late or not by the player's own time, as the job's; shown by the cab's clock (a Convoy session's, in
-  // the time zone where the truck is: `cabClock`).
   const now = telemetry && Number.isFinite(telemetry.gameTime) ? telemetry.gameTime : 0
   const cabRaw = telemetry ? cabClock(telemetry, clockShift) : 0
   const cab = Number.isFinite(cabRaw) ? cabRaw : now
-  const routeLeft =
-    telemetry && Number.isFinite(telemetry.navigationDistance) && telemetry.navigationDistance > 0
-      ? telemetry.navigationDistance
-      : null
-  const routeMinutes =
-    telemetry && Number.isFinite(telemetry.navigationTime) && telemetry.navigationTime >= 0
-      ? telemetry.navigationTime / 60
-      : null
+  const route = routeFigures(telemetry)
+
   if (job) {
-    if (!job.cargoLoaded) {
-      const tonnes = ((Number.isFinite(job.cargoMass) && job.cargoMass > 0 ? job.cargoMass : 0) / 1000)
-        .toFixed(1)
-        .replace('.', text.decimal)
-      return {
-        kicker: text.pickup,
-        title: job.sourceCompany || job.sourceCity,
-        subtitle: job.sourceCompany ? job.sourceCity : null,
-        detail: job.cargo ? `${job.cargo} · ${tonnes} t` : `${tonnes} t`,
-        late: false,
-      }
-    }
-    const plannedKm = Number.isFinite(job.plannedDistanceKm) && job.plannedDistanceKm > 0 ? job.plannedDistanceKm : 0
-    const distance =
-      routeLeft !== null
-        ? formatTripDistance(routeLeft, text.decimal, mph)
-        : mph
-          ? `${Math.round((plannedKm * 1000) / 1609.344)} mi`
-          : `${plannedKm} km`
-    // Projected lateness: warn while there is still time to hurry, not only once the deadline passes.
-    const slack =
-      job.deliveryTime > 0 && routeLeft !== null && routeMinutes !== null
-        ? job.deliveryTime - (now + routeMinutes)
-        : null
-    const late = job.deliveryTime > 0 && (now > job.deliveryTime || (slack !== null && slack < 0))
-    const deadline =
-      job.deliveryTime > 0
-        ? late
-          ? slack !== null && slack < 0 && now <= job.deliveryTime
-            ? `${text.late} ${formatTripTime(-slack, text)}`
-            : text.late
-          : text.arriveBy(formatDeadline(job.deliveryTime + (cab - now), cab, text.days, clock))
-        : null
-    return {
-      kicker: text.delivery,
-      title: job.destinationCompany || job.destinationCity,
-      subtitle: job.destinationCompany ? job.destinationCity : null,
-      detail: deadline ? `${deadline} · ${distance}` : distance,
-      late,
-    }
+    return job.cargoLoaded ? deliveryView(job, { now, cab, route, text, clock, mph }) : pickupView(job, text)
   }
-  if (routeEnd && telemetry && routeLeft !== null && routeMinutes !== null) {
-    const minutes = routeMinutes
+
+  if (routeEnd && telemetry && route.metresLeft !== null && route.minutesLeft !== null) {
+    const arrival = formatDeadline(Math.round(cab + route.minutesLeft), cab, text.days, clock)
     return {
       kicker: text.destination,
       title: nearestCity(routeEnd, labels) ?? text.mapPoint,
       subtitle: null,
-      detail: `${formatDeadline(Math.round(cab + minutes), cab, text.days, clock)} ${text.arrival} · ${formatTripTime(minutes, text)}`,
+      detail: `${arrival} ${text.arrival} · ${formatTripTime(route.minutesLeft, text)}`,
       late: false,
     }
   }
+
   return null
 }

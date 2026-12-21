@@ -1,8 +1,14 @@
 /**
- * Overspeed with hysteresis, on the displayed (rounded) numbers: turns red above the limit, and only
- * clears once a full unit under it, so hovering at the boundary does not flicker every frame.
+ * Overspeed warning state for one frame, with a one-unit dead band.
+ *
+ * The warning switches on only once the shown speed passes the limit, and
+ * switches off only once it falls a whole unit below the limit, so sitting
+ * exactly on the boundary does not make the readout flicker. Readings that
+ * are not finite, or a missing/non-positive limit, never warn.
  */
 export function nextOverSpeed(wasOver: boolean, speed: number, limit: number): boolean {
-  if (!Number.isFinite(speed) || !Number.isFinite(limit) || limit <= 0) return false
-  return wasOver ? speed > limit - 1 : speed > limit
+  const usable = Number.isFinite(speed) && Number.isFinite(limit) && limit > 0
+  if (!usable) return false
+  const threshold = wasOver ? limit - 1 : limit
+  return speed > threshold
 }

@@ -1,4 +1,8 @@
-/* Dashboard: map tile (most of the space) + a column of three one-job widgets. */
+/*
+ * YestPlay 儀表板：地圖佔主要畫面，右側一欄三張深青大字卡（轉向提示／正在播放／目的地）。
+ * 根節點只定四邊與間距，定位沿用 shell.css 的 .screen，絕不在這裏覆蓋 position，
+ * 以免面板高度塌陷（駕駛室 app 的既有教訓）。
+ */
 .screen.dashboard {
   left: var(--content-left, 170px);
   right: var(--edge);
@@ -8,12 +12,21 @@
   gap: var(--tile-gap, 16px);
 }
 
-/* --- Widgets -------------------------------------------------------------------------------------- */
+/* --- 右欄 ------------------------------------------------------------------------------------------ */
 
-/* About a third of the width, on every screen: the map keeps its share on a small one (the 7" Scania, its
-   UI scaled up), and the widgets compact themselves to fit (below). Over the map's tile, which is laid out the
-   whole width (below). */
+/*
+ * 右欄約佔三分之一寬，任何屏幕尺寸皆然：小屏幕（7 吋 Scania、介面放大）地圖仍保住份額，
+ * 卡片在欄內自行壓縮（見文末 container query）。欄浮在全寬地圖磚之上（下述擴縮機制）。
+ * 深青令牌只掛在右欄：卡面玻璃改深青、文字改冰白／深青墨，淺色外觀另有一套；
+ * 正在播放卡的 words-dark／words-light 在卡本身覆寫 --text，封面對比判定不受影響。
+ * 降低透明度設定在 .glass 本身覆寫 --glass-system，優先級高於這裏的繼承值，照常變實色。
+ */
 .widgets {
+  --yp-ice: #7fe7dc;
+  --yp-amber: #ffb547;
+  --text: #eefafd;
+  --text-dim: rgb(238 250 253 / 0.72);
+  --glass-system: rgb(10 52 64 / 0.66);
   position: absolute;
   top: 0;
   right: 0;
@@ -23,32 +36,35 @@
   flex-direction: column;
   gap: var(--tile-gap, 16px);
   container: widgets / size;
+  color: var(--text);
+  transition: transform var(--motion-duration) var(--motion-ease);
 }
 
-/* No widget to show (Dashboard.tsx): the map takes the whole width. */
+.shell.appearance-light .dashboard .widgets {
+  --yp-ice: #0b7f8c;
+  --yp-amber: #a85f00;
+  --text: #07303a;
+  --text-dim: rgb(7 48 58 / 0.68);
+  --glass-system: rgb(233 244 244 / 0.72);
+}
+
+/* 三張卡全無內容（Dashboard.tsx）：右欄收起，地圖佔滿全寬。 */
 .widgets[hidden] {
   display: none;
 }
 
-/* Left alone (Dashboard.tsx), the map grows to the screen's edge: the column slides off to the right, and the map
-   grows into its room (its width and the gap before it) as it goes; and back, on the same curve. By transforms
-   alone (owner 2026-11-06: changing the map's width each frame laid the screen out and redrew the map at a new
-   size each frame, under 60 fps): the map's tile is laid out the whole width, and what shows of it is cut by its
-   window (MapView.tsx), which slides right as the column does. Its content slides against the window by half as
-   much, so the map stays centred in what shows of it, as it did while the map changed its width; the speeds
-   against it all the way, standing still. Resting with the widgets shown, the content is only as wide as what
-   shows (the map draws no more than that); just before the map grows it becomes the whole width at once, moved
-   so nothing shows a change (Dashboard.tsx: map-wide), and after it has shrunk back, the other way. The column
-   keeps its width all the while, so its widgets never lay themselves out anew. */
-.widgets {
-  transition: transform var(--motion-duration) var(--motion-ease);
-}
-
+/*
+ * 地圖擴縮全程只用 transform：逐幀改地圖寬度會逐幀重新排版並按新尺寸重繪地圖，幀率守不住。
+ * 地圖磚永遠按全寬排版，可見範圍由其窗口（MapView.tsx）裁切；擴展時右欄向右滑出、
+ * 窗口同步右移，地圖內容反向移動一半，令地圖在可見範圍內保持置中，速度感全程不變。
+ * 靜止時內容只繪可見寬度；擴展前一刻先擴至全寬並移位至畫面無跳變（map-wide），
+ * 縮回後反之。右欄寬度全程不變，卡片不會在移動中重新排版。
+ */
 .map-grown .widgets {
   transform: translateX(calc(100% + var(--tile-gap, 16px)));
 }
 
-/* The window and its shadow, short of the column's room (percentages of their own width, the tile's). */
+/* 窗口與其陰影：讓出右欄的空間（百分比以地圖磚自身寬度計）。 */
 .has-widgets:not(.map-grown) :is(.map-window, .map-shadow-moving) {
   transform: translateX(calc(-34.5% - var(--tile-gap, 16px)));
 }
@@ -57,12 +73,12 @@
   transform: translateX(calc(34.5% + var(--tile-gap, 16px)));
 }
 
-/* Resting: the content just what shows. */
+/* 靜止：地圖內容只佔可見寬度。 */
 .has-widgets:not(.map-wide) .map-content {
   left: calc(34.5% + var(--tile-gap, 16px));
 }
 
-/* About to grow, or shrinking: the whole width, centred in what shows. */
+/* 即將擴展或縮回中：內容全寬，在可見範圍內置中。 */
 .has-widgets.map-wide:not(.map-grown) .map-content {
   transform: translateX(calc(17.25% + var(--tile-gap, 16px) / 2));
 }
@@ -71,29 +87,37 @@
   transition: transform var(--motion-duration) var(--motion-ease);
 }
 
-/* A map WestPlay doesn't allow (MapView.tsx): only its words, beside the column (no growing). */
+/* 地圖不獲允許顯示時（MapView.tsx）：只剩文字，在右欄旁邊，不參與擴縮。 */
 .has-widgets:not(.map-grown) .map-blocked {
   margin-right: calc(34.5% + var(--tile-gap, 16px));
 }
 
+/* --- 卡片共通 -------------------------------------------------------------------------------------- */
+
 .widget {
   flex: 1;
-  border-radius: var(--panel-radius);
-  padding: 18px 24px;
+  min-height: 0;
   display: flex;
   align-items: center;
   gap: 18px;
-  min-height: 0;
+  padding: 20px 26px;
+  border-radius: var(--panel-radius);
+  /* 深青描邊加外陰影：保留玻璃的浮起感，邊界在地圖之上仍清晰。 */
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--yp-ice) calc(26% * var(--lg-arrival, 1)), transparent),
+    0 8px 24px rgb(0 0 0 / calc(0.22 * var(--lg-arrival, 1))),
+    0 0 2px rgb(0 0 0 / calc(0.18 * var(--lg-arrival, 1)));
 }
 
-/* A widget that comes and goes (turn-by-turn, the destination): in a slot that grows into the column as it
-   comes (the other widgets making room) and gives the room back as it goes; the column's gap goes with it. */
+/*
+ * 來去自如的卡（轉向提示、目的地）住在槽位裏：出現時槽位在欄內長高、其他卡讓位，
+ * 消失時交回空間，欄的間距隨之增減；長高中卡面只露到槽位所及之處，圓角內裁切。
+ */
 .widget-slot {
   flex: 0 1 0;
   min-height: 0;
   margin-bottom: calc(-1 * var(--tile-gap, 16px));
   display: flex;
-  /* While it grows, the card shows only as far as the slot reaches, within its rounded corners. */
   overflow: hidden;
   border-radius: var(--panel-radius);
   transition:
@@ -106,6 +130,12 @@
   margin-bottom: 0;
 }
 
+/* 槽位內的卡填滿槽位高度。 */
+.widget-slot > .widget {
+  flex: 1;
+  min-width: 0;
+}
+
 .guidance-widget {
   flex-direction: column;
   align-items: stretch;
@@ -113,7 +143,8 @@
   gap: 0;
 }
 
-/* Colour from content: tinted by the album art. */
+/* --- 正在播放 -------------------------------------------------------------------------------------- */
+
 .now-playing {
   position: relative;
   overflow: hidden;
@@ -121,10 +152,10 @@
   flex-direction: column;
   align-items: stretch;
   justify-content: center;
-  gap: 10px;
+  gap: 12px;
 }
 
-/* The album's colours behind the glass: a blurred copy of the art, veiled like the Music app's. */
+/* 封面暈染：模糊放大的一份封面墊在玻璃之後，卡面隨專輯色走；不透明度與 widgets.tsx 的對比估算一致。 */
 .now-playing .np-tint {
   position: absolute;
   inset: 0;
@@ -144,18 +175,25 @@
 .now-playing .np-top {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 18px;
   min-width: 0;
   text-align: left;
+  border-radius: 16px;
+}
+
+.now-playing .np-top:focus-visible,
+.now-playing .controls button:focus-visible {
+  outline: 3px solid var(--yp-ice);
+  outline-offset: 3px;
 }
 
 .now-playing .art {
   position: relative;
-  width: 72px;
-  height: 72px;
   flex: none;
+  width: 80px;
+  height: 80px;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: 16px;
   box-shadow: var(--shadow-raised);
 }
 
@@ -171,11 +209,11 @@
   width: 100%;
   height: 100%;
   place-items: center;
-  background: color-mix(in srgb, var(--text) 12%, transparent);
+  background: color-mix(in srgb, var(--yp-ice) 18%, transparent);
   color: var(--text-dim);
 }
 
-/* The track's lines (TrackSlide.tsx), sliding a shorter way than Music's in the smaller space. */
+/* 曲目文字滑動距離比音樂 app 短，遷就卡內空間（TrackSlide.tsx）。 */
 .now-playing .track {
   --track-slide: 40px;
   flex: 1;
@@ -183,18 +221,21 @@
 }
 
 .now-playing .title {
-  font-size: calc(24px * var(--text-scale, 1));
-  font-weight: 650;
-  white-space: nowrap;
   overflow: hidden;
+  font-size: calc(27px * var(--text-scale, 1));
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .now-playing .artist {
   overflow: hidden;
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 500;
-  opacity: 0.78;
+  font-size: calc(22px * var(--text-scale, 1));
+  font-weight: 550;
+  line-height: 1.2;
+  color: var(--text-dim);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -209,8 +250,8 @@
 .now-playing .controls button {
   display: grid;
   place-items: center;
-  width: 64px;
-  height: 64px;
+  width: 68px;
+  height: 68px;
   border-radius: 50%;
   transition-property: background-color, scale;
   transition-duration: 160ms;
@@ -218,7 +259,7 @@
 }
 
 .shell .now-playing .controls button:active {
-  background: color-mix(in srgb, var(--text) 18%, transparent);
+  background: color-mix(in srgb, var(--yp-ice) 30%, transparent);
   scale: 0.92;
 }
 
@@ -226,68 +267,81 @@
   opacity: 0.32;
 }
 
+/* --- 目的地 ---------------------------------------------------------------------------------------- */
+
 .job {
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  gap: 2px;
+  gap: 3px;
+}
+
+.job > * {
+  max-width: 100%;
 }
 
 .job .kicker {
-  font-size: calc(18px * var(--text-scale, 1));
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  font-size: calc(19px * var(--text-scale, 1));
+  font-weight: 750;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--text-dim);
+  color: var(--yp-ice);
 }
 
 .job .destination {
-  font-size: calc(28px * var(--text-scale, 1));
-  font-weight: 650;
+  font-size: calc(32px * var(--text-scale, 1));
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.01em;
 }
 
 .job .place {
-  font-size: calc(22px * var(--text-scale, 1));
+  font-size: calc(24px * var(--text-scale, 1));
   font-weight: 600;
+  line-height: 1.2;
 }
 
 .job .deadline {
-  font-size: calc(22px * var(--text-scale, 1));
-  font-weight: 500;
+  font-size: calc(24px * var(--text-scale, 1));
+  font-weight: 550;
+  line-height: 1.2;
   color: var(--text-dim);
 }
 
-/* Past the delivery deadline. */
+/* 已過送貨期限：紅字警示，兩種外觀皆然。 */
 .job .deadline.late {
   color: #ff453a;
 }
-/* A narrow or short column (a small screen's, its UI scaled up): the widgets compact, so all three fit. */
+
+/* --- 窄欄／矮欄壓縮 -------------------------------------------------------------------------------- */
+
+/* 小屏幕的右欄（介面放大後更窄更矮）：三張卡壓縮字級與間距，確保同時放得下。 */
 @container widgets (max-width: 300px) or (max-height: 520px) {
   .widget {
-    padding: 10px 14px;
     gap: 10px;
+    padding: 12px 16px;
   }
 
   .now-playing {
-    gap: 2px;
+    gap: 4px;
   }
 
   .now-playing .np-top {
-    gap: 10px;
+    gap: 12px;
   }
 
   .now-playing .art {
-    width: 44px;
-    height: 44px;
-    border-radius: 10px;
+    width: 48px;
+    height: 48px;
+    border-radius: 11px;
   }
 
   .now-playing .title {
-    font-size: calc(19px * var(--text-scale, 1));
+    font-size: calc(20px * var(--text-scale, 1));
   }
 
   .now-playing .artist {
-    font-size: calc(16px * var(--text-scale, 1));
+    font-size: calc(17px * var(--text-scale, 1));
   }
 
   .now-playing .controls {
@@ -295,24 +349,24 @@
   }
 
   .now-playing .controls button {
-    width: 44px;
-    height: 44px;
+    width: 46px;
+    height: 46px;
   }
 
   .job .kicker {
-    font-size: calc(14px * var(--text-scale, 1));
+    font-size: calc(15px * var(--text-scale, 1));
   }
 
   .job .destination {
-    font-size: calc(21px * var(--text-scale, 1));
+    font-size: calc(23px * var(--text-scale, 1));
   }
 
   .job .place,
   .job .deadline {
-    font-size: calc(17px * var(--text-scale, 1));
+    font-size: calc(18px * var(--text-scale, 1));
   }
-  /* Turn-by-turn: the distance and its instruction each on a line of the narrow column (owner 2026-10-21:
-     "100 m" broke over two on the 7"). */
+
+  /* 轉向提示：距離與指示各佔一行，窄欄下「100 m」不折行。 */
   .guidance-widget .guidance-step {
     gap: 10px;
   }
