@@ -1,5 +1,5 @@
-//! The game's text definition files (`.sii`, and `.sui` fragments they include): units of named
-//! attributes,
+//! 遊戲文字定義檔 `.sii` 與它 include 的 `.sui` 片段：
+//! unit（類別、名稱、屬性列）的集合。
 //!
 //! ```text
 //! SiiNunit
@@ -13,70 +13,70 @@
 //! }
 //! ```
 //!
-//! Only what the map needs is supported: units, attributes (arrays as repeated keys), comments and
-//! includes. Values are kept as written, except quoted strings, which lose their quotes and escapes
-//! (`\"`, `\\`, `\n`, `\t`, and `\xNN`: bytes of UTF-8).
+//! 只支援地圖需要的部分：unit、屬性（陣列以重複 key 表示）、註解、include。
+//! 值照原文保留，唯引號字串去除引號並還原跳脫
+//! （`\"`、`\\`、`\n`、`\t`，以及 `\xNN` 形式的 UTF-8 位元組）。
+//!
+//! 邊界約定（不可改）：檔案不存在靜默跳過；解不開（加密／混淆／二進位
+//! 解碼失敗）記 unread 後跳過其餘照讀；掛載層錯誤往上拋。
+//! 加密等寫法的解碼在中層 `save::definitions`，本檔只接它的結果。
 
 use crate::files::{FileError, GameFiles};
 
+/// 一個定義 unit。屬性保檔案順序；陣列條目以重複 key 存放（不帶括號）。
 #[derive(Debug, PartialEq)]
 pub struct Unit {
-    /// `road_look`
+    /// 例如 `road_look`。
     pub class: String,
-    /// `road.template1`
+    /// 例如 `road.template1`。
     pub name: String,
-    /// In file order; array entries (`key[]`) repeat their key, without the brackets.
     pub attributes: Vec<(String, String)>,
 }
 
 impl Unit {
-    /// The first value of `key`.
+    /// `key` 的第一個值。
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.attributes.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+        self.attributes.iter().find(|(name, _)| name == key).map(|(_, value)| value.as_str())
     }
 
-    /// All values of an array attribute.
+    /// `key` 的全部值（陣列屬性），依檔案順序。
     pub fn all<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
-        self.attributes.iter().filter(move |(k, _)| k == key).map(|(_, v)| v.as_str())
+        self.attributes.iter().filter(move |(name, _)| name == key).map(|(_, value)| value.as_str())
     }
 
+    /// `key` 的第一個值當浮點數讀；沒有或不是數字回 `None`。
     pub fn number(&self, key: &str) -> Option<f32> {
         self.get(key)?.parse().ok()
     }
 }
 
-/// Reads the units of a definition file, following its includes (relative to the file, or from the
-/// game's root with a leading slash). Missing includes are skipped.
+/// include 跟隨的深度上限（檔案 include 自己會無限遞迴）。
+const MOST_INCLUDES: u32 = 8;
+
+/// 讀一個定義檔的全部 unit，跟隨它的 include
+/// （相對路徑以該檔所在目錄為準，`/` 開頭由遊戲根目錄起）。
+/// 缺失的 include 跳過。
 pub fn read_units(files: &GameFiles, path: &str) -> Result<Vec<Unit>, FileError> {
     let mut units = Vec::new();
-    let mut current: Option<Unit> = None;
-    read_into(files, path, &mut units, &mut current, 0)?;
+    let mut open: Option<Unit> = None;
+    read_file(files, path, &mut units, &mut open, 0)?;
     Ok(units)
 }
 
-/// How deep includes are followed (a file including itself would go on for ever).
-const MOST_INCLUDES: u32 = 8;
-
-/// [`read_family`], and if it can't be read, nothing, noted ([`GameFiles::note_unread`]): what it defines is left out.
-pub fn read_family_or_note(files: &GameFiles, dir: &str, base: &str) -> Vec<Unit> {
-    read_family(files, dir, base).unwrap_or_else(|error| {
-        files.note_unread(&format!("{dir}/{base}.sii"), &error);
-        Vec::new()
-    })
-}
-
-/// The units of `<dir>/<base>.sii` and every `<dir>/<base>.*.sii` (the extensions DLCs and mods add), base
-/// file first.
+/// 讀 `<dir>/<base>.sii` 與全部 `<dir>/<base>.*.sii` 擴充檔
+/// （DLC 與 MOD 加的），基礎檔先行、其餘依檔名序。
+/// 後讀的覆蓋先讀的語意由呼叫方處理，這裡只保證順序。
 pub fn read_family(files: &GameFiles, dir: &str, base: &str) -> Result<Vec<Unit>, FileError> {
+    let plain = format!("{base}.sii");
     let mut names: Vec<String> = files
         .list(dir)?
         .into_iter()
-        .filter(|name| {
-            name.strip_prefix(base)
-                .is_some_and(|rest| rest == ".sii" || (rest.starts_with('.') && rest.ends_with(".sii")))
+        .filter(|name| match name.strip_prefix(base) {
+            Some(rest) => rest == ".sii" || (rest.starts_with('.') && rest.ends_with(".sii")),
+            None => false,
         })
         .collect();
-    names.sort_by_key(|name| (name != &format!("{base}.sii"), name.clone()));
+    names.sort_by(|a, b| (a != &plain, a).cmp(&(b != &plain, b)));
     let mut units = Vec::new();
     for name in &names {
         units.extend(read_units(files, &format!("{dir}/{name}"))?);
@@ -84,20 +84,36 @@ pub fn read_family(files: &GameFiles, dir: &str, base: &str) -> Result<Vec<Unit>
     Ok(units)
 }
 
-fn read_into(
+/// [`read_family`] 的寬容版：整族讀不到時記 unread 並回空，
+/// 它定義的東西就當不存在，其餘照常。
+pub fn read_family_or_note(files: &GameFiles, dir: &str, base: &str) -> Vec<Unit> {
+    match read_family(files, dir, base) {
+        Ok(units) => units,
+        Err(error) => {
+            files.note_unread(&format!("{dir}/{base}.sii"), &error);
+            Vec::new()
+        }
+    }
+}
+
+/// 讀單一檔案進 `units`；`open` 是跨 include 延續的「正在寫的 unit」
+/// （include 可以出現在 unit 中間，片段補的是同一個 unit 的屬性）。
+fn read_file(
     files: &GameFiles,
     path: &str,
     units: &mut Vec<Unit>,
-    current: &mut Option<Unit>,
+    open: &mut Option<Unit>,
     depth: u32,
 ) -> Result<(), FileError> {
-    let Some(bytes) = files.read(path)? else { return Ok(()) };
+    let Some(bytes) = files.read(path)? else {
+        return Ok(()); // 不存在：靜默跳過
+    };
     if depth > MOST_INCLUDES {
         files.note_unread(path, &format_args!("included more than {MOST_INCLUDES} deep"));
         return Ok(());
     }
-    // However it's written: encrypted, scrambled or binary as the game reads them (only text was read: a mod's
-    // definitions written otherwise were skipped, the review of 2026-11-11, M9); one that can't be read, noted.
+    // 不論檔案以何種寫法存（明文、加密、混淆、二進位），都照遊戲讀法解；
+    // 解不開的記名跳過，不拖垮整族。
     let text = match crate::save::definitions(&bytes) {
         Ok(crate::save::Sii::Text(text)) => text,
         Ok(crate::save::Sii::Units(read)) => {
@@ -111,69 +127,62 @@ fn read_into(
     };
     let text = String::from_utf8_lossy(&text);
     let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-    parse_into(&text, units, current, &mut |include, units, current| {
-        let target = if include.starts_with('/') { include.to_owned() } else { format!("{dir}/{include}") };
-        read_into(files, &target, units, current, depth + 1)
+    parse_lines(&text, units, open, &mut |include, units, open| {
+        let target = if include.starts_with('/') {
+            include.to_owned()
+        } else {
+            format!("{dir}/{include}")
+        };
+        read_file(files, &target, units, open, depth + 1)
     })
 }
 
-/// The units of SII text with no includes (a save game written as text).
+/// 解析無 include 的 SII 文字（例如文字版存檔）；include 行直接略過。
 pub fn parse(text: &str) -> Vec<Unit> {
-    let (mut units, mut current) = (Vec::new(), None);
-    let _ = parse_into(text, &mut units, &mut current, &mut |_, _, _| Ok(()));
+    let (mut units, mut open) = (Vec::new(), None);
+    let _ = parse_lines(text, &mut units, &mut open, &mut |_, _, _| Ok(()));
     units
 }
 
 type Include<'a> = dyn FnMut(&str, &mut Vec<Unit>, &mut Option<Unit>) -> Result<(), FileError> + 'a;
 
-fn parse_into(
+/// 逐行解析。狀態只有「目前開著的 unit」與「是否在區塊註解內」；
+/// 大括號行本身不帶語意，unit 由 `class : name` 開、由 `}` 關。
+fn parse_lines(
     text: &str,
     units: &mut Vec<Unit>,
-    current: &mut Option<Unit>,
+    open: &mut Option<Unit>,
     include: &mut Include,
 ) -> Result<(), FileError> {
-    let mut in_comment = false;
-    for raw in text.lines() {
-        let line = strip_comments(raw, &mut in_comment);
-        let line = line.trim();
-        if line.is_empty() || line == "SiiNunit" {
+    let mut in_block_comment = false;
+    for raw_line in text.lines() {
+        let cleaned = strip_comments(raw_line, &mut in_block_comment);
+        let line = cleaned.trim();
+        if line.is_empty() || line == "SiiNunit" || line == "{" {
             continue;
         }
         if let Some(target) = line.strip_prefix("@include") {
-            include(&unquote(target.trim()), units, current)?;
-            continue;
-        }
-        if line == "{" {
+            include(&unquote(target.trim()), units, open)?;
             continue;
         }
         if line == "}" {
-            if let Some(unit) = current.take() {
+            if let Some(unit) = open.take() {
                 units.push(unit);
             }
             continue;
         }
-        let Some((key, value)) = line.split_once(':') else { continue };
+        let Some((key, value)) = line.split_once(':') else {
+            continue;
+        };
         let (key, value) = (key.trim(), value.trim());
-        match current {
-            Some(unit) => {
-                // An array written by index (`lanes: 2`, then `lanes[0]: …`, `lanes[1]: …`, as the game's own
-                // definitions write them): its count is no entry of it. It was kept as one, a road look's count a lane
-                // more (the review of 2026-11-11, minor 18).
-                if let Some(name) = key.strip_suffix("[0]")
-                    && let Some(count) =
-                        unit.attributes.iter().rposition(|(k, v)| k == name && v.parse::<usize>().is_ok())
-                {
-                    unit.attributes.remove(count);
-                }
-                let key = key.strip_suffix("[]").or_else(|| key.split_once('[').map(|(k, _)| k)).unwrap_or(key);
-                unit.attributes.push((key.to_owned(), unquote(value)));
-            }
+        match open {
+            Some(unit) => push_attribute(unit, key, value),
             None => {
-                // `class : name`, maybe with the opening brace on the same line.
+                // `class : name`，開括號可能在同一行尾，空 unit 也可能同行收尾。
                 let name = value.trim_end_matches('{').trim();
-                *current = Some(Unit { class: key.to_owned(), name: name.to_owned(), attributes: Vec::new() });
+                *open = Some(Unit { class: key.to_owned(), name: name.to_owned(), attributes: Vec::new() });
                 if value.ends_with('}') {
-                    units.extend(current.take());
+                    units.extend(open.take());
                 }
             }
         }
@@ -181,53 +190,77 @@ fn parse_into(
     Ok(())
 }
 
-/// Removes `#` and `//` line comments and `/* */` block comments (which may span lines), outside strings.
-fn strip_comments(line: &str, in_comment: &mut bool) -> String {
+/// 把一條屬性放進 unit。陣列有兩種寫法，都收斂成重複 key：
+/// `key[]: 值`，以及先寫計數再逐索引 `key: 2`、`key[0]: 值`、`key[1]: 值`
+/// ——計數行不是條目，見到 `[0]` 時把先前同名的計數行移除。
+fn push_attribute(unit: &mut Unit, key: &str, value: &str) {
+    if let Some(name) = key.strip_suffix("[0]") {
+        if let Some(count_at) =
+            unit.attributes.iter().rposition(|(k, v)| k == name && v.parse::<usize>().is_ok())
+        {
+            unit.attributes.remove(count_at);
+        }
+    }
+    let stored = match key.strip_suffix("[]") {
+        Some(name) => name,
+        None => match key.split_once('[') {
+            Some((name, _)) => name,
+            None => key,
+        },
+    };
+    unit.attributes.push((stored.to_owned(), unquote(value)));
+}
+
+/// 剝除 `#`、`//` 行註解與 `/* */` 區塊註解（可跨行），字串內的符號不算註解。
+fn strip_comments(line: &str, in_block_comment: &mut bool) -> String {
     let mut out = String::with_capacity(line.len());
     let mut chars = line.chars().peekable();
     let mut in_string = false;
     while let Some(c) = chars.next() {
-        if *in_comment {
+        if *in_block_comment {
             if c == '*' && chars.peek() == Some(&'/') {
                 chars.next();
-                *in_comment = false;
+                *in_block_comment = false;
             }
             continue;
         }
         match c {
-            // An escaped character inside a string (a quote, say) is kept as it is.
+            // 字串內的跳脫字元（例如 `\"`）原樣保留，不影響字串開關判定。
             '\\' if in_string => {
                 out.push(c);
                 out.extend(chars.next());
-                continue;
             }
-            '"' => in_string = !in_string,
+            '"' => {
+                in_string = !in_string;
+                out.push(c);
+            }
             '#' if !in_string => break,
             '/' if !in_string && chars.peek() == Some(&'/') => break,
             '/' if !in_string && chars.peek() == Some(&'*') => {
                 chars.next();
-                *in_comment = true;
-                continue;
+                *in_block_comment = true;
             }
-            _ => {}
+            _ => out.push(c),
         }
-        out.push(c);
     }
     out
 }
 
-/// A value as meant: a quoted string without its quotes and escapes, anything else as written.
+/// 值還原：引號字串去引號並解跳脫，其餘照原文。
 fn unquote(value: &str) -> String {
-    let Some(inner) = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')) else { return value.to_owned() };
+    let inner = match value.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) {
+        Some(inner) => inner,
+        None => return value.to_owned(),
+    };
     if !inner.contains('\\') {
         return inner.to_owned();
     }
-    // Escapes may spell out the bytes of UTF-8 (`\xc3\xa9`), so the text is rebuilt as bytes.
+    // 跳脫可以拼出 UTF-8 位元組（`\xc3\xa9`），所以以位元組重建再解碼。
     let mut bytes = Vec::with_capacity(inner.len());
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
         if c != '\\' {
-            bytes.extend(c.encode_utf8(&mut [0; 4]).as_bytes());
+            push_utf8(&mut bytes, c);
             continue;
         }
         match chars.next() {
@@ -240,12 +273,17 @@ fn unquote(value: &str) -> String {
                     Err(_) => bytes.extend(format!("\\x{hex}").as_bytes()),
                 }
             }
-            // `\"`, `\\`, and anything else escaped: the character itself.
-            Some(other) => bytes.extend(other.encode_utf8(&mut [0; 4]).as_bytes()),
+            // `\"`、`\\` 與其他跳脫：字元本身。
+            Some(other) => push_utf8(&mut bytes, other),
             None => bytes.push(b'\\'),
         }
     }
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+fn push_utf8(bytes: &mut Vec<u8>, c: char) {
+    let mut buffer = [0u8; 4];
+    bytes.extend(c.encode_utf8(&mut buffer).as_bytes());
 }
 
 #[cfg(test)]
@@ -350,5 +388,20 @@ m: "two\nlines \xc3\xa9"
         let units = read_units(&files, "a.sii").unwrap();
         assert_eq!(units.len(), 1);
         assert_eq!(units[0].number("k"), Some(1.5));
+    }
+
+    #[test]
+    fn family_order_and_missing_files_are_kept() {
+        // 差分補強：基礎檔先行、擴充檔依名序；不存在的族回空而非錯誤。
+        let (files, _dir) = files_with(&[
+            ("def/x.b.sii", "SiiNunit\n{\nu : n.b\n{\n}\n}\n"),
+            ("def/x.sii", "SiiNunit\n{\nu : n.a\n{\n}\n}\n"),
+            ("def/x.a.sii", "SiiNunit\n{\nu : n.c\n{\n}\n}\n"),
+            ("def/other.sii", "SiiNunit\n{\nu : n.z\n{\n}\n}\n"),
+        ]);
+        let units = read_family(&files, "/def", "x").unwrap();
+        let names: Vec<&str> = units.iter().map(|unit| unit.name.as_str()).collect();
+        assert_eq!(names, ["n.a", "n.c", "n.b"]);
+        assert!(read_units(&files, "/def/missing.sii").unwrap().is_empty());
     }
 }

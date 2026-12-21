@@ -1,43 +1,58 @@
-//! Where a map's build spends its time, step by step: with `WESTPLAY_MAP_PHASES` set, each step's start is written to
-//! the standard error with the seconds since the first, for measuring the progress shares the bar gives each step
-//! (export.rs; the review of 2026-11-11, M3: stretches of a minute and more the bar never moved through); and the
-//! largest of what's measured ([`most`]), for bounding work by real data. Nothing is written without it.
+//! 建圖耗時量測（診斷用，預設完全靜默）。
+//!
+//! 設定環境變數 `WESTPLAY_MAP_PHASES` 後，每個建圖步驟開始時會把
+//! 「距第一步的秒數＋步驟名」寫到標準錯誤，並附上自上次輸出以來
+//! 長大了的各項最大值（供以真實資料界定工作量）。未設定時不寫任何東西、
+//! 也不做記錄，正式玩家不受影響。環境變數名沿用舊名，避免量測習慣失效。
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-fn on() -> bool {
+/// 量測是否開啟，只在第一次查詢時讀環境變數，之後固定。
+fn measuring() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("WESTPLAY_MAP_PHASES").is_some())
 }
 
-/// The largest of each thing measured, and whether it grew since it was last written.
-fn largest() -> &'static Mutex<BTreeMap<&'static str, (u64, bool)>> {
-    static LARGEST: OnceLock<Mutex<BTreeMap<&'static str, (u64, bool)>>> = OnceLock::new();
-    LARGEST.get_or_init(Mutex::default)
+/// 各項量測目前見過的最大值，以及它自上次輸出後是否又長大。
+fn maxima() -> &'static Mutex<BTreeMap<&'static str, (u64, bool)>> {
+    static MAXIMA: OnceLock<Mutex<BTreeMap<&'static str, (u64, bool)>>> = OnceLock::new();
+    MAXIMA.get_or_init(Mutex::default)
 }
 
-/// Marks the start of the step `name` (when measuring), with the largest of what's measured that grew since.
+/// 標記步驟 `name` 開始（量測開啟時）：先印出長大了的最大值，再印步驟與秒數。
 pub fn mark(name: &str) {
-    static START: OnceLock<Instant> = OnceLock::new();
-    if on() {
-        let mut largest = largest().lock().unwrap_or_else(|e| e.into_inner());
-        for (what, (value, grew)) in largest.iter_mut().filter(|(_, (_, grew))| *grew) {
+    static FIRST: OnceLock<Instant> = OnceLock::new();
+    if !measuring() {
+        return;
+    }
+    // 鎖中毒（其他執行緒在持鎖時 panic）不該令量測本身再 panic：取回內部資料繼續。
+    let mut maxima = maxima().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (what, (value, grew)) in maxima.iter_mut() {
+        if *grew {
             eprintln!("largest {what}: {value}");
             *grew = false;
         }
-        eprintln!("phase {:8.2} s  {name}", START.get_or_init(Instant::now).elapsed().as_secs_f64());
     }
+    let seconds = FIRST.get_or_init(Instant::now).elapsed().as_secs_f64();
+    eprintln!("phase {seconds:8.2} s  {name}");
 }
 
-/// Keeps `value` if it's the largest `what` yet (when measuring): written at the next [`mark`].
+/// 記下 `value`（若是 `what` 至今最大）：在下一次 [`mark`] 時印出。量測未開時什麼都不做。
 pub fn most(what: &'static str, value: u64) {
-    if on() {
-        let mut largest = largest().lock().unwrap_or_else(|e| e.into_inner());
-        let kept = largest.entry(what).or_insert((value, true));
-        if value > kept.0 {
-            *kept = (value, true);
+    if !measuring() {
+        return;
+    }
+    let mut maxima = maxima().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match maxima.get_mut(what) {
+        Some(kept) => {
+            if value > kept.0 {
+                *kept = (value, true);
+            }
+        }
+        None => {
+            maxima.insert(what, (value, true));
         }
     }
 }
