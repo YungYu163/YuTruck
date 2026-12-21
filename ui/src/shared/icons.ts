@@ -6,21 +6,7 @@
  * for the music services their companies' own marks, from their official files (on their own background in the
  * light look, on WestPlay's dark card in the dark look).
  */
-export type AppIconRole =
-  | 'maps'
-  | 'music'
-  | 'spotify'
-  | 'podcasts'
-  | 'messages'
-  | 'phone'
-  | 'calendar'
-  | 'settings'
-  | 'weather'
-  | 'reefer'
-  | 'youtube'
-  | 'youtubeMusic'
-  | 'player'
-  | 'safari'
+export type AppIconRole = 'maps' | 'music' | 'spotify' | 'podcasts' | 'settings' | 'reefer' | 'youtube' | 'youtubeMusic'
 
 /** Each role's files' name. */
 const FILES: Record<AppIconRole, string> = {
@@ -28,16 +14,10 @@ const FILES: Record<AppIconRole, string> = {
   music: 'music',
   spotify: 'spotify',
   podcasts: 'podcasts',
-  messages: 'messages',
-  phone: 'phone',
-  calendar: 'calendar',
   settings: 'settings',
-  weather: 'weather',
   reefer: 'reefer',
   youtube: 'youtube',
   youtubeMusic: 'youtube-music',
-  player: 'player',
-  safari: 'safari',
 }
 
 /** WestPlay's own icon for `role`, for a light or a dark screen. */

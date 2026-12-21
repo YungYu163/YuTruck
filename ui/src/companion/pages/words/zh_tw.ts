@@ -304,7 +304,7 @@ export const words: CompanionWords = {
       '任何圖片均可使用。若想桌布隨淺色／深色模式切換，請把深色版本存為相同檔名並加上 .dark，例如 silk.jpg 與 silk.dark.jpg；加入其中一張，另一張亦會一併加入。',
     icons: 'App 圖示',
     westplay: 'YestPlay',
-    iconCount: '已加入 {n}／10 個圖示',
+    iconCount: '已加入 {n}／8 個圖示',
     addFolder: '從資料夾加入',
     addZip: '從 .zip 加入',
     iconsNote:
@@ -327,6 +327,7 @@ export const words: CompanionWords = {
       twice: '同一 App 的第二個圖示',
       unreadable: '讀取失敗',
     },
+    appsShow: { title: '主畫面應用', note: '音樂、Spotify、YouTube 與 YouTube Music 功能重疊，只顯示您使用的。地圖、冷藏與設定永遠顯示。' },
   },
   update: {
     row: '軟件更新',

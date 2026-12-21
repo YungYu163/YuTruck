@@ -319,7 +319,7 @@ export const words: CompanionWords = {
       'Calquera imaxe serve. Para que un fondo siga Claro e Escuro, garda unha copia escura ao lado con .dark engadido ao nome: harbour.jpg ao lado de harbour.dark.jpg, por exemplo. Engadir unha trae as dúas.',
     icons: 'Iconas de aplicación',
     westplay: 'YestPlay',
-    iconCount: '{n} de 10 iconas',
+    iconCount: '{n} de 8 iconas',
     addFolder: 'Engadir desde un cartafol',
     addZip: 'Engadir desde un .zip',
     iconsNote:

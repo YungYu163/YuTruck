@@ -57,7 +57,7 @@
   --glass: rgb(10 112 235);
 }
 
-/* Weather's cards over its sky (weather.css), YouTube's controls over its video (youtube.css), the keyboard's warning
+/* YouTube's controls over its video (youtube.css), the keyboard's warning
    chip (keyboard.css). */
 :root.reduce-transparency .wx-card {
   background: rgb(22 44 78);

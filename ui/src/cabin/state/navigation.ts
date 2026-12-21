@@ -27,27 +27,25 @@ export type NavigationAction =
 export const RECENTS_LIMIT = APP_IDS.length
 
 /**
- * The sidebar's slots, as CarPlay's (owner 2026-11-03): not the last opened apps but one app of each kind, the
- * last used of it: a maps app, a music app, Phone or Messages, and the fourth Calendar, Weather, Settings or Safari
- * (owner 2026-11-08). Each slot's apps, its first shown until another is used. A slot whose apps this release hasn't
- * is left out.
+ * The sidebar's slots: one app of each kind, the last used of it: Maps, a music app, Reefer, and the
+ * fourth Settings. Each slot's apps, its first shown until another is used.
  */
 const SIDEBAR_SLOTS: readonly (readonly AppId[])[] = [
   ['maps'],
-  ['music', 'spotify', 'youtubeMusic', 'player', 'podcasts'],
-  ['phone', 'messages'],
-  ['calendar', 'weather', 'settings', 'safari'],
+  ['music', 'spotify', 'youtubeMusic', 'podcasts'],
+  ['reefer'],
+  ['settings'],
 ]
 
-/** At most this many: the fourth (Calendar, Weather, Settings or Safari) only where the screen has room
+/** At most this many: the fourth (Settings) only where the screen has room
  * (`ScreenProfile.recents`). */
 export const SIDEBAR_SLOT_COUNT = SIDEBAR_SLOTS.length
 
 /** The sidebar's apps: each slot's last used (`recents`, newest first) or its first, at most `room`. */
-export function sidebarApps(recents: readonly AppId[], room: number): AppId[] {
+export function sidebarApps(recents: readonly AppId[], room: number, hidden: ReadonlySet<AppId> = new Set()): AppId[] {
   const apps: AppId[] = []
   for (const slot of SIDEBAR_SLOTS) {
-    const released = slot.filter(isReleasedApp)
+    const released = slot.filter((app) => isReleasedApp(app) && !hidden.has(app))
     if (released.length === 0) continue
     apps.push(recents.find((app) => released.includes(app)) ?? released[0])
   }

@@ -1,6 +1,8 @@
 /* Home: the app grid in the space right of the sidebar, in pages side by side. Like CarPlay, a page holds as
-   many columns and rows as fit (home/pages.ts): 4 x 2 on the full 16:9 screen (1078 px wide), 5 x 2 in the
-   Scania Smart Dash's area at its 0.9 scale (1114). A drag sideways turns the page; dots below show which. */
+   many columns and rows as fit (home/pages.ts), four columns at most: 4 x 2 on the full 16:9 screen (1078 px
+   wide) and in the Scania Smart Dash's wider area at its 0.9 scale (1114) alike, so icons and labels stay large
+   and clear. Apps the player hides in Customize leave the grid and the rest reflow. A drag sideways turns the
+   page; dots below show which. */
 .screen.home {
   left: var(--content-left, 170px);
   right: var(--edge);

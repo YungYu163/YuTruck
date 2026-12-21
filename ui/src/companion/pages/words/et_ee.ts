@@ -318,7 +318,7 @@ export const words: CompanionWords = {
       'Ükskõik milline pilt sobib. Et taustapilt järgiks Heledat ja Tumedat, hoia selle kõrval tumedat koopiat nimele .dark lisatuna – näiteks harbour.jpg harbour.dark.jpg kõrval. Ühe lisamine toob mõlemad kaasa.',
     icons: 'Rakenduste ikoonid',
     westplay: 'YestPlay',
-    iconCount: '{n} ikooni 10-st',
+    iconCount: '{n} ikooni 8-st',
     addFolder: 'Lisa kaustast',
     addZip: 'Lisa .zip-ist',
     iconsNote:

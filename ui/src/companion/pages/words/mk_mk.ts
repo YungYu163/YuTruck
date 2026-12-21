@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'Секоја слика работи. За позадината да ги следи Светло и Темно, чувајте темна копија покрај неа со .dark додадено на името — harbour.jpg покрај harbour.dark.jpg, на пример. Додавањето на која било ги носи двете.',
     icons: 'Икони за апликации',
     westplay: 'YestPlay',
-    iconCount: '{n} од 10 икони',
+    iconCount: '{n} од 8 икони',
     addFolder: 'Додај од папка',
     addZip: 'Додај од .zip',
     iconsNote:

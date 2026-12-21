@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'Vilken bild som helst fungerar. För att en bakgrund ska följa Ljust och Mörkt, behåll en mörk kopia bredvid den med .dark tillagt i namnet — harbour.jpg bredvid harbour.dark.jpg, till exempel. Att lägga till någon av dem tar in båda.',
     icons: 'Appikoner',
     westplay: 'YestPlay',
-    iconCount: '{n} av 10 ikoner',
+    iconCount: '{n} av 8 ikoner',
     addFolder: 'Lägg till från mapp',
     addZip: 'Lägg till från .zip',
     iconsNote:

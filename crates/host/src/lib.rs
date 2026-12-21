@@ -666,7 +666,7 @@ pub fn run(mut config: Config, stop: Arc<AtomicBool>) -> Result<(), Error> {
                 status.game_connected = plugin.pid.load(Ordering::Relaxed) != 0 && alive && bridge.matches();
                 // A plugin of another version (the game still running from before an update): not used.
                 if !bridge.matches() && plugin.pid.load(Ordering::Relaxed) != 0 {
-                    status.error = Some("the game's YestPlay plugin is another version: restart the game".into());
+                    status.error = Some("the game's WestPlay plugin is another version: restart the game".into());
                 }
                 status.game = status
                     .game_connected
@@ -1869,8 +1869,8 @@ pub fn tell_already_running() {
     unsafe {
         MessageBoxW(
             None,
-            windows::core::w!("YestPlay is already running. Find it in the taskbar or the notification area."),
-            windows::core::w!("YestPlay"),
+            windows::core::w!("WestPlay is already running. Find it in the taskbar or the notification area."),
+            windows::core::w!("WestPlay"),
             MB_OK | MB_ICONINFORMATION,
         );
     }
@@ -2331,6 +2331,7 @@ fn settings_message(settings: &settings::Settings) -> String {
         "buildings": settings.map.buildings,
         "roads": settings.map.roads,
         "language": settings.language.as_ref().map(|code| code.as_str()),
+        "apps": settings.apps,
     })
     .to_string()
 }
@@ -2904,6 +2905,7 @@ mod tests {
                 "buildings": true,
                 "roads": true,
                 "language": null,
+                "apps": { "music": true, "spotify": true, "youtube": true, "youtubeMusic": true },
             })
         );
         settings.screen.truck_strip = crate::settings::TruckStrip::Off;

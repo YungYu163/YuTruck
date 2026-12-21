@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'Orice imagine funcționează. Pentru ca un fundal să urmeze Luminos și Întunecat, păstrați o copie întunecată lângă el cu .dark adăugat la nume — de exemplu harbour.jpg alături de harbour.dark.jpg. Adăugarea oricăruia le aduce pe ambele.',
     icons: 'Pictograme de aplicații',
     westplay: 'YestPlay',
-    iconCount: '{n} din 10 pictograme',
+    iconCount: '{n} din 8 pictograme',
     addFolder: 'Adăugați din folder',
     addZip: 'Adăugați din .zip',
     iconsNote:

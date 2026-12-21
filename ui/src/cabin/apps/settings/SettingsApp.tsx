@@ -5,19 +5,7 @@ import { smoothThrough } from './curve'
 import { useWallpapers } from '../../state/looks'
 import { pickVariant, prepareWallpaper } from '../../wallpapers'
 import { type Appearance, resolveAppearance } from '../../state/appearance'
-import { useAppIcon, useLook, useScreenProfile } from '../../state/hooks'
-import { engineName, SEARCH_ENGINES } from '../safari/address'
-import {
-  CLEAR_TIMEFRAMES,
-  type ClearTimeframe,
-  clearHistory,
-  setEngine,
-  setPageColour,
-  setTabBar,
-  timeframeStart,
-  useSafari,
-} from '../safari/safari'
-import { timeframeName } from '../safari/SafariApp'
+import { useLook, useScreenProfile } from '../../state/hooks'
 import { DASHBOARD_WIDGETS, type DashboardWidget, useCabin, useLive } from '../../state/store'
 import { useText } from '../../state/text'
 import { TEXT_SIZES } from '../../state/textSize'
@@ -79,12 +67,6 @@ function PageContent({ page }: { page: SettingsPage }) {
       return <TextSizePage />
     case 'dateTime':
       return <DateTimePage />
-    case 'safari':
-      return <SafariPage />
-    case 'searchEngine':
-      return <SearchEnginePage />
-    case 'clearHistory':
-      return <ClearHistoryPage />
   }
 }
 
@@ -99,7 +81,6 @@ function useWantedAppearance(): Appearance {
 function ListPage() {
   const text = useText()
   const open = useSettings((state) => state.open)
-  const safariIcon = useAppIcon('safari')
   const mode = useCabin((state) => state.appearanceMode)
   const wanted = useWantedAppearance()
   return (
@@ -148,94 +129,6 @@ function ListPage() {
           label={text.settings.dateTime}
           onOpen={() => open('dateTime')}
         />
-      </Group>
-      <Group>
-        <NavRow
-          tile="transparent"
-          icon={<img className="settings-app-icon" src={safariIcon} alt="" />}
-          label={text.apps.safari}
-          onOpen={() => open('safari')}
-        />
-      </Group>
-    </Page>
-  )
-}
-
-/** Safari's settings, as iOS's Settings › Apps › Safari has them (those the cab's Safari has): its search engine,
- * the tab bar (Separate or Compact, and Show Color in Tab Bar), and History and Website Data. */
-function SafariPage() {
-  const text = useText()
-  const open = useSettings((state) => state.open)
-  const engine = useSafari((state) => state.engine)
-  const tabBar = useSafari((state) => state.tabBar)
-  const tinted = useSafari((state) => state.pageColour)
-  return (
-    <Page title={text.apps.safari}>
-      <Group>
-        <NavRow label={text.safari.searchEngine} value={engineName(engine)} onOpen={() => open('searchEngine')} />
-      </Group>
-      <Group header={text.safari.tabs}>
-        <CheckRow label={text.safari.separateTabBar} on={tabBar === 'separate'} onPick={() => setTabBar('separate')} />
-        <CheckRow label={text.safari.compactTabBar} on={tabBar === 'compact'} onPick={() => setTabBar('compact')} />
-        <SwitchRow label={text.safari.showColor} on={tinted} onToggle={setPageColour} />
-      </Group>
-      <Group header={text.safari.historyAndData}>
-        <button type="button" className="settings-row settings-action" onClick={() => open('clearHistory')}>
-          {text.safari.clearData}
-        </button>
-      </Group>
-    </Page>
-  )
-}
-
-/** Clear History and Website Data, as Safari's sheet: how much (a timeframe), Close All Tabs, and Clear History. */
-function ClearHistoryPage() {
-  const text = useText()
-  const back = useSettings((state) => state.back)
-  const count = useSafari((state) => state.tabs.length)
-  const [timeframe, setTimeframe] = useState<ClearTimeframe>('lastHour')
-  const [closeTabs, setCloseTabs] = useState(false)
-  return (
-    <Page title={text.safari.clearHistory}>
-      <Group header={text.safari.clearTimeframe}>
-        {CLEAR_TIMEFRAMES.map((choice) => (
-          <CheckRow
-            key={choice}
-            label={timeframeName(choice, text)}
-            on={timeframe === choice}
-            onPick={() => setTimeframe(choice)}
-          />
-        ))}
-      </Group>
-      <Group header={text.safari.additionalOptions} footer={text.safari.closesTabs(count)}>
-        <SwitchRow label={text.safari.closeAllTabs} on={closeTabs} onToggle={setCloseTabs} />
-      </Group>
-      <Group>
-        <button
-          type="button"
-          className="settings-row settings-action destructive"
-          onClick={() => {
-            clearHistory(timeframeStart(timeframe, Date.now()), closeTabs)
-            back()
-          }}
-        >
-          {text.safari.clearHistory}
-        </button>
-      </Group>
-    </Page>
-  )
-}
-
-/** Safari's search engine (owner 2026-11-07: the player picks; Google as an iPad's starts). */
-function SearchEnginePage() {
-  const text = useText()
-  const engine = useSafari((state) => state.engine)
-  return (
-    <Page title={text.safari.searchEngine}>
-      <Group>
-        {SEARCH_ENGINES.map((choice) => (
-          <CheckRow key={choice} label={engineName(choice)} on={engine === choice} onPick={() => setEngine(choice)} />
-        ))}
       </Group>
     </Page>
   )
@@ -301,11 +194,7 @@ function AppearancePage() {
       </Group>
       <Group>
         <NavRow label={text.settings.textSize} onOpen={() => open('textSize')} />
-        <SwitchRow
-          label={text.settings.reduceTransparency}
-          on={reduceTransparency}
-          onToggle={setReduceTransparency}
-        />
+        <SwitchRow label={text.settings.reduceTransparency} on={reduceTransparency} onToggle={setReduceTransparency} />
       </Group>
       {hasBar && (
         <Group footer={text.settings.vehicleBarFooter}>
@@ -515,7 +404,6 @@ function DashboardPage() {
   const names: Record<DashboardWidget, string> = {
     nowPlaying: text.nowPlaying,
     destination: text.destination,
-    weather: text.apps.weather,
   }
   return (
     <Page title={text.settings.dashboard}>

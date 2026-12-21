@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'Ethvert bilde fungerer. For å få en bakgrunn til å følge Lyst og Mørkt, behold en mørk kopi ved siden av den med .dark lagt til navnet — harbour.jpg ved siden av harbour.dark.jpg, for eksempel. Å legge til en av dem bringer inn begge.',
     icons: 'Appikoner',
     westplay: 'YestPlay',
-    iconCount: '{n} av 10 ikoner',
+    iconCount: '{n} av 8 ikoner',
     addFolder: 'Legg til fra mappe',
     addZip: 'Legg til fra .zip',
     iconsNote:

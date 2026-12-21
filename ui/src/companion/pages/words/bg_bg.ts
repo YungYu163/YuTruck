@@ -322,7 +322,7 @@ export const words: CompanionWords = {
       'Става всяко изображение. За да следва тапетът светлия и тъмния режим, дръжте тъмно копие до него с .dark, добавено към името — например harbour.jpg до harbour.dark.jpg. Добавянето на което и да е от двете внася и двете.',
     icons: 'Икони на приложенията',
     westplay: 'YestPlay',
-    iconCount: '{n} от 10 икони',
+    iconCount: '{n} от 8 икони',
     addFolder: 'Добави от папка',
     addZip: 'Добави от .zip',
     iconsNote:

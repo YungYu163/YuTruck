@@ -29,22 +29,7 @@ export function isIconStyle(style: unknown): style is IconStyle {
   return style === 'auto' || style === 'light' || style === 'dark'
 }
 
-const ROLES: AppIconRole[] = [
-  'maps',
-  'music',
-  'spotify',
-  'podcasts',
-  'messages',
-  'phone',
-  'calendar',
-  'settings',
-  'weather',
-  'reefer',
-  'youtube',
-  'youtubeMusic',
-  'player',
-  'safari',
-]
+const ROLES: AppIconRole[] = ['maps', 'music', 'spotify', 'podcasts', 'settings', 'reefer', 'youtube', 'youtubeMusic']
 
 /** Every icon file an icon set (`null`: WestPlay's own) can show, in both looks. */
 function iconFiles(state: Looks, set: string | null): string[] {

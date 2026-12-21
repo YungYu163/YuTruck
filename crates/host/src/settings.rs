@@ -39,6 +39,26 @@ pub struct Settings {
     /// game's, by its code (`tr_tr`), or `None`: the game's own (owner 2026-11-03).
     #[serde(deserialize_with = "lenient")]
     pub language: Option<LanguageCode>,
+    /// Which overlapping music/video apps show on Home (companion Customize); all by default.
+    #[serde(deserialize_with = "lenient")]
+    pub apps: AppShowSettings,
+}
+
+/// Home app show toggles: Music, Spotify, YouTube and YouTube Music overlap, so the player
+/// shows only the ones they use. Maps, Reefer and Settings always show.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AppShowSettings {
+    pub music: bool,
+    pub spotify: bool,
+    pub youtube: bool,
+    pub youtube_music: bool,
+}
+
+impl Default for AppShowSettings {
+    fn default() -> Self {
+        Self { music: true, spotify: true, youtube: true, youtube_music: true }
+    }
 }
 
 /// One of the game's language codes, as its `config.cfg` writes them (`tr_tr`, `pt_br`): two letters, `_`, two.
@@ -585,6 +605,7 @@ mod tests {
             },
             map: MapSettings { buildings: false, roads: false, fast: true, perf_mode: PerfMode::High },
             language: LanguageCode::new("pt_br"),
+            apps: AppShowSettings { music: false, ..AppShowSettings::default() },
         };
         let json = to_json(&settings);
         assert!(json.contains("\"coach\": \"passengers\""), "{json}");

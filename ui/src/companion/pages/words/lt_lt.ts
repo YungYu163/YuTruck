@@ -322,7 +322,7 @@ export const words: CompanionWords = {
       'Tinka bet koks vaizdas. Kad fono paveikslėlis sektų Šviesų ir Tamsų, laikykite šalia tamsią kopiją su .dark, pridėtu prie pavadinimo – pavyzdžiui, harbour.jpg šalia harbour.dark.jpg. Pridėjus vieną, įtraukiami abu.',
     icons: 'Programų piktogramos',
     westplay: 'YestPlay',
-    iconCount: '{n} piktogramų iš 10',
+    iconCount: '{n} piktogramų iš 8',
     addFolder: 'Pridėti iš aplanko',
     addZip: 'Pridėti iš .zip',
     iconsNote:

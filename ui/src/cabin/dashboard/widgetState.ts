@@ -16,7 +16,16 @@ export function useDestinationView() {
   return useLive(
     useShallow((state) => {
       const end = state.route?.nodes.at(-1)?.position ?? null
-      const view = destinationView(state.job, end, state.telemetry, labels ?? [], text, state.clockShift, clock, state.mph)
+      const view = destinationView(
+        state.job,
+        end,
+        state.telemetry,
+        labels ?? [],
+        text,
+        state.clockShift,
+        clock,
+        state.mph,
+      )
       return view ?? EMPTY
     }),
   )
@@ -31,8 +40,7 @@ export function useAnyWidget(): boolean {
   const widgets = useCabin((state) => state.dashboardWidgets)
   const guided = useGuided()
   const destination = useDestinationView() !== EMPTY
-  const weather = useLive((state) => state.weather !== null)
-  return guided || widgets.nowPlaying || (widgets.destination && destination) || (widgets.weather && weather)
+  return guided || widgets.nowPlaying || (widgets.destination && destination)
 }
 
 /** Whether turn-by-turn shows: while the route has a step to show (as GuidanceCard decides). */

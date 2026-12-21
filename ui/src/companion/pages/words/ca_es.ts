@@ -319,7 +319,7 @@ export const words: CompanionWords = {
       'Qualsevol imatge serveix. Perquè un fons segueixi Clar i Fosc, guarda una còpia fosca al costat amb .dark afegit al nom: harbour.jpg al costat de harbour.dark.jpg, per exemple. Afegir-ne una porta totes dues.',
     icons: 'Icones d’aplicació',
     westplay: 'YestPlay',
-    iconCount: '{n} de 10 icones',
+    iconCount: '{n} de 8 icones',
     addFolder: 'Afegeix des d’una carpeta',
     addZip: 'Afegeix des d’un .zip',
     iconsNote:

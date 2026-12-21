@@ -2,16 +2,18 @@ import { describe, expect, it } from 'vitest'
 import { CELL, cellHeight, pagesOf, pageSize, rowLayout, settlePage } from './pages'
 
 describe('pageSize', () => {
-  it('fits 4 x 2 on the DAF and 5 x 2 on the Scania Smart Dash', () => {
+  it('fits 4 x 2 on the DAF and four in a row on the wider Scania Smart Dash', () => {
     // The space right of the sidebar: 1078 x 656 on the 16:9 screen; 1114 x 638 or so at the Scania's scale.
     expect(pageSize(1078, 656)).toEqual({ columns: 4, rows: 2, compact: false })
-    expect(pageSize(1114, 638)).toEqual({ columns: 5, rows: 2, compact: false })
+    expect(pageSize(1114, 638)).toEqual({ columns: 4, rows: 2, compact: false })
   })
 
   it('has two rows at most, as CarPlay: the Smart Dash’s taller area too', () => {
     // Room for three rows of full-size cells: two (owner 2026-11-11, three "too crowded").
-    expect(pageSize(1114, 900)).toEqual({ columns: 5, rows: 2, compact: false })
-    expect(pageSize(1078, 1200, 0.8)).toEqual({ columns: 5, rows: 2, compact: false })
+    expect(pageSize(1114, 900)).toEqual({ columns: 4, rows: 2, compact: false })
+    expect(pageSize(1078, 1200, 0.8)).toEqual({ columns: 4, rows: 2, compact: false })
+    // However wide the screen, never five in a row.
+    expect(pageSize(2400, 900).columns).toBe(4)
   })
 
   it('goes compact where full-size cells don’t fit two rows: 4 x 2 on the 7" Scania', () => {

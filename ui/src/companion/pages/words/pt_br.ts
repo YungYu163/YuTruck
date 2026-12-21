@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'Qualquer imagem serve. Para um papel de parede seguir o Claro e o Escuro, mantenha uma cópia escura ao lado com .dark no nome — harbour.jpg ao lado de harbour.dark.jpg, por exemplo. Adicionar qualquer uma traz as duas.',
     icons: 'Ícones de aplicativos',
     westplay: 'YestPlay',
-    iconCount: '{n} de 10 ícones',
+    iconCount: '{n} de 8 ícones',
     addFolder: 'Adicionar de pasta',
     addZip: 'Adicionar de .zip',
     iconsNote:

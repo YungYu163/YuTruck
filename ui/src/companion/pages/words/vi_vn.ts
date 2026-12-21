@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'Bất kỳ ảnh nào cũng được. Để hình nền theo Sáng và Tối, giữ bản sao tối bên cạnh nó với .dark thêm vào tên — harbour.jpg bên cạnh harbour.dark.jpg, chẳng hạn. Thêm bất kỳ cái nào cũng mang cả hai vào.',
     icons: 'Biểu tượng ứng dụng',
     westplay: 'YestPlay',
-    iconCount: '{n} trong 10 biểu tượng',
+    iconCount: '{n} trong 8 biểu tượng',
     addFolder: 'Thêm từ thư mục',
     addZip: 'Thêm từ .zip',
     iconsNote:

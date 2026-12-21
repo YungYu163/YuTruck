@@ -318,7 +318,7 @@ export const words: CompanionWords = {
       'Funguje každý obrázok. Aby tapeta nasledovala svetlý a tmavý režim, držte vedľa nej tmavú kópiu s .dark pridaným k názvu — napríklad harbour.jpg vedľa harbour.dark.jpg. Pridanie ktorejkoľvek z nich prinesie obe.',
     icons: 'Ikony aplikácií',
     westplay: 'YestPlay',
-    iconCount: '{n} z 10 ikon',
+    iconCount: '{n} z 8 ikon',
     addFolder: 'Pridať z priečinka',
     addZip: 'Pridať z .zip',
     iconsNote:

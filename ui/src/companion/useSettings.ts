@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { IconStyle } from '../shared/customize'
+import type { AppShow } from '../shared/appShow'
 import type { Equalizer } from '../shared/host'
 import { call, on } from './bridge'
 import { recordDiagnosticError } from './diagnostics'
@@ -43,6 +44,7 @@ export interface Settings {
     perfMode: PerfMode
   }
   language: string | null
+  apps: AppShow
 }
 
 export type CoachSpeakers = 'driver' | 'passengers'

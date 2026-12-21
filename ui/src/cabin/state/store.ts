@@ -4,7 +4,6 @@ import {
   type Equalizer,
   FLAT,
   type HostMessage,
-  type GameWeather,
   hasTruck,
   type JobInfo,
   IS_DEMO,
@@ -28,17 +27,6 @@ import {
   receiveState as receiveSpotifyState,
 } from '../apps/spotify/spotify'
 import { receiveAnswer, receiveState, useYouTube } from '../apps/youtube/youtube'
-import { receiveFolder, receivePlayback as receivePlayerPlayback } from '../apps/player/player'
-import {
-  receiveClosed as receiveSafariClosed,
-  receiveDialog as receiveSafariDialog,
-  receiveLetGo as receiveSafariLetGo,
-  receiveNoDownload as receiveSafariNoDownload,
-  receiveOpened as receiveSafariOpened,
-  receivePicture as receiveSafariPicture,
-  receivePlaying as receiveSafariPlaying,
-  receiveTab as receiveSafariTab,
-} from '../apps/safari/safari'
 import {
   receiveAnswer as receiveYouTubeMusicAnswer,
   receivePlayback as receiveYouTubeMusicPlayback,
@@ -50,6 +38,7 @@ import { receiveDetours, receiveFollowed, receiveRouteAnswer, receiveRoutes } fr
 import { type Point, restLine, type RouteNode, routeSpans } from '../maps/route'
 import { DEFAULT_WALLPAPER_ID } from '../wallpapers'
 import { isReleasedApp } from './apps'
+import { ALL_APPS_SHOWN, type AppShow, toAppShow } from '../../shared/appShow'
 import type { AppearanceMode } from './appearance'
 import { afterRunningTransition, animateNavigation, launchFor, type LaunchOrigin } from './launch'
 import {
@@ -67,9 +56,9 @@ import { isScreenLayoutId, type ScreenLayoutId } from './screen'
 import { DEFAULT_TEXT_SIZE, STEPS_ADDED_BELOW, toTextSize } from './textSize'
 
 /** The Dashboard's widgets the player can turn off (turn-by-turn always shows while there's a route). */
-export type DashboardWidget = 'nowPlaying' | 'destination' | 'weather'
+export type DashboardWidget = 'nowPlaying' | 'destination'
 
-export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = ['nowPlaying', 'destination', 'weather']
+export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = ['nowPlaying', 'destination']
 
 /**
  * Cabin state that the UI renders from. Telemetry lives in its own store (`useLive`) because it updates
@@ -152,7 +141,7 @@ type Persisted = Pick<
   | 'brightness'
 >
 
-const ALL_WIDGETS: Record<DashboardWidget, boolean> = { nowPlaying: true, destination: true, weather: true }
+const ALL_WIDGETS: Record<DashboardWidget, boolean> = { nowPlaying: true, destination: true }
 
 export const useCabin = create<CabinState>()(
   persist(
@@ -337,8 +326,6 @@ export interface LiveState {
   /** The routes offered for the `routes` request `id` that the host has read so far, drawn as the game's route is, by
    * their place among them. */
   offeredLines: { id: number; lines: (Point[] | undefined)[] } | null
-  /** The game's weather (`null`: not known). */
-  weather: GameWeather | null
   /** Whether the game's window shows, in front or not (no game: as if it did). */
   gameShown: boolean
   /** The game's menu gone while it's still paused (the music comes back then, not 1.5 s later). */
@@ -355,6 +342,8 @@ export interface LiveState {
   spectrum: readonly number[]
   /** The host draws the screen's cursor (`cursor` message): the page draws none of its own then. */
   cursorByHost: boolean
+  /** Which overlapping music/video apps show on Home (companion Customize). */
+  appsShown: AppShow
 }
 
 /** TruckersMP's players around the player, from its SDK: its game server's id, the player's own number on it,
@@ -383,7 +372,6 @@ export const useLive = create<LiveState>()(() => ({
   routeNext: 0,
   routeStops: [],
   offeredLines: null,
-  weather: null,
   gameShown: true,
   menuGone: false,
   keybind: null,
@@ -392,6 +380,7 @@ export const useLive = create<LiveState>()(() => ({
   nearby: null,
   spectrum: [],
   cursorByHost: false,
+  appsShown: ALL_APPS_SHOWN,
 }))
 
 /** Plain browser previews have no game to report the screen: `?layout=scania-2025` stands in for it. */
@@ -538,9 +527,6 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
       case 'routeNext':
         useLive.setState({ routeNext: message.next })
         break
-      case 'weather':
-        useLive.setState({ weather: message.weather })
-        break
       case 'screen':
         // A layout this UI doesn't know yet (newer plugin) is treated like a screen without a profile.
         useLive.setState({ screenLayout: isScreenLayoutId(message.layout) ? message.layout : null })
@@ -557,7 +543,10 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
           mapBuildings: message.buildings !== false,
           mapRoads: message.roads !== false,
         })
-        useLive.setState({ chosenLanguage: typeof message.language === 'string' ? message.language : null })
+        useLive.setState({
+          chosenLanguage: typeof message.language === 'string' ? message.language : null,
+          appsShown: toAppShow(message.apps),
+        })
         setIcons({
           iconSet: message.iconSet ?? null,
           iconStyle: isIconStyle(message.iconStyle) ? message.iconStyle : 'auto',
@@ -642,36 +631,6 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
         break
       case 'appleMusicPlayback':
         receiveAppleMusicPlayback(message.playback)
-        break
-      case 'musicFolder':
-        receiveFolder(message.folder, message.songs)
-        break
-      case 'playerPlayback':
-        receivePlayerPlayback(message.playback)
-        break
-      case 'safariTab':
-        receiveSafariTab(message.tab, message.state)
-        break
-      case 'safariOpened':
-        receiveSafariOpened(message.tab, message.opener)
-        break
-      case 'safariClosed':
-        receiveSafariClosed(message.tab)
-        break
-      case 'safariLetGo':
-        receiveSafariLetGo(message.tab)
-        break
-      case 'safariDialog':
-        receiveSafariDialog(message.tab, message.dialog)
-        break
-      case 'safariPicture':
-        receiveSafariPicture(message.tab, message.version)
-        break
-      case 'safariNoDownload':
-        receiveSafariNoDownload()
-        break
-      case 'safariPlaying':
-        receiveSafariPlaying(message.playing)
         break
       case 'youtubeMusic':
         receiveYouTubeMusicState(message)

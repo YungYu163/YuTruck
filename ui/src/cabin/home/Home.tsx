@@ -2,7 +2,7 @@ import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useRef, useSta
 import { useAppIcon } from '../state/hooks'
 import { type AppId, APPS, RELEASED_APP_IDS } from '../state/apps'
 import { useLaunchStyle } from '../state/launch'
-import { go, useCabin } from '../state/store'
+import { go, useCabin, useLive } from '../state/store'
 import { useText } from '../state/text'
 import { textScale } from '../state/textSize'
 import { DRAG_FROM, releaseSpeed } from '../shell/dragScroll'
@@ -34,6 +34,10 @@ export function Home() {
   // The labels grow with the player's Text Size, and the cells with them.
   const scale = textScale(useCabin((state) => state.textSize))
   const names = useText().apps
+  const appsShown = useLive((state) => state.appsShown)
+  const visibleApps = RELEASED_APP_IDS.filter(
+    (app) => app === 'maps' || app === 'reefer' || app === 'settings' || appsShown[app as keyof typeof appsShown],
+  )
   // Each app's label's lines as drawn (a long name takes two): the rows are as tall as their names need.
   const [lines, setLines] = useState<Partial<Record<AppId, number>>>({})
 
@@ -72,7 +76,7 @@ export function Home() {
         const text = label.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
         found[app] = line > 0 ? Math.min(LABEL_LINES, Math.max(1, Math.round(text / line))) : 1
       }
-      setLines((current) => (RELEASED_APP_IDS.every((app) => current[app] === found[app]) ? current : found))
+      setLines((current) => (visibleApps.every((app) => current[app] === found[app]) ? current : found))
     }
     count()
     let active = true
@@ -80,7 +84,7 @@ export function Home() {
     return () => {
       active = false
     }
-  }, [size.columns, size.compact, scale, names])
+  }, [size.columns, size.compact, scale, names, visibleApps.length])
 
   const cell = size.compact ? COMPACT_CELL : CELL
   const rows = rowLayout(
@@ -89,9 +93,9 @@ export function Home() {
     size.height,
     size.columns,
     size.rows,
-    RELEASED_APP_IDS.map((app) => lines[app] ?? 1),
+    visibleApps.map((app) => lines[app] ?? 1),
   )
-  const pages = pagesOf(RELEASED_APP_IDS, size.columns * rows.rows)
+  const pages = pagesOf(visibleApps, size.columns * rows.rows)
   const last = pages.length - 1
   const shown = Math.min(page, last)
 

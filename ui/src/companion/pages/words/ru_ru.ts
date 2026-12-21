@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'Подойдёт любая картинка. Чтобы обои следовали светлой и тёмной темам, держите рядом тёмную копию с .dark в имени — например, harbour.jpg рядом с harbour.dark.jpg. Добавление любой из них принесёт обе.',
     icons: 'Значки приложений',
     westplay: 'YestPlay',
-    iconCount: '{n} из 10 значков',
+    iconCount: '{n} из 8 значков',
     addFolder: 'Добавить из папки',
     addZip: 'Добавить из .zip',
     iconsNote:

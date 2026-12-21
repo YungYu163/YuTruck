@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'Bármely kép működik. Ahhoz, hogy egy háttérkép kövesse a Világost és Sötétet, tartson sötét másolatot mellette .dark hozzáadásával a névhez — például harbour.jpg a harbour.dark.jpg mellett. Bármelyik hozzáadása mindkettőt behozza.',
     icons: 'Alkalmazásikonok',
     westplay: 'YestPlay',
-    iconCount: '{n} / 10 ikon',
+    iconCount: '{n} / 8 ikon',
     addFolder: 'Hozzáadás mappából',
     addZip: 'Hozzáadás .zip fájlból',
     iconsNote:

@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'Any image works. To have a wallpaper follow Light and Dark, keep a dark copy beside it with .dark added to the name — harbour.jpg alongside harbour.dark.jpg, for example. Adding either one brings in both.',
     icons: 'App Icons',
     westplay: 'YestPlay',
-    iconCount: '{n} of 10 icons',
+    iconCount: '{n} of 8 icons',
     addFolder: 'Add from Folder',
     addZip: 'Add from .zip',
     iconsNote:
@@ -337,6 +337,7 @@ export const words: CompanionWords = {
       twice: 'duplicate icon for one app',
       unreadable: 'could not be read',
     },
+    appsShow: { title: 'Apps on Home', note: 'Music, Spotify, YouTube and YouTube Music overlap — show only the ones you use. Maps, Reefer and Settings always show.' },
   },
   update: {
     row: 'Software Update',

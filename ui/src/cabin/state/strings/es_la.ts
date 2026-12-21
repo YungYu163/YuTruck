@@ -95,12 +95,5 @@ export const strings: Strings = {
     addToQueue: 'Agregar a la cola',
     addedToQueue: 'Agregada a la cola',
   },
-  weatherApp: { ...spain.weatherApp, unavailable: 'El clima aparece cuando el juego está en marcha.' },
-  apps: { ...spain.apps, weather: 'Clima', settings: 'Configuración' },
-  safari: {
-    ...spain.safari,
-    searchOrEnter: 'Busca o ingresa una dirección web',
-    notConnected: 'Tu computadora parece estar sin conexión, así que Safari no puede cargar esta página.',
-    searchEngine: 'Motor de búsqueda',
-  },
+  apps: { ...spain.apps, settings: 'Configuración' },
 }

@@ -1,18 +1,13 @@
 import { startTransition, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { useAppIcon } from '../state/hooks'
 import { MapView } from '../dashboard/MapView'
-import { type AppId, APPS } from '../state/apps'
+import type { AppId } from '../state/apps'
 import { useLaunchStyle, whenTransitionEnds } from '../state/launch'
-import { CalendarApp } from './calendar/CalendarApp'
 import { useLanguage, useText } from '../state/text'
 import { isCopied, noteOpened, openedBefore, saveCopy, savedCopy } from './launchCopies'
 import { MusicApp } from './music/MusicApp'
-import { PlayerApp } from './player/PlayerApp'
-import { SafariApp } from './safari/SafariApp'
 import { SettingsApp } from './settings/SettingsApp'
 import { SpotifyApp } from './spotify/SpotifyApp'
 import { YouTubeMusicApp } from './youtubeMusic/YouTubeMusicApp'
-import { WeatherApp } from './weather/WeatherApp'
 import { ReeferApp } from './reefer/ReeferApp'
 import { YouTubeApp } from './youtube/YouTubeApp'
 import './apps.css'
@@ -89,33 +84,9 @@ function AppContent({ app }: { app: AppId }) {
       return <YouTubeMusicApp />
     case 'settings':
       return <SettingsApp />
-    case 'weather':
-      return <WeatherApp />
     case 'reefer':
       return <ReeferApp />
-    case 'calendar':
-      return <CalendarApp />
-    case 'player':
-      return <PlayerApp />
-    case 'safari':
-      return <SafariApp />
-    default:
-      return <NotBuiltYet app={app} />
+    case 'podcasts':
+      return null
   }
-}
-
-/**
- * An app not built yet (Phone, Messages: owner 2026-11-03, "this app is not ready yet"): its icon, its name and
- * that it isn't ready. Deliberately plain.
- */
-function NotBuiltYet({ app }: { app: AppId }) {
-  const text = useText()
-  const icon = useAppIcon(APPS[app].icon)
-  return (
-    <section className="app-panel not-built" aria-label={text.apps[app]}>
-      <img src={icon} alt="" />
-      <div className="name">{text.apps[app]}</div>
-      <div className="note">{text.notBuiltYet}</div>
-    </section>
-  )
 }

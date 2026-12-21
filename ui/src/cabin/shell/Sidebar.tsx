@@ -17,7 +17,11 @@ export function Sidebar() {
   const route = useCabin((state) => state.navigation.route)
   const homeTarget = useCabin((state) => homeButtonTarget(state.navigation))
   const gameTime = useLive((state) => (state.telemetry ? cabClock(state.telemetry, state.clockShift) : null))
-  const apps = sidebarApps(recents, useScreenProfile().recents ?? 3)
+  const appsShown = useLive((state) => state.appsShown)
+  const hidden = new Set<AppId>(
+    (['music', 'spotify', 'youtube', 'youtubeMusic'] as const).filter((app) => !appsShown[app]),
+  )
+  const apps = sidebarApps(recents, useScreenProfile().recents ?? 3, hidden)
   const clock = useClockStyle(false)
   const tablet = useLive((state) => state.screenLayout === 'tablet')
 

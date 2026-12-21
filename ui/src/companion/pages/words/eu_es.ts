@@ -324,7 +324,7 @@ export const words: CompanionWords = {
       'Edozein irudik balio du. Horma-paper batek Argia eta Iluna jarrai ditzan, gorde kopia ilun bat ondoan izenean .dark gehituta: harbour.jpg harbour.dark.jpg-ren ondoan, adibidez. Bat gehitzeak biak ekartzen ditu.',
     icons: 'Aplikazio-ikonoak',
     westplay: 'YestPlay',
-    iconCount: '10 ikonoetatik {n}',
+    iconCount: '8 ikonoetatik {n}',
     addFolder: 'Gehitu karpeta batetik',
     addZip: 'Gehitu .zip batetik',
     iconsNote:

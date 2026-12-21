@@ -874,7 +874,7 @@ function ControlsStep({ settings, next, back }: { settings: SettingsState; next(
   // 按住操作鍵逐個點開應用示範。
   useTour([
     ...openAndClose('music', GLOW.music),
-    ...openAndClose('weather', GLOW.weather),
+    ...openAndClose('reefer', GLOW.reefer),
     ...openAndClose('maps', GLOW.maps),
   ])
   return (

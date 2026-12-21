@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'ნებისმიერი სურათი მუშაობს. ფონის მიერ ღიასა და მუქის მიყოლისთვის, შეინახეთ მუქი ასლი მის გვერდით სახელზე .dark დამატებით — მაგალითად, harbour.jpg harbour.dark.jpg-ის გვერდით. რომელიმეს დამატება ორივეს მოიტანს.',
     icons: 'აპის ხატულები',
     westplay: 'YestPlay',
-    iconCount: '{n} 10 ხატულიდან',
+    iconCount: '{n} 8 ხატულიდან',
     addFolder: 'საქაღალდედან დამატება',
     addZip: '.zip-დან დამატება',
     iconsNote:

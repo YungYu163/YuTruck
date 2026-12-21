@@ -321,7 +321,7 @@ export const words: CompanionWords = {
       'Toute image convient. Pour qu’un fond suive Clair et Sombre, gardez une copie sombre à côté avec .dark ajouté au nom : harbour.jpg à côté de harbour.dark.jpg, par exemple. Ajouter l’une apporte les deux.',
     icons: 'Icônes d’apps',
     westplay: 'YestPlay',
-    iconCount: '{n} icônes sur 10',
+    iconCount: '{n} icônes sur 8',
     addFolder: 'Ajouter depuis un dossier',
     addZip: 'Ajouter depuis un .zip',
     iconsNote:

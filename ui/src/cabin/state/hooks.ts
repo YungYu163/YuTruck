@@ -12,7 +12,6 @@ import { useCabin, useLive } from './store'
 import { cabClock } from '../../shared/host'
 import type { ClockStyle } from '../../shared/format'
 import { useText } from './text'
-import { useCalendarDay, useCalendarIcon } from './calendarIcon'
 
 /** How the clock reads, as set in Settings › Date & Time: 12-hour times with their AM or PM (`timeOfDay`), but
  * the sidebar's without (as iOS's status bar). */
@@ -70,7 +69,7 @@ export function useLookChanges(): void {
 
 /**
  * An app's icon, in the look the icon style asks for (`auto`: the screen's own): the chosen icon set's, or
- * WestPlay's own where the set has none for that look. WestPlay's Calendar shows today's date (calendarIcon.ts).
+ * YestPlay's own where the set has none for that look.
  */
 export function useAppIcon(role: AppIconRole): string {
   const { appearance } = useLook()
@@ -79,11 +78,7 @@ export function useAppIcon(role: AppIconRole): string {
     const path = state.custom.iconSets.find((set) => set.name === state.iconSet)?.icons[role]?.[look]
     return path ? fileUrl(state.base, path) : null
   })
-  const live = role === 'calendar' && own === null
-  const today = useCalendarDay(live)
-  const text = useText()
-  const calendar = useCalendarIcon(live, look, text.days[today.weekday], today.date.getDate())
-  return own ?? calendar ?? appIcon(role, look)
+  return own ?? appIcon(role, look)
 }
 
 /** How WestPlay fits the screen the game draws it on (screen layout + truck model). */

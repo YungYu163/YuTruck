@@ -15,6 +15,11 @@ export const LABEL_LINES = 2
  * 2026-11-11: the Smart Dash's taller area took three, "too crowded"). */
 export const MOST_ROWS = 2
 
+/** The most columns a page has: four in a row, however wide the screen (Yu 2026-12-21: five in the Scania Smart
+ * Dash's area was too crowded; four leaves each icon and label room to read at a glance). Fewer where the screen
+ * or a larger text size fits fewer. */
+export const MOST_COLUMNS = 4
+
 /** A cell's height at `textScale`, its label `lines` long. */
 export function cellHeight(cell: Cell, textScale: number, lines = 1): number {
   return Math.ceil(cell.icon + cell.gap + cell.labelPadding + cell.labelLine * lines * textScale)
@@ -26,8 +31,9 @@ function cellWidth(cell: Cell, textScale: number): number {
 }
 
 /**
- * How many apps a page of `width` x `height` holds at `textScale` (the player's Text Size): as many columns as fit (4
- * on the full 16:9 screen, 5 in the Scania Smart Dash's area at its scale) and as many rows of names of one line as fit,
+ * How many apps a page of `width` x `height` holds at `textScale` (the player's Text Size): as many columns as fit, four
+ * at most ([`MOST_COLUMNS`]: four in a row on the full 16:9 screen and in the Scania Smart Dash's wider area alike),
+ * and as many rows of names of one line as fit,
  * two at most ([`MOST_ROWS`]: CarPlay's), never fewer than one each; `rowLayout` fits the names as they are into them. Compact where the full-size
  * cells don't fit two rows at the text as designed (the 7" Scania's screen, its UI scaled up: 4 x 2): by the screen
  * alone, never by the text, so a larger text never makes the icons smaller.
@@ -40,7 +46,7 @@ export function pageSize(
   const compact = rowsOf(CELL, height, 1) < 2
   const cell = compact ? COMPACT_CELL : CELL
   return {
-    columns: Math.max(1, Math.floor(width / cellWidth(cell, textScale))),
+    columns: Math.max(1, Math.min(MOST_COLUMNS, Math.floor(width / cellWidth(cell, textScale)))),
     rows: Math.max(1, Math.min(MOST_ROWS, rowsOf(cell, height, textScale))),
     compact,
   }

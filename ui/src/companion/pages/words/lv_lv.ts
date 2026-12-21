@@ -323,7 +323,7 @@ export const words: CompanionWords = {
       'Der jebkurš attēls. Lai fona attēls sekotu Gaišajam un Tumšajam, turiet blakus tumšu kopiju ar .dark pievienotu nosaukumam – piemēram, harbour.jpg blakus harbour.dark.jpg. Viena pievienošana ienes abus.',
     icons: 'Lietotņu ikonas',
     westplay: 'YestPlay',
-    iconCount: '{n} ikonas no 10',
+    iconCount: '{n} ikonas no 8',
     addFolder: 'Pievienot no mapes',
     addZip: 'Pievienot no .zip',
     iconsNote:

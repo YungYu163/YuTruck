@@ -261,49 +261,6 @@
 .job .deadline.late {
   color: #ff453a;
 }
-
-/* The weather: where, and the weather, beside its symbol. */
-.weather {
-  justify-content: space-between;
-}
-
-.weather .weather-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.weather .place {
-  font-size: calc(22px * var(--text-scale, 1));
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.weather .condition {
-  font-size: calc(32px * var(--text-scale, 1));
-  font-weight: 650;
-}
-
-/* A rain cloud in a soft grey of the text's colour (light in dark mode), its drops blue. */
-.weather .weather-glyph {
-  flex: none;
-  color: color-mix(in srgb, var(--text) 45%, white);
-}
-
-.appearance-dark .weather .weather-glyph {
-  color: color-mix(in srgb, var(--text) 85%, transparent);
-}
-
-/* The widgets are CarPlay's own glass over the wallpaper, as iOS 26's Dashboard's (liquidGlass.css `lg-system`);
-   Weather and the job smoky in the dark look, so their text stays readable over a wallpaper's bright areas. */
-.appearance-dark .weather,
-.appearance-dark .job {
-  --glass: rgb(16 18 24 / 0.42);
-}
-
 /* A narrow or short column (a small screen's, its UI scaled up): the widgets compact, so all three fit. */
 @container widgets (max-width: 300px) or (max-height: 520px) {
   .widget {
@@ -354,20 +311,6 @@
   .job .deadline {
     font-size: calc(17px * var(--text-scale, 1));
   }
-
-  .weather .place {
-    font-size: calc(17px * var(--text-scale, 1));
-  }
-
-  .weather .condition {
-    font-size: calc(24px * var(--text-scale, 1));
-  }
-
-  .weather .weather-glyph {
-    width: 48px;
-    height: 48px;
-  }
-
   /* Turn-by-turn: the distance and its instruction each on a line of the narrow column (owner 2026-10-21:
      "100 m" broke over two on the 7"). */
   .guidance-widget .guidance-step {

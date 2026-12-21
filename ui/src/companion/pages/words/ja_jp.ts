@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'どんな画像でも使えます。壁紙にライトとダークを追わせるには、名前に.darkを付けたダークコピーを横に置いてください — 例えばharbour.jpgの横にharbour.dark.jpg。どちらか一方を追加すると両方入ります。',
     icons: 'アプリアイコン',
     westplay: 'YestPlay',
-    iconCount: 'アイコン10個中{n}個',
+    iconCount: 'アイコン8個中{n}個',
     addFolder: 'フォルダから追加',
     addZip: '.zipから追加',
     iconsNote:

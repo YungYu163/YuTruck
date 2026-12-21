@@ -247,6 +247,8 @@ export interface CompanionWords {
     added: string
     nothingAdded: string
     problems: { notAnImage: string; tooLarge: string; unknownName: string; twice: string; unreadable: string }
+    /** Home app show toggles. Optional until translated; English fills in. */
+    appsShow?: { title: string; note: string }
   }
   /** WestPlay's updates: the About page's row, the list's note, the sheet offering one, and finishing one
    * (its plugin and mod into the game). `{version}`: the update's. */
@@ -352,6 +354,11 @@ const BASE_LAYER_ENGLISH = {
 export type ResolvedCompanionWords = CompanionWords & {
   map: CompanionWords['map'] & { perf: PerfWords; baseLayer: { title: string; detail: string } }
   support: CompanionWords['support'] & { policy: { title: string; text: string } }
+  customize: CompanionWords['customize'] & { appsShow: { title: string; note: string } }
+}
+const APPS_SHOW_ENGLISH = {
+  title: 'Apps on Home',
+  note: 'Music, Spotify, YouTube and YouTube Music overlap — show only the ones you use. Maps, Reefer and Settings always show.',
 }
 
 /** The companion's words in the game's language `code` (`tr_tr`), English for one without. */
@@ -359,7 +366,8 @@ const RESOLVED = new Map<string, ResolvedCompanionWords>()
 
 export function companionWords(code: string): ResolvedCompanionWords {
   const words = WORDS[code] ?? WORDS.en_us
-  if (words.map.perf && words.map.baseLayer && words.support.policy) return words as ResolvedCompanionWords
+  if (words.map.perf && words.map.baseLayer && words.support.policy && words.customize.appsShow)
+    return words as ResolvedCompanionWords
   const key = WORDS[code] ? code : 'en_us'
   const cached = RESOLVED.get(key)
   if (cached) return cached
@@ -367,6 +375,7 @@ export function companionWords(code: string): ResolvedCompanionWords {
     ...words,
     map: { ...words.map, perf: words.map.perf ?? PERF_ENGLISH, baseLayer: words.map.baseLayer ?? BASE_LAYER_ENGLISH },
     support: { ...words.support, policy: words.support.policy ?? POLICY_ENGLISH },
+    customize: { ...words.customize, appsShow: words.customize.appsShow ?? APPS_SHOW_ENGLISH },
   }
   RESOLVED.set(key, resolved)
   return resolved

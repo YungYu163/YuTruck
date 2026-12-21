@@ -1,5 +1,4 @@
 import { type CSSProperties, useEffect, useRef, useState } from 'react'
-import { useCover } from '../apps/safari/hole'
 import { useLive } from '../state/store'
 import { useText } from '../state/text'
 import { DeleteGlyph, GlobeGlyph, HideGlyph, KeysGlyph, ShiftGlyph } from './glyphs'
@@ -35,9 +34,7 @@ export function Keyboard() {
   const [held, setHeld] = useState<string | null>(null)
   // The pointer went down on the keyboard and is still down: it may slide from key to key.
   const down = useRef(false)
-  // Over a web page shown through the cab (Safari's), drawn over it and the mouse its (apps/safari/hole.ts).
   const panel = useRef<HTMLDivElement>(null)
-  useCover(panel, field !== null)
   const repeat = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const stopRepeat = () => clearTimeout(repeat.current)
   useEffect(() => {

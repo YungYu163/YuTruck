@@ -322,7 +322,7 @@ export const words: CompanionWords = {
       'Cualquier imagen sirve. Para que un fondo siga los modos claro y oscuro, deja una copia oscura junto a él con .dark añadido al nombre: por ejemplo, puerto.jpg junto a puerto.dark.jpg. Añadir cualquiera de los dos trae ambos.',
     icons: 'Iconos de apps',
     westplay: 'YestPlay',
-    iconCount: '{n} de 10 iconos',
+    iconCount: '{n} de 8 iconos',
     addFolder: 'Añadir desde carpeta',
     addZip: 'Añadir desde .zip',
     iconsNote:

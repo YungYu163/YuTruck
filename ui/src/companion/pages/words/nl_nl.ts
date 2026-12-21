@@ -318,7 +318,7 @@ export const words: CompanionWords = {
       'Elke afbeelding werkt. Om een achtergrond Licht en Donker te laten volgen, houd je een donkere kopie ernaast met .dark aan de naam toegevoegd – haven.jpg naast haven.dark.jpg bijvoorbeeld. Een van beide toevoegen brengt ze allebei mee.',
     icons: 'App-iconen',
     westplay: 'YestPlay',
-    iconCount: '{n} van 10 iconen',
+    iconCount: '{n} van 8 iconen',
     addFolder: 'Toevoegen uit map',
     addZip: 'Toevoegen uit .zip',
     iconsNote:

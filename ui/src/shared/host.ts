@@ -116,6 +116,8 @@ export type HostMessage =
       equalizerCustom?: boolean
       /** The language chosen in the companion (a game code, `de_de`); `null`: the game's. */
       language?: string | null
+      /** Which overlapping music/video apps show on Home. */
+      apps?: Partial<Record<'music' | 'spotify' | 'youtube' | 'youtubeMusic', boolean>>
     }
   /** The player's own wallpapers and icon sets (shared/customize.ts), their files at `CABIN_FILES`. */
   | { type: 'customize'; wallpapers: CustomWallpaper[]; iconSets: IconSet[] }
@@ -179,9 +181,6 @@ export type HostMessage =
   | { type: 'routeNext'; next: number }
   /** Open (or close) WestPlay on the truck's screen: the companion window's switch. */
   | { type: 'westplay'; open: boolean }
-  /** The game's weather (`null` when it can't be read: no game, or a game version whose weather the host
-   * doesn't know). */
-  | { type: 'weather'; weather: GameWeather | null }
   /** How YouTube's player plays (`null`: YouTube isn't running). */
   | { type: 'youtube'; state: YouTubeState | null }
   /** YouTube's answer to the page's question `id` (a `youtube` command with an `id`). */
@@ -234,10 +233,6 @@ export type HostMessage =
   | ({ type: 'appleMusicAnswer'; id: number; failed?: boolean } & Partial<AppleMusicAnswers>)
   /** What Apple Music plays; `null`: nothing. */
   | { type: 'appleMusicPlayback'; playback: AppleMusicPlayback | null }
-  /** The game's music folder (Player): where it is (`null`: the game's folder isn't known) and its songs. */
-  | { type: 'musicFolder'; folder: string | null; songs: PlayerSong[] }
-  /** What Player plays; `null`: nothing. */
-  | { type: 'playerPlayback'; playback: PlayerPlayback | null }
   /** YouTube Music's web player: whether it's signed in and playing (`null`: not running), whether its sign-in
    * window is open on the PC, and the account's picture (Google's). YouTube's sign-in: they share it. */
   | {
@@ -251,35 +246,6 @@ export type HostMessage =
   | ({ type: 'youtubeMusicAnswer'; id: number; failed?: boolean } & Partial<YouTubeMusicAnswers>)
   /** What YouTube Music plays; `null`: nothing. */
   | { type: 'youtubeMusicPlayback'; playback: YouTubeMusicPlayback | null }
-  /** A Safari tab's page as it is now (`westplay_host::safari::TabState`). */
-  | { type: 'safariTab'; tab: number; state: SafariTabState }
-  /** A page opened a new window: a new tab `tab`, after the page's own (`opener`), its page already live. */
-  | { type: 'safariOpened'; tab: number; opener: number }
-  /** A page closed its own window (`window.close()`). */
-  | { type: 'safariClosed'; tab: number }
-  /** A tab's page let go (not live): loaded again from its address when shown. */
-  | { type: 'safariLetGo'; tab: number }
-  /** A page's dialog, waiting for the player's answer (an `answer` command). */
-  | { type: 'safariDialog'; tab: number; dialog: SafariDialog }
-  /** A tab's picture written, at `https://westplay.safari-tabs/tab-<tab>.png` (`version` new with each). */
-  | { type: 'safariPicture'; tab: number; version: number }
-  /** A page tried to download a file (a cab downloads nothing). */
-  | { type: 'safariNoDownload'; tab: number }
-  /** Whether any of Safari's pages plays sound. */
-  | { type: 'safariPlaying'; playing: boolean }
-
-/** The game's weather: the one there is and the one it's turning to (the same once it has); in game minutes,
- * how long until the game changes it next; and how wet the roads are, percent. Each of the last two `null`
- * (or missing, from an older host) when the host can't read it. */
-export interface GameWeather {
-  now: Sky
-  coming: Sky
-  changeIn?: number | null
-  wetness?: number | null
-}
-
-/** One of the game's two weathers. */
-export type Sky = 'clear' | 'rain'
 
 /** Messages from the cabin page to the host. */
 /** The players' tone controls, as a car stereo's: bass, mid and treble, in dB each (`EQUALIZER_MOST` either way;
@@ -357,132 +323,6 @@ export type PageMessage =
   | { type: 'appleMusic'; command: AppleMusicCommand }
   /** A command for YouTube Music's web player (`westplay_host::youtube_music::Command`). */
   | { type: 'youtubeMusic'; command: YouTubeMusicCommand }
-  /** A command for Player's own player (`westplay_host::music_folder::Command`). */
-  | { type: 'player'; command: PlayerCommand }
-  /** What the Safari app asks of its pages (`westplay_host::safari::Command`). */
-  | { type: 'safari'; command: SafariCommand }
-
-/** A Safari tab's page (`westplay_host::safari::TabState`): its address and title, whether it loads, whether it
- * can go back or forward, its icon's address, its colour at the top (a CSS colour), whether it's full screen,
- * the field pressed in it (a password's value as dots) and why it failed to load. */
-export interface SafariTabState {
-  url: string
-  title: string
-  loading: boolean
-  back: boolean
-  forward: boolean
-  favicon?: string
-  theme?: string
-  /** The page's own ground (its background): what of the cab edges the page takes it. */
-  ground?: string
-  fullScreen: boolean
-  /** The page has drawn something (its content loaded): the cab is cut open over it only then. */
-  painted?: boolean
-  /** `n`: which press of a field it is (a field pressed again is told again). */
-  field?: { kind: string; value: string; n?: number }
-  failed?: string
-  /** A drop-down list pressed in the page: the cab shows its options (the browser's would be a window on the PC). */
-  list?: SafariList
-}
-
-/** A page's drop-down list (`westplay_host::safari::List`): its options, the one picked (-1: none), and where it is
- * (frame pixels from the page's top left; none: not known). */
-export interface SafariList {
-  id: string
-  options: { label: string; group?: string; disabled?: boolean }[]
-  selected: number
-  rect?: { x: number; y: number; width: number; height: number }
-}
-
-/** A page's dialog: `alert` (OK), `confirm` (OK or Cancel), `prompt` (text, with OK or Cancel). */
-export interface SafariDialog {
-  kind: 'alert' | 'confirm' | 'prompt'
-  message: string
-  text?: string
-}
-
-/** What the Safari app asks of its pages (`westplay_host::safari::Command`): a tab shown at a rectangle of the
- * frame (pixels; `covers`: where the cab draws over it there, its own and the mouse's), and the rest. */
-export type SafariCommand =
-  | {
-      action: 'show'
-      tab: number
-      url: string
-      x: number
-      y: number
-      width: number
-      height: number
-      zoom: number
-      covers?: { x: number; y: number; width: number; height: number }[]
-      /** The cab's appearance: the pages see it as the system's. */
-      dark?: boolean
-      /** Its bottom corners' rounding (frame pixels): the page cut to it. */
-      radius?: number
-      /** The cab's language (`tr-TR`): the pages are asked for in it. */
-      language?: string
-    }
-  /** The cab's appearance changed: every page sees it (CSS `prefers-color-scheme`). */
-  | { action: 'appearance'; dark: boolean }
-  | { action: 'hide'; tab?: number }
-  | { action: 'open'; tab: number; url: string }
-  | { action: 'close'; tab: number }
-  | { action: 'back'; tab: number }
-  | { action: 'forward'; tab: number }
-  | { action: 'reload'; tab: number }
-  | { action: 'stop'; tab: number }
-  | { action: 'type'; text: string }
-  | { action: 'key'; key: 'backspace' | 'enter' }
-  | { action: 'pause' }
-  | { action: 'resume' }
-  | { action: 'level'; level: number }
-  | { action: 'answer'; tab: number; accept: boolean; text?: string }
-  | { action: 'exitFullScreen'; tab: number }
-  /** The option picked from the page's drop-down list (`index` left out: the list put away). */
-  | { action: 'pick'; tab: number; list: string; index?: number }
-  | { action: 'picture'; tab: number }
-  /** The websites' data from `since` on (ms since 1970; 0: all of it). */
-  | { action: 'forgetWebsites'; since?: number }
-
-/** A song of the game's music folder (`westplay_host::music_folder::Song`): its file's name, and what its tags
- * say (none on a file without them): title, artist, length (seconds; 0: not known), cover (a file at
- * `https://westplay.music-covers/`). */
-export interface PlayerSong {
-  file: string
-  title?: string
-  artist?: string
-  seconds: number
-  cover?: string
-}
-
-export type PlayerRepeat = 'off' | 'all' | 'one'
-
-/** What Player plays (`westplay_host::music_folder::Playback`): the song (its file), playing or not (loading:
- * asked to, its sound not come yet), where and how long (seconds), the options, the volume (0 to 1), and where
- * it is in the songs playing. */
-export interface PlayerPlayback {
-  file: string
-  playing: boolean
-  loading: boolean
-  position: number
-  duration: number
-  shuffle: boolean
-  repeat: PlayerRepeat
-  volume: number | null
-  index: number
-  count: number
-}
-
-/** What Player asks of its player: the folder's songs (by file name, in its order) from the one at `index`
- * (shuffled: from any when there's no index), or play on (`play` alone); its controls. */
-export type PlayerCommand =
-  | { action: 'play'; files?: string[]; index?: number; shuffle?: boolean }
-  | { action: 'pause' }
-  | { action: 'next' }
-  | { action: 'previous' }
-  | { action: 'seek'; seconds: number }
-  | { action: 'volume'; percent: number }
-  | { action: 'shuffle'; on: boolean }
-  | { action: 'repeat'; mode: PlayerRepeat }
 
 /** What the Spotify app asks of Spotify's web player (`westplay_host::spotify::Command`), run hidden by the
  * host: its sign-in, a question (answered with `spotifyAnswer` and the same `id`), and the player's controls

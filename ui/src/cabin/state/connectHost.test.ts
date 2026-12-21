@@ -208,19 +208,6 @@ describe('connectHost', () => {
     disconnect()
   })
 
-  it('keeps the weather the host reads, and forgets it when the host can no longer read it', async () => {
-    const webview = fakeWebView()
-    vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
-    const { connectHost, useLive } = await import('./store')
-    const disconnect = connectHost(() => 0)
-    expect(useLive.getState().weather).toBeNull()
-    webview.send({ type: 'weather', weather: { now: 'clear', coming: 'rain' } })
-    expect(useLive.getState().weather).toEqual({ now: 'clear', coming: 'rain' })
-    webview.send({ type: 'weather', weather: null })
-    expect(useLive.getState().weather).toBeNull()
-    disconnect()
-  })
-
   it("tells the host the field selected, and types what the player's keyboard typed", async () => {
     const webview = fakeWebView()
     vi.stubGlobal('window', { chrome: { webview: webview.bridge } })

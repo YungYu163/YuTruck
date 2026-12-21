@@ -6,21 +6,7 @@ const FILES = Object.keys(import.meta.glob('../../public/icons/westplay/*.svg'))
   path.replace('../../public', ''),
 )
 
-const ROLES: AppIconRole[] = [
-  'maps',
-  'music',
-  'spotify',
-  'podcasts',
-  'messages',
-  'phone',
-  'calendar',
-  'settings',
-  'weather',
-  'youtube',
-  'youtubeMusic',
-  'player',
-  'safari',
-]
+const ROLES: AppIconRole[] = ['maps', 'music', 'spotify', 'podcasts', 'settings', 'youtube', 'youtubeMusic', 'reefer']
 
 describe('appIcon', () => {
   it('gives every role WestPlay’s icon in the look asked for, and each file is there', () => {

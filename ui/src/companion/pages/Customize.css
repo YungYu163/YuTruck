@@ -335,33 +335,8 @@
 /* 集內缺少、沿用內置的圖示淡化，一眼分清自有與沿用。 */
 /* 每枚圖示一個槽，日曆槽疊今日日期。 */
 .cp-customize .cp-customize-strip-slot,
-.cp-customize .cp-customize-strip-cal {
-  position: relative;
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 18px;
-  aspect-ratio: 1;
-}
-
-.cp-customize .cp-customize-strip-slot img,
-.cp-customize .cp-customize-strip-cal img {
-  width: 100%;
-  height: 100%;
-  max-width: none;
-}
-
-.cp-customize .cp-customize-strip-cal > span {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  color: #c0392b;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.cp-customize .cp-customize-strip img[data-fallback] {
+.cp-customize .cp-customize .cp-customize-strip-slot img,
+.cp-customize .cp-customize .cp-customize .cp-customize-strip img[data-fallback] {
   opacity: 0.35;
 }
 
@@ -559,3 +534,18 @@
     transform: translateY(-50%);
   }
 }
+
+.cp-customize-note { margin: 0 0 10px; opacity: 0.75; font-size: 13px; line-height: 1.45; }
+.cp-customize-app-row { display: flex; align-items: center; justify-content: space-between; padding: 9px 2px; font-size: 15px; }
+
+/* Shown apps list above hidden ones (sortedToggleableApps); a hidden app's name dims so the two groups read apart. */
+.cp-customize-app-row > span { transition: opacity 160ms; }
+
+.cp-customize-app-row:not([data-on]) > span { opacity: 0.55; }
+.cp-customize-app-row + .cp-customize-app-row { border-top: 1px solid rgb(125 211 252 / 0.14); }
+.cp-customize-switch { width: 52px; height: 30px; border-radius: 999px; border: 1px solid rgb(125 211 252 / 0.35); background: rgb(10 29 38 / 0.8); padding: 3px; cursor: pointer; transition: background 160ms; }
+.cp-customize-switch span { display: block; width: 22px; height: 22px; border-radius: 50%; background: #7dd3fc; transition: transform 160ms; }
+.cp-customize-switch[data-on] { background: rgb(14 116 144 / 0.85); }
+.cp-customize-switch[data-on] span { transform: translateX(22px); background: #fbbf24; }
+.cp-customize-switch:disabled { opacity: 0.45; cursor: default; }
+.cp-customize-switch:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }

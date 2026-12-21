@@ -326,7 +326,7 @@ export const words: CompanionWords = {
       'Każdy obraz się nadaje. Aby tapeta podążała za trybem jasnym i ciemnym, zostaw obok niej ciemną kopię z .dark dodanym do nazwy — na przykład port.jpg obok port.dark.jpg. Dodanie którejkolwiek przynosi obie.',
     icons: 'Ikony aplikacji',
     westplay: 'YestPlay',
-    iconCount: '{n} z 10 ikon',
+    iconCount: '{n} z 8 ikon',
     addFolder: 'Dodaj z folderu',
     addZip: 'Dodaj z pliku .zip',
     iconsNote:

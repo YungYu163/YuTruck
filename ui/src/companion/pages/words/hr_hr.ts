@@ -323,7 +323,7 @@ export const words: CompanionWords = {
       'Bilo koja slika radi. Da pozadina prati svijetli i tamni način, držite tamnu kopiju uz nju s .dark dodanim imenu — na primjer harbour.jpg uz harbour.dark.jpg. Dodavanje bilo koje od njih unosi obje.',
     icons: 'Ikone aplikacija',
     westplay: 'YestPlay',
-    iconCount: '{n} od 10 ikona',
+    iconCount: '{n} od 8 ikona',
     addFolder: 'Dodaj iz mape',
     addZip: 'Dodaj iz .zipa',
     iconsNote:

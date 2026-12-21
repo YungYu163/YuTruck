@@ -106,6 +106,7 @@ function initialSettings(): Settings {
     sound: { equalizer: { bass: 0, mid: 0, treble: 0 }, custom: false, coach: 'driver' },
     map: { buildings: true, roads: true, fast: false, perfMode: 'balanced' },
     language: null,
+    apps: { music: true, spotify: true, youtube: true, youtubeMusic: true },
   }
 }
 

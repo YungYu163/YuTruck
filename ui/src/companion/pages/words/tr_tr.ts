@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'Herhangi bir görüntü çalışır. Bir duvar kağıdının Açık ve Koyu’yu izlemesi için yanında adında .dark eklenmiş koyu bir kopya tutun — örneğin harbour.dark.jpg yanında harbour.jpg. İkisinden birini eklemek ikisini de getirir.',
     icons: 'Uygulama Simgeleri',
     westplay: 'YestPlay',
-    iconCount: '10 simgeden {n} tanesi',
+    iconCount: '8 simgeden {n} tanesi',
     addFolder: 'Klasörden Ekle',
     addZip: '.zip’ten Ekle',
     iconsNote:

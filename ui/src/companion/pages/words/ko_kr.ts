@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       '어떤 이미지든 됩니다. 배경화면이 라이트와 다크를 따르게 하려면 이름에 .dark를 붙인 다크 복사본을 옆에 두세요 — 예를 들어 harbour.jpg 옆에 harbour.dark.jpg. 어느 하나를 추가하면 둘 다 들어옵니다.',
     icons: '앱 아이콘',
     westplay: 'YestPlay',
-    iconCount: '아이콘 10개 중 {n}개',
+    iconCount: '아이콘 8개 중 {n}개',
     addFolder: '폴더에서 추가',
     addZip: '.zip에서 추가',
     iconsNote:

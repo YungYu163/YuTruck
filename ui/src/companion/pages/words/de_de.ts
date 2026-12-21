@@ -324,7 +324,7 @@ export const words: CompanionWords = {
       'Jedes Bild geht. Soll ein Hintergrundbild Hell und Dunkel folgen, leg eine dunkle Kopie daneben mit .dark im Namen – etwa hafen.jpg neben hafen.dark.jpg. Eines davon hinzuzufügen bringt beide mit.',
     icons: 'App-Symbole',
     westplay: 'YestPlay',
-    iconCount: '{n} von 10 Symbolen',
+    iconCount: '{n} von 8 Symbolen',
     addFolder: 'Aus Ordner hinzufügen',
     addZip: 'Aus .zip hinzufügen',
     iconsNote:

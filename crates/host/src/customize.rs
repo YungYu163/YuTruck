@@ -27,20 +27,15 @@ const WALLPAPERS: &str = "wallpapers";
 const ICONS: &str = "icons";
 
 /// An icon's file name (without its extension), and the role the cabin page knows it by.
-pub const ICON_ROLES: [(&str, &str); 13] = [
+pub const ICON_ROLES: [(&str, &str); 8] = [
     ("maps", "maps"),
     ("music", "music"),
     ("spotify", "spotify"),
     ("podcasts", "podcasts"),
-    ("messages", "messages"),
-    ("phone", "phone"),
-    ("calendar", "calendar"),
     ("settings", "settings"),
-    ("weather", "weather"),
+    ("reefer", "reefer"),
     ("youtube", "youtube"),
     ("youtube-music", "youtubeMusic"),
-    ("player", "player"),
-    ("safari", "safari"),
 ];
 
 /// The kinds of image a wallpaper can be.
@@ -697,11 +692,11 @@ mod tests {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
         let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         for (name, bytes) in [
-            ("Neon/phone.png", png(50)),
-            ("../../escape/weather.png", png(60)),
-            ("__MACOSX/Neon/._phone.png", b"junk".to_vec()),
+            ("Neon/maps.png", png(50)),
+            ("../../escape/settings.png", png(60)),
+            ("__MACOSX/Neon/._maps.png", b"junk".to_vec()),
             ("Neon/readme.txt", b"hi".to_vec()),
-            ("Neon/other/phone.png", png(70)),
+            ("Neon/other/maps.png", png(70)),
         ] {
             zip.start_file(name, options).unwrap();
             std::io::Write::write_all(&mut zip, &bytes).unwrap();
@@ -712,9 +707,9 @@ mod tests {
         let report = add_icon_set_from_zip(&dir, &zip_path).unwrap();
         assert_eq!(report.added, vec!["Neon".to_owned()]);
         let reasons: Vec<_> = report.problems.iter().map(|p| (p.file.as_str(), p.reason)).collect();
-        assert_eq!(reasons, vec![("phone.png", "twice"), ("readme.txt", "unknownName")]);
+        assert_eq!(reasons, vec![("maps.png", "twice"), ("readme.txt", "unknownName")]);
         let icons: Vec<_> = list(&dir).icon_sets[0].icons.keys().copied().collect();
-        assert_eq!(icons, vec!["phone", "weather"]);
+        assert_eq!(icons, vec!["maps", "settings"]);
         // Nothing outside the set's own folder.
         assert!(!dir.join("escape").exists() && !source.join("escape").exists());
         let _ = std::fs::remove_dir_all(&source);

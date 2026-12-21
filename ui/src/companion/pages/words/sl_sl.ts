@@ -317,7 +317,7 @@ export const words: CompanionWords = {
       'Deluje katera koli slika. Da ozadje sledi svetlemu in temnemu načinu, drži ob njem temno kopijo z .dark, dodanim imenu — na primer harbour.jpg ob harbour.dark.jpg. Dodajanje katere koli od njiju prinese obe.',
     icons: 'Ikone aplikacij',
     westplay: 'YestPlay',
-    iconCount: '{n} od 10 ikon',
+    iconCount: '{n} od 8 ikon',
     addFolder: 'Dodaj iz mape',
     addZip: 'Dodaj iz .zipa',
     iconsNote:

@@ -17,6 +17,7 @@ import { Panel } from '../room/parts'
 import { useWords } from '../room/room'
 import { GLOW, useScreenAt } from '../room/screen'
 import type { Settings } from '../useSettings'
+import { sortedToggleableApps, type ToggleableApp } from '../../shared/appShow'
 import type { PageProps } from './page'
 import type { ResolvedCompanionWords } from './words'
 import './Customize.css'
@@ -52,16 +53,10 @@ const ICON_SLOTS: { role: AppIconRole; file: string }[] = [
   { role: 'music', file: 'music' },
   { role: 'spotify', file: 'spotify' },
   { role: 'podcasts', file: 'podcasts' },
-  { role: 'messages', file: 'messages' },
-  { role: 'phone', file: 'phone' },
-  { role: 'calendar', file: 'calendar' },
   { role: 'settings', file: 'settings' },
-  { role: 'weather', file: 'weather' },
   { role: 'reefer', file: 'reefer' },
   { role: 'youtube', file: 'youtube' },
   { role: 'youtubeMusic', file: 'youtube-music' },
-  { role: 'player', file: 'player' },
-  { role: 'safari', file: 'safari' },
 ]
 
 export function Customize({ cw, settings, custom, refreshCustom }: PageProps) {
@@ -109,6 +104,17 @@ export function Customize({ cw, settings, custom, refreshCustom }: PageProps) {
   }
 
   const shownLook: 'light' | 'dark' = look?.iconStyle === 'light' ? 'light' : 'dark'
+  const appsShown = settings.settings?.apps
+  const toggleApp = (app: ToggleableApp, on: boolean) => {
+    const current = settings.settings
+    if (current) void settings.update({ ...current, apps: { ...current.apps, [app]: on } })
+  }
+  const APP_LABELS: Record<ToggleableApp, string> = {
+    music: 'Music',
+    spotify: 'Spotify',
+    youtube: 'YouTube',
+    youtubeMusic: 'YouTube Music',
+  }
   const wallpapers = [
     ...BUILT_IN_WALLPAPERS,
     ...(custom?.wallpapers ?? []).map((entry) => customWallpaper(entry, FILES_BASE)),
@@ -122,6 +128,27 @@ export function Customize({ cw, settings, custom, refreshCustom }: PageProps) {
   return (
     <Panel place="page" title={w.title} sub={w.sub}>
       <div className="cp-customize">
+        <section className="cp-customize-card" aria-label={w.appsShow.title}>
+          <h2 className="cp-customize-heading">{w.appsShow.title}</h2>
+          <p className="cp-customize-note">{w.appsShow.note}</p>
+          {sortedToggleableApps(appsShown).map((app) => (
+            <div key={app} className="cp-customize-app-row" data-on={appsShown?.[app] !== false || undefined}>
+              <span>{APP_LABELS[app]}</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={appsShown?.[app] !== false}
+                aria-label={APP_LABELS[app]}
+                className="cp-customize-switch"
+                data-on={appsShown?.[app] !== false || undefined}
+                disabled={!appsShown}
+                onClick={() => toggleApp(app, appsShown?.[app] === false)}
+              >
+                <span />
+              </button>
+            </div>
+          ))}
+        </section>
         <section className="cp-customize-card" aria-label={w.wallpapers}>
           <h2 className="cp-customize-heading">{w.wallpapers}</h2>
           <div className="cp-customize-grid">
@@ -300,28 +327,13 @@ function IconSetChoice({
           <span className="cp-customize-strip" aria-hidden="true">
             {ICON_SLOTS.map((slot) => {
               const own = set?.icons[slot.role]?.[shownLook]
-              // The calendar's dark card is blank until the cab stamps the
-              // date on it, so in this strip it reads as a black tile; show
-              // its light card instead. A set's own calendar icon is shown
-              // as supplied.
-              const builtIn = appIcon(slot.role, slot.role === 'calendar' ? 'light' : shownLook)
-              const img = (
-                <img
-                  src={own ? customFile(own) : builtIn}
-                  alt=""
-                  data-fallback={set && !own ? true : undefined}
-                />
-              )
-              // Stamp today's date on the built-in calendar card, as the
-              // cab does, so the tile is recognisable at strip size.
-              return slot.role === 'calendar' && !own ? (
-                <span key={slot.role} className="cp-customize-strip-cal">
-                  {img}
-                  <span>{new Date().getDate()}</span>
-                </span>
-              ) : (
+              return (
                 <span key={slot.role} className="cp-customize-strip-slot">
-                  {img}
+                  <img
+                    src={own ? customFile(own) : appIcon(slot.role, shownLook)}
+                    alt=""
+                    data-fallback={set && !own ? true : undefined}
+                  />
                 </span>
               )
             })}

@@ -313,7 +313,7 @@ export const words: CompanionWords = {
       'Mikä tahansa kuva käy. Saadaksesi taustakuvan seuraamaan Vaaleaa ja Tummaa, pidä tumma kopio sen vieressä .dark lisättynä nimeen — esimerkiksi harbour.jpg harbour.dark.jpg:n rinnalla. Kumman tahansa lisääminen tuo molemmat sisään.',
     icons: 'Sovelluskuvakkeet',
     westplay: 'YestPlay',
-    iconCount: '{n} / 10 kuvaketta',
+    iconCount: '{n} / 8 kuvaketta',
     addFolder: 'Lisää kansiosta',
     addZip: 'Lisää .zip-tiedostosta',
     iconsNote:
