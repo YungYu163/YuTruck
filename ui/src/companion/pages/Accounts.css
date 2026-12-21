@@ -1,0 +1,192 @@
+/* YestPlay 帳戶頁（companion 重寫第五頁，第 2 批第一頁）：
+   與 companion 深 petrol 主題同一套——深青卡片、冰青邊框、
+   大圓角＋右下小角。美感前五項在此頁的落地：
+   1. 雙色分工：冰青只表示可按（登入／登出按鈕、聚焦框），
+      琥珀只表示目前狀態（已登入的左條與狀態點），不混用。
+   2. 字體三級兩字重：服務名 17px/650、狀態與按鈕 14px 左右，
+      次資訊退灰。
+   3. 按下反饋：按鈕 :active 160ms 縮放，只用 transform，
+      不等登入／登出結果回來；觸發時機與原頁相同。
+   4. 轉場：卡片入場 200ms 淡入加輕移，只用 transform/opacity；
+      不用 layout 動畫、不用 backdrop-filter 常駐模糊。
+   5. 卡片統一：同一圓角與間距、去硬邊框、靠間距分組。
+   class 一律加 .cp-accounts 前綴且為本頁獨有，不掛 .cp-sheet
+   或 room 的 .ob-*，不受 CSS 載入次序影響（LanguageSheet 教訓）。
+   只樣式化本頁卡片，不動其他頁面、不改開啟邏輯。 */
+
+.cp-accounts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cp-accounts .cp-accounts-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 16px 16px 16px 5px;
+  background:
+    radial-gradient(360px 200px at 92% -20%, rgb(18 181 203 / 0.14), transparent 64%),
+    linear-gradient(160deg, rgb(6 45 59 / 0.92), rgb(3 25 35 / 0.92));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  color: var(--text);
+  animation: cp-accounts-in 200ms ease both;
+  transition: transform 180ms ease;
+}
+
+/* 已登入＝目前狀態，琥珀左條；未登入與查明中不亮。 */
+.cp-accounts .cp-accounts-card[data-state='in'] {
+  box-shadow:
+    inset 3px 0 0 #ffb703,
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+
+.cp-accounts .cp-accounts-card:hover {
+  transform: translateY(-1px);
+}
+
+@keyframes cp-accounts-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.cp-accounts .cp-accounts-mark {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid rgb(125 225 242 / 0.22);
+  border-radius: 14px 14px 14px 5px;
+  background: linear-gradient(150deg, rgb(14 92 112 / 0.55), rgb(4 40 54 / 0.55));
+  font-size: 19px;
+  font-weight: 650;
+  color: #a5ecf7;
+}
+
+.cp-accounts .cp-accounts-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.cp-accounts .cp-accounts-text b {
+  display: block;
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+
+.cp-accounts .cp-accounts-detail {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin-top: 3px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.cp-accounts .cp-accounts-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: rgb(180 226 238 / 0.4);
+  transform: translateY(-1px);
+}
+
+/* 已登入的狀態點用琥珀（目前狀態），未登入退灰。 */
+.cp-accounts .cp-accounts-card[data-state='in'] .cp-accounts-dot {
+  background: #ffb703;
+  box-shadow: 0 0 10px rgb(255 183 3 / 0.55);
+}
+
+.cp-accounts .cp-accounts-action {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 99px;
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: transform 160ms ease;
+}
+
+.cp-accounts .cp-accounts-action:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.cp-accounts .cp-accounts-action:focus-visible {
+  outline: 2px solid #8fe7f5;
+  outline-offset: 3px;
+}
+
+.cp-accounts .cp-accounts-action:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+/* 登入是主要動作：冰青實心。 */
+.cp-accounts .cp-accounts-action-in {
+  border: 0;
+  background: linear-gradient(160deg, #8fe7f5, #38c6dd);
+  color: #03222e;
+  box-shadow: 0 8px 24px rgb(56 198 221 / 0.25);
+}
+
+/* 登出不做得比原頁更醒目或更容易誤觸：冰青描邊、同一尺寸。 */
+.cp-accounts .cp-accounts-action-out {
+  border: 1px solid rgb(125 225 242 / 0.4);
+  background: rgb(8 56 72 / 0.55);
+  color: #c9f3fb;
+}
+
+.cp-accounts .cp-accounts-spinner {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  margin-right: 9px;
+  border-radius: 99px;
+  border: 2.5px solid rgb(125 225 242 / 0.25);
+  border-top-color: #8fe7f5;
+  animation: cp-accounts-spin 800ms linear infinite;
+}
+
+.cp-accounts .cp-accounts-spinner-small {
+  width: 15px;
+  height: 15px;
+  margin-right: 0;
+  border-width: 2px;
+}
+
+@keyframes cp-accounts-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-accounts .cp-accounts-card,
+  .cp-accounts .cp-accounts-action {
+    animation: none;
+    transition: none;
+  }
+
+  .cp-accounts .cp-accounts-card:hover,
+  .cp-accounts .cp-accounts-action:active:not(:disabled) {
+    transform: none;
+  }
+}
