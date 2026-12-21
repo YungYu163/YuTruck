@@ -1,73 +1,69 @@
 import type { GameInfo, GameKind } from './setup'
-
-const GAME_NAMES: Record<GameKind, string> = {
-  ets2: 'Euro Truck Simulator 2',
-  ats: 'American Truck Simulator',
-}
 import type { HostStatus, MapStatus } from './useHostStatus'
 import type { Settings } from './useSettings'
 
-/** One recent companion failure, kept only in memory for the diagnostics report. */
+/**
+ * 診斷整理（第 7 批收尾，獨立重寫）。
+ * 只在記憶體保留最近八項失敗，分享前遮蔽 Windows 帳戶名
+ * 與家目錄；報告不含帳戶名稱、登入狀態或家目錄路徑，
+ * 由玩家在「關於」頁自行複製或存檔，不會自動送出。
+ */
 export interface DiagnosticError {
   at: string
   message: string
 }
 
-const MAX_ERRORS = 8
-const recentErrors: DiagnosticError[] = []
-let captureInstalled = false
-
-/** Removes the player's Windows account name and home folder from text meant to be shared for support. */
-export function redactPrivatePaths(text: string): string {
-  return text
-    // A home folder on a drive, however written (also drive-relative `C:Users\...`).
-    .replace(/(?:\\\\\?\\)?[A-Za-z]:[\\/]?Users[\\/][^\\/\r\n]+/gi, '%USERPROFILE%')
-    // A home folder on a share: `\\server\share\Users\...`, `\\server\Users\...` (the share is
-    // Users itself), the `\\?\UNC\` long-path form, and forward-slash UNC. The server and share
-    // names go too; they can name the player's own machine.
-    .replace(
-      /(?:\\\\\?\\UNC\\|\\\\|\/\/)[^\\/\s]+(?:[\\/][^\\/\s]+)?[\\/]Users[\\/][^\\/\r\n]+/gi,
-      '%USERPROFILE%',
-    )
-    // Any other path through a Users folder (`\Users\...`, `Users\...`, `D:\Games\Users\...`):
-    // the name after Users is an account name wherever the folder sits.
-    .replace(/(^|[\\/\s"'(=])Users([\\/])[^\\/\r\n]+/gi, '$1Users$2<redacted>')
-    .replace(/\/(?:home|Users)\/[^/\r\n]+/g, '~')
+const GAME_NAMES: Record<GameKind, string> = {
+  ets2: 'Euro Truck Simulator 2',
+  ats: 'American Truck Simulator',
 }
 
-/** Records a failure for the report (bounded, redacted, never sent anywhere by itself). */
+const MAX_KEPT = 8
+const MESSAGE_LIMIT = 500
+const kept: DiagnosticError[] = []
+let captureReady = false
+
+const REDACTIONS: Array<[RegExp, string]> = [
+  // 磁碟上的家目錄（含磁碟相對寫法 C:Users\... 與長路徑前綴）。
+  [/(?:\\\\\?\\)?[A-Za-z]:[\\/]?Users[\\/][^\\/\r\n]+/gi, '%USERPROFILE%'],
+  // 共用上的家目錄：伺服器與共用名一併遮蔽，可能指名玩家機器。
+  [/(?:\\\\\?\\UNC\\|\\\\|\/\/)[^\\/\s]+(?:[\\/][^\\/\s]+)?[\\/]Users[\\/][^\\/\r\n]+/gi, '%USERPROFILE%'],
+  // 路徑中任何位置的 Users 資料夾，其後一段即帳戶名。
+  [/(^|[\\/\s"'(=])Users([\\/])[^\\/\r\n]+/gi, '$1Users$2<redacted>'],
+  // Unix 形式家目錄。
+  [/\/(?:home|Users)\/[^/\r\n]+/g, '~'],
+]
+
+export function redactPrivatePaths(text: string): string {
+  return REDACTIONS.reduce((clean, [pattern, replacement]) => clean.replace(pattern, replacement), text)
+}
+
 export function recordDiagnosticError(error: unknown, at = new Date()): void {
-  const message = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
-  const clean = redactPrivatePaths(message).slice(0, 500)
-  // A page retry plus the window handler can report the same failure twice; keep the root cause.
-  if (recentErrors.at(-1)?.message === clean) return
-  recentErrors.push({ at: at.toISOString(), message: clean })
-  if (recentErrors.length > MAX_ERRORS) recentErrors.splice(0, recentErrors.length - MAX_ERRORS)
+  const raw = error instanceof Error ? `${error.name}: ${error.message}` : String(error)
+  const message = redactPrivatePaths(raw).slice(0, MESSAGE_LIMIT)
+  if (kept.at(-1)?.message === message) return
+  kept.push({ at: at.toISOString(), message })
+  if (kept.length > MAX_KEPT) kept.splice(0, kept.length - MAX_KEPT)
 }
 
 export function diagnosticErrors(): readonly DiagnosticError[] {
-  return recentErrors
+  return kept
 }
 
-/** Captures unhandled companion errors once, so About can include them instead of losing them. */
+/** 全域錯誤捕捉只安裝一次，供「關於」頁報告引用。 */
 export function installDiagnosticCapture(): void {
-  if (captureInstalled || typeof window === 'undefined') return
-  captureInstalled = true
+  if (captureReady || typeof window === 'undefined') return
+  captureReady = true
   window.addEventListener('error', (event) => recordDiagnosticError(event.error ?? event.message))
   window.addEventListener('unhandledrejection', (event) => recordDiagnosticError(event.reason))
 }
 
-function mapLine(map: MapStatus): string {
-  switch (map.state) {
-    case 'building':
-      return `building ${Math.round(map.done * 100)}% (${map.stage})`
-    case 'waitingForMemory':
-      return `waiting for memory (${(map.free / 1e9).toFixed(1)} of ${(map.needed / 1e9).toFixed(1)} GB free)`
-    case 'failed':
-      return `failed: ${redactPrivatePaths(map.error)}`
-    default:
-      return map.state
-  }
+function describeMap(map: MapStatus): string {
+  if (map.state === 'building') return `building ${Math.round(map.done * 100)}% (${map.stage})`
+  if (map.state === 'waitingForMemory')
+    return `waiting for memory (${(map.free / 1e9).toFixed(1)} of ${(map.needed / 1e9).toFixed(1)} GB free)`
+  if (map.state === 'failed') return `failed: ${redactPrivatePaths(map.error)}`
+  return map.state
 }
 
 export interface DiagnosticInput {
@@ -83,24 +79,20 @@ export interface DiagnosticInput {
   hostStatusAgeMs?: number | null
 }
 
-/**
- * A support report the player can copy or save: versions, connection, map and settings state, and recent
- * companion errors. Account names, sign-in state and home-folder paths are deliberately left out.
- */
 export function diagnosticReport(input: DiagnosticInput): string {
   const { status, settings } = input
-  const errors = input.errors ?? recentErrors
-  const profileStates = status?.profileMaps.length
-    ? status.profileMaps.map((each) => `${GAME_NAMES[each.game]}: ${mapLine(each.status)}`).join('; ')
-    : 'none'
-  return [
+  const errors = input.errors ?? kept
+  const lines: string[] = [
     `YestPlay ${input.version} (unofficial GPL fork of WestPlay 2.4.1 by YUX2004)`,
     `Generated: ${(input.now ?? new Date()).toISOString()}`,
-    ...(input.games.length
-      ? input.games.map(
-          (game) => `Game: ${GAME_NAMES[game.kind]} ${game.version ?? 'unknown'} (${redactPrivatePaths(game.dir)})`,
-        )
-      : ['Game: none set up']),
+  ]
+  if (input.games.length) {
+    for (const game of input.games)
+      lines.push(`Game: ${GAME_NAMES[game.kind]} ${game.version ?? 'unknown'} (${redactPrivatePaths(game.dir)})`)
+  } else {
+    lines.push('Game: none set up')
+  }
+  lines.push(
     `State: ${input.state}`,
     `Host status age: ${input.hostStatusAgeMs == null ? 'never received' : `${Math.round(input.hostStatusAgeMs / 1000)} s`}`,
     `Engine: ${status?.error ? `stopped: ${redactPrivatePaths(status.error)}` : status ? 'running' : 'starting'}`,
@@ -114,17 +106,22 @@ export function diagnosticReport(input: DiagnosticInput): string {
       status?.adapters.map((adapter) => adapter.name).join(', ') || '—'
     })`,
     `WebView2: ${status?.webviewVersion || '—'}`,
-    `Map: ${status ? mapLine(status.map) : 'unknown'}`,
-    `Profile maps: ${profileStates}`,
+    `Map: ${status ? describeMap(status.map) : 'unknown'}`,
+    `Profile maps: ${
+      status?.profileMaps.length
+        ? status.profileMaps.map((each) => `${GAME_NAMES[each.game]}: ${describeMap(each.status)}`).join('; ')
+        : 'none'
+    }`,
     `Map built: ${status?.mapBuilt ? new Date(status.mapBuilt * 1000).toISOString() : 'never'}`,
     `App log: ${input.appLog ? redactPrivatePaths(input.appLog) : 'not written'}`,
     `Recent companion errors: ${errors.length ? '' : 'none'}`,
     ...errors.map((error) => `- ${error.at} ${redactPrivatePaths(error.message)}`),
     `Windows: ${input.userAgent}`,
-  ].join('\n')
+  )
+  return lines.join('\n')
 }
 
-/** Saves the report as a text file; the fallback when clipboard access is refused. */
+/** 剪貼簿被拒時的後備：把報告存成文字檔。 */
 export function downloadDiagnosticReport(text: string, now = new Date()): void {
   const stamp = now.toISOString().replace(/[:.]/g, '-')
   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))

@@ -1,92 +1,148 @@
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type ComponentType,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { type SignedIn, useAskOnce, useSignedIn } from './accounts'
 import { appVersion, call, PREVIEW_TUTORIAL } from './bridge'
 import { BRAND } from './brand'
-import { installDiagnosticCapture, recordDiagnosticError } from './diagnostics'
+import { recordDiagnosticError } from './diagnostics'
+import { FILES_BASE, useCustomizations } from './customize'
+import { useGameStopped } from './gameStopped'
+import { useKeyName } from './keys'
+import { type MapProgress, useMapProgress } from './mapProgress'
 import { Onboarding } from './onboarding/Onboarding'
 import { chosenLanguage, percent, type Words, wordsFor } from './onboarding/words'
 import { About } from './pages/About'
-import { useHeldKey } from './pages/heldKey'
-import { Lesson, TouchLayer } from './pages/Lesson'
-import { Launch, TourCard } from './pages/Tour'
 import { Accounts } from './pages/Accounts'
 import { Controls } from './pages/Controls'
 import { Customize } from './pages/Customize'
-import { type MapProgress, useMapProgress } from './mapProgress'
+import { FinishUpdate } from './pages/FinishUpdate'
+import { GameStoppedSheet } from './pages/GameStoppedSheet'
+import { useHeldKey } from './pages/heldKey'
+import { LanguageSheet } from './pages/LanguageSheet'
+import { Lesson, TouchLayer } from './pages/Lesson'
 import { MapPage } from './pages/MapPage'
 import { PageBoundary } from './pages/PageBoundary'
-import { screenState } from './pages/page'
+import { type PageProps, screenState } from './pages/page'
 import { ScreenPage } from './pages/ScreenPage'
 import { Setup } from './pages/Setup'
 import { Support } from './pages/Support'
-import { LanguageSheet } from './pages/LanguageSheet'
+import { Launch, TourCard } from './pages/Tour'
 import { UninstallSheet } from './pages/UninstallSheet'
-import { FinishUpdate } from './pages/FinishUpdate'
-import { GameStoppedSheet } from './pages/GameStoppedSheet'
-import { useGameStopped } from './gameStopped'
-import { type CompanionWords, companionWords, type SectionId } from './pages/words'
-import { RoomText, n, WordsContext } from './room/room'
-import './room/room.css'
+import { companionWords, type ResolvedCompanionWords, type SectionId } from './pages/words'
+import { n, RoomText, WordsContext } from './room/room'
 import { GLOW, type Screen, ScreenContext } from './room/screen'
 import { type Banner, GlassCursor, type Pose, TruckScreen } from './room/TruckScreen'
 import { useDemo } from './room/useDemo'
-import './companion.css'
 import { defaultMapAddress, GAME_KINDS, GAME_SHORT_NAMES, type GameCheck, type SetupState, setupState } from './setup'
-import { FILES_BASE, useCustomizations } from './customize'
 import { type HostStatus, useHostFreshness, useHostStatus } from './useHostStatus'
-import { useKeyName } from './keys'
 import { DEFAULT_KEY, type SettingsState, useSettings } from './useSettings'
 import { WindowChrome } from './YestWindow'
+import './room/room.css'
+import './companion.css'
+import './shell.css'
 
 /**
- * The companion window: its onboarding on the first run (until it's gone through), then the room it ends in.
- * The truck's screen stays in its dark room, turned aside at the right, the live YestPlay on it; the
- * sections are a list at the left, each with what it is now; the page in between. Each section shows on the
- * screen what it's about (its app, its banner, the cursor using it), as the onboarding's steps did.
+ * Companion 主外殼（第 7 批收尾，獨立重寫）。
+ * 首次執行走 Onboarding，其後教學（Lesson／Tour／Launch），
+ * 最後進入分區房間：左欄導覽、中間頁面、右側平板預覽。
+ * 分區、階段、姿勢、光暈、轉場時序與原版逐項一致；
+ * 開啟邏輯不在此處，未作任何改動。
+ * 文案沿用語言系統 43 種語言；載入與主機無回應訊息
+ * 沿用原有中文提示，不新增文案鍵。
  */
+
+const SECTION_GROUPS: SectionId[][] = [
+  ['screen', 'controls', 'customize'],
+  ['accounts', 'map'],
+  ['setup', 'about'],
+  ['support'],
+]
+const TOUR_ORDER = SECTION_GROUPS.flat()
+
+const SECTION_PAGES: Record<SectionId, ComponentType<PageProps>> = {
+  screen: ScreenPage,
+  controls: Controls,
+  customize: Customize,
+  accounts: Accounts,
+  map: MapPage,
+  setup: Setup,
+  about: About,
+  support: Support,
+}
+
+const SECTION_GLOW: Record<SectionId, string> = {
+  screen: GLOW.home,
+  controls: GLOW.home,
+  customize: GLOW.home,
+  accounts: GLOW.youtube,
+  map: GLOW.maps,
+  setup: GLOW.scan,
+  about: GLOW.dashboard,
+  support: GLOW.home,
+}
+
+type Phase = 'lesson' | 'tour' | 'launch' | 'room'
+const PHASE_POSE: Record<Phase, Pose> = { lesson: 'full', tour: 'aside', launch: 'final', room: 'aside' }
+
+const SETUP_TIMEOUT_MS = 15_000
+const PAGE_LEAVE_MS = 220
+const DIVE_SETTLE_MS = 1300
+const POSE_FALLBACK_MS = 150
+const GO_DEDUPE_MS = 500
+const REBOOT_GAP_MS = 450
+
 export function Companion() {
-  installDiagnosticCapture()
   const status = useHostStatus()
   const settings = useSettings()
   const [setup, setSetup] = useState<SetupState | null>(null)
   const [setupError, setSetupError] = useState<string | null>(null)
   const [setupAttempt, setSetupAttempt] = useState(0)
-  // After the onboarding, its tutorial (from its start, or skipped to its end), before setup's finished.
   const [tutorial, setTutorial] = useState<'lesson' | 'launch' | null>(PREVIEW_TUTORIAL)
+  const [gameStopped, closeGameStopped] = useGameStopped(status)
+
   useEffect(() => {
-    let active = true
-    Promise.race([
-      setupState(),
-      new Promise<never>((_, reject) => setTimeout(() => reject(new Error('YestPlay 主機無回應，請重試')), 15_000)),
-    ]).then(
+    let alive = true
+    const timeout = new Promise<never>((_, reject) =>
+      window.setTimeout(() => reject(new Error('YestPlay 主機無回應，請重試')), SETUP_TIMEOUT_MS),
+    )
+    Promise.race([setupState(), timeout]).then(
       (loaded) => {
-        if (!active) return
+        if (!alive) return
         setSetup(loaded)
         setSetupError(null)
       },
-      (e: unknown) => {
-        if (!active) return
-        recordDiagnosticError(e)
-        setSetupError(String(e))
+      (failure: unknown) => {
+        if (!alive) return
+        recordDiagnosticError(failure)
+        setSetupError(String(failure))
       },
     )
     return () => {
-      active = false
+      alive = false
     }
   }, [setupAttempt])
-  useShowWhenReady(setup !== null || setupError !== null)
-  // Over the onboarding or the room, whichever is up: a map's preparation stopped by the game starting.
-  const [gameStopped, closeGameStopped] = useGameStopped(status)
 
-  if (!setup)
+  useShowWhenReady(setup !== null || setupError !== null)
+
+  if (!setup) {
     return (
       <WindowChrome>
         <div className="cp-blank">
           {setupError ? (
-            <div className="cp-load-error">
+            <div className="cp-shell-load-error">
               <p>{setupError}</p>
               <button
                 type="button"
+                className="cp-shell-retry"
                 onClick={() => {
                   setSetupError(null)
                   setSetupAttempt((attempt) => attempt + 1)
@@ -101,15 +157,16 @@ export function Companion() {
         </div>
       </WindowChrome>
     )
+  }
+
   const over = gameStopped && (
     <GameStoppedSheet
       cw={companionWords(chosenLanguage(settings.settings?.language, setup.language))}
       close={closeGameStopped}
     />
   )
+
   if (!setup.finished && !tutorial) {
-    // The onboarding set the game up: what's set up is read again (the companion read it before), then its
-    // tutorial.
     const onboarded = (start: 'lesson' | 'launch') => {
       setupState()
         .then(setSetup, () => {})
@@ -121,6 +178,7 @@ export function Companion() {
       </WindowChrome>
     )
   }
+
   return (
     <WindowChrome>
       <Room
@@ -139,38 +197,64 @@ export function Companion() {
   )
 }
 
-const SECTIONS: SectionId[][] = [
-  ['screen', 'controls', 'customize'],
-  ['accounts', 'map'],
-  ['setup', 'about'],
-  ['support'],
-]
-/** The sections in order: the tutorial's tour goes through them. */
-const TOUR = SECTIONS.flat()
-
-/** The room as it is: the tutorial's lesson (the screen full size), its tour of the sections, its end
- * (what to do in the game), or the companion. */
-type Phase = 'lesson' | 'tour' | 'launch' | 'room'
-
-/** Where the screen stands in each. */
-const POSE: Record<Phase, Pose> = { lesson: 'full', tour: 'aside', launch: 'final', room: 'aside' }
-
-/** The light the screen casts while each section is up. */
-const SECTION_GLOW: Record<SectionId, string> = {
-  screen: GLOW.home,
-  controls: GLOW.home,
-  customize: GLOW.home,
-  accounts: GLOW.youtube,
-  map: GLOW.maps,
-  setup: GLOW.scan,
-  about: GLOW.dashboard,
-  support: GLOW.home,
+/** 視窗先隱藏，首屏繪製後才顯示，避免空白閃爍。 */
+function useShowWhenReady(ready: boolean) {
+  useEffect(() => {
+    if (!ready) return
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        call('companion_ready').then(
+          () => window.dispatchEvent(new Event('focus')),
+          (error: unknown) => console.error('The window could not be shown', error),
+        )
+      })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [ready])
 }
 
-/** How long a page's words take to leave before the next one's arrive. */
-const LEAVE_MS = 220
-/** The screen coming out of the onboarding's dive into its place (companion.css `.cp .ts`). */
-const ARRIVE_MS = 1300
+/** 平板由潛入姿勢回到階段姿勢；視窗未繪製時以計時器保底。 */
+function useArrivedPose(): boolean {
+  const [arrived, setArrived] = useState(false)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setArrived(true))
+    const timer = window.setTimeout(() => setArrived(true), POSE_FALLBACK_MS)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+    }
+  }, [])
+  return arrived
+}
+
+/** 指標傾斜：合併至每幀一次、量化後才寫入 CSS 變數，減輕 WebView2 壓力。 */
+function useTilt(root: RefObject<HTMLDivElement | null>) {
+  const frame = useRef<number | null>(null)
+  const lastValue = useRef('')
+  useEffect(
+    () => () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current)
+    },
+    [],
+  )
+  return (event: ReactPointerEvent) => {
+    if (frame.current !== null) return
+    const { clientX, clientY } = event
+    frame.current = requestAnimationFrame(() => {
+      frame.current = null
+      const box = root.current?.getBoundingClientRect()
+      if (!box) return
+      const quantize = (value: number) => Math.round(value * 20) / 20
+      const x = quantize(((clientX - box.left) / box.width) * 2 - 1)
+      const y = quantize(((clientY - box.top) / box.height) * 2 - 1)
+      const value = `${x},${y}`
+      if (value === lastValue.current) return
+      lastValue.current = value
+      root.current?.style.setProperty('--tilt-x', x.toFixed(2))
+      root.current?.style.setProperty('--tilt-y', y.toFixed(2))
+    })
+  }
+}
 
 function Room({
   setup,
@@ -182,14 +266,11 @@ function Room({
   over,
 }: {
   setup: SetupState
-  /** What's set up read again (a game installed into from the Setup page). */
   refreshSetup: () => void
   status: HostStatus | null
   settings: SettingsState
-  /** The tutorial, from where it starts; `null`: the companion. */
   tutorial?: 'lesson' | 'launch' | null
   tutorialDone?: () => void
-  /** A sheet over everything (`GameStoppedSheet`). */
   over?: ReactNode
 }) {
   const code = chosenLanguage(settings.settings?.language, setup.language)
@@ -198,9 +279,8 @@ function Room({
   const [section, setSection] = useState<SectionId>('screen')
   const [leaving, setLeaving] = useState(false)
   const [phase, setPhase] = useState<Phase>(tutorial ?? 'room')
-  // The screen comes out of the dive the onboarding ended in, to where the phase has it.
-  const [arrivedPose, setArrivedPose] = useState(false)
-  const pose: Pose = arrivedPose ? POSE[phase] : 'dive'
+  const arrivedPose = useArrivedPose()
+  const pose: Pose = arrivedPose ? PHASE_POSE[phase] : 'dive'
   const interactionKey = settings.settings?.interaction.key ?? DEFAULT_KEY
   const held = useHeldKey(interactionKey, settings.settings?.interaction.mode ?? 'hold', phase === 'lesson')
   const demo = useDemo()
@@ -209,43 +289,20 @@ function Room({
   const [scanning, setScanning] = useState(false)
   const [glow, setGlow] = useState(GLOW.home)
   const [cursor, setCursor] = useState<{ x: number; y: number; pressing: boolean } | null>(null)
-  // What a check of each game set up found, for the pages that show it (Setup, Map): checked once, as they open.
   const [checks, setChecks] = useState<Record<string, GameCheck>>({})
   const checked = useCallback((dir: string, check: GameCheck) => setChecks((known) => ({ ...known, [dir]: check })), [])
-  // Who's signed in, known at once (what was last known), and asked as the companion opens if never known.
   const signedIn = useSignedIn(status)
   useAskOnce()
-  // The uninstall sheet over the room, and the room fading as YestPlay leaves.
   const [uninstalling, setUninstalling] = useState(false)
-  // The language sheet (Setup).
   const [choosingLanguage, setChoosingLanguage] = useState(false)
   const [leavingPc, setLeavingPc] = useState(false)
-  // The player's wallpapers and icon sets, for Customize and the room's screen.
   const { custom, refresh: refreshCustom } = useCustomizations()
   const root = useRef<HTMLDivElement>(null)
-  const tiltFrame = useRef<number | null>(null)
-  const tiltValue = useRef('')
-  const arrived = useRef(performance.now() + ARRIVE_MS)
-
-  useEffect(
-    () => () => {
-      if (tiltFrame.current !== null) cancelAnimationFrame(tiltFrame.current)
-    },
-    [],
-  )
-
-  // Next frame, so the dive is drawn before it moves on; a window not drawing (minimised) gets there anyway.
-  useEffect(() => {
-    const frame = requestAnimationFrame(() => setArrivedPose(true))
-    const timer = window.setTimeout(() => setArrivedPose(true), 150)
-    return () => {
-      cancelAnimationFrame(frame)
-      window.clearTimeout(timer)
-    }
-  }, [])
-
+  const tilt = useTilt(root)
+  const diveEndsAt = useRef(performance.now() + DIVE_SETTLE_MS)
+  const mapProgress = useMapProgress(status)
   const { send } = demo
-  // The room's screen looks as the truck's does: the player's wallpaper and icons, as chosen.
+
   const look = settings.settings?.look
   useEffect(() => {
     if (!demo.ready || !custom) return
@@ -258,12 +315,13 @@ function Room({
       iconStyle: look?.iconStyle ?? 'auto',
     })
   }, [demo.ready, custom, look?.wallpaper, look?.iconSet, look?.iconStyle, send])
+
   const lastGo = useRef<{ route: string; at: number } | null>(null)
   const screen: Screen = {
     send,
     go: (route) => {
       const now = performance.now()
-      if (lastGo.current?.route === route && now - lastGo.current.at < 500) return
+      if (lastGo.current?.route === route && now - lastGo.current.at < GO_DEDUPE_MS) return
       lastGo.current = { route, at: now }
       send({ type: 'go', to: route })
     },
@@ -275,28 +333,27 @@ function Room({
     cursor: setCursor,
     reboot: () => {
       send({ type: 'power', on: false })
-      window.setTimeout(() => send({ type: 'power', on: true }), 450)
+      window.setTimeout(() => send({ type: 'power', on: true }), REBOOT_GAP_MS)
     },
     powered,
     leaving,
-    settling: () => Math.max(0, arrived.current - performance.now()),
+    settling: () => Math.max(0, diveEndsAt.current - performance.now()),
   }
 
-  // On as soon as YestPlay in it is ready: it's been on all along (the player dove into it).
   useEffect(() => {
     if (!demo.ready || powered) return
     send({ type: 'power', on: true })
     setPowered(true)
   }, [demo.ready, powered, send])
+
   useEffect(() => {
     if (demo.ready) send({ type: 'language', code })
   }, [demo.ready, code, send])
-  // The player's map, on the screen's Maps.
+
   const map = defaultMapAddress(status)
   const mapKey = map ? `${map.base}#${map.built}` : ''
   useEffect(() => {
     if (map) send({ type: 'map', base: map.base, built: map.built })
-    // Keyed by the map's address and build.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapKey, demo.ready, send])
 
@@ -306,39 +363,17 @@ function Room({
     window.setTimeout(() => {
       setSection(next)
       setLeaving(false)
-    }, LEAVE_MS)
-  }
-
-  const tilt = (event: React.PointerEvent) => {
-    // Coalesce pointer moves into one compositor update per frame and quantize the result.
-    // Updating 3D CSS variables for every raw pointer event needlessly repaints the large
-    // preview slab and contributes to WebView2 renderer pressure.
-    if (tiltFrame.current !== null) return
-    const { clientX, clientY } = event
-    tiltFrame.current = requestAnimationFrame(() => {
-      tiltFrame.current = null
-      const box = root.current?.getBoundingClientRect()
-      if (!box) return
-      const x = Math.round((((clientX - box.left) / box.width) * 2 - 1) * 20) / 20
-      const y = Math.round((((clientY - box.top) / box.height) * 2 - 1) * 20) / 20
-      const value = `${x},${y}`
-      if (value === tiltValue.current) return
-      tiltValue.current = value
-      root.current?.style.setProperty('--tilt-x', x.toFixed(2))
-      root.current?.style.setProperty('--tilt-y', y.toFixed(2))
-    })
+    }, PAGE_LEAVE_MS)
   }
 
   const nextInTour = () => {
-    const at = TOUR.indexOf(section)
-    if (at === TOUR.length - 1) setPhase('launch')
-    else open(TOUR[at + 1])
+    const at = TOUR_ORDER.indexOf(section)
+    if (at === TOUR_ORDER.length - 1) setPhase('launch')
+    else open(TOUR_ORDER[at + 1])
   }
-  const roomShown = phase === 'tour' || phase === 'room'
 
-  // The maps being prepared, worked out once: the Map page's bar and the sidebar show the same.
-  const mapProgress = useMapProgress(status)
-  const page = {
+  const roomShown = phase === 'tour' || phase === 'room'
+  const page: PageProps = {
     status,
     settings,
     setup,
@@ -354,6 +389,8 @@ function Room({
     refreshCustom,
     tutorial: () => setPhase('lesson'),
   }
+  const SectionPage = SECTION_PAGES[section]
+
   return (
     <div
       ref={root}
@@ -366,7 +403,7 @@ function Room({
       onPointerMove={tilt}
     >
       {settings.error && phase === 'room' && (
-        <div className="cp-settings-error" role="alert">
+        <div className="cp-shell-settings-error" role="alert">
           {settings.error}
         </div>
       )}
@@ -422,18 +459,16 @@ function Room({
                 text={cw.pageFailed.text}
                 retry={cw.pageFailed.retry}
               >
-                {section === 'screen' && <ScreenPage {...page} />}
-                {section === 'controls' && <Controls {...page} />}
-                {section === 'customize' && <Customize {...page} />}
-                {section === 'accounts' && <Accounts {...page} />}
-                {section === 'map' && <MapPage {...page} />}
-                {section === 'setup' && <Setup {...page} />}
-                {section === 'about' && <About {...page} />}
-                {section === 'support' && <Support {...page} />}
+                <SectionPage {...page} />
               </PageBoundary>
             )}
             {phase === 'tour' && (
-              <TourCard cw={cw} section={section} last={section === TOUR[TOUR.length - 1]} next={nextInTour} />
+              <TourCard
+                cw={cw}
+                section={section}
+                last={section === TOUR_ORDER[TOUR_ORDER.length - 1]}
+                next={nextInTour}
+              />
             )}
             {choosingLanguage && (
               <LanguageSheet
@@ -455,11 +490,79 @@ function Room({
   )
 }
 
-/**
- * The sections, at the left: YestPlay's name and where it is now, then each section with what it is now
- * (YestPlay on or off, the key, who's signed in, the map, the game's version, YestPlay's own version), in
- * groups. The one that's open is lit by a capsule of glass that glides from section to section.
- */
+function sidebarValues({
+  cw,
+  words,
+  status,
+  signedIn,
+  keyName,
+  setup,
+  mapProgress,
+  version,
+}: {
+  cw: ResolvedCompanionWords
+  words: Words
+  status: HostStatus | null
+  signedIn: SignedIn
+  keyName: string
+  setup: SetupState
+  mapProgress: MapProgress
+  version: string
+}): Record<SectionId, string> {
+  const state = screenState(status)
+  const accounts =
+    signedIn.youtube === null && signedIn.spotify === null && signedIn.appleMusic === null
+      ? ''
+      : [signedIn.youtube && 'YouTube', signedIn.spotify && 'Spotify', signedIn.appleMusic && 'Apple Music']
+          .filter(Boolean)
+          .join(', ') || cw.values.none
+  return {
+    screen:
+      state === 'live'
+        ? cw.values.on
+        : state === 'original'
+          ? cw.values.off
+          : state === 'notInCab'
+            ? cw.values.waiting
+            : state === 'unsupported'
+              ? cw.screen.screenUnsupported
+              : '',
+    controls: keyName,
+    customize: '',
+    accounts,
+    map: mapValue(status, mapProgress, cw, words),
+    setup: GAME_KINDS.filter((kind) => setup.games.some((game) => game.kind === kind))
+      .map((kind) => GAME_SHORT_NAMES[kind])
+      .join(' & '),
+    about: version,
+    support: '',
+  }
+}
+
+function mapValue(status: HostStatus | null, progress: MapProgress, cw: ResolvedCompanionWords, words: Words): string {
+  switch (status?.map.state) {
+    case 'ready':
+    case 'building':
+      return progress.building ? percent(words, progress.shown) : cw.values.ready
+    case 'waitingForGame':
+    case 'waitingForMemory':
+      return cw.values.waiting
+    case 'failed':
+    case 'notAllowed':
+      return cw.values.failed
+    default:
+      return ''
+  }
+}
+
+function useVersion(): string {
+  const [version, setVersion] = useState('')
+  useEffect(() => {
+    appVersion().then(setVersion, () => setVersion(BRAND.version))
+  }, [])
+  return version
+}
+
 function SectionList({
   section,
   open,
@@ -473,7 +576,7 @@ function SectionList({
 }: {
   section: SectionId
   open(section: SectionId): void
-  cw: CompanionWords
+  cw: ResolvedCompanionWords
   words: Words
   status: HostStatus | null
   signedIn: SignedIn
@@ -493,35 +596,9 @@ function SectionList({
     if (row) setLit({ top: row.offsetTop, height: row.offsetHeight })
   }, [section])
 
-  const value: Record<SectionId, string> = {
-    screen:
-      state === 'live'
-        ? cw.values.on
-        : state === 'original'
-          ? cw.values.off
-          : state === 'notInCab'
-            ? cw.values.waiting
-            : state === 'unsupported'
-              ? cw.screen.screenUnsupported
-              : '',
-    controls: keyName,
-    customize: '',
-    accounts:
-      signedIn.youtube === null && signedIn.spotify === null && signedIn.appleMusic === null
-        ? ''
-        : [signedIn.youtube && 'YouTube', signedIn.spotify && 'Spotify', signedIn.appleMusic && 'Apple Music']
-            .filter(Boolean)
-            .join(', ') || cw.values.none,
-    map: mapValue(status, mapProgress, cw, words),
-    // The games set up, by their short names (their versions too long for the list).
-    setup: GAME_KINDS.filter((kind) => setup.games.some((game) => game.kind === kind))
-      .map((kind) => GAME_SHORT_NAMES[kind])
-      .join(' & '),
-    about: version,
-    support: '',
-  }
-
+  const value = sidebarValues({ cw, words, status, signedIn, keyName, setup, mapProgress, version })
   let place = 2
+
   return (
     <nav ref={list} className="cp-list" aria-label={BRAND.name}>
       <header className="cp-brand ob-in" style={n(0)}>
@@ -538,8 +615,8 @@ function SectionList({
         </span>
       </header>
       {lit && <i className="cp-lit" style={{ top: lit.top, height: lit.height }} />}
-      {SECTIONS.map((group, g) => (
-        <div key={g} className="cp-group">
+      {SECTION_GROUPS.map((group, groupIndex) => (
+        <div key={groupIndex} className="cp-group">
           {group.map((id) => (
             <button
               key={id}
@@ -563,50 +640,4 @@ function SectionList({
       </footer>
     </nav>
   )
-}
-
-function mapValue(status: HostStatus | null, progress: MapProgress, cw: CompanionWords, words: Words): string {
-  const map = status?.map
-  switch (map?.state) {
-    case 'ready':
-    case 'building':
-      // The maps being made (one after another): how far, the Map page's bar's number.
-      return progress.building ? percent(words, progress.shown) : cw.values.ready
-    case 'waitingForGame':
-    case 'waitingForMemory':
-      return cw.values.waiting
-    case 'failed':
-    case 'notAllowed':
-      return cw.values.failed
-    default:
-      return ''
-  }
-}
-
-/** YestPlay's fork version, once the app has said. */
-function useVersion(): string {
-  const [version, setVersion] = useState('')
-  useEffect(() => {
-    appVersion().then(setVersion, () => setVersion(BRAND.version))
-  }, [])
-  return version
-}
-
-/** The window starts hidden (so it never shows blank while this page loads): it shows once `ready`, after the
- * page has painted. */
-function useShowWhenReady(ready: boolean) {
-  useEffect(() => {
-    if (!ready) return
-    // Two frames: the first screen is laid out, then painted.
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => {
-        call('companion_ready').then(
-          // It's out now: the room goes as it comes up, not a second later (room/useDemo.ts).
-          () => window.dispatchEvent(new Event('focus')),
-          (error: unknown) => console.error('The window could not be shown', error),
-        )
-      })
-    })
-    return () => cancelAnimationFrame(frame)
-  }, [ready])
 }

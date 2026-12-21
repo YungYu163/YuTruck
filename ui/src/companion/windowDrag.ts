@@ -1,12 +1,12 @@
 /**
- * Whether a pointer press on YestPlay's own title strip should move the companion window.
- * Only the primary button starts a drag, and never from the minimise/close controls themselves.
+ * 視窗拖拽判定（第 7 批收尾，獨立重寫）。
+ * 只有主按鈕（左鍵）在拖拽條上按下才移動視窗，
+ * 且永不從按鈕、連結或輸入欄位開始拖拽。
  */
+const INTERACTIVE = 'button, a, input, textarea, select, [contenteditable="true"]'
+
 export function shouldStartWindowDrag(button: number, target: EventTarget | null): boolean {
   if (button !== 0) return false
-  return !(
-    typeof Element !== 'undefined' &&
-    target instanceof Element &&
-    target.closest('button, a, input, textarea, select, [contenteditable="true"]')
-  )
+  if (typeof Element === 'undefined' || !(target instanceof Element)) return true
+  return target.closest(INTERACTIVE) === null
 }

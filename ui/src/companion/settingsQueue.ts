@@ -1,16 +1,17 @@
 /**
- * Runs settings saves one at a time, in the order asked. Rapid toggles otherwise race: an older save can
- * land after a newer one and silently restore the old value on the next launch.
+ * 設定儲存佇列（第 7 批收尾，獨立重寫）。
+ * 儲存逐一按次序執行：快速連續切換時，較舊的儲存不會
+ * 蓋過較新的值；單次失敗不會堵住之後的儲存。
  */
 export class SerialQueue {
-  private tail: Promise<void> = Promise.resolve()
+  private gate: Promise<void> = Promise.resolve()
 
   run<T>(task: () => Promise<T>): Promise<T> {
-    const result = this.tail.then(task, task)
-    this.tail = result.then(
+    const outcome = this.gate.then(task, task)
+    this.gate = outcome.then(
       () => undefined,
       () => undefined,
     )
-    return result
+    return outcome
   }
 }

@@ -1,0 +1,112 @@
+/* YestPlay companion 主外殼專屬樣式（第 7 批收尾，獨立重寫）。
+   只負責載入失敗卡與設定錯誤橫幅；左欄、頁面欄、視窗框
+   在 companion.css，各頁卡片在 pages/*.css。
+   色彩分工：琥珀只表示異常狀態，冰青只表示可按，
+   紅色只表示錯誤；按下回饋 160ms，只用 transform/opacity。 */
+
+.cp-shell-load-error {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  max-width: 460px;
+  padding: 28px 32px;
+  border: 1px solid rgb(255 183 3 / 0.42);
+  border-left: 4px solid #ffb703;
+  border-radius: 18px 18px 18px 6px;
+  background: linear-gradient(150deg, rgb(10 44 58 / 0.96), rgb(4 26 36 / 0.96));
+  color: #f2fbff;
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.42);
+  animation: cp-shell-in 200ms ease-out;
+}
+
+.cp-shell-load-error p {
+  font-size: 15px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.cp-shell-retry {
+  min-width: 132px;
+  padding: 11px 22px;
+  border: 1px solid rgb(125 225 242 / 0.55);
+  border-radius: 12px 12px 12px 4px;
+  background: linear-gradient(150deg, rgb(18 181 203 / 0.34), rgb(9 92 112 / 0.34));
+  color: #eaf9fd;
+  font-size: 14.5px;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    border-color 160ms ease;
+}
+
+.cp-shell-retry:hover {
+  border-color: #7de1f2;
+}
+
+.cp-shell-retry:active {
+  transform: scale(0.97);
+}
+
+.cp-shell-retry:focus-visible {
+  outline: 2px solid #7de1f2;
+  outline-offset: 2px;
+}
+
+.cp-shell-settings-error {
+  position: absolute;
+  z-index: 40;
+  top: 14px;
+  left: 50%;
+  max-width: min(560px, calc(100% - 48px));
+  padding: 11px 18px;
+  border: 1px solid rgb(255 107 107 / 0.5);
+  border-left: 4px solid #ff6b6b;
+  border-radius: 14px 14px 14px 5px;
+  background: linear-gradient(150deg, rgb(58 18 24 / 0.96), rgb(34 10 16 / 0.96));
+  color: #ffe9e9;
+  font-size: 13.5px;
+  line-height: 1.45;
+  text-align: center;
+  overflow-wrap: anywhere;
+  transform: translateX(-50%);
+  box-shadow: 0 18px 44px rgb(0 0 0 / 0.4);
+  animation: cp-shell-in 200ms ease-out;
+}
+
+@keyframes cp-shell-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cp-shell-settings-error {
+  animation-name: cp-shell-in-centred;
+}
+
+@keyframes cp-shell-in-centred {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-shell-load-error,
+  .cp-shell-settings-error {
+    animation: none;
+  }
+
+  .cp-shell-retry {
+    transition: none;
+  }
+}

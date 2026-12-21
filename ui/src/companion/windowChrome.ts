@@ -1,12 +1,5 @@
 /**
- * Whether a pointer press on YestPlay's own title strip should move the companion window.
- * Only the primary button starts a drag, and never from the minimise/close controls themselves.
+ * 相容轉出（第 7 批收尾）：此檔與 windowDrag.ts 內容重複，
+ * 收尾後只保留轉出，拖拽判定以 windowDrag.ts 為唯一來源。
  */
-export function shouldStartWindowDrag(button: number, target: EventTarget | null): boolean {
-  if (button !== 0) return false
-  return !(
-    typeof Element !== 'undefined' &&
-    target instanceof Element &&
-    target.closest('button, a, input, textarea, select, [contenteditable="true"]')
-  )
-}
+export { shouldStartWindowDrag } from './windowDrag'
