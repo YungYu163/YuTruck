@@ -1,86 +1,190 @@
-/* The YouTube app (YouTubeApp.tsx) and its full-screen player (Player.tsx): YouTube's own look, sized for the
-   cab. Its near-black (or, in the light appearance, white) surface, Roboto, rounded thumbnails and chips, a
-   pill search box; the player's controls each in a translucent rounded shape of their own. */
+/* YestPlay YouTube 應用與全屏播放器樣式。
+   設計原則：深青 petrol 為底、冰青代表可按與選中、琥珀只作提示；
+   駕駛屏幕細小，正文不小於 22px、按鈕高不小於 64px；
+   按下反饋 160ms，轉場只動 transform 與 opacity。 */
+
+/* ============================================================
+   一、設計令牌
+   ============================================================ */
 
 .youtube-app,
-.yt-player {
-  --yt-surface: #0f0f0f;
-  --yt-text: #f1f1f1;
-  --yt-dim: #aaa;
-  --yt-chip: rgb(255 255 255 / 0.1);
-  --yt-chip-on: #f1f1f1;
-  --yt-chip-on-text: #0f0f0f;
-  --yt-field: #121212;
-  --yt-field-rim: #303030;
-  --yt-red: #ff0033;
-  font-family: 'Roboto Variable', Roboto, Arial, sans-serif;
+.yt-player,
+.yt-widget {
+  /* 深青底色階 */
+  --yt-bg: #05262e;
+  --yt-bg-raised: #0a3641;
+  --yt-bg-soft: #0e4250;
+  --yt-bg-deep: #03181e;
+
+  /* 文字 */
+  --yt-ink: #eefaf8;
+  --yt-ink-dim: #a9c8c6;
+  --yt-ink-faint: #7fa5a6;
+
+  /* 冰青：可按、選中、進度 */
+  --yt-ice: #7fe7dc;
+  --yt-ice-strong: #a5f3ec;
+  --yt-ice-ink: #04313a;
+  --yt-ice-soft: rgb(127 231 220 / 0.16);
+  --yt-ice-line: rgb(127 231 220 / 0.45);
+
+  /* 琥珀：直播、高清、警示一類提示 */
+  --yt-amber: #ffb454;
+  --yt-amber-ink: #3d2403;
+  --yt-amber-soft: rgb(255 180 84 / 0.18);
+
+  /* 搜尋欄與分隔線 */
+  --yt-field: #07303b;
+  --yt-field-rim: rgb(127 231 220 / 0.28);
+  --yt-line: rgb(165 243 236 / 0.14);
+
+  /* 形狀與節奏 */
+  --yt-radius-card: 18px;
+  --yt-radius-panel: 22px;
+  --yt-touch: 64px;
+  --yt-press: 160ms;
+  --yt-fade: 240ms;
+  --yt-ease: cubic-bezier(0.22, 0.9, 0.28, 1);
+
+  font-family: 'Roboto Variable', Roboto, 'Microsoft JhengHei', 'PingFang TC', 'Noto Sans TC', Arial, sans-serif;
+  color: var(--yt-ink);
 }
 
+/* 淺色外觀：只換令牌，版面與機制不變；播放器在影片之上，維持深色。 */
 .shell.appearance-light .youtube-app {
-  --yt-surface: #fff;
-  --yt-text: #0f0f0f;
-  --yt-dim: #606060;
-  --yt-chip: rgb(0 0 0 / 0.05);
-  --yt-chip-on: #0f0f0f;
-  --yt-chip-on-text: #fff;
-  --yt-field: #fff;
-  --yt-field-rim: #d3d3d3;
+  --yt-bg: #e9f4f2;
+  --yt-bg-raised: #ffffff;
+  --yt-bg-soft: #d8ebe8;
+  --yt-bg-deep: #cfe4e1;
+  --yt-ink: #06303b;
+  --yt-ink-dim: #3d646c;
+  --yt-ink-faint: #61858c;
+  --yt-ice: #0b7d78;
+  --yt-ice-strong: #095f63;
+  --yt-ice-ink: #ffffff;
+  --yt-ice-soft: rgb(11 125 120 / 0.14);
+  --yt-ice-line: rgb(11 125 120 / 0.45);
+  --yt-amber: #b96a00;
+  --yt-amber-ink: #ffffff;
+  --yt-amber-soft: rgb(185 106 0 / 0.16);
+  --yt-field: #ffffff;
+  --yt-field-rim: rgb(6 48 59 / 0.24);
+  --yt-line: rgb(6 48 59 / 0.14);
 }
 
-.youtube-app {
-  border-radius: var(--panel-radius);
-  background: var(--yt-surface);
-  color: var(--yt-text);
-  overflow: hidden;
-  padding: 22px 26px 0;
+/* ============================================================
+   二、共用按壓反饋
+   所有可按元素同一節奏：160ms 縮放與透明度，不動版面屬性。
+   ============================================================ */
+
+.youtube-app button,
+.yt-player button,
+.yt-widget button,
+.youtube-app .yt-card,
+.youtube-app .yt-row,
+.youtube-app .yt-feed-card,
+.youtube-app .yt-channel-row {
+  transition:
+    transform var(--yt-press) var(--yt-ease),
+    opacity var(--yt-press) var(--yt-ease);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.youtube-app button:active,
+.yt-player button:active,
+.yt-widget button:active {
+  transform: scale(0.96);
+  opacity: 0.88;
+}
+
+.youtube-app .yt-card:active,
+.youtube-app .yt-row:active,
+.youtube-app .yt-feed-card:active,
+.youtube-app .yt-channel-row:active {
+  transform: scale(0.985);
+  opacity: 0.92;
+}
+
+.youtube-app button:disabled,
+.yt-player button:disabled,
+.yt-widget button:disabled {
+  opacity: 0.42;
+  transform: none;
+}
+
+.youtube-app button:focus-visible,
+.yt-player button:focus-visible,
+.yt-widget button:focus-visible,
+.youtube-app .yt-row:focus-visible {
+  outline: 3px solid var(--yt-ice);
+  outline-offset: 3px;
+}
+
+/* ============================================================
+   三、應用外框與頂欄
+   ============================================================ */
+
+.app-panel.youtube-app {
   display: flex;
   flex-direction: column;
   gap: 18px;
+  overflow: hidden;
+  padding: 22px 26px 0;
+  border-radius: var(--panel-radius, var(--yt-radius-panel));
+  background: radial-gradient(120% 70% at 85% -10%, var(--yt-bg-soft), transparent 60%), var(--yt-bg);
+  color: var(--yt-ink);
+  font-size: calc(22px * var(--text-scale, 1));
+  line-height: 1.35;
 }
 
-/* The search pill, YouTube's: a rim, the magnifier, the hint. The top bar keeps its type whatever the text
-   size, as iOS's bars do. */
+/* 頂欄字級固定，不隨正文字級縮放，保證搜尋與帳戶一眼可辨。 */
 .yt-top {
   --text-scale: 1;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
+  flex: none;
 }
 
+/* 搜尋欄（共用文字欄元件在本應用內的樣子） */
 .youtube-app .text-field {
   flex: 1;
   min-width: 0;
-  height: 60px;
-  border-radius: 30px;
+  height: 72px;
+  padding-inline: 26px;
+  border-radius: 36px;
   background: var(--yt-field);
-  box-shadow: inset 0 0 0 1.5px var(--yt-field-rim);
-  padding-inline: 24px;
-  font-size: calc(24px * var(--text-scale, 1));
-  color: var(--yt-text);
+  box-shadow: inset 0 0 0 2px var(--yt-field-rim);
+  color: var(--yt-ink);
+  font-size: calc(26px * var(--text-scale, 1));
 }
 
 .youtube-app .text-field.typing {
-  box-shadow: inset 0 0 0 2.5px #3ea6ff;
+  box-shadow: inset 0 0 0 3px var(--yt-ice);
 }
 
 .youtube-app .text-field-caret {
-  background: #3ea6ff;
+  background: var(--yt-ice);
 }
 
 .youtube-app .text-field > svg,
 .youtube-app .text-field-hint {
-  color: var(--yt-dim);
+  color: var(--yt-ink-dim);
 }
 
+/* 圓形圖標按鈕：頂欄與播放器共用 */
 .youtube-app .yt-round,
 .yt-player .yt-round {
   flex: none;
-  width: 60px;
-  height: 60px;
+  width: 72px;
+  height: 72px;
+  min-height: var(--yt-touch);
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: var(--yt-chip);
+  background: var(--yt-ice-soft);
+  color: var(--yt-ice-strong);
+  box-shadow: inset 0 0 0 1.5px var(--yt-ice-line);
 }
 
 .yt-round svg {
@@ -88,145 +192,379 @@
   height: 46%;
 }
 
-/* What scrolls under the pill (the wheel scrolls it). */
+/* 登入按鈕與帳戶頭像 */
+.youtube-app .yt-sign-in {
+  flex: none;
+  height: var(--yt-touch);
+  min-height: var(--yt-touch);
+  padding-inline: 24px;
+  border-radius: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--yt-ice-soft);
+  box-shadow: inset 0 0 0 2px var(--yt-ice-line);
+  color: var(--yt-ice-strong);
+  font-size: calc(24px * var(--text-scale, 1));
+  font-weight: 600;
+}
+
+.yt-sign-in svg {
+  width: 30px;
+  height: 30px;
+  flex: none;
+}
+
+.yt-account {
+  position: relative;
+  flex: none;
+}
+
+.youtube-app .yt-me {
+  width: 72px;
+  height: 72px;
+  min-height: var(--yt-touch);
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--yt-ice-soft);
+  color: var(--yt-ice-strong);
+  box-shadow: inset 0 0 0 2px var(--yt-ice-line);
+}
+
+.yt-me img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.yt-me svg {
+  width: 58%;
+  height: 58%;
+}
+
+/* 帳戶選單 */
+.yt-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 12px);
+  z-index: 5;
+  min-width: 260px;
+  padding: 10px;
+  border-radius: var(--yt-radius-card);
+  background: var(--yt-bg-raised);
+  color: var(--yt-ink);
+  box-shadow:
+    0 18px 44px rgb(0 0 0 / 0.5),
+    inset 0 0 0 1.5px var(--yt-line);
+}
+
+.shell.appearance-light .yt-menu {
+  background: #ffffff;
+  color: #06303b;
+  box-shadow:
+    0 18px 44px rgb(6 48 59 / 0.28),
+    inset 0 0 0 1.5px rgb(6 48 59 / 0.14);
+}
+
+.youtube-app .yt-menu button {
+  width: 100%;
+  min-height: var(--yt-touch);
+  padding-inline: 20px;
+  border-radius: 12px;
+  text-align: left;
+  color: inherit;
+  font-size: calc(24px * var(--text-scale, 1));
+  font-weight: 500;
+}
+
+.youtube-app .yt-menu button:active {
+  background: var(--yt-ice-soft);
+}
+
+/* 登入流程進行中：琥珀提示橫條 */
+.yt-signing-in {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: var(--yt-touch);
+  padding: 16px 22px;
+  border-radius: var(--yt-radius-card);
+  background: var(--yt-amber-soft);
+  box-shadow: inset 0 0 0 1.5px var(--yt-amber);
+  color: var(--yt-ink);
+  font-size: calc(23px * var(--text-scale, 1));
+  line-height: 1.4;
+}
+
+.yt-signing-in svg {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  color: var(--yt-amber);
+}
+
+/* ============================================================
+   四、內容層與捲動區
+   ============================================================ */
+
+.yt-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.yt-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  opacity: 1;
+  transition: opacity var(--yt-fade) var(--yt-ease);
+}
+
+.yt-layer.away {
+  visibility: hidden;
+  pointer-events: none;
+  opacity: 0;
+}
+
 .yt-scroll {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: none;
-  padding-bottom: 26px;
+  padding-bottom: 28px;
 }
+
+.yt-scroll::-webkit-scrollbar,
+.yt-shelf::-webkit-scrollbar,
+.yt-sheet-options::-webkit-scrollbar {
+  display: none;
+}
+
+/* ============================================================
+   五、分類籤（chips）
+   ============================================================ */
 
 .youtube-app .yt-chips {
   display: flex;
-  gap: 12px;
+  gap: 14px;
+  flex: none;
   white-space: nowrap;
   overflow: hidden;
 }
 
 .yt-chips.wrap {
   flex-wrap: wrap;
+  white-space: normal;
 }
 
 .youtube-app .yt-chip {
-  height: 44px;
-  padding-inline: 18px;
-  border-radius: 10px;
-  background: var(--yt-chip);
+  height: var(--yt-touch);
+  min-height: var(--yt-touch);
+  padding-inline: 24px;
+  border-radius: 16px;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 500;
+  gap: 12px;
+  background: var(--yt-bg-raised);
+  color: var(--yt-ink);
+  box-shadow: inset 0 0 0 1.5px var(--yt-line);
+  font-size: calc(24px * var(--text-scale, 1));
+  font-weight: 600;
+}
+
+/* 選中的籤：冰青實心 */
+.youtube-app .yt-chip.on {
+  background: var(--yt-ice);
+  color: var(--yt-ice-ink);
+  box-shadow: none;
 }
 
 .youtube-app .yt-chip:active {
-  background: var(--yt-chip-on);
-  color: var(--yt-chip-on-text);
+  background: var(--yt-ice);
+  color: var(--yt-ice-ink);
 }
 
 .yt-chip svg {
-  width: 22px;
-  height: 22px;
-  color: var(--yt-dim);
+  width: 26px;
+  height: 26px;
+  flex: none;
+  color: var(--yt-ice);
 }
 
-/* A search made here: searched again by its words, forgotten by its cross. */
+.yt-chip.on svg {
+  color: var(--yt-ice-ink);
+}
+
+/* 最近搜尋籤：左邊重搜、右邊刪除，兩段各自夠大可按 */
 .youtube-app .yt-chip.yt-recent {
   padding: 0;
+  overflow: hidden;
 }
 
 .youtube-app .yt-chip-search {
   height: 100%;
-  padding-inline: 18px 6px;
+  min-height: var(--yt-touch);
+  padding-inline: 22px 8px;
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
+  color: inherit;
+  font: inherit;
 }
 
 .youtube-app .yt-chip-forget {
-  width: 40px;
+  width: var(--yt-touch);
   height: 100%;
+  min-height: var(--yt-touch);
   display: grid;
   place-items: center;
-  border-radius: 0 10px 10px 0;
+  border-radius: 0 16px 16px 0;
+  color: var(--yt-ink-dim);
 }
 
 .yt-chip-forget svg {
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
+  color: inherit;
 }
+
+/* ============================================================
+   六、首頁分區、書架與標題
+   ============================================================ */
 
 .yt-home {
   display: flex;
   flex-direction: column;
-  gap: 26px;
+  gap: 30px;
 }
 
 .yt-home section {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .yt-section {
   margin: 0;
-  font-size: calc(26px * var(--text-scale, 1));
+  font-size: calc(30px * var(--text-scale, 1));
   font-weight: 700;
+  line-height: 1.25;
 }
 
-.yt-start {
-  margin: 30px 0 0;
+.yt-section-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: var(--yt-touch);
+}
+
+.yt-suggestions .yt-section-title {
+  padding-left: 14px;
+}
+
+/* 清除紀錄：冰青文字按鈕 */
+.youtube-app .yt-clear {
+  min-height: var(--yt-touch);
+  padding-inline: 22px;
+  border-radius: 32px;
+  color: var(--yt-ice);
   font-size: calc(24px * var(--text-scale, 1));
-  color: var(--yt-dim);
+  font-weight: 600;
 }
 
-/* Continue watching: three cards across, more to the side. */
+.youtube-app .yt-clear:active {
+  background: var(--yt-ice-soft);
+}
+
+/* 空狀態提示句 */
+.yt-start {
+  margin: 34px 0 0;
+  color: var(--yt-ink-dim);
+  font-size: calc(26px * var(--text-scale, 1));
+  line-height: 1.45;
+}
+
+.yt-note {
+  margin: 22px 0;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  color: var(--yt-ink-dim);
+  font-size: calc(24px * var(--text-scale, 1));
+  line-height: 1.4;
+}
+
+/* 繼續觀看：橫向書架，一次露三張 */
 .yt-shelf {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: calc((100% - 36px) / 3);
-  gap: 18px;
+  grid-auto-columns: calc((100% - 40px) / 3);
+  gap: 20px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
+  padding-bottom: 6px;
 }
+
+/* ============================================================
+   七、影片卡、縮圖與文字
+   ============================================================ */
 
 .youtube-app .yt-card,
 .yt-player .yt-card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  text-align: left;
+  gap: 12px;
   min-width: 0;
+  text-align: left;
+  color: inherit;
+}
+
+.youtube-app .yt-feed-card {
+  cursor: pointer;
 }
 
 .yt-title {
-  font-size: calc(21px * var(--text-scale, 1));
-  font-weight: 500;
-  line-height: 1.3;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+  font-size: calc(25px * var(--text-scale, 1));
+  font-weight: 600;
+  line-height: 1.32;
+}
+
+.yt-feed-card .yt-title {
+  font-size: calc(27px * var(--text-scale, 1));
 }
 
 .yt-sub {
-  font-size: calc(18px * var(--text-scale, 1));
-  color: var(--yt-dim);
-  white-space: nowrap;
   overflow: hidden;
+  color: var(--yt-ink-dim);
+  font-size: calc(22px * var(--text-scale, 1));
+  line-height: 1.35;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-/* A thumbnail: rounded 16:9, the duration (or LIVE) on it, a red line for how much was watched. */
+/* 縮圖：16:9、圓角，時長與進度壓在上面 */
 .yt-thumb {
   position: relative;
   display: block;
-  aspect-ratio: 16 / 9;
-  border-radius: 16px;
-  overflow: hidden;
-  background: rgb(255 255 255 / 0.08);
   flex: none;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--yt-radius-card);
+  background: var(--yt-bg-raised);
+  box-shadow: inset 0 0 0 1.5px var(--yt-line);
 }
 
 .yt-thumb img,
@@ -235,67 +573,164 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  /* YouTube's 4:3 thumbnails carry black bars: cropped off. */
   object-fit: cover;
 }
 
 .yt-thumb-blank {
-  background: linear-gradient(160deg, #3a4a5c, #1d2633);
+  display: block;
+  background:
+    radial-gradient(90% 120% at 20% 0%, var(--yt-bg-soft), transparent 65%),
+    linear-gradient(155deg, var(--yt-bg-raised), var(--yt-bg-deep));
 }
 
+/* 時長徽章；直播與播放清單數量用琥珀提示 */
 .yt-badge {
   position: absolute;
-  right: 8px;
-  bottom: 8px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: rgb(0 0 0 / 0.6);
-  color: #fff;
-  font-size: 17px;
-  font-weight: 500;
+  right: 10px;
+  bottom: 10px;
+  padding: 4px 12px;
+  border-radius: 9px;
+  background: rgb(3 24 30 / 0.82);
+  color: #eefaf8;
+  font-size: calc(22px * var(--text-scale, 1));
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
+  line-height: 1.25;
 }
 
 .yt-badge.live {
-  background: #cc0000;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  background: var(--yt-amber);
+  color: var(--yt-amber-ink);
+  font-weight: 800;
+  letter-spacing: 0.05em;
 }
 
 .yt-time .yt-badge.live {
   position: static;
 }
 
+.yt-badge.yt-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--yt-amber);
+  color: var(--yt-amber-ink);
+  font-weight: 700;
+}
+
+.yt-count svg {
+  width: 24px;
+  height: 24px;
+}
+
+/* 已看進度：冰青粗線，駕駛中一眼看清 */
 .yt-progress {
   position: absolute;
   left: 0;
   bottom: 0;
-  height: 5px;
-  background: var(--yt-red);
+  height: 7px;
+  border-radius: 0 4px 4px 0;
+  background: var(--yt-ice);
 }
 
-/* Suggestions while typing, above the keyboard (four rows fit). */
+/* 卡片下方的頻道頭像加文字 */
+.yt-meta {
+  display: flex;
+  gap: 16px;
+  min-width: 0;
+}
+
+.yt-meta-text {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.yt-avatar {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--yt-bg-soft);
+}
+
+.yt-meta .yt-avatar {
+  width: 52px;
+  height: 52px;
+  font-size: calc(22px * var(--text-scale, 1));
+}
+
+.yt-avatar.blank {
+  display: grid;
+  place-items: center;
+  background: var(--yt-ice);
+  color: var(--yt-ice-ink);
+  font-size: calc(22px * var(--text-scale, 1));
+  font-weight: 800;
+}
+
+.yt-avatar.large {
+  width: 148px;
+  height: 148px;
+  font-size: calc(58px * var(--text-scale, 1));
+}
+
+/* 頻道連結：整段可按，高度足夠 */
+.youtube-app .yt-channel-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-height: var(--yt-touch);
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+
+.yt-channel {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+  color: var(--yt-ink-dim);
+  font-size: calc(22px * var(--text-scale, 1));
+  line-height: 1.35;
+}
+
+/* ============================================================
+   八、搜尋建議與結果列表
+   ============================================================ */
+
 .yt-suggestions {
   display: flex;
   flex-direction: column;
 }
 
+/* 建議列夠高，行車中不易按錯；只露首四行配合鍵盤高度 */
 .yt-suggestion {
   display: flex;
-  align-items: center;
-  height: 52px;
+  align-items: stretch;
+  min-height: 76px;
+  border-bottom: 1px solid var(--yt-line);
+}
+
+.yt-suggestion:nth-child(n + 5) {
+  display: none;
 }
 
 .youtube-app .yt-suggestion-search {
   flex: 1;
   min-width: 0;
-  height: 100%;
+  min-height: 76px;
   display: flex;
   align-items: center;
-  gap: 20px;
-  padding-inline: 12px;
-  font-size: calc(24px * var(--text-scale, 1));
+  gap: 22px;
+  padding-inline: 14px;
   text-align: left;
+  color: inherit;
+  font-size: calc(27px * var(--text-scale, 1));
+  font-weight: 500;
   white-space: nowrap;
 }
 
@@ -306,135 +741,283 @@
 
 .yt-suggestion svg {
   flex: none;
-  width: 26px;
-  height: 26px;
-  color: var(--yt-dim);
+  width: 30px;
+  height: 30px;
+  color: var(--yt-ice);
 }
 
 .youtube-app .yt-suggestion-fill {
-  width: 52px;
-  height: 52px;
+  flex: none;
+  width: 76px;
+  min-height: 76px;
   display: grid;
   place-items: center;
+  color: var(--yt-ink-dim);
 }
 
-.yt-suggestion:nth-child(n + 5) {
-  display: none;
-}
-
-/* Results: a row per video, the thumbnail left. */
+/* 結果：一列一影片，縮圖在左 */
 .yt-results {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 22px;
 }
 
 .youtube-app .yt-row {
   display: grid;
   grid-template-columns: 380px 1fr;
-  gap: 20px;
+  gap: 24px;
   align-items: start;
   text-align: left;
+  color: inherit;
+  cursor: pointer;
 }
 
 .yt-row-text {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
-  padding-top: 2px;
+  padding-top: 4px;
 }
 
 .yt-row .yt-title {
-  font-size: calc(25px * var(--text-scale, 1));
+  font-size: calc(29px * var(--text-scale, 1));
 }
 
-.yt-channel {
-  display: flex;
+/* 動態牆：兩欄卡片 */
+.yt-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: start;
+  gap: 30px 24px;
+}
+
+.yt-grid .yt-spinner,
+.yt-grid .yt-note {
+  grid-column: 1 / -1;
+}
+
+/* ============================================================
+   九、頻道頁與播放清單頁
+   ============================================================ */
+
+/* 搜尋到的頻道：大頭像佔縮圖位置 */
+.youtube-app .yt-channel-row {
+  display: grid;
+  grid-template-columns: 380px 1fr;
+  gap: 24px;
   align-items: center;
-  gap: 10px;
-  margin-top: 6px;
-  font-size: calc(18px * var(--text-scale, 1));
-  color: var(--yt-dim);
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
 }
 
-.yt-avatar {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  object-fit: cover;
-  flex: none;
-}
-
-.yt-avatar.blank {
+.yt-channel-row-picture {
   display: grid;
   place-items: center;
-  background: #6a1b9a;
-  color: #fff;
-  font-size: 15px;
+  min-height: 180px;
+}
+
+/* 頻道頁頭：橫幅加頭像、名稱、訂閱 */
+.yt-channel-head {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  margin-bottom: 8px;
+}
+
+.yt-banner {
+  width: 100%;
+  aspect-ratio: 6 / 1;
+  object-fit: cover;
+  border-radius: var(--yt-radius-card);
+  background: var(--yt-bg-raised);
+}
+
+.yt-channel-who {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+}
+
+.yt-channel-text {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.yt-channel-text h2 {
+  margin: 0;
+  font-size: calc(38px * var(--text-scale, 1));
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+/* 訂閱按鈕：未訂閱冰青實心，已訂閱退回柔和底 */
+.youtube-app .yt-subscribe {
+  flex: none;
+  margin-left: auto;
+  min-height: var(--yt-touch);
+  padding-inline: 30px;
+  border-radius: 32px;
+  background: var(--yt-ice);
+  color: var(--yt-ice-ink);
+  font-size: calc(24px * var(--text-scale, 1));
   font-weight: 700;
 }
 
-.yt-note {
-  margin: 20px 0;
-  font-size: calc(22px * var(--text-scale, 1));
-  color: var(--yt-dim);
-  display: flex;
-  align-items: center;
-  gap: 16px;
+.youtube-app .yt-subscribe.subscribed {
+  background: var(--yt-ice-soft);
+  color: var(--yt-ice-strong);
+  box-shadow: inset 0 0 0 1.5px var(--yt-ice-line);
 }
 
-/* YouTube's spinner: a ring with a gap, turning. */
+.youtube-app .yt-subscribe:disabled {
+  opacity: 0.55;
+}
+
+/* 播放清單封面：一疊卡片的暗示 */
+.yt-stack {
+  position: relative;
+  display: block;
+  flex: none;
+  padding-top: 12px;
+}
+
+.yt-stack::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 18px;
+  right: 18px;
+  height: 24px;
+  border-radius: 14px 14px 0 0;
+  background: var(--yt-ice-soft);
+  box-shadow: inset 0 0 0 1.5px var(--yt-ice-line);
+}
+
+/* 播放清單頁頭 */
+.yt-playlist-head {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 380px 1fr;
+  gap: 28px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.yt-playlist-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.yt-playlist-text h2 {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: calc(36px * var(--text-scale, 1));
+  font-weight: 800;
+  line-height: 1.22;
+}
+
+.yt-playlist-text .yt-channel {
+  margin-top: 0;
+  font-size: calc(23px * var(--text-scale, 1));
+}
+
+.youtube-app .yt-play-all {
+  margin-top: 10px;
+  min-height: var(--yt-touch);
+  padding-inline: 26px 32px;
+  border-radius: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--yt-ice);
+  color: var(--yt-ice-ink);
+  font-size: calc(24px * var(--text-scale, 1));
+  font-weight: 700;
+}
+
+.yt-play-all svg {
+  width: 32px;
+  height: 32px;
+}
+
+.youtube-app .yt-play-all:disabled {
+  opacity: 0.5;
+}
+
+/* ============================================================
+   十、載入狀態：轉圈與骨架
+   ============================================================ */
+
 .yt-spinner {
   flex: none;
   align-self: center;
-  width: 44px;
-  height: 44px;
-  margin: 18px auto;
+  width: 52px;
+  height: 52px;
+  margin: 22px auto;
   border-radius: 50%;
-  border: 4px solid rgb(255 255 255 / 0.2);
-  border-top-color: currentColor;
-  color: var(--yt-text);
-  animation: yt-turn 0.9s linear infinite;
+  border: 5px solid var(--yt-ice-soft);
+  border-top-color: var(--yt-ice);
+  color: var(--yt-ice);
+  animation: yt-spin 0.9s linear infinite;
 }
 
 .yt-spinner.large {
-  width: 72px;
-  height: 72px;
-  border-width: 6px;
-  color: #fff;
+  width: 84px;
+  height: 84px;
+  border-width: 7px;
+  border-color: rgb(165 243 236 / 0.25);
+  border-top-color: var(--yt-ice-strong);
+  color: var(--yt-ice-strong);
 }
 
-@keyframes yt-turn {
+.yt-spinner.floating {
+  position: absolute;
+  left: calc(50% - 42px);
+  top: calc(50% - 42px);
+  margin: 0;
+  pointer-events: none;
+}
+
+@keyframes yt-spin {
   to {
     transform: rotate(1turn);
   }
 }
 
-/* Videos still coming: their cards' and rows' shapes, grey, breathing together. */
 .yt-skeleton {
   pointer-events: none;
-  animation: yt-skeleton 1.4s ease-in-out infinite alternate;
+  animation: yt-breathe 1.4s ease-in-out infinite alternate;
 }
 
 .yt-skeleton .yt-thumb,
 .yt-skeleton .yt-avatar,
 .yt-skeleton-line {
-  background: color-mix(in srgb, var(--yt-text) 10%, transparent);
+  background: var(--yt-ice-soft);
+  box-shadow: none;
 }
 
-/* A card's text column has no words yet to give it its width. */
 .yt-skeleton .yt-meta-text {
   flex: 1;
-  padding-top: 4px;
-  gap: 10px;
+  padding-top: 6px;
+  gap: 12px;
 }
 
 .yt-skeleton-line {
   display: block;
   width: 92%;
-  height: 20px;
-  border-radius: 6px;
+  height: 24px;
+  border-radius: 8px;
 }
 
 .yt-skeleton-line.short {
@@ -445,7 +1028,7 @@
   width: 34%;
 }
 
-@keyframes yt-skeleton {
+@keyframes yt-breathe {
   from {
     opacity: 1;
   }
@@ -454,379 +1037,41 @@
   }
 }
 
-/* The player: over the whole CarPlay area. What's under it shows through: the video (YouTube's, placed
-   there by the host), once it plays. The rest of the CarPlay area is hidden meanwhile (Shell.tsx `watching`). */
-.carplay.watching .wallpaper-stack,
-.carplay.watching .carplay-content > :not(.yt-player, .sidebar) {
-  visibility: hidden;
-}
+/* ============================================================
+   十一、正在播放列（應用底部）
+   ============================================================ */
 
-/* The sidebar steps aside for it, sliding out left over the player, then gone; it slides back as the player
-   closes. YouTube opening onto a video already playing, it stays a moment first (`hold-sidebar`), so the
-   player sees where they are. */
-.carplay .sidebar {
-  transition:
-    transform 450ms var(--motion-ease),
-    visibility 0s;
-}
-
-.carplay.watching .sidebar {
-  z-index: 4;
-  transform: translateX(calc(-100% - var(--edge) - 24px));
-  visibility: hidden;
-  transition:
-    transform 450ms var(--motion-ease) var(--sidebar-hold, 0ms),
-    visibility 0s linear calc(var(--sidebar-hold, 0ms) + 450ms);
-}
-
-.carplay.hold-sidebar {
-  --sidebar-hold: 1600ms;
-}
-
-/* Pointing at the left edge, near the middle, brings it back over the video, on the same curve, to go Home
-   or to the Dashboard; it steps aside again once the pointer leaves it (shell/sidebarPeek.ts). */
-.carplay.watching.peek-sidebar .sidebar {
-  transform: none;
-  visibility: visible;
-  transition:
-    transform 450ms var(--motion-ease),
-    visibility 0s;
-}
-
-/* Over the video, the sidebar's glass has nothing of the page's to blur (the video is under the page, the
-   host's): a denser fill stands in for the blur, as CarPlay's material reads over a moving picture. */
-.carplay.watching .sidebar {
-  --glass: rgb(28 30 36 / 0.86);
-  --glass-ring: var(--lg-ring-drawn);
-}
-
-.appearance-light .carplay.watching .sidebar {
-  --glass: rgb(242 242 247 / 0.9);
-}
-
-.yt-player {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  color: #fff;
-  animation: yt-in 300ms var(--motion-ease) both;
-}
-
-@keyframes yt-in {
-  from {
-    opacity: 0;
-  }
-}
-
-/* Until it plays: the thumbnail, dimmed, and the spinner. */
-.yt-cover {
-  position: absolute;
-  inset: 0;
-  background: #000;
-  display: grid;
-  place-items: center;
-  pointer-events: none;
-}
-
-.yt-cover img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 0.45;
-}
-
-.yt-cover .yt-spinner,
-.yt-spinner.floating {
-  position: relative;
-  margin: 0;
-}
-
-.yt-spinner.floating {
-  position: absolute;
-  left: calc(50% - 36px);
-  top: calc(50% - 36px);
-  pointer-events: none;
-}
-
-/* The controls: shades top and bottom, the title and the back button, the bar and the buttons. Gone after a
-   while (Player.tsx), fading. */
-.yt-player::before,
-.yt-player::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  pointer-events: none;
-  transition: opacity 250ms var(--motion-ease);
-}
-
-.yt-player::before {
-  top: 0;
-  height: 170px;
-  background: linear-gradient(rgb(0 0 0 / 0.65), transparent);
-}
-
-.yt-player::after {
-  bottom: 0;
-  height: 240px;
-  background: linear-gradient(transparent, rgb(0 0 0 / 0.7));
-}
-
-.yt-player-top,
-.yt-player-bottom,
-.yt-upnext {
-  position: absolute;
-  left: 36px;
-  right: 36px;
-  z-index: 1;
-  transition: opacity 250ms var(--motion-ease);
-}
-
-.yt-player:not(.controls)::before,
-.yt-player:not(.controls)::after,
-.yt-player:not(.controls) .yt-player-top,
-.yt-player:not(.controls) .yt-player-bottom {
-  opacity: 0;
-  pointer-events: none;
-}
-
-.yt-player-top {
-  top: 32px;
-  display: flex;
-  align-items: center;
-  gap: 18px;
-}
-
-.yt-player-title {
-  min-width: 0;
-  font-size: calc(28px * var(--text-scale, 1));
-  font-weight: 500;
-  text-shadow: 0 1px 3px rgb(0 0 0 / 0.5);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.yt-player-title span {
-  display: block;
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 400;
-  color: #ddd;
-}
-
-/* The controls over the video: Liquid Glass's clear variant (liquidGlass.css), over media. The video is the host's,
-   under the page, so there's nothing of it for the glass to bend or blur (`no-lens`): its dimming layer (35%, as
-   Apple's), its rim's light, its glow and flex under the finger. */
-.yt-player .yt-round.big {
-  width: 68px;
-  height: 68px;
-}
-
-.yt-player .yt-round.play {
-  width: 80px;
-  height: 80px;
-}
-
-.yt-player-bottom {
-  bottom: 32px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
-/* The red bar; a press seeks. Taller to press than it looks. */
-.yt-bar {
-  position: relative;
-  height: 6px;
-  border-radius: 3px;
-  background: rgb(255 255 255 / 0.28);
-  cursor: pointer;
-}
-
-.yt-bar::before {
-  content: '';
-  position: absolute;
-  inset: -14px 0;
-}
-
-.yt-bar-played {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  border-radius: inherit;
-  background: var(--yt-red);
-}
-
-.yt-bar-dot {
-  position: absolute;
-  top: 50%;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--yt-red);
-  transform: translate(-50%, -50%);
-}
-
-.yt-controls {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.yt-player .yt-pill {
-  height: 68px;
-  min-width: 68px;
-  border-radius: 34px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding-inline: 16px;
-  gap: 4px;
-}
-
-.yt-pill svg,
-.yt-volume button svg {
-  width: 34px;
-  height: 34px;
-}
-
-.yt-player .yt-pill:disabled {
-  opacity: 0.4;
-}
-
-.yt-time {
-  font-size: calc(22px * var(--text-scale, 1));
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-
-.yt-player .yt-volume {
-  gap: 10px;
-  padding-right: 24px;
-}
-
-.yt-player .yt-volume button {
-  display: grid;
-  place-items: center;
-}
-
-/* The volume: a white line with a dot; a press sets it. */
-.yt-volume-slider {
-  position: relative;
-  width: 110px;
-  height: 5px;
-  border-radius: 3px;
-  background: rgb(255 255 255 / 0.3);
-  cursor: pointer;
-}
-
-.yt-volume-slider::before {
-  content: '';
-  position: absolute;
-  inset: -16px 0;
-}
-
-.yt-volume-level {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  border-radius: inherit;
-  background: #fff;
-}
-
-.yt-volume-level::after {
-  content: '';
-  position: absolute;
-  right: -8px;
-  top: 50%;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  transform: translateY(-50%);
-}
-
-.yt-spacer {
-  flex: 1;
-}
-
-/* Up next: a row of large thumbnails over the video's lower part, the one playing outlined. */
-.yt-upnext {
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 24px 36px 32px;
-  background: linear-gradient(transparent, rgb(0 0 0 / 0.85) 30%);
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-
-.yt-upnext h4 {
-  margin: 0;
-  font-size: calc(24px * var(--text-scale, 1));
-  font-weight: 500;
-}
-
-.yt-upnext-cards {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 18px;
-}
-
-.yt-upnext .yt-title {
-  font-size: calc(19px * var(--text-scale, 1));
-}
-
-.yt-upnext .yt-sub {
-  font-size: calc(16px * var(--text-scale, 1));
-  color: #ccc;
-}
-
-.yt-player .yt-card.now .yt-thumb {
-  box-shadow: 0 0 0 4px #f1f1f1;
-}
-
-/* Up next is put away by a press above it. */
-.yt-player .yt-upnext-dismiss {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-}
-
-/* The video playing while its player is closed: a bar along the app's foot; pressed, full screen again. */
 .yt-now {
   flex: none;
   margin: 0 -26px;
-  padding: 12px 22px 14px 26px;
+  padding: 14px 22px 16px 26px;
   display: flex;
   align-items: center;
-  gap: 14px;
-  background: color-mix(in srgb, var(--yt-text) 8%, var(--yt-surface));
-  box-shadow: 0 -1px 0 color-mix(in srgb, var(--yt-text) 12%, transparent);
+  gap: 16px;
+  background: var(--yt-bg-raised);
+  box-shadow: 0 -2px 0 var(--yt-ice-line);
 }
 
 .youtube-app .yt-now-open {
   flex: 1;
   min-width: 0;
+  min-height: var(--yt-touch);
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 20px;
   text-align: left;
+  color: inherit;
 }
 
 .yt-now .yt-thumb {
-  width: 142px;
-  border-radius: 10px;
+  width: 152px;
+  border-radius: 12px;
 }
 
-/* Where the video itself shows (cut open: see Shell.tsx). */
+/* 影片本體透出的位置，不鋪底色 */
 .yt-now .yt-now-video {
   background: transparent;
+  box-shadow: none;
 }
 
 .yt-now .yt-badge {
@@ -837,81 +1082,59 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
 }
 
 .yt-now .yt-title {
   -webkit-line-clamp: 1;
-}
-
-/* A double tap's skip, on its side: a soft half-round with the seconds, fading (Player.tsx). */
-.yt-skip {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 34%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  font-size: calc(22px * var(--text-scale, 1));
-  font-weight: 500;
-  background: rgb(255 255 255 / 0.12);
-  pointer-events: none;
-  animation: yt-skip 800ms var(--motion-ease) both;
-}
-
-.yt-skip.back {
-  left: 0;
-  border-radius: 0 50% 50% 0 / 0 50% 50% 0;
-}
-
-.yt-skip.forward {
-  right: 0;
-  border-radius: 50% 0 0 50% / 50% 0 0 50%;
-}
-
-.yt-skip-arrows {
   font-size: calc(26px * var(--text-scale, 1));
-  letter-spacing: -0.2em;
 }
 
-@keyframes yt-skip {
-  0% {
-    opacity: 0;
-  }
-  15%,
-  70% {
-    opacity: 1;
-  }
-  100% {
-    opacity: 0;
-  }
+/* ============================================================
+   十二、播放時的外殼配合
+   影片在頁面之下由主機放置；播放期間其餘介面讓路，
+   側欄滑出畫面外，指向左緣時再滑回來。
+   ============================================================ */
+
+.carplay.watching .wallpaper-stack,
+.carplay.watching .carplay-content > :not(.yt-player, .sidebar) {
+  visibility: hidden;
 }
 
-/* A Home section's title, its Clear at the right in YouTube's blue. */
-.yt-section-title {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.carplay .sidebar {
+  transition: transform 450ms var(--yt-ease, ease);
 }
 
-.youtube-app .yt-clear {
-  height: 40px;
-  padding-inline: 16px;
-  border-radius: 20px;
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 500;
-  color: #3ea6ff;
+.carplay.watching .sidebar {
+  z-index: 4;
+  transform: translateX(calc(-100% - var(--edge, 0px) - 28px));
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 450ms var(--yt-ease, ease) var(--sidebar-hold, 0ms),
+    opacity 450ms var(--yt-ease, ease) var(--sidebar-hold, 0ms);
+  --glass: rgb(5 38 46 / 0.88);
+  --glass-ring: var(--lg-ring-drawn);
 }
 
-.youtube-app .yt-clear:active {
-  background: rgb(62 166 255 / 0.15);
+.carplay.hold-sidebar {
+  --sidebar-hold: 1600ms;
 }
 
-/* The layer over the CarPlay area for what's drawn over the video where it shows through (VideoHole.tsx):
-   placed as the CarPlay area is, taking presses only where it draws. */
+.carplay.watching.peek-sidebar .sidebar {
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+  transition:
+    transform 450ms var(--yt-ease, ease),
+    opacity 450ms var(--yt-ease, ease);
+}
+
+.appearance-light .carplay.watching .sidebar {
+  --glass: rgb(233 244 242 / 0.92);
+}
+
+/* 影片透出層：只在畫了東西的位置接按壓 */
 .video-over {
   position: absolute;
   inset: 0 0 var(--oem-bottom, 0px) var(--oem-left, 0px);
@@ -933,367 +1156,292 @@
   position: relative;
 }
 
-/* The Dashboard's Now Playing while a video plays (VideoWidget.tsx): only the video, the card's own shape;
-   its controls, over it, on a press. */
-.now-playing.yt-widget {
-  padding: 0;
-  background: #000;
-  box-shadow: none;
-  backdrop-filter: none;
-}
+/* ============================================================
+   十三、全屏播放器
+   ============================================================ */
 
-.yt-widget-video {
+.yt-player {
   position: absolute;
   inset: 0;
-  border-radius: inherit;
-  overflow: hidden;
+  z-index: 3;
+  color: #eefaf8;
+  font-size: calc(22px * var(--text-scale, 1));
+  animation: yt-player-in 300ms var(--yt-ease) both;
 }
 
-.yt-widget-video img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+@keyframes yt-player-in {
+  from {
+    opacity: 0;
+  }
 }
 
-.yt-widget-over {
+/* 未開播前的封面：縮圖壓暗加轉圈 */
+.yt-cover {
   position: absolute;
   inset: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  padding: 14px 16px 12px;
-  color: #fff;
-  font-family: 'Roboto Variable', Roboto, Arial, sans-serif;
-  transition: background-color 200ms var(--motion-ease);
-}
-
-.yt-widget-over.shown {
-  background: rgb(0 0 0 / 0.5);
-}
-
-.yt-widget-title {
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 500;
-  line-height: 1.25;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: var(--yt-bg-deep);
   pointer-events: none;
-  padding-right: 44px;
 }
 
-.yt-widget-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-}
-
-.shell .yt-widget-controls button,
-.shell .yt-widget-full {
-  display: grid;
-  place-items: center;
-  width: 60px;
-  height: 60px;
-  border-radius: 50%;
-}
-
-.yt-widget-controls button svg {
-  width: 34px;
-  height: 34px;
-}
-
-.shell .yt-widget-controls button.main {
-  width: 68px;
-  height: 68px;
-  background: rgb(255 255 255 / 0.18);
-}
-
-.yt-widget-controls button.main svg {
-  width: 38px;
-  height: 38px;
-}
-
-.shell .yt-widget-controls button:disabled {
-  opacity: 0.4;
-}
-
-.shell .yt-widget-full {
+.yt-cover img {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 48px;
-  height: 48px;
-}
-
-.yt-widget-full svg {
-  width: 26px;
-  height: 26px;
-}
-
-/* The player's side of the top bar: Sign in (YouTube's blue, outlined), or their picture and its menu. */
-.youtube-app .yt-sign-in {
-  flex: none;
-  height: 52px;
-  padding-inline: 18px;
-  border-radius: 26px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  box-shadow: inset 0 0 0 1.5px var(--yt-field-rim);
-  color: #3ea6ff;
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 500;
-}
-
-.yt-sign-in svg {
-  width: 26px;
-  height: 26px;
-}
-
-.yt-account {
-  position: relative;
-  flex: none;
-}
-
-.youtube-app .yt-me {
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  overflow: hidden;
-  display: grid;
-  place-items: center;
-  background: var(--yt-chip);
-}
-
-.yt-me img {
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
+  opacity: 0.42;
 }
 
-.yt-me svg {
-  width: 60%;
-  height: 60%;
-}
-
-.yt-menu {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 10px);
-  z-index: 2;
-  min-width: 220px;
-  padding: 8px 0;
-  border-radius: 14px;
-  background: #282828;
-  box-shadow: 0 8px 28px rgb(0 0 0 / 0.45);
-}
-
-.shell.appearance-light .yt-menu {
-  background: #fff;
-}
-
-.youtube-app .yt-menu button {
-  width: 100%;
-  height: 52px;
-  padding-inline: 20px;
-  text-align: left;
-  font-size: calc(21px * var(--text-scale, 1));
-}
-
-.youtube-app .yt-menu button:active {
-  background: var(--yt-chip);
-}
-
-/* While the sign-in is open on the PC. */
-.yt-signing-in {
+.yt-cover .yt-spinner {
+  position: relative;
   margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 14px 18px;
-  border-radius: 16px;
-  background: rgb(62 166 255 / 0.12);
-  color: var(--yt-text);
-  font-size: calc(20px * var(--text-scale, 1));
-  line-height: 1.35;
 }
 
-.yt-signing-in svg {
-  flex: none;
-  width: 28px;
-  height: 28px;
-  color: #3ea6ff;
-}
-
-.youtube-app .yt-chip.on {
-  background: var(--yt-chip-on);
-  color: var(--yt-chip-on-text);
-}
-
-/* A feed (Home, Subscriptions): cards two across, the channel's picture beside the title. */
-.yt-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  align-content: start;
-  gap: 26px 22px;
-}
-
-.yt-grid .yt-spinner,
-.yt-grid .yt-note {
-  grid-column: 1 / -1;
-}
-
-.yt-meta {
-  display: flex;
-  gap: 14px;
-  min-width: 0;
-}
-
-.yt-meta .yt-avatar {
-  width: 44px;
-  height: 44px;
-  font-size: 18px;
-}
-
-.yt-meta-text {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
-.yt-feed-card .yt-title {
-  font-size: calc(23px * var(--text-scale, 1));
-}
-
-/* The app's layers under the top bar (YouTubeApp.tsx): each in place, the ones under the shown one kept as
-   they are, unseen. */
-.yt-body {
-  position: relative;
-  flex: 1;
-  min-height: 0;
-}
-
-.yt-layer {
+/* 上下漸層遮罩，令標題與控制在亮畫面上仍讀得清 */
+.yt-player::before,
+.yt-player::after {
+  content: '';
   position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  transition: opacity var(--yt-fade) var(--yt-ease);
 }
 
-.yt-layer.away {
-  visibility: hidden;
+.yt-player::before {
+  top: 0;
+  height: 190px;
+  background: linear-gradient(rgb(3 24 30 / 0.78), transparent);
+}
+
+.yt-player::after {
+  bottom: 0;
+  height: 270px;
+  background: linear-gradient(transparent, rgb(3 24 30 / 0.82));
+}
+
+.yt-player-top,
+.yt-player-bottom,
+.yt-upnext {
+  position: absolute;
+  left: 36px;
+  right: 36px;
+  z-index: 1;
+  transition:
+    opacity var(--yt-fade) var(--yt-ease),
+    transform var(--yt-fade) var(--yt-ease);
+}
+
+/* 控制收起時淡出並輕移，不擋畫面、不接按壓 */
+.yt-player:not(.controls)::before,
+.yt-player:not(.controls)::after,
+.yt-player:not(.controls) .yt-player-top,
+.yt-player:not(.controls) .yt-player-bottom {
+  opacity: 0;
   pointer-events: none;
 }
 
-.yt-suggestions .yt-section-title {
-  padding-left: 12px;
+.yt-player:not(.controls) .yt-player-top {
+  transform: translateY(-14px);
 }
 
-/* Videos are pressed as a whole; their channel, inside, on its own (YouTubeApp.tsx). */
-.youtube-app .yt-row,
-.youtube-app .yt-feed-card {
+.yt-player:not(.controls) .yt-player-bottom {
+  transform: translateY(14px);
+}
+
+.yt-player-top {
+  top: 32px;
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+
+.yt-player-title {
+  min-width: 0;
+  font-size: calc(32px * var(--text-scale, 1));
+  font-weight: 700;
+  line-height: 1.25;
+  text-shadow: 0 2px 6px rgb(0 0 0 / 0.6);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.yt-player-title span {
+  display: block;
+  font-size: calc(23px * var(--text-scale, 1));
+  font-weight: 500;
+  color: var(--yt-ice-strong);
+}
+
+/* 標題下的頻道名，可按去頻道頁 */
+.yt-player .yt-player-channel {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--yt-touch);
+  text-align: left;
+  color: var(--yt-ice-strong);
+  font-size: calc(23px * var(--text-scale, 1));
+  font-weight: 600;
+  text-shadow: 0 2px 6px rgb(0 0 0 / 0.6);
+}
+
+/* 播放器內的玻璃按鈕：沿用共用玻璃材質，這裡只定尺寸與字色 */
+.yt-player .glass.clear.no-lens {
+  color: #eefaf8;
+}
+
+.yt-player .yt-round.big {
+  width: 76px;
+  height: 76px;
+}
+
+.yt-player .yt-round.play {
+  width: 92px;
+  height: 92px;
+  background: var(--yt-ice-soft);
+  color: var(--yt-ice-strong);
+}
+
+.yt-player-bottom {
+  bottom: 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* 進度條：看起來細，按壓範圍足 64px 高 */
+.yt-bar {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: rgb(238 250 248 / 0.3);
   cursor: pointer;
 }
 
-.youtube-app .yt-channel-link {
+.yt-bar::before {
+  content: '';
+  position: absolute;
+  inset: -28px 0;
+}
+
+.yt-bar-played {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: inherit;
+  background: var(--yt-ice);
+}
+
+.yt-bar-dot {
+  position: absolute;
+  top: 50%;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--yt-ice-strong);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.5);
+  transform: translate(-50%, -50%);
+}
+
+/* 控制列 */
+.yt-controls {
   display: flex;
   align-items: center;
-  gap: 10px;
-  text-align: left;
-  color: inherit;
-  font: inherit;
+  gap: 14px;
 }
 
-/* A channel a search found: a large round picture where a video's thumbnail would be. */
-.youtube-app .yt-channel-row {
-  display: grid;
-  grid-template-columns: 380px 1fr;
-  gap: 20px;
+.yt-player .yt-pill {
+  height: 76px;
+  min-height: var(--yt-touch);
+  min-width: 76px;
+  padding-inline: 20px;
+  border-radius: 38px;
+  display: inline-flex;
   align-items: center;
-  text-align: left;
+  justify-content: center;
+  gap: 8px;
+  font-size: calc(24px * var(--text-scale, 1));
+  font-weight: 600;
 }
 
-.yt-channel-row-picture {
+.yt-pill svg,
+.yt-volume button svg {
+  width: 38px;
+  height: 38px;
+  flex: none;
+}
+
+.yt-player .yt-pill:disabled {
+  opacity: 0.4;
+}
+
+.yt-time {
+  font-size: calc(25px * var(--text-scale, 1));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.yt-spacer {
+  flex: 1;
+}
+
+/* 音量：按鈕加滑桿，滑桿按壓範圍同樣加高 */
+.yt-player .yt-volume {
+  gap: 14px;
+  padding-right: 28px;
+}
+
+.yt-player .yt-volume button {
+  min-width: var(--yt-touch);
+  min-height: var(--yt-touch);
   display: grid;
   place-items: center;
+  color: inherit;
 }
 
-.yt-avatar.large {
-  width: 136px;
-  height: 136px;
-  font-size: 52px;
+.yt-volume-slider {
+  position: relative;
+  width: 128px;
+  height: 7px;
+  border-radius: 4px;
+  background: rgb(238 250 248 / 0.32);
+  cursor: pointer;
 }
 
-/* A channel's page: its banner, then its picture beside its name and YouTube's words for it. */
-.yt-channel-head {
-  grid-column: 1 / -1;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-  margin-bottom: 6px;
+.yt-volume-slider::before {
+  content: '';
+  position: absolute;
+  inset: -28px 0;
 }
 
-.yt-banner {
-  width: 100%;
-  aspect-ratio: 6 / 1;
-  object-fit: cover;
-  border-radius: 16px;
+.yt-volume-level {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: inherit;
+  background: var(--yt-ice);
 }
 
-.yt-channel-who {
-  display: flex;
-  align-items: center;
-  gap: 24px;
+.yt-volume-level::after {
+  content: '';
+  position: absolute;
+  right: -11px;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--yt-ice-strong);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.5);
+  transform: translateY(-50%);
 }
 
-.yt-channel-text {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.yt-channel-text h2 {
-  margin: 0;
-  font-size: calc(34px * var(--text-scale, 1));
-  font-weight: 700;
-}
-
-/* The player's channel line: pressed, the channel. */
-.yt-player .yt-player-channel {
-  display: block;
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 400;
-  color: #ddd;
-  text-align: left;
-}
-
-/* YouTube's Subscribe pill: white (in the dark look), grey once subscribed. */
-.youtube-app .yt-subscribe {
-  margin-left: auto;
-  flex: none;
-  height: 52px;
-  padding-inline: 24px;
-  border-radius: 26px;
-  background: var(--yt-chip-on);
-  color: var(--yt-chip-on-text);
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 500;
-}
-
-.youtube-app .yt-subscribe.subscribed {
-  background: var(--yt-chip);
-  color: var(--yt-text);
-}
-
-.youtube-app .yt-subscribe:disabled {
-  opacity: 0.7;
-}
-
-/* The player's captions button: YouTube's red line under it while captions show. */
+/* 字幕開啟：冰青底線標示 */
 .yt-player .yt-cc {
   position: relative;
 }
@@ -1301,54 +1449,163 @@
 .yt-player .yt-cc.on::after {
   content: '';
   position: absolute;
-  left: 22px;
-  right: 22px;
-  bottom: 12px;
-  height: 3px;
+  left: 24px;
+  right: 24px;
+  bottom: 13px;
+  height: 4px;
   border-radius: 2px;
-  background: var(--yt-red);
+  background: var(--yt-ice);
 }
 
-/* The gear, and YouTube's HD / 4K on it for a sharp picture. */
+/* 設定齒輪與高清提示：琥珀小牌 */
 .yt-player .yt-gear {
   position: relative;
 }
 
 .yt-hd {
   position: absolute;
-  top: 10px;
-  right: 8px;
-  padding: 0 4px;
-  border-radius: 4px;
-  background: var(--yt-red);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 16px;
+  top: 7px;
+  right: 5px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--yt-amber);
+  color: var(--yt-amber-ink);
+  font-size: calc(22px * var(--text-scale, 1));
+  font-weight: 800;
+  line-height: 1.15;
 }
 
-/* The captions' or quality's choices: a dark sheet over the controls' right end. */
+/* 雙擊快進／快退：該側半圓提示 */
+.yt-skip {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 34%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: rgb(127 231 220 / 0.16);
+  color: #eefaf8;
+  font-size: calc(26px * var(--text-scale, 1));
+  font-weight: 700;
+  pointer-events: none;
+  animation: yt-skip-flash 800ms var(--yt-ease) both;
+}
+
+.yt-skip.back {
+  left: 0;
+  border-radius: 0 50% 50% 0 / 0 50% 50% 0;
+}
+
+.yt-skip.forward {
+  right: 0;
+  border-radius: 50% 0 0 50% / 50% 0 0 50%;
+}
+
+.yt-skip-arrows {
+  font-size: calc(34px * var(--text-scale, 1));
+  letter-spacing: -0.18em;
+  color: var(--yt-ice-strong);
+}
+
+@keyframes yt-skip-flash {
+  0% {
+    opacity: 0;
+  }
+  15%,
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* ============================================================
+   十四、接下來播放
+   ============================================================ */
+
+.yt-upnext {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 28px 36px 34px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  background: linear-gradient(transparent, rgb(3 24 30 / 0.9) 32%);
+}
+
+.yt-upnext h4 {
+  margin: 0;
+  font-size: calc(28px * var(--text-scale, 1));
+  font-weight: 700;
+}
+
+.yt-upnext-cards {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+}
+
+.yt-upnext .yt-title {
+  font-size: calc(24px * var(--text-scale, 1));
+}
+
+.yt-upnext .yt-sub {
+  color: var(--yt-ink-dim);
+  font-size: calc(22px * var(--text-scale, 1));
+}
+
+/* 正在播的一張：冰青外框 */
+.yt-player .yt-card.now .yt-thumb {
+  box-shadow: 0 0 0 5px var(--yt-ice);
+}
+
+/* 按上方空白處收起接下來播放 */
+.yt-player .yt-upnext-dismiss {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+/* ============================================================
+   十五、播放器選項面板（字幕、畫質、設定）
+   ============================================================ */
+
 .yt-sheet {
   position: absolute;
   right: 0;
-  bottom: calc(100% + 14px);
-  width: 440px;
-  max-height: 440px;
+  bottom: calc(100% + 16px);
+  width: 480px;
+  max-height: 540px;
   display: flex;
   flex-direction: column;
-  padding: 14px 0 8px;
-  border-radius: 20px;
-  background: rgb(28 28 28 / 0.92);
+  padding: 16px 10px 10px;
+  border-radius: var(--yt-radius-panel);
+  background: rgb(5 38 46 / 0.94);
+  color: #eefaf8;
   box-shadow:
-    0 10px 32px rgb(0 0 0 / 0.5),
-    inset 0 0 0 1px rgb(255 255 255 / 0.1);
+    0 22px 52px rgb(0 0 0 / 0.55),
+    inset 0 0 0 1.5px var(--yt-ice-line);
+  animation: yt-sheet-in var(--yt-fade) var(--yt-ease) both;
+}
+
+@keyframes yt-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
 }
 
 .yt-sheet h4 {
-  margin: 0 0 6px;
-  padding-inline: 22px;
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 500;
-  color: #aaa;
+  margin: 0 0 8px;
+  padding-inline: 20px;
+  color: var(--yt-ink-dim);
+  font-size: calc(24px * var(--text-scale, 1));
+  font-weight: 700;
 }
 
 .yt-sheet-options {
@@ -1359,24 +1616,27 @@
 
 .yt-player .yt-sheet button {
   width: 100%;
-  min-height: 56px;
+  min-height: 76px;
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 22px 8px 14px;
+  gap: 14px;
+  padding: 10px 22px 10px 16px;
+  border-radius: 14px;
   text-align: left;
-  font-size: calc(22px * var(--text-scale, 1));
-  color: #fff;
+  color: #eefaf8;
+  font-size: calc(25px * var(--text-scale, 1));
+  font-weight: 500;
 }
 
 .yt-player .yt-sheet button:active {
-  background: rgb(255 255 255 / 0.12);
+  background: var(--yt-ice-soft);
 }
 
 .yt-sheet-tick {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
+  color: var(--yt-ice);
 }
 
 .yt-sheet-tick svg {
@@ -1384,160 +1644,236 @@
   height: 100%;
 }
 
-/* A playlist's cover: its thumbnail on a stack (a narrower card peeking above it), its count on it. */
-.yt-stack {
-  position: relative;
-  display: block;
-  padding-top: 10px;
-  flex: none;
-}
-
-.yt-stack::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 16px;
-  right: 16px;
-  height: 20px;
-  border-radius: 12px 12px 0 0;
-  background: color-mix(in srgb, var(--yt-text) 28%, transparent);
-}
-
-.yt-badge.yt-count {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.yt-count svg {
-  width: 20px;
-  height: 20px;
-}
-
-/* A playlist's page: its cover beside its title, channel, counts and Play all. */
-.yt-playlist-head {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: 380px 1fr;
-  gap: 24px;
-  align-items: center;
-  margin-bottom: 6px;
-}
-
-.yt-playlist-text {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  min-width: 0;
-}
-
-.yt-playlist-text h2 {
-  margin: 0;
-  font-size: calc(32px * var(--text-scale, 1));
-  font-weight: 700;
-  line-height: 1.2;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.yt-playlist-text .yt-channel {
-  margin-top: 0;
-  font-size: calc(20px * var(--text-scale, 1));
-}
-
-.youtube-app .yt-play-all {
-  margin-top: 8px;
-  height: 52px;
-  padding-inline: 20px 26px;
-  border-radius: 26px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  background: var(--yt-chip-on);
-  color: var(--yt-chip-on-text);
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 500;
-}
-
-.yt-play-all svg {
-  width: 28px;
-  height: 28px;
-}
-
-.youtube-app .yt-play-all:disabled {
-  opacity: 0.5;
-}
-
-/* The gear's settings: a row each, its value grey at the right with a chevron, or a switch; a row's choices
-   under a header that goes back. */
+/* 設定列：名稱左、現值右、箭咀收尾 */
 .yt-player .yt-sheet .yt-sheet-row {
   padding-left: 22px;
 }
 
 .yt-sheet-row > span:first-child {
   flex: 1;
+  min-width: 0;
 }
 
 .yt-sheet-value {
-  color: #aaa;
-  font-size: calc(20px * var(--text-scale, 1));
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   max-width: 50%;
+  overflow: hidden;
+  color: var(--yt-ink-dim);
+  font-size: calc(23px * var(--text-scale, 1));
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .yt-sheet-chevron {
-  color: #888;
-  font-size: calc(30px * var(--text-scale, 1));
+  flex: none;
+  color: var(--yt-ice);
+  font-size: calc(34px * var(--text-scale, 1));
   line-height: 1;
 }
 
-/* YouTube's switch: a track, its knob at the end it's turned to. */
+/* 返回上一層的列 */
+.yt-player .yt-sheet .yt-sheet-back {
+  margin-top: -6px;
+  padding-left: 14px;
+  border-bottom: 1.5px solid var(--yt-line);
+  border-radius: 14px 14px 0 0;
+  font-weight: 700;
+}
+
+.yt-sheet-back svg {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  color: var(--yt-ice);
+}
+
+/* 開關：冰青代表開，圓鈕以 transform 滑動 */
 .yt-switch {
   position: relative;
   flex: none;
-  width: 44px;
-  height: 18px;
-  border-radius: 9px;
-  background: rgb(255 255 255 / 0.3);
+  width: 64px;
+  height: 36px;
+  border-radius: 18px;
+  background: rgb(238 250 248 / 0.28);
+  transition: opacity var(--yt-press) var(--yt-ease);
 }
 
 .yt-switch::after {
   content: '';
   position: absolute;
+  left: 4px;
   top: 50%;
-  left: 0;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  background: #f1f1f1;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.4);
-  transform: translateY(-50%);
-  transition: left 180ms var(--motion-ease);
+  background: #eefaf8;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.45);
+  transform: translate(0, -50%);
+  transition: transform var(--yt-press) var(--yt-ease);
 }
 
 .yt-switch.on {
-  background: rgb(255 0 0 / 0.55);
+  background: var(--yt-ice);
 }
 
 .yt-switch.on::after {
-  left: 18px;
-  background: var(--yt-red);
+  background: var(--yt-ice-ink);
+  transform: translate(28px, -50%);
 }
 
-.yt-player .yt-sheet .yt-sheet-back {
-  margin-top: -6px;
-  padding-left: 12px;
-  font-weight: 500;
-  border-bottom: 1px solid rgb(255 255 255 / 0.12);
+/* ============================================================
+   十六、儀表板正在播放小部件
+   ============================================================ */
+
+.widget.now-playing.yt-widget {
+  padding: 0;
+  overflow: hidden;
+  background: var(--yt-bg-deep);
+  box-shadow: none;
+  backdrop-filter: none;
+  color: #eefaf8;
 }
 
-.yt-sheet-back svg {
-  flex: none;
-  width: 26px;
-  height: 26px;
+.yt-widget-video {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+
+.yt-widget-video img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 控制覆層：底色以偽元素淡入淡出，只動 opacity */
+.yt-widget-over {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 16px 18px 14px;
+  color: #eefaf8;
+}
+
+.yt-widget-over::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgb(3 24 30 / 0.62);
+  opacity: 0;
+  transition: opacity var(--yt-fade) var(--yt-ease);
+  pointer-events: none;
+}
+
+.yt-widget-over.shown::before {
+  opacity: 1;
+}
+
+.yt-widget-title {
+  position: relative;
+  padding-right: 76px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: calc(24px * var(--text-scale, 1));
+  font-weight: 700;
+  line-height: 1.3;
+  text-shadow: 0 2px 6px rgb(0 0 0 / 0.6);
+  pointer-events: none;
+}
+
+.yt-widget-controls {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+}
+
+.shell .yt-widget-controls button,
+.shell .yt-widget-full {
+  width: 72px;
+  height: 72px;
+  min-height: var(--yt-touch);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #eefaf8;
+}
+
+.yt-widget-controls button svg {
+  width: 38px;
+  height: 38px;
+}
+
+.shell .yt-widget-controls button.main {
+  width: 84px;
+  height: 84px;
+  background: var(--yt-ice-soft);
+  color: var(--yt-ice-strong);
+  box-shadow: inset 0 0 0 1.5px var(--yt-ice-line);
+}
+
+.yt-widget-controls button.main svg {
+  width: 44px;
+  height: 44px;
+}
+
+.shell .yt-widget-controls button:disabled {
+  opacity: 0.4;
+}
+
+.shell .yt-widget-full {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: var(--yt-touch);
+  height: var(--yt-touch);
+}
+
+.yt-widget-full svg {
+  width: 30px;
+  height: 30px;
+}
+
+/* ============================================================
+   十七、減少動態偏好
+   ============================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  .youtube-app *,
+  .youtube-app *::before,
+  .youtube-app *::after,
+  .yt-player *,
+  .yt-player *::before,
+  .yt-player *::after,
+  .yt-player::before,
+  .yt-player::after,
+  .yt-widget *,
+  .yt-widget *::before,
+  .yt-widget *::after,
+  .carplay .sidebar,
+  .carplay.watching .sidebar,
+  .carplay.watching.peek-sidebar .sidebar {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    transition-delay: 0ms;
+  }
+
+  .youtube-app button:active,
+  .yt-player button:active,
+  .yt-widget button:active,
+  .youtube-app .yt-card:active,
+  .youtube-app .yt-row:active,
+  .youtube-app .yt-feed-card:active,
+  .youtube-app .yt-channel-row:active {
+    transform: none;
+  }
+
+  .yt-skeleton {
+    animation: none;
+  }
 }

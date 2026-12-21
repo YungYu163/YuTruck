@@ -2,42 +2,47 @@ import type { YouTubeState } from '../../../shared/host'
 import { type MusicPlayer, pauseMusicWithGame } from '../musicWithGame'
 import { command, nextVideo, play, positionNow, previousVideo, setVolume, useYouTube } from './youtube'
 
-/** A video playing, or about to (buffering). */
-function isPlaying(state: YouTubeState | null): boolean {
-  return state !== null && (state.state === 1 || state.state === 3)
+// YouTube 播放器狀態碼：1 播放中、3 緩衝中，兩者都算「正在播」。
+const ACTIVE_STATES: ReadonlySet<number> = new Set([1, 3])
+
+function isActive(state: YouTubeState | null): boolean {
+  return state !== null && ACTIVE_STATES.has(state.state)
 }
 
-/** YouTube as one of the cab's players (oneAtATime.ts). */
+/** 上一首鍵的行為：已播超過五秒（或沒有上一支）就回到開頭，否則播上一支。 */
+function skipBack(): void {
+  const before = previousVideo()
+  if (before && positionNow() <= 5) play(before, false)
+  else command({ action: 'seek', seconds: 0 })
+}
+
+function skipForward(): void {
+  const next = nextVideo()
+  if (next) play(next, false)
+}
+
+/** 把 YouTube 包裝成駕駛室共用的播放器介面，供「同時只播一個」與隨遊戲暫停使用。 */
 export const youtubePlayer: MusicPlayer = {
   name: 'youtube',
-  playingHere: () => isPlaying(useYouTube.getState().state),
+  playingHere: () => isActive(useYouTube.getState().state),
   pauseHere: () => command({ action: 'pause' }),
   resumeHere: () => command({ action: 'play' }),
-  // The volume every video plays at (none while muted).
+  // 對外以 0–1 比例表示音量；靜音時為零。
   volume: () => {
     const { volume, muted } = useYouTube.getState()
     return muted ? 0 : volume / 100
   },
   sendVolume: (share) => command({ action: 'volume', percent: Math.round(share * 100) }),
   setVolume: (share) => setVolume(share * 100),
-  // As its Now Playing's buttons (VideoWidget.tsx): the next video, or back to this one's start (past its first
-  // five seconds, or with none before) or the one before; where it shows, as it is.
-  skip: (direction) => {
-    if (direction === 1) {
-      const next = nextVideo()
-      if (next) play(next, false)
-      return
-    }
-    const before = previousVideo()
-    if (positionNow() > 5 || !before) command({ action: 'seek', seconds: 0 })
-    else play(before, false)
-  },
+  skip: (direction) => (direction === 1 ? skipForward() : skipBack()),
   subscribe: (changed) =>
-    useYouTube.subscribe((youtube, before) => changed(isPlaying(youtube.state) && !isPlaying(before.state))),
+    useYouTube.subscribe((youtube, before) => changed(isActive(youtube.state) && !isActive(before.state))),
 }
 
-/** YouTube with the game (musicWithGame.ts): a video still starting as the truck's electrics go off is paused
- * as it starts (buffering). Returns the function that stops it. */
+/**
+ * 讓 YouTube 隨遊戲進出前景暫停／續播，含緩衝中途車輛斷電的情況。
+ * 回傳停止監聽的函數。
+ */
 export function pauseYouTubeWithGame(): () => void {
   return pauseMusicWithGame(youtubePlayer)
 }
