@@ -13,399 +13,401 @@ import type {
 } from './appleMusic'
 
 /**
- * DEVELOPMENT PREVIEW: in a plain browser (no host, no web player), invented artists, albums, playlists and
- * stations answer the app (no pictures: the app draws covers in their colours). Nothing here is anyone's real
- * music.
+ * 開發預覽用的虛構音樂庫。
+ *
+ * 在普通瀏覽器開啟（沒有主機、沒有 Apple Music 網頁播放器）時，
+ * 音樂 app 的所有問題都由這裡回答：歌手、專輯、歌單、電台全部
+ * 是自家編造的冷鏈公路主題內容，不涉及任何真實音樂。預覽沒有
+ * 圖片，封面由 app 按每張卡的顏色自行繪製。
+ *
+ * 資料形狀刻意與主機回傳的真實答案一致，讓預覽走的正是正式
+ * 路徑；只有內容是假的。
  */
 
-interface Artist {
+// --- 虛構目錄的原始資料 -----------------------------------------------------
+
+interface Release {
+  key: string
+  title: string
+  year: number
+  color: string
+  genre: string
+  songs: string[]
+}
+
+interface Performer {
   key: string
   name: string
   color: string
-  albums: { key: string; name: string; year: number; color: string; genre: string; songs: string[] }[]
+  releases: Release[]
 }
 
-const ARTISTS: Artist[] = [
+const PERFORMERS: Performer[] = [
   {
     key: '1',
-    name: 'Mira Vale',
-    color: '#c2477a',
-    albums: [
+    name: '霜線公路樂團',
+    color: '#0e7c86',
+    releases: [
       {
         key: '11',
-        name: 'Blue Hour',
+        title: '冷藏車廂日誌',
         year: 2026,
-        color: '#3b5fc0',
+        color: '#14608f',
         genre: 'Pop',
-        songs: ['Blue Hour', 'Glass Coast', 'Mile Marker', 'Low Sun', 'Night Ferry', 'Ninety Days', 'Afterglow'],
+        songs: ['零下二十五度', '預冷完成', '高速公路夜班', '溫度記錄儀', '服務區的燈', '車廂門關上', '到達倉庫前'],
       },
       {
         key: '12',
-        name: 'Paper Maps',
+        title: '配送路線圖',
         year: 2023,
-        color: '#d4875b',
+        color: '#c96f3b',
         genre: 'Pop',
-        songs: ['Paper Maps', 'Two Lanes', 'Postcards', 'Static', 'Home by Ten'],
+        songs: ['配送路線圖', '兩條車道', '送貨單', '訊號不良', '十點前到家'],
       },
     ],
   },
   {
     key: '2',
-    name: 'Diesel Hearts',
-    color: '#b5432e',
-    albums: [
+    name: '柴油引擎合唱團',
+    color: '#a03d24',
+    releases: [
       {
         key: '21',
-        name: 'Fuel & Fire',
+        title: '燃油與火花',
         year: 2025,
-        color: '#c8361f',
+        color: '#b0301c',
         genre: 'Rock',
-        songs: ['Fuel & Fire', 'Jackknife', 'Engine Brake', 'Red Line', 'Long Haul', 'Black Ice'],
+        songs: ['燃油與火花', '急彎甩尾', '引擎煞車', '紅線區', '長途夜行', '黑冰路面'],
       },
       {
         key: '22',
-        name: 'Weigh Station',
+        title: '地磅站',
         year: 2021,
-        color: '#6b6f2a',
+        color: '#5f6b2a',
         genre: 'Rock',
-        songs: ['Weigh Station', 'Overload', 'Detour', 'Truck Stop Blues'],
+        songs: ['地磅站', '超載警告', '繞道而行', '貨車站藍調'],
       },
     ],
   },
   {
     key: '3',
-    name: 'Nordkapp',
-    color: '#2f6f86',
-    albums: [
+    name: '極夜訊號',
+    color: '#1d6f7a',
+    releases: [
       {
         key: '31',
-        name: 'Polar Night',
+        title: '極地長夜',
         year: 2026,
-        color: '#1f4e8c',
+        color: '#173f7d',
         genre: 'Electronic',
-        songs: ['Polar Night', 'Aurora', 'Fjord', 'Tundra Line', 'Midnight Sun', 'Snow Chains', 'Drift'],
+        songs: ['極地長夜', '極光之下', '峽灣回聲', '苔原幹線', '午夜太陽', '防滑鏈', '雪原漂移'],
       },
       {
         key: '32',
-        name: 'Coastline',
+        title: '海岸線電波',
         year: 2023,
-        color: '#2a8c7d',
+        color: '#1f7d6b',
         genre: 'Electronic',
-        songs: ['Coastline', 'Lighthouse', 'Undertow', 'Saltwater'],
+        songs: ['海岸線電波', '燈塔守望', '暗流', '鹹水與柴油'],
       },
     ],
   },
   {
     key: '4',
-    name: 'Kaya Sol',
-    color: '#d9a13b',
-    albums: [
+    name: '阿葵與冷氣',
+    color: '#c98a1b',
+    releases: [
       {
         key: '41',
-        name: 'Golden Exit',
+        title: '黃金出口',
         year: 2025,
-        color: '#e0a526',
+        color: '#d99a16',
         genre: 'Dance',
-        songs: ['Golden Exit', 'Mirrorball', 'Heatwave', 'Slow Dance', 'Overtime'],
+        songs: ['黃金出口', '鏡面球', '熱浪來襲', '慢舞時刻', '加班到天亮'],
       },
     ],
   },
   {
     key: '5',
-    name: 'The Long Roads',
-    color: '#8a5a3c',
-    albums: [
+    name: '長路漫漫樂隊',
+    color: '#7d5230',
+    releases: [
       {
         key: '51',
-        name: 'Westbound',
+        title: '向西行',
         year: 2024,
-        color: '#a8622d',
+        color: '#9c5a24',
         genre: 'Country',
-        songs: ['Westbound', 'Dust & Diesel', 'Prairie Radio', 'Last Exit', 'Wide Open', 'Ghost Town'],
+        songs: ['向西行', '塵土與柴油', '草原電台', '最後出口', '一望無際', '無人小鎮'],
       },
     ],
   },
 ]
 
-const DURATIONS = [187, 214, 242, 199, 226, 258, 173, 205]
+/** 虛構歌曲的長度池（秒），按專輯與曲序輪流取用，令每首長度不一。 */
+const LENGTH_POOL = [192, 218, 236, 204, 229, 251, 178, 211]
 
-function albumItem(artist: Artist, album: Artist['albums'][number]): AppleMusicItem {
-  return {
-    id: `albums:${album.key}`,
-    kind: 'album',
-    name: album.name,
-    by: artist.name,
-    note: '',
-    image: null,
-    wide: null,
-    color: album.color,
-    explicit: false,
-    live: false,
-  }
+// --- 把原始資料砌成 app 認識的卡片與歌曲 ------------------------------------
+
+/** 一張卡的共通骨架：預覽無圖、無寬圖，個別欄位再覆寫。 */
+function card(
+  fields: Partial<AppleMusicItem> & Pick<AppleMusicItem, 'id' | 'kind' | 'name' | 'color'>,
+): AppleMusicItem {
+  return { by: '', note: '', image: null, wide: null, explicit: false, live: false, ...fields }
 }
 
-function artistItem(artist: Artist): AppleMusicItem {
-  return {
-    id: `artists:${artist.key}`,
-    kind: 'artist',
-    name: artist.name,
-    by: '',
-    note: '',
-    image: null,
-    wide: null,
-    color: artist.color,
-    explicit: false,
-    live: false,
-  }
-}
+const albumCard = (owner: Performer, release: Release): AppleMusicItem =>
+  card({ id: `albums:${release.key}`, kind: 'album', name: release.title, by: owner.name, color: release.color })
 
-function songsOf(artist: Artist, album: Artist['albums'][number]): AppleMusicTrack[] {
-  return album.songs.map((name, i) => ({
-    id: `songs:${album.key}${i}`,
-    name,
-    artist: artist.name,
-    album: album.name,
-    albumId: `albums:${album.key}`,
-    artistId: `artists:${artist.key}`,
+const performerCard = (owner: Performer): AppleMusicItem =>
+  card({ id: `artists:${owner.key}`, kind: 'artist', name: owner.name, color: owner.color })
+
+function tracksOf(owner: Performer, release: Release): AppleMusicTrack[] {
+  return release.songs.map((title, position) => ({
+    id: `songs:${release.key}${position}`,
+    name: title,
+    artist: owner.name,
+    album: release.title,
+    albumId: `albums:${release.key}`,
+    artistId: `artists:${owner.key}`,
     image: null,
-    color: album.color,
-    duration: DURATIONS[(i + Number(album.key)) % DURATIONS.length],
-    explicit: i === 2,
-    number: i + 1,
+    color: release.color,
+    duration: LENGTH_POOL[(position + Number(release.key)) % LENGTH_POOL.length],
+    explicit: position === 2,
+    number: position + 1,
   }))
 }
 
-const ALBUMS = ARTISTS.flatMap((artist) => artist.albums.map((album) => ({ artist, album })))
-const ALL_SONGS = ALBUMS.flatMap(({ artist, album }) => songsOf(artist, album))
+/** 全部專輯連同其歌手攤平，方便按編號查找與砌頁面。 */
+const RELEASES = PERFORMERS.flatMap((owner) => owner.releases.map((release) => ({ owner, release })))
+const EVERY_TRACK = RELEASES.flatMap(({ owner, release }) => tracksOf(owner, release))
 
-function songItem(track: AppleMusicTrack): AppleMusicItem {
-  return {
-    id: track.id,
-    kind: 'song',
-    name: track.name,
-    by: track.artist,
-    note: '',
-    image: null,
-    wide: null,
-    color: track.color,
-    explicit: track.explicit,
-    live: false,
-  }
-}
+const trackCard = (track: AppleMusicTrack): AppleMusicItem =>
+  card({ id: track.id, kind: 'song', name: track.name, by: track.artist, color: track.color, explicit: track.explicit })
 
-interface Playlist {
+// --- 歌單、電台、分類 --------------------------------------------------------
+
+interface MixList {
   key: string
-  name: string
-  by: string
+  title: string
+  editor: string
   color: string
   note: string
-  songs: number[]
+  /** 收錄歌曲在 EVERY_TRACK 的位置。 */
+  picks: number[]
 }
 
-const PLAYLISTS: Playlist[] = [
+const MIX_LISTS: MixList[] = [
   {
     key: 'pl.1',
-    name: 'Today’s Road',
-    by: 'Apple Music',
-    color: '#d63a52',
-    note: 'The biggest songs on the move.',
-    songs: [0, 7, 12, 19, 25, 1, 31, 14],
+    title: '今日冷鏈精選',
+    editor: 'YestPlay 冷鏈編輯',
+    color: '#c22e4a',
+    note: '路上最熱門的歌曲，一次聽齊。',
+    picks: [0, 7, 12, 19, 25, 1, 31, 14],
   },
   {
     key: 'pl.2',
-    name: 'Night Drive',
-    by: 'Apple Music Electronic',
-    color: '#28307a',
-    note: 'Lights off, eyes on the road.',
-    songs: [19, 20, 21, 22, 26, 2, 5],
+    title: '夜行冷藏車',
+    editor: 'YestPlay 電子編輯',
+    color: '#232a6e',
+    note: '熄燈之後，眼睛留給路面。',
+    picks: [19, 20, 21, 22, 26, 2, 5],
   },
   {
     key: 'pl.3',
-    name: 'Diesel Rock',
-    by: 'Apple Music Rock',
-    color: '#7a2a1c',
-    note: 'Guitars for the long haul.',
-    songs: [12, 13, 14, 15, 16, 17, 18],
+    title: '柴油搖滾',
+    editor: 'YestPlay 搖滾編輯',
+    color: '#6e2417',
+    note: '長途駕駛專用的結他聲。',
+    picks: [12, 13, 14, 15, 16, 17, 18],
   },
   {
     key: 'pl.4',
-    name: 'Open Country',
-    by: 'Apple Music Country',
-    color: '#9a6a2a',
-    note: 'Wide skies and steel guitars.',
-    songs: [35, 36, 37, 38, 39, 40],
+    title: '開闊鄉郊',
+    editor: 'YestPlay 鄉村編輯',
+    color: '#8a5c22',
+    note: '遼闊天空與鋼弦結他。',
+    picks: [35, 36, 37, 38, 39, 40],
   },
   {
     key: 'pl.5',
-    name: 'Morning Coffee',
-    by: 'Apple Music Chill',
-    color: '#6a8a5a',
-    note: 'An easy start before the first load.',
-    songs: [7, 8, 9, 10, 4, 33],
+    title: '清晨第一杯咖啡',
+    editor: 'YestPlay 輕鬆編輯',
+    color: '#55794a',
+    note: '裝貨之前，輕鬆開始。',
+    picks: [7, 8, 9, 10, 4, 33],
   },
-  { key: 'pl.6', name: 'Dance Hits', by: 'Apple Music Dance', color: '#b0309a', note: '', songs: [30, 31, 32, 33, 34] },
+  {
+    key: 'pl.6',
+    title: '舞曲熱播',
+    editor: 'YestPlay 舞曲編輯',
+    color: '#9c2685',
+    note: '',
+    picks: [30, 31, 32, 33, 34],
+  },
 ]
 
-function playlistItem(playlist: Playlist): AppleMusicItem {
-  return {
-    id: `playlists:${playlist.key}`,
+const mixCard = (mix: MixList): AppleMusicItem =>
+  card({
+    id: `playlists:${mix.key}`,
     kind: 'playlist',
-    name: playlist.name,
-    by: playlist.by,
-    note: playlist.note,
-    image: null,
-    wide: null,
-    color: playlist.color,
-    explicit: false,
-    live: false,
-  }
-}
+    name: mix.title,
+    by: mix.editor,
+    note: mix.note,
+    color: mix.color,
+  })
 
-const STATIONS: AppleMusicItem[] = [
-  { name: 'YestPlay Radio 1', by: 'The new music that matters.', color: '#e0324a', live: true },
-  { name: 'Highway Hits', by: 'Hits for the whole route.', color: '#2a6fd6', live: true },
-  { name: 'Rock Station', by: '', color: '#8a2e1e', live: false },
-  { name: 'Chill Station', by: '', color: '#3a8a7a', live: false },
-  { name: 'Country Station', by: '', color: '#a8742d', live: false },
-].map((station, i) => ({
-  id: `stations:ra.${i}`,
-  kind: 'station',
-  name: station.name,
-  by: station.by,
-  note: '',
-  image: null,
-  wide: null,
-  color: station.color,
-  explicit: false,
-  live: station.live,
-}))
+const STATION_CARDS: AppleMusicItem[] = (
+  [
+    ['冷鏈電台一台', '全程陪你守住溫度。', '#d12b45', true],
+    ['高速公路精選台', '整條路線都合聽。', '#1f63c4', true],
+    ['搖滾休息站', '', '#7d2817', false],
+    ['輕鬆服務區', '', '#2e7d68', false],
+    ['鄉村公路台', '', '#96681f', false],
+  ] as const
+).map(([name, by, color, live], position) =>
+  card({ id: `stations:ra.${position}`, kind: 'station', name, by, color, live }),
+)
 
-const CATEGORIES: AppleMusicItem[] = [
-  ['Hits', '#d63a52'],
-  ['Pop', '#e06aa8'],
-  ['Rock', '#8a2e1e'],
-  ['Country', '#a8742d'],
-  ['Electronic', '#28307a'],
-  ['Dance', '#b0309a'],
-  ['Chill', '#3a8a7a'],
-  ['Charts', '#2a6fd6'],
-  ['Decades', '#6a4ab0'],
-  ['Feel Good', '#e0a526'],
-].map(([name, color], i) => ({
-  id: `apple-curators:${i}`,
-  kind: 'curator',
-  name,
-  by: '',
-  note: '',
-  image: null,
-  wide: null,
-  color,
-  explicit: false,
-  live: false,
-}))
+const CATEGORY_CARDS: AppleMusicItem[] = (
+  [
+    ['熱門精選', '#c22e4a'],
+    ['流行', '#d45b96'],
+    ['搖滾', '#7d2817'],
+    ['鄉村', '#96681f'],
+    ['電子', '#232a6e'],
+    ['舞曲', '#9c2685'],
+    ['輕鬆', '#2e7d68'],
+    ['排行榜', '#1f63c4'],
+    ['年代金曲', '#5a3fa3'],
+    ['心情愉快', '#d99a16'],
+  ] as const
+).map(([name, color], position) => card({ id: `apple-curators:${position}`, kind: 'curator', name, color }))
 
-const albums = ALBUMS.map(({ artist, album }) => albumItem(artist, album))
-const playlists = PLAYLISTS.map(playlistItem)
+const ALBUM_CARDS = RELEASES.map(({ owner, release }) => albumCard(owner, release))
+const MIX_CARDS = MIX_LISTS.map(mixCard)
 
-function shelf(title: string, items: AppleMusicItem[]): AppleMusicSection {
-  return { title, style: 'shelf', items, songs: [] }
-}
+// --- 頁面砌法 ----------------------------------------------------------------
 
-function hero(items: AppleMusicItem[], labels: string[]): AppleMusicSection {
+const shelfSection = (title: string, items: AppleMusicItem[]): AppleMusicSection => ({
+  title,
+  style: 'shelf',
+  items,
+  songs: [],
+})
+
+/** 頁首大卡：每張加一個標籤，副題缺席時以作者欄補上。 */
+function heroSection(items: AppleMusicItem[], labels: string[]): AppleMusicSection {
   return {
     title: '',
     style: 'hero',
-    items: items.map((item, i) => ({ ...item, label: labels[i % labels.length], note: item.note || item.by })),
+    items: items.map((item, position) => ({
+      ...item,
+      label: labels[position % labels.length],
+      note: item.note || item.by,
+    })),
     songs: [],
   }
 }
 
-const NEW: AppleMusicPage = {
+const NEW_PAGE: AppleMusicPage = {
   sections: [
-    hero(
-      [playlists[0], albums[0], playlists[1], albums[4]],
-      ['UPDATED PLAYLIST', 'NEW ALBUM', 'UPDATED PLAYLIST', 'NEW ALBUM'],
+    heroSection(
+      [MIX_CARDS[0], ALBUM_CARDS[0], MIX_CARDS[1], ALBUM_CARDS[4]],
+      ['歌單已更新', '新專輯', '歌單已更新', '新專輯'],
     ),
     {
-      title: 'Best New Songs',
+      title: '本週新歌',
       style: 'songs',
       items: [],
-      songs: [0, 12, 19, 30, 35, 7, 13, 20].map((i) => ALL_SONGS[i]),
+      songs: [0, 12, 19, 30, 35, 7, 13, 20].map((position) => EVERY_TRACK[position]),
     },
-    shelf('New Releases', albums),
-    shelf('Updated Playlists', playlists),
+    shelfSection('最新發行', ALBUM_CARDS),
+    shelfSection('歌單更新', MIX_CARDS),
   ],
 }
 
-const RADIO: AppleMusicPage = {
-  sections: [hero(STATIONS.slice(0, 2), ['LIVE', 'LIVE']), shelf('Top Stations', STATIONS.slice(2))],
-}
-
-const HOME: AppleMusicPage = {
+const RADIO_PAGE: AppleMusicPage = {
   sections: [
-    { title: '', style: 'recent', items: [albums[2], playlists[1], albums[0], STATIONS[0], playlists[2]], songs: [] },
-    shelf('Top Picks for You', [playlists[4], albums[5], playlists[3], albums[6], albums[1]]),
-    shelf('Made for You', playlists.slice(0, 4)),
-    shelf('Recently Played', [albums[3], albums[7], playlists[5]]),
+    heroSection(STATION_CARDS.slice(0, 2), ['直播中', '直播中']),
+    shelfSection('熱門電台', STATION_CARDS.slice(2)),
   ],
 }
 
-function collection(id: string): AppleMusicCollection {
-  const found = ALBUMS.find(({ album }) => `albums:${album.key}` === id)
-  if (found) {
+const HOME_PAGE: AppleMusicPage = {
+  sections: [
+    {
+      title: '',
+      style: 'recent',
+      items: [ALBUM_CARDS[2], MIX_CARDS[1], ALBUM_CARDS[0], STATION_CARDS[0], MIX_CARDS[2]],
+      songs: [],
+    },
+    shelfSection('為你精選', [MIX_CARDS[4], ALBUM_CARDS[5], MIX_CARDS[3], ALBUM_CARDS[6], ALBUM_CARDS[1]]),
+    shelfSection('專屬推薦', MIX_CARDS.slice(0, 4)),
+    shelfSection('最近播放', [ALBUM_CARDS[3], ALBUM_CARDS[7], MIX_CARDS[5]]),
+  ],
+}
+
+// --- 各類問題的答案 ----------------------------------------------------------
+
+function collectionAnswer(id: string): AppleMusicCollection {
+  const foundRelease = RELEASES.find(({ release }) => `albums:${release.key}` === id)
+  if (foundRelease) {
+    const { owner, release } = foundRelease
     return {
-      item: albumItem(found.artist, found.album),
+      item: albumCard(owner, release),
       description: '',
-      genre: found.album.genre,
-      year: found.album.year,
-      tracks: songsOf(found.artist, found.album),
+      genre: release.genre,
+      year: release.year,
+      tracks: tracksOf(owner, release),
     }
   }
-  const playlist = PLAYLISTS.find((each) => `playlists:${each.key}` === id)
-  if (!playlist) throw new Error('not in the preview')
+  const mix = MIX_LISTS.find((each) => `playlists:${each.key}` === id)
+  if (!mix) throw new Error('not in the preview')
   return {
-    item: playlistItem(playlist),
-    description: playlist.note,
+    item: mixCard(mix),
+    description: mix.note,
     genre: '',
     year: null,
-    tracks: playlist.songs.map((i) => ALL_SONGS[i % ALL_SONGS.length]),
+    tracks: mix.picks.map((position) => EVERY_TRACK[position % EVERY_TRACK.length]),
   }
 }
 
-function artist(id: string): AppleMusicArtist {
-  const found = ARTISTS.find((each) => `artists:${each.key}` === id)
-  if (!found) throw new Error('not in the preview')
-  const own = found.albums.map((album) => albumItem(found, album))
+function performerAnswer(id: string): AppleMusicArtist {
+  const owner = PERFORMERS.find((each) => `artists:${each.key}` === id)
+  if (!owner) throw new Error('not in the preview')
+  const ownAlbums = owner.releases.map((release) => albumCard(owner, release))
   return {
-    item: artistItem(found),
-    top: found.albums.flatMap((album) => songsOf(found, album)).slice(0, 8),
+    item: performerCard(owner),
+    top: owner.releases.flatMap((release) => tracksOf(owner, release)).slice(0, 8),
     sections: [
-      shelf('Latest Release', own.slice(0, 1)),
-      shelf('Albums', own),
-      shelf('Similar Artists', ARTISTS.filter((each) => each !== found).map(artistItem)),
+      shelfSection('最新作品', ownAlbums.slice(0, 1)),
+      shelfSection('專輯', ownAlbums),
+      shelfSection('相似歌手', PERFORMERS.filter((each) => each !== owner).map(performerCard)),
     ],
   }
 }
 
-function search(query: string): AppleMusicResults {
-  const wanted = query.toLowerCase()
-  const has = (name: string) => name.toLowerCase().includes(wanted)
-  const songs = ALL_SONGS.filter((song) => has(song.name) || has(song.artist))
-  const artists = ARTISTS.filter((each) => has(each.name)).map(artistItem)
-  const found = albums.filter((album) => has(album.name) || has(album.by))
-  const lists = playlists.filter((playlist) => has(playlist.name))
+function searchAnswer(query: string): AppleMusicResults {
+  const needle = query.toLowerCase()
+  const matches = (text: string) => text.toLowerCase().includes(needle)
+  const songs = EVERY_TRACK.filter((track) => matches(track.name) || matches(track.artist))
+  const artists = PERFORMERS.filter((each) => matches(each.name)).map(performerCard)
+  const albums = ALBUM_CARDS.filter((album) => matches(album.name) || matches(album.by))
+  const playlists = MIX_CARDS.filter((mix) => matches(mix.name))
   return {
-    top: [...artists.slice(0, 1), ...found.slice(0, 2), ...songs.slice(0, 3).map(songItem)],
+    top: [...artists.slice(0, 1), ...albums.slice(0, 2), ...songs.slice(0, 3).map(trackCard)],
     songs,
     artists,
-    albums: found,
-    playlists: lists,
-    stations: STATIONS.filter((station) => has(station.name)),
+    albums,
+    playlists,
+    stations: STATION_CARDS.filter((station) => matches(station.name)),
   }
 }
 
-/** The preview's Library sorts: as Apple Music names them (in English: the preview has no language). */
-const SORTS = {
+/** 資料庫的排序選項：編號與標籤沿用 Apple Music 的叫法（預覽不分語言）。 */
+const SORT_OPTIONS = {
   albums: [
     { id: '-dateAdded', label: 'Recently Added' },
     { id: 'name', label: 'Title' },
@@ -426,89 +428,109 @@ const SORTS = {
   ],
 }
 
-/** Every third one a favourite, in the preview. */
-function favourite<T>(list: T[]): (T & { favorite: boolean })[] {
-  return list.map((each, i) => ({ ...each, favorite: i % 3 === 1 }))
+/** 預覽裡每三項有一項是心水，令心水篩選有東西可看。 */
+function markFavourites<T>(list: T[]): (T & { favorite: boolean })[] {
+  return list.map((each, position) => ({ ...each, favorite: position % 3 === 1 }))
 }
 
-function sorted<T extends { name: string }>(list: T[], sort: string, by: (each: T) => string): T[] {
-  if (sort === 'name') return [...list].sort((a, b) => a.name.localeCompare(b.name))
-  if (sort === 'artistName' || sort === 'albumName') return [...list].sort((a, b) => by(a).localeCompare(by(b)))
-  return list
-}
-
-function library(shelf: string, sort?: string): AppleMusicLibrary {
-  if (shelf === 'songs') {
-    const chosen = sort ?? '-dateAdded'
-    const songs = sorted(favourite(ALL_SONGS.slice(0, 24)), chosen, (song) =>
-      chosen === 'albumName' ? song.album : song.artist,
-    )
-    return { items: [], songs, sorts: SORTS.songs, sort: chosen }
+/** 按名稱或副鍵排序；其他排序編號（例如加入日期）維持原序。 */
+function applySort<T extends { name: string }>(list: T[], sort: string, secondary: (each: T) => string): T[] {
+  switch (sort) {
+    case 'name':
+      return [...list].sort((a, b) => a.name.localeCompare(b.name))
+    case 'artistName':
+    case 'albumName':
+      return [...list].sort((a, b) => secondary(a).localeCompare(secondary(b)))
+    default:
+      return list
   }
-  if (shelf === 'artists') return { items: ARTISTS.map(artistItem), songs: [], sorts: [], sort: null }
-  if (shelf === 'albums') {
-    const chosen = sort ?? '-dateAdded'
-    return {
-      items: sorted(favourite(albums), chosen, (album) => album.by),
-      songs: [],
-      sorts: SORTS.albums,
-      sort: chosen,
+}
+
+function libraryAnswer(shelf: string, sort?: string): AppleMusicLibrary {
+  switch (shelf) {
+    case 'songs': {
+      const chosen = sort ?? '-dateAdded'
+      const songs = applySort(markFavourites(EVERY_TRACK.slice(0, 24)), chosen, (track) =>
+        chosen === 'albumName' ? track.album : track.artist,
+      )
+      return { items: [], songs, sorts: SORT_OPTIONS.songs, sort: chosen }
     }
-  }
-  if (shelf === 'playlists') {
-    const chosen = sort ?? '-lastPlayed'
-    return {
-      items: sorted(favourite(playlists), chosen, (playlist) => playlist.by),
-      songs: [],
-      sorts: SORTS.playlists,
-      sort: chosen,
+    case 'artists':
+      return { items: PERFORMERS.map(performerCard), songs: [], sorts: [], sort: null }
+    case 'albums': {
+      const chosen = sort ?? '-dateAdded'
+      return {
+        items: applySort(markFavourites(ALBUM_CARDS), chosen, (album) => album.by),
+        songs: [],
+        sorts: SORT_OPTIONS.albums,
+        sort: chosen,
+      }
     }
-  }
-  return {
-    items: [albums[0], playlists[1], albums[3], albums[5], playlists[3], albums[2], albums[7]],
-    songs: [],
-    sorts: [],
-    sort: null,
+    case 'playlists': {
+      const chosen = sort ?? '-lastPlayed'
+      return {
+        items: applySort(markFavourites(MIX_CARDS), chosen, (mix) => mix.by),
+        songs: [],
+        sorts: SORT_OPTIONS.playlists,
+        sort: chosen,
+      }
+    }
+    default:
+      // 「最近加入」一類的混合清單。
+      return {
+        items: [
+          ALBUM_CARDS[0],
+          MIX_CARDS[1],
+          ALBUM_CARDS[3],
+          ALBUM_CARDS[5],
+          MIX_CARDS[3],
+          ALBUM_CARDS[2],
+          ALBUM_CARDS[7],
+        ],
+        songs: [],
+        sorts: [],
+        sort: null,
+      }
   }
 }
 
-function answer(question: Question): Answers[Question['ask']] {
+function buildAnswer(question: Question): Answers[Question['ask']] {
   switch (question.ask) {
     case 'home':
-      return HOME
+      return HOME_PAGE
     case 'new':
-      return NEW
+      return NEW_PAGE
     case 'radio':
-      return RADIO
+      return RADIO_PAGE
     case 'browse':
-      return CATEGORIES
+      return CATEGORY_CARDS
     case 'curator':
       return {
         sections: [
-          shelf('Playlists', playlists.slice(0, 4)),
-          shelf('New Releases', albums.slice(2, 7)),
-          shelf('Stations', STATIONS.slice(2)),
+          shelfSection('歌單', MIX_CARDS.slice(0, 4)),
+          shelfSection('最新發行', ALBUM_CARDS.slice(2, 7)),
+          shelfSection('電台', STATION_CARDS.slice(2)),
         ],
       }
     case 'search':
-      return search(question.query)
+      return searchAnswer(question.query)
     case 'collection':
-      return collection(question.id)
+      return collectionAnswer(question.id)
     case 'artist':
-      return artist(question.id)
+      return performerAnswer(question.id)
     case 'library':
-      return library(question.shelf, question.sort)
+      return libraryAnswer(question.shelf, question.sort)
     case 'lyrics':
       return previewLyrics()
   }
 }
 
-/** The preview's answer, a moment later (as if asked of Apple Music). */
+/** 回答一個問題，稍等片刻才回覆，模仿向 Apple Music 查詢的延遲。 */
 export function previewAnswer<Q extends Question>(question: Q): Promise<Answers[Q['ask']]> {
   return new Promise((resolve, reject) => {
     setTimeout(() => {
       try {
-        resolve(answer(question) as Answers[Q['ask']])
+        resolve(buildAnswer(question) as Answers[Q['ask']])
       } catch (error) {
         reject(error)
       }
@@ -516,16 +538,24 @@ export function previewAnswer<Q extends Question>(question: Q): Promise<Answers[
   })
 }
 
-/** What a station or a song on its own plays in the preview: its album (a song's), or a station's mix. */
+/**
+ * 單按一張電台卡或歌曲卡時，預覽實際播甚麼：電台播一個由它編號
+ * 決定的輪轉歌單（全部歌曲由某處開始、繞回開頭）；歌曲則播它
+ * 所屬的整張專輯，並由該曲開始。找不到對應歌曲時回 null。
+ */
 export function previewQueue(
   item: AppleMusicItem,
 ): { context: AppleMusicItem | null; tracks: AppleMusicTrack[]; index: number } | null {
   if (item.kind === 'station') {
-    const start = Number(item.id.slice(-1)) * 5
-    return { context: item, tracks: [...ALL_SONGS.slice(start), ...ALL_SONGS.slice(0, start)], index: 0 }
+    const startAt = Number(item.id.slice(-1)) * 5
+    return { context: item, tracks: [...EVERY_TRACK.slice(startAt), ...EVERY_TRACK.slice(0, startAt)], index: 0 }
   }
-  const song = ALL_SONGS.find((each) => each.id === item.id)
-  if (!song?.albumId) return null
-  const page = collection(song.albumId)
-  return { context: page.item, tracks: page.tracks, index: page.tracks.findIndex((each) => each.id === song.id) }
+  const track = EVERY_TRACK.find((each) => each.id === item.id)
+  if (!track?.albumId) return null
+  const albumPage = collectionAnswer(track.albumId)
+  return {
+    context: albumPage.item,
+    tracks: albumPage.tracks,
+    index: albumPage.tracks.findIndex((each) => each.id === track.id),
+  }
 }

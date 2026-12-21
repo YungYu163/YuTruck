@@ -1,11 +1,94 @@
-/* Music: Now Playing, CarPlay's (NowPlaying.tsx; the rest of Apple Music in appleMusic.css). Sized for the
-   truck screen. */
+/* YestPlay 音樂 — 正在播放主體（NowPlaying.tsx；其餘頁面與額外控制在 appleMusic.css）。
+   獨立重寫：深青 petrol 為底、封面色沉入深青作背景，冰青標示可按／已選中／進度，
+   琥珀不在此檔出現（提示在 appleMusic.css）。正文不小於 22px、標題不小於 27px、
+   按鈕高不小於 64px、播放鈕 92px；按下回饋 160ms，轉場只動 transform / opacity。
+   淺色外觀與封面明暗（words-dark / words-light）整組換 token 保留。
 
-/* The album's colours behind the whole screen, the sidebar included, veiled for the appearance. */
+   面板定位歸外殼：.music-app 同時帶外殼的面板 class，本檔絕不給它加 position，
+   也不改其四邊定位；只以 container-type 令版面跟面板尺寸走。 */
+
+.music-app {
+  --yp-bg: #062830;
+  --yp-deep: #04202a;
+  --yp-raised: #0b3947;
+  --yp-raised-2: #11495a;
+  --yp-tint: rgb(127 231 220 / 0.12);
+  --yp-tint-strong: rgb(127 231 220 / 0.22);
+  --yp-line: rgb(168 216 222 / 0.28);
+  --yp-text: #eefafd;
+  --yp-dim: #aecdd2;
+  --yp-ice: #7fe7dc;
+  --yp-on-ice: #04262e;
+  --yp-track: rgb(255 255 255 / 0.3);
+  --yp-shadow-lg: 0 18px 52px rgb(0 0 0 / 0.55);
+  --yp-press: 160ms;
+  --yp-ease: cubic-bezier(0.3, 0, 0, 1);
+
+  container-type: size;
+  color: var(--yp-text);
+  font-family: 'Figtree Variable', 'Hanken Grotesk Variable', 'Microsoft JhengHei', sans-serif;
+  font-size: max(22px, calc(23px * var(--text-scale, 1)));
+  line-height: 1.35;
+}
+
+/* 淺色保留：外殼標示 light 時整組換 token（正在播放另有 words-* 按封面明暗覆寫，見下）。 */
+.shell.appearance-light .music-app {
+  --yp-bg: #e9f4f4;
+  --yp-deep: #d9ecec;
+  --yp-raised: #ffffff;
+  --yp-raised-2: #d9ecec;
+  --yp-tint: rgb(11 127 140 / 0.1);
+  --yp-tint-strong: rgb(11 127 140 / 0.2);
+  --yp-line: rgb(7 48 58 / 0.25);
+  --yp-text: #07303a;
+  --yp-dim: #3d6470;
+  --yp-ice: #0b7f8c;
+  --yp-on-ice: #ffffff;
+  --yp-track: rgb(7 48 58 / 0.3);
+  --yp-shadow-lg: 0 18px 52px rgb(7 48 58 / 0.3);
+}
+
+/* 字色跟封面明暗走（contrast.ts 的 wordsClass）：淺封面深字、深封面淺字，冰青同步換深淺。 */
+.am-now.words-dark .music-app {
+  --yp-text: #07303a;
+  --yp-dim: #33565f;
+  --yp-ice: #0a6e7a;
+  --yp-on-ice: #ffffff;
+  --yp-tint: rgb(7 48 58 / 0.1);
+  --yp-tint-strong: rgb(7 48 58 / 0.18);
+  --yp-line: rgb(7 48 58 / 0.28);
+  --yp-track: rgb(7 48 58 / 0.3);
+}
+
+.am-now.words-light .music-app {
+  --yp-text: #eefafd;
+  --yp-dim: #c4dde1;
+  --yp-ice: #7fe7dc;
+  --yp-on-ice: #04262e;
+  --yp-tint: rgb(255 255 255 / 0.14);
+  --yp-tint-strong: rgb(255 255 255 / 0.24);
+  --yp-line: rgb(255 255 255 / 0.3);
+  --yp-track: rgb(255 255 255 / 0.32);
+}
+
+.music-app button {
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.music-app button:focus-visible {
+  outline: 3px solid var(--yp-ice);
+  outline-offset: 2px;
+}
+
+/* 封面色在全屏之後（側欄亦在其上），加一層深青罩令字讀得清；淺色／淺封面換淺罩。 */
 .music-backdrop {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  background: var(--yp-bg);
 }
 
 .music-backdrop img {
@@ -14,31 +97,35 @@
   width: 130%;
   height: 130%;
   object-fit: cover;
-  filter: blur(80px) saturate(150%);
+  filter: blur(80px) saturate(140%);
 }
 
 .music-backdrop::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: rgb(0 0 0 / 0.42);
+  background: rgb(4 32 42 / 0.52);
 }
 
 .shell.appearance-light .music-backdrop::after {
-  background: rgb(255 255 255 / 0.45);
+  background: rgb(233 244 244 / 0.5);
 }
 
-/* The panel's size drives the layout (container units below), so it fits any truck's screen. */
-.app-panel.music-app {
-  container-type: size;
+.am-now.words-dark .music-backdrop::after {
+  background: rgb(233 244 244 / 0.46);
 }
 
+.am-now.words-light .music-backdrop::after {
+  background: rgb(4 32 42 / 0.52);
+}
+
+/* 版面跟面板尺寸走（container 單位）：任何貨車屏幕都合身。 */
 .music-layout {
   position: absolute;
   inset: 0;
   display: grid;
-  grid-template-columns: 1fr auto;
-  /* minmax(0, ...): the art is sized by the row, never the other way round (covers are often 1000+ px). */
+  grid-template-columns: minmax(0, 1fr) auto;
+  /* minmax(0, …)：封面由行高定尺寸，不反過來撐爆（封面常 1000px 以上）。 */
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   grid-template-areas:
     'header header'
@@ -46,14 +133,16 @@
     'progress progress'
     'extras extras';
   column-gap: 48px;
+  padding-inline: 8px;
 }
 
-/* Back and the queue, in a row of their own: the content below never runs into them. */
+/* 返回與歌詞／接下來自成一行：底下內容永不撞入。 */
 .music-header {
   grid-area: header;
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
 
 .music-corner {
@@ -62,6 +151,14 @@
   width: 64px;
   height: 64px;
   border-radius: 50%;
+  color: var(--yp-text);
+  transition:
+    transform var(--yp-press) var(--yp-ease),
+    opacity var(--yp-press) var(--yp-ease);
+}
+
+.music-corner:active {
+  transform: scale(0.92);
 }
 
 .music-info {
@@ -71,6 +168,7 @@
   align-items: center;
   justify-content: center;
   min-width: 0;
+  min-height: 0;
   text-align: center;
 }
 
@@ -79,38 +177,54 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow: hidden;
-  font-size: calc(44px * var(--text-scale, 1));
-  font-weight: 700;
+  font-size: max(27px, calc(44px * var(--text-scale, 1)));
+  font-weight: 750;
   line-height: 1.12;
   letter-spacing: -0.015em;
+  color: var(--yp-text);
 }
 
 .music-artist {
   max-width: 100%;
-  margin-top: 6px;
+  min-height: 64px;
+  margin-top: 2px;
   overflow: hidden;
-  font-size: calc(32px * var(--text-scale, 1));
-  font-weight: 600;
+  font-size: max(27px, calc(32px * var(--text-scale, 1)));
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--yp-text);
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
+span.music-artist {
+  display: flex;
+  align-items: center;
+}
+
 .music-album {
   max-width: 100%;
-  margin-top: 4px;
+  min-height: 64px;
+  margin-top: -8px;
   overflow: hidden;
-  font-size: calc(24px * var(--text-scale, 1));
+  font-size: max(22px, calc(24px * var(--text-scale, 1)));
   font-weight: 550;
-  color: var(--text-dim);
+  line-height: 1.2;
+  color: var(--yp-dim);
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+span.music-album {
+  display: flex;
+  align-items: center;
 }
 
 .music-controls {
   display: flex;
   align-items: center;
-  gap: 56px;
-  margin-top: 22px;
+  gap: 44px;
+  margin-top: 10px;
 }
 
 .music-art {
@@ -118,13 +232,14 @@
   grid-area: art;
   align-self: center;
   justify-self: end;
-  /* As tall as its row allows (a square), but no wider than about a third of the panel (owner 2026-11-16: at 40%,
-     "album art takes half the page"). */
+  /* 高度跟行高（正方形），寬不超過面板約三分之一，免封面佔半頁。 */
   height: min(100%, 36cqw);
   aspect-ratio: 1;
   overflow: hidden;
+  border: 1px solid var(--yp-line);
   border-radius: 18px;
-  box-shadow: var(--shadow-raised-large);
+  background: var(--yp-raised);
+  box-shadow: var(--yp-shadow-lg);
 }
 
 .music-art img,
@@ -135,7 +250,7 @@
   object-fit: cover;
 }
 
-/* The track's lines (TrackSlide.tsx: on a change, the old ones slide out while the new ones slide in). */
+/* 歌曲文字行（TrackSlide.tsx：切歌時舊行滑出、新行滑入）。 */
 .music-text {
   width: 100%;
 }
@@ -147,143 +262,163 @@
 .music-progress {
   grid-area: progress;
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 18px;
-  margin-top: 26px;
+  min-height: 64px;
+  margin-top: 14px;
 }
 
 .music-time {
   min-width: 3.2em;
-  font-size: calc(24px * var(--text-scale, 1));
-  font-weight: 600;
+  font-size: max(22px, calc(24px * var(--text-scale, 1)));
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
-  color: var(--text-dim);
+  color: var(--yp-dim);
 }
 
 .music-time:last-child {
   text-align: right;
 }
 
+/* 進度軌（無滑桿的場合）：冰青填滿已走部分。 */
 .music-bar {
-  height: 8px;
+  height: 10px;
   overflow: hidden;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--text) 24%, transparent);
+  border-radius: 5px;
+  background: var(--yp-track);
 }
 
 .music-elapsed {
   height: 100%;
-  background: var(--text);
+  background: var(--yp-ice);
   transform-origin: left;
-  /* Matches the clock's tick (MusicApp.tsx), so the bar glides between updates. */
+  /* 跟時鐘的跳動同步（MusicApp.tsx），進度在兩次更新之間滑行。 */
   transition: transform 250ms linear;
 }
 
 .music-extras {
   grid-area: extras;
   display: flex;
+  align-items: center;
   justify-content: center;
-  gap: 72px;
+  gap: 56px;
+  min-height: 64px;
   margin-top: 4px;
 }
 
-/* Bare glyphs (no circles), like CarPlay; a soft disc shows under the cursor and when pressed. */
+/* 裸圖標鈕（無圓底）：游標下與按下時有冰青淡染圓；按下 160ms 縮放。 */
 .music-button {
   display: grid;
   place-items: center;
-  width: 92px;
-  height: 92px;
+  width: 80px;
+  height: 80px;
   border-radius: 50%;
-  transition-property: background-color, scale;
-  transition-duration: 160ms;
-  transition-timing-function: var(--motion-ease);
+  color: var(--yp-text);
+  transition:
+    transform var(--yp-press) var(--yp-ease),
+    opacity var(--yp-press) var(--yp-ease);
 }
 
+/* 播放鈕：92px，冰青實底，駕駛中一眼找到。 */
 .music-button.primary {
-  width: 112px;
-  height: 112px;
+  width: 92px;
+  height: 92px;
+  background: var(--yp-ice);
+  color: var(--yp-on-ice);
+  box-shadow: var(--yp-shadow-lg);
 }
 
 .music-button.small {
-  width: 60px;
-  height: 60px;
-  color: var(--text-dim);
+  width: 64px;
+  height: 64px;
+  color: var(--yp-dim);
 }
 
 .shell .music-button:hover {
-  background: color-mix(in srgb, var(--text) 10%, transparent);
+  background: var(--yp-tint);
+}
+
+.shell .music-button.primary:hover {
+  background: var(--yp-ice);
+  opacity: 0.92;
 }
 
 .shell .music-button:active {
-  background: color-mix(in srgb, var(--text) 20%, transparent);
-  scale: 0.92;
+  background: var(--yp-tint-strong);
+  transform: scale(0.92);
 }
 
-/* A control the playing app doesn't offer right now. */
+.shell .music-button.primary:active {
+  background: var(--yp-ice);
+  transform: scale(0.94);
+}
+
+/* 播放中的 app 現時不提供的控制。 */
 .music-button:disabled {
   opacity: 0.32;
 }
 
 .shell .music-button:disabled {
   background: none;
-  scale: 1;
+  transform: none;
   cursor: default;
 }
 
-/* Shuffle or repeat on. */
-.music-button.small.active {
-  color: var(--text);
-  background: color-mix(in srgb, var(--text) 16%, transparent);
+.shell .music-button.primary:disabled {
+  background: var(--yp-ice);
 }
 
-/* No artwork (yet): a quiet tile with a note. */
+/* 隨機或重複開啟：冰青字加淡染圓（appleMusic.css 在正在播放內再確認一次）。 */
+.music-button.small.active {
+  color: var(--yp-ice);
+  background: var(--yp-tint-strong);
+}
+
+/* 無封面（暫時）：安靜的深青磚加音符。 */
 .music-art-placeholder {
   display: grid;
   place-items: center;
-  background: color-mix(in srgb, var(--text) 10%, transparent);
-  color: var(--text-dim);
+  background: var(--yp-raised);
+  color: var(--yp-dim);
 }
 
-/* A short panel (the Scania 7"'s, its UI 1.7 times larger: 446 tall, every other screen's 540 or more): everything
-   smaller and closer, so the controls fit beside the cover, the lyrics or Up Next (at the full sizes the song's
-   column was narrower than its three buttons, Previous cut off at the panel's edge, and the song ran into Close). */
+/* 矮面板（Scania 7 吋，界面放大 1.7 倍：高 446，其餘屏幕 540 以上）：間距收緊、封面收細，
+   但字級與按鈕下限不讓步（正文 ≥22、標題 ≥27、按鈕 ≥64、播放 92）。 */
 @container (max-height: 480px) {
   .music-layout {
     column-gap: 28px;
   }
 
   .music-header {
-    margin-bottom: 4px;
-  }
-
-  .music-corner {
-    width: 52px;
-    height: 52px;
+    margin-bottom: 2px;
   }
 
   .music-title {
-    font-size: calc(32px * var(--text-scale, 1));
+    font-size: max(27px, calc(32px * var(--text-scale, 1)));
   }
 
   .music-artist,
   .shell .am-now .am-now-panel button.music-artist {
-    font-size: calc(24px * var(--text-scale, 1));
+    min-height: 64px;
+    font-size: max(27px, calc(28px * var(--text-scale, 1)));
   }
 
   .music-album,
   .shell .am-now .am-now-panel button.music-album {
-    font-size: calc(19px * var(--text-scale, 1));
+    min-height: 64px;
+    margin-top: -14px;
+    font-size: max(22px, calc(22px * var(--text-scale, 1)));
   }
 
   .music-controls {
     gap: 20px;
-    margin-top: 10px;
+    margin-top: 2px;
   }
 
   .music-button {
-    width: 68px;
-    height: 68px;
+    width: 64px;
+    height: 64px;
   }
 
   .music-button svg {
@@ -292,49 +427,46 @@
   }
 
   .music-button.primary {
-    width: 84px;
-    height: 84px;
+    width: 92px;
+    height: 92px;
   }
 
   .music-button.primary svg {
-    width: 54px;
-    height: 54px;
+    width: 56px;
+    height: 56px;
   }
 
   .music-button.small {
-    width: 48px;
-    height: 48px;
+    width: 64px;
+    height: 64px;
   }
 
   .music-button.small svg {
-    width: 30px;
-    height: 30px;
+    width: 32px;
+    height: 32px;
   }
 
   .music-time {
-    font-size: calc(19px * var(--text-scale, 1));
+    font-size: max(22px, calc(22px * var(--text-scale, 1)));
   }
 
   .music-progress,
   .shell .am-now .am-now-panel .music-progress {
     gap: 12px;
-    margin-top: 10px;
+    margin-top: 4px;
   }
 
   .music-extras,
   .shell .am-now .music-extras.am-extras {
     gap: 12px;
-    margin-top: 6px;
+    margin-top: 2px;
   }
 }
 
-/* Screens taller than wide: the art above the track instead of beside it. Every truck's screen is wider than tall,
-   the tablet's too (its panel 1.26 wide to 1 tall, laid out to its shape since 2026-11-03), and keeps the cover,
-   the lyrics or Up Next on the right (owner 2026-11-04: "normally the lyrics appeared on right"; at < 1.3 the
-   tablet went stacked, its lyrics over the song and the controls squeezed). */
+/* 高大於寬的屏幕：封面在歌曲之上而非旁邊。貨車與平板屏幕都寬大於高，不入此例。 */
 @container (aspect-ratio < 1) {
   .music-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr) auto auto;
     grid-template-areas:
       'header'
@@ -344,8 +476,7 @@
       'extras';
   }
 
-  /* The lyrics or Up Next in the art's place take the room the song's lines leave: never more, so the controls
-     keep theirs. */
+  /* 歌詞或接下來佔封面位時，取歌曲行剩下的空間，控制保留自己的。 */
   .music-layout:has(> .am-lyrics, > .am-lyrics-box, > .am-up-next) {
     grid-template-rows: auto minmax(0, 1fr) auto auto auto;
   }
@@ -356,6 +487,24 @@
   }
 
   .music-info {
-    padding-top: 12px;
+    padding-top: 10px;
+  }
+}
+
+/* ---------- 減少動態 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .music-app *,
+  .music-app *::before,
+  .music-app *::after,
+  .music-backdrop,
+  .music-backdrop::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .music-elapsed {
+    transition: none;
   }
 }

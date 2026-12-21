@@ -43,9 +43,13 @@ import {
 import { useKindLine } from './look'
 import { Cover, Explicit, Failed, Loading, Section, SongRow, Tile } from './parts'
 
-/** The Music app's pages: each tab's own (Home, New, Radio, the Library, Search), and the pages over them. */
+// 音樂 app 的所有頁面：五個分頁各自的頁（首頁、新推出、電台、資料庫、搜尋），
+// 以及疊在分頁之上的頁（專輯、藝人、分類、搜尋結果、資料庫清單、區塊全部）。
+// 共用的卡片與歌曲行在 parts.tsx，這裡負責向 Apple Music 提問並把答案排成頁。
 
-/** A page that scrolls, its large title on top (Apple's). */
+type Text = ReturnType<typeof useText>
+
+/** 可捲動的頁面骨架，頂部可帶一個大標題。 */
 function Scroll({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <div className="am-scroll">
@@ -55,7 +59,10 @@ function Scroll({ title, children }: { title?: string; children: ReactNode }) {
   )
 }
 
-/** A question's answer as a page: Apple's spinner while it comes, Try Again if it didn't. */
+/**
+ * 「問了，等答案」的通用外殼：未到顯示轉圈，失敗顯示重試，
+ * 答案到了才把內容交給呼叫方排版。標題在三種狀態下都保留。
+ */
 function Answered<T>({
   asked,
   title,
@@ -65,24 +72,13 @@ function Answered<T>({
   title?: string
   children(answer: T): ReactNode
 }) {
-  if (asked.failed) {
-    return (
-      <Scroll title={title}>
-        <Failed onRetry={asked.retry} />
-      </Scroll>
-    )
-  }
-  if (!asked.answer) {
-    return (
-      <Scroll title={title}>
-        <Loading />
-      </Scroll>
-    )
+  if (asked.failed || !asked.answer) {
+    return <Scroll title={title}>{asked.failed ? <Failed onRetry={asked.retry} /> : <Loading />}</Scroll>
   }
   return <>{children(asked.answer)}</>
 }
 
-/** Sections, the first of Home (what was played lately) named here. */
+/** 一串內容區塊；「最近播放」那區的標題在本地命名，不用 Apple 給的名字。 */
 function Sections({ sections }: { sections: AppleMusicSection[] }) {
   const text = useText()
   return (
@@ -98,7 +94,7 @@ function Sections({ sections }: { sections: AppleMusicSection[] }) {
   )
 }
 
-/** Apple's card asking to sign in (Home and the Library, signed out). */
+/** 未登入時首頁與資料庫頂部的邀請卡：說明加登入按鈕，登入進行中時換一句提示。 */
 function Pitch({ title, text: words }: { title: string; text: string }) {
   const text = useText()
   const signingIn = useAppleMusic((state) => state.signingIn)
@@ -118,7 +114,39 @@ function Pitch({ title, text: words }: { title: string; text: string }) {
   )
 }
 
-/** Home: asked again each time it's shown again (what was played lately changes as it's used). */
+/** 播放與隨機播放並排的兩個按鈕，專輯頁與資料庫歌曲清單共用。 */
+function PlayButtons({
+  playLabel,
+  shuffleLabel,
+  disabled = false,
+  onPlay,
+  onShuffle,
+}: {
+  playLabel: string
+  shuffleLabel: string
+  disabled?: boolean
+  onPlay(): void
+  onShuffle(): void
+}) {
+  return (
+    <>
+      <button type="button" className="am-pill key" disabled={disabled} onClick={onPlay}>
+        <PlayGlyph size={26} />
+        {playLabel}
+      </button>
+      <button type="button" className="am-pill key" disabled={disabled} onClick={onShuffle}>
+        <ShuffleGlyph size={26} />
+        {shuffleLabel}
+      </button>
+    </>
+  )
+}
+
+/**
+ * 首頁。已登入時顯示個人化的區塊，而且每次重新露面都再問一次，
+ * 因為「最近播放」會隨著使用而變；未登入時先邀請登入，下面照樣放新推出內容；
+ * 還不知道登入狀態時先轉圈，不要閃一下錯誤的畫面。
+ */
 export function Home({ shown }: { shown: boolean }) {
   const text = useText()
   const account = useAccount()
@@ -133,7 +161,6 @@ export function Home({ shown }: { shown: boolean }) {
     )
   }
   if (account === 'out') {
-    // Signed out, Home is Apple's ask to sign in, then what's new.
     return (
       <Scroll title={title}>
         <Pitch title={text.appleMusic.homePitch.title} text={text.appleMusic.homePitch.text} />
@@ -153,13 +180,15 @@ export function Home({ shown }: { shown: boolean }) {
   )
 }
 
+/** 新推出：編輯部挑選的最新內容，未登入也可看。 */
 export function New() {
   const text = useText()
   const asked = useAsked({ ask: 'new' })
+  const title = text.appleMusic.tabs.new
   return (
-    <Answered asked={asked} title={text.appleMusic.tabs.new}>
+    <Answered asked={asked} title={title}>
       {(page) => (
-        <Scroll title={text.appleMusic.tabs.new}>
+        <Scroll title={title}>
           <Sections sections={page.sections} />
         </Scroll>
       )}
@@ -167,13 +196,15 @@ export function New() {
   )
 }
 
+/** 電台：直播與電台節目，未登入也可看。 */
 export function Radio() {
   const text = useText()
   const asked = useAsked({ ask: 'radio' })
+  const title = text.appleMusic.tabs.radio
   return (
-    <Answered asked={asked} title={text.appleMusic.tabs.radio}>
+    <Answered asked={asked} title={title}>
       {(page) => (
-        <Scroll title={text.appleMusic.tabs.radio}>
+        <Scroll title={title}>
           <Sections sections={dedupe(page.sections)} />
         </Scroll>
       )}
@@ -181,19 +212,76 @@ export function Radio() {
   )
 }
 
-/** Apple's Radio repeats its first big cards in a second carousel: once is enough here. */
+/** 電台頁開頭的大卡會在第二排重複出現一次，同一區只留第一次。 */
 function dedupe(sections: AppleMusicSection[]): AppleMusicSection[] {
   const seen = new Set<string>()
   return sections.filter((section) => {
-    const key = `${section.style}:${section.items[0]?.id ?? section.songs[0]?.id ?? section.title}`
+    const first = section.items[0]?.id ?? section.songs[0]?.id ?? section.title
+    const key = `${section.style}:${first}`
     if (seen.has(key)) return false
     seen.add(key)
     return true
   })
 }
 
+/** 資料庫入口列的四個清單，順序固定。 */
 const SHELVES: AppleMusicShelf[] = ['playlists', 'artists', 'albums', 'songs']
 
+/** 資料庫清單的名稱；「最近加入」不是入口列的一格，只在標題與後備情況出現。 */
+function shelfName(text: Text, shelf: AppleMusicShelf): string {
+  const words = text.appleMusic
+  switch (shelf) {
+    case 'playlists':
+      return words.playlists
+    case 'artists':
+      return words.artists
+    case 'albums':
+      return words.albums
+    case 'songs':
+      return words.songs
+    default:
+      return words.recentlyAdded
+  }
+}
+
+/** 入口列每行的圖示：歌曲用音符，其餘用資料庫圖示，顏色由樣式表統一。 */
+function LibraryRowGlyph({ shelf }: { shelf: AppleMusicShelf }) {
+  return (
+    <span className="am-list-glyph" aria-hidden>
+      {shelf === 'songs' ? <NoteGlyph size={30} /> : <LibraryGlyph size={30} />}
+    </span>
+  )
+}
+
+/** 資料庫的「最近加入」區：失敗、載入中、空、格狀卡片四種狀態。 */
+function RecentlyAdded({ failed, retry, items }: { failed: boolean; retry(): void; items: AppleMusicItem[] | null }) {
+  const text = useText()
+  return (
+    <section className="am-section">
+      <div className="am-section-head">
+        <h2>{text.appleMusic.recentlyAdded}</h2>
+      </div>
+      {failed ? (
+        <Failed onRetry={retry} />
+      ) : !items ? (
+        <Loading />
+      ) : items.length === 0 ? (
+        <p className="am-empty">{text.appleMusic.empty}</p>
+      ) : (
+        <div className="am-grid">
+          {items.map((item, i) => (
+            <Tile key={`${item.id}:${i}`} item={item} />
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/**
+ * 資料庫首頁：四個清單入口加「最近加入」。未登入只顯示邀請卡，
+ * 狀態未明先轉圈；已登入時每次重新露面都刷新最近加入。
+ */
 export function Library({ shown }: { shown: boolean }) {
   const text = useText()
   const account = useAccount()
@@ -226,103 +314,89 @@ export function Library({ shown }: { shown: boolean }) {
           </button>
         ))}
       </div>
-      <section className="am-section">
-        <div className="am-section-head">
-          <h2>{text.appleMusic.recentlyAdded}</h2>
-        </div>
-        {asked.failed ? (
-          <Failed onRetry={asked.retry} />
-        ) : !asked.answer ? (
-          <Loading />
-        ) : asked.answer.items.length === 0 ? (
-          <p className="am-empty">{text.appleMusic.empty}</p>
-        ) : (
-          <div className="am-grid">
-            {asked.answer.items.map((item, i) => (
-              <Tile key={`${item.id}:${i}`} item={item} />
-            ))}
-          </div>
-        )}
-      </section>
+      <RecentlyAdded failed={asked.failed} retry={asked.retry} items={asked.answer?.items ?? null} />
     </Scroll>
   )
 }
 
-function shelfName(text: ReturnType<typeof useText>, shelf: AppleMusicShelf): string {
-  const words = text.appleMusic
-  return shelf === 'playlists'
-    ? words.playlists
-    : shelf === 'artists'
-      ? words.artists
-      : shelf === 'albums'
-        ? words.albums
-        : shelf === 'songs'
-          ? words.songs
-          : words.recentlyAdded
-}
-
-/** The Library's rows' glyphs, in Apple Music's key colour. */
-function LibraryRowGlyph({ shelf }: { shelf: AppleMusicShelf }) {
+/** 搜尋頁的「最近搜尋」一排，右上角可一次清除。 */
+function RecentSearches({ recent }: { recent: AppleMusicItem[] }) {
+  const text = useText()
+  if (recent.length === 0) return null
   return (
-    <span className="am-list-glyph" aria-hidden>
-      {shelf === 'songs' ? <NoteGlyph size={30} /> : <LibraryGlyph size={30} />}
-    </span>
+    <section className="am-section">
+      <div className="am-section-head">
+        <h2>{text.appleMusic.recentlySearched}</h2>
+        <button type="button" className="am-link" onClick={clearRecent}>
+          {text.appleMusic.clear}
+        </button>
+      </div>
+      <div className="am-shelf">
+        {recent.map((item) => (
+          <Tile key={item.id} item={item} />
+        ))}
+      </div>
+    </section>
   )
 }
 
-/** Search's own page: the field is in the app's bar; under it, what was searched lately and Apple Music's
- * categories. */
+/** 搜尋頁的分類格：每格以分類的顏色墊底，有圖就把圖壓在名字後面。 */
+function BrowseCategories({
+  failed,
+  retry,
+  categories,
+}: {
+  failed: boolean
+  retry(): void
+  categories: AppleMusicItem[] | null
+}) {
+  const text = useText()
+  return (
+    <section className="am-section">
+      <div className="am-section-head">
+        <h2>{text.appleMusic.browseCategories}</h2>
+      </div>
+      {failed ? (
+        <Failed onRetry={retry} />
+      ) : !categories ? (
+        <Loading />
+      ) : (
+        <div className="am-categories">
+          {categories.map((category) => (
+            <button
+              key={category.id}
+              type="button"
+              className="am-category"
+              style={{ '--cover': category.color } as CSSProperties}
+              onClick={() => openItem(category)}
+            >
+              {category.image && <img src={category.image} alt="" draggable={false} />}
+              <b>{category.name}</b>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  )
+}
+
+/** 搜尋分頁自己的頁：輸入欄在頂部的列裡，這裡放最近搜尋與瀏覽分類。 */
 export function Search() {
   const text = useText()
   const recent = useAppleMusic((state) => state.recent)
   const asked = useAsked({ ask: 'browse' })
   return (
     <Scroll title={text.appleMusic.tabs.search}>
-      {recent.length > 0 && (
-        <section className="am-section">
-          <div className="am-section-head">
-            <h2>{text.appleMusic.recentlySearched}</h2>
-            <button type="button" className="am-link" onClick={clearRecent}>
-              {text.appleMusic.clear}
-            </button>
-          </div>
-          <div className="am-shelf">
-            {recent.map((item) => (
-              <Tile key={item.id} item={item} />
-            ))}
-          </div>
-        </section>
-      )}
-      <section className="am-section">
-        <div className="am-section-head">
-          <h2>{text.appleMusic.browseCategories}</h2>
-        </div>
-        {asked.failed ? (
-          <Failed onRetry={asked.retry} />
-        ) : !asked.answer ? (
-          <Loading />
-        ) : (
-          <div className="am-categories">
-            {asked.answer.map((category) => (
-              <button
-                key={category.id}
-                type="button"
-                className="am-category"
-                style={{ '--cover': category.color } as CSSProperties}
-                onClick={() => openItem(category)}
-              >
-                {category.image && <img src={category.image} alt="" draggable={false} />}
-                <b>{category.name}</b>
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
+      <RecentSearches recent={recent} />
+      <BrowseCategories failed={asked.failed} retry={asked.retry} categories={asked.answer ?? null} />
     </Scroll>
   )
 }
 
-/** What's typed in the search field: the results as it's typed (a pause in the typing before asking). */
+/**
+ * 打字中的即時結果。停頓四分之一秒才真正提問，免得每打一個字就問一次；
+ * 欄裡清空就回到搜尋頁本身。
+ */
 export function Typing({ query, onPicked }: { query: string; onPicked(): void }) {
   const [asked, setAsked] = useState(query.trim())
   useEffect(() => {
@@ -333,6 +407,71 @@ export function Typing({ query, onPicked }: { query: string; onPicked(): void })
   return <Results query={asked} onPicked={onPicked} />
 }
 
+/** 搜尋結果裡的一排卡，選中時先記入最近搜尋。 */
+function ResultShelf({
+  title,
+  items,
+  onPick,
+}: {
+  title: string
+  items: AppleMusicItem[]
+  onPick(item: AppleMusicItem): void
+}) {
+  if (items.length === 0) return null
+  return (
+    <section className="am-section">
+      <div className="am-section-head">
+        <h2>{title}</h2>
+      </div>
+      <div className="am-shelf">
+        {items.map((item) => (
+          <PickedTile key={item.id} item={item} onPick={onPick} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/** 搜尋結果開頭的「最佳結果」：封面旁邊寫名稱與種類一行。 */
+function TopResults({
+  title,
+  items,
+  kindLine,
+  onPick,
+}: {
+  title: string
+  items: AppleMusicItem[]
+  kindLine(item: AppleMusicItem): string
+  onPick(item: AppleMusicItem): void
+}) {
+  if (items.length === 0) return null
+  return (
+    <section className="am-section">
+      <div className="am-section-head">
+        <h2>{title}</h2>
+      </div>
+      <div className="am-shelf am-top-results">
+        {items.map((item) => (
+          <button key={item.id} type="button" className="am-top-result" onClick={() => onPick(item)}>
+            <Cover item={item} />
+            <span className="am-song-text">
+              <span className="am-song-name">
+                {item.name}
+                {item.explicit && <Explicit />}
+              </span>
+              <span className="am-song-by">{kindLine(item)}</span>
+            </span>
+          </button>
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/**
+ * 搜尋結果頁，打字即時結果與正式搜尋共用。由打字進來時選了結果要收鍵盤
+ * （onPicked），正式搜尋的結果頁則沒有這回事。
+ */
 function Results({ query, onPicked }: { query: string; onPicked?(): void }) {
   const text = useText()
   const asked = useAsked({ ask: 'search', query })
@@ -341,15 +480,14 @@ function Results({ query, onPicked }: { query: string; onPicked?(): void }) {
   return (
     <Answered asked={asked}>
       {(results) => {
-        const none =
+        const total =
           results.top.length +
-            results.songs.length +
-            results.artists.length +
-            results.albums.length +
-            results.playlists.length +
-            results.stations.length ===
-          0
-        if (none) {
+          results.songs.length +
+          results.artists.length +
+          results.albums.length +
+          results.playlists.length +
+          results.stations.length
+        if (total === 0) {
           return (
             <Scroll>
               <div className="am-none">
@@ -364,49 +502,16 @@ function Results({ query, onPicked }: { query: string; onPicked?(): void }) {
           onPicked?.()
           openItem(item)
         }
-        const shelf = (title: string, items: AppleMusicItem[]) =>
-          items.length > 0 && (
-            <section className="am-section">
-              <div className="am-section-head">
-                <h2>{title}</h2>
-              </div>
-              <div className="am-shelf">
-                {items.map((item) => (
-                  <PickedTile key={item.id} item={item} onPick={pick} />
-                ))}
-              </div>
-            </section>
-          )
         return (
           <Scroll>
-            {results.top.length > 0 && (
-              <section className="am-section">
-                <div className="am-section-head">
-                  <h2>{words.topResults}</h2>
-                </div>
-                <div className="am-shelf am-top-results">
-                  {results.top.map((item) => (
-                    <button key={item.id} type="button" className="am-top-result" onClick={() => pick(item)}>
-                      <Cover item={item} />
-                      <span className="am-song-text">
-                        <span className="am-song-name">
-                          {item.name}
-                          {item.explicit && <Explicit />}
-                        </span>
-                        <span className="am-song-by">{kindLine(item)}</span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
+            <TopResults title={words.topResults} items={results.top} kindLine={kindLine} onPick={pick} />
             {results.songs.length > 0 && (
               <Section section={{ title: words.songs, style: 'songs', items: [], songs: results.songs }} />
             )}
-            {shelf(words.artists, results.artists)}
-            {shelf(words.albums, results.albums)}
-            {shelf(words.playlists, results.playlists)}
-            {shelf(words.stations, results.stations)}
+            <ResultShelf title={words.artists} items={results.artists} onPick={pick} />
+            <ResultShelf title={words.albums} items={results.albums} onPick={pick} />
+            <ResultShelf title={words.playlists} items={results.playlists} onPick={pick} />
+            <ResultShelf title={words.stations} items={results.stations} onPick={pick} />
           </Scroll>
         )
       }}
@@ -414,22 +519,19 @@ function Results({ query, onPicked }: { query: string; onPicked?(): void }) {
   )
 }
 
-/** A search's card: remembered as searched once picked. */
+/** 搜尋結果的卡，和一般卡的分別只在按下時要先記住搜尋過它。 */
 function PickedTile({ item, onPick }: { item: AppleMusicItem; onPick(item: AppleMusicItem): void }) {
+  const artist = item.kind === 'artist'
   return (
-    <button
-      type="button"
-      className={item.kind === 'artist' ? 'am-tile artist' : 'am-tile'}
-      onClick={() => onPick(item)}
-    >
+    <button type="button" className={artist ? 'am-tile artist' : 'am-tile'} onClick={() => onPick(item)}>
       <Cover item={item} />
       <span className="am-tile-name">{item.name}</span>
-      {item.kind !== 'artist' && item.by && <span className="am-tile-by">{item.by}</span>}
+      {!artist && item.by && <span className="am-tile-by">{item.by}</span>}
     </button>
   )
 }
 
-/** A page over a tab's own (`shown`: on top, showing). */
+/** 疊在分頁之上的頁，依種類分派；shown 表示它正是最頂、露面的一層。 */
 export function Page({ view, shown }: { view: View; shown: boolean }) {
   switch (view.kind) {
     case 'collection':
@@ -447,7 +549,97 @@ export function Page({ view, shown }: { view: View; shown: boolean }) {
   }
 }
 
-/** An album's or playlist's page: the cover beside its name, who it's by, Play and Shuffle; its songs under. */
+/** 加入資料庫的圓鈕：未加入是加號，加入後變剔號並停用。 */
+function AddButton({ id }: { id: string }) {
+  const text = useText()
+  const added = useAdded(id)
+  return (
+    <button
+      type="button"
+      className="am-round"
+      aria-label={text.appleMusic.addToLibrary}
+      disabled={added}
+      onClick={() => addToLibrary(id, { added: text.appleMusic.added })}
+    >
+      {added ? <CheckGlyph size={28} /> : <PlusGlyph size={28} />}
+    </button>
+  )
+}
+
+/** 編輯部附註帶一點 HTML 標記，顯示前還原成純文字。 */
+function plain(html: string): string {
+  return html
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, '’')
+}
+
+/**
+ * 專輯或歌單頁的頭部：封面在左，名稱、出處、類別與年份、播放按鈕在右。
+ * 資料未到時先用卡片本身帶的名稱與封面，到了再換成完整資料；
+ * 專輯的藝人名可按，跳去藝人頁。
+ */
+function CollectionHead({
+  shown,
+  album,
+  artistId,
+  meta,
+  description,
+  trackCount,
+  tracks,
+}: {
+  shown: AppleMusicItem
+  album: boolean
+  artistId: string | undefined
+  meta: string | null
+  description: string | undefined
+  trackCount: number
+  tracks: AppleMusicTrack[]
+}) {
+  const text = useText()
+  const words = text.appleMusic
+  return (
+    <header className="am-collection-head">
+      <Cover item={shown} className="am-collection-cover" />
+      <div className="am-collection-text">
+        <h1>
+          {shown.name}
+          {shown.explicit && <Explicit />}
+        </h1>
+        {shown.by && (
+          <p className="am-collection-by">
+            {album && artistId ? (
+              <button type="button" onClick={() => openArtist(artistId, shown.by)}>
+                {shown.by}
+              </button>
+            ) : (
+              shown.by
+            )}
+          </p>
+        )}
+        {meta && <p className="am-collection-meta">{meta}</p>}
+        <div className="am-actions">
+          <PlayButtons
+            playLabel={words.play}
+            shuffleLabel={words.shuffle}
+            disabled={trackCount === 0}
+            onPlay={() => playFrom(shown, tracks, null, false)}
+            onShuffle={() => playFrom(shown, tracks, null, true)}
+          />
+          <AddButton id={shown.id} />
+        </div>
+        {description && <p className="am-collection-note">{plain(description)}</p>}
+      </div>
+    </header>
+  )
+}
+
+/**
+ * 專輯或歌單頁。專輯的歌以編號排，客串歌手寫在行尾；
+ * 歌單的歌以封面排，每行寫歌手。底部一行總結首數與總長度。
+ */
 function CollectionPage({ item }: { item: AppleMusicItem }) {
   const text = useText()
   const asked = useAsked({ ask: 'collection', id: item.id })
@@ -457,53 +649,18 @@ function CollectionPage({ item }: { item: AppleMusicItem }) {
   const album = shown.kind === 'album'
   const length = tracks.reduce((sum, track) => sum + track.duration, 0)
   const words = text.appleMusic
+  const meta = page && (page.genre || page.year) ? [page.genre, page.year].filter(Boolean).join(' · ') : undefined
   return (
     <div className="am-scroll" style={{ '--cover': shown.color } as CSSProperties}>
-      <header className="am-collection-head">
-        <Cover item={shown} className="am-collection-cover" />
-        <div className="am-collection-text">
-          <h1>
-            {shown.name}
-            {shown.explicit && <Explicit />}
-          </h1>
-          {shown.by && (
-            <p className="am-collection-by">
-              {album && page?.tracks[0]?.artistId ? (
-                <button type="button" onClick={() => openArtist(page.tracks[0].artistId!, shown.by)}>
-                  {shown.by}
-                </button>
-              ) : (
-                shown.by
-              )}
-            </p>
-          )}
-          {page && (page.genre || page.year) && (
-            <p className="am-collection-meta">{[page.genre, page.year].filter(Boolean).join(' · ')}</p>
-          )}
-          <div className="am-actions">
-            <button
-              type="button"
-              className="am-pill key"
-              disabled={tracks.length === 0}
-              onClick={() => playFrom(shown, tracks, null, false)}
-            >
-              <PlayGlyph size={26} />
-              {words.play}
-            </button>
-            <button
-              type="button"
-              className="am-pill key"
-              disabled={tracks.length === 0}
-              onClick={() => playFrom(shown, tracks, null, true)}
-            >
-              <ShuffleGlyph size={26} />
-              {words.shuffle}
-            </button>
-            <AddButton id={shown.id} />
-          </div>
-          {page?.description && <p className="am-collection-note">{plain(page.description)}</p>}
-        </div>
-      </header>
+      <CollectionHead
+        shown={shown}
+        album={album}
+        artistId={page?.tracks[0]?.artistId ?? undefined}
+        meta={meta || null}
+        description={page?.description ?? undefined}
+        trackCount={tracks.length}
+        tracks={tracks}
+      />
       {asked.failed && <Failed onRetry={asked.retry} />}
       {!page && !asked.failed && <Loading />}
       {page && (
@@ -532,41 +689,17 @@ function CollectionPage({ item }: { item: AppleMusicItem }) {
   )
 }
 
-/** Apple's editors' notes come with a little HTML: shown as plain text. */
-function plain(html: string): string {
-  return html
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, '’')
-}
-
-/** Add to Library (+), a check once added. */
-function AddButton({ id }: { id: string }) {
-  const text = useText()
-  const added = useAdded(id)
-  return (
-    <button
-      type="button"
-      className="am-round"
-      aria-label={text.appleMusic.addToLibrary}
-      disabled={added}
-      onClick={() => addToLibrary(id, { added: text.appleMusic.added })}
-    >
-      {added ? <CheckGlyph size={28} /> : <PlusGlyph size={28} />}
-    </button>
-  )
-}
-
-/** An artist's page: their picture across the top, their name on it and Play; their top songs, then their
- * albums and more. */
+/**
+ * 藝人頁：大圖橫跨頂部，播放圓鈕與名字壓在圖上；
+ * 下面先是熱門歌曲，再是專輯等其他區塊。播放鈕播的是熱門歌曲清單。
+ */
 function ArtistPage({ item }: { item: AppleMusicItem }) {
   const text = useText()
   const asked = useAsked({ ask: 'artist', id: item.id })
   const page = asked.answer
   const shown = page?.item ?? item
   const picture = shown.wide ?? shown.image
+  const canPlay = !!page && page.top.length > 0
   return (
     <div className="am-scroll am-artist" style={{ '--cover': shown.color } as CSSProperties}>
       <header className="am-artist-head">
@@ -576,7 +709,7 @@ function ArtistPage({ item }: { item: AppleMusicItem }) {
             type="button"
             className="am-play-round"
             aria-label={text.appleMusic.play}
-            disabled={!page || page.top.length === 0}
+            disabled={!canPlay}
             onClick={() => page && playFrom(shown, page.top, null, false)}
           >
             <PlayGlyph size={34} />
@@ -600,7 +733,7 @@ function ArtistPage({ item }: { item: AppleMusicItem }) {
   )
 }
 
-/** A category's page: its name, and Apple's editors' sections for it. */
+/** 分類頁：標題用分類名，內容是編輯部為該分類排的區塊。 */
 function CuratorPage({ item }: { item: AppleMusicItem }) {
   const asked = useAsked({ ask: 'curator', id: item.id })
   return (
@@ -614,7 +747,7 @@ function CuratorPage({ item }: { item: AppleMusicItem }) {
   )
 }
 
-/** A section's See All: its cards in a grid, or its songs. */
+/** 某區塊的「查看全部」：有歌就列歌，否則卡片排成格。 */
 function SectionPage({ section }: { section: AppleMusicSection }) {
   return (
     <Scroll title={section.title}>
@@ -635,20 +768,20 @@ function SectionPage({ section }: { section: AppleMusicSection }) {
   )
 }
 
-/** The filter's name for all of a list ("All Playlists"). */
-function allOf(text: ReturnType<typeof useText>, shelf: AppleMusicShelf): string {
+/** 篩選選單裡「全部」那一項的名稱，依清單種類而定。 */
+function allOf(text: Text, shelf: AppleMusicShelf): string {
   const all = text.appleMusic.all
   return shelf === 'albums' ? all.albums : shelf === 'songs' ? all.songs : all.playlists
 }
 
-/** Which lists can show only favourites (Apple Music rates playlists, albums and songs). */
+/** 哪些清單可以只看我的最愛（Apple Music 只為歌單、專輯、歌曲評分）。 */
 const FAVOURABLE: AppleMusicShelf[] = ['playlists', 'albums', 'songs']
 
 /**
- * A list of the Library, as Apple's (iOS 26): its title, and on its right the filter (all, or favourites:
- * Apple Music's red while it filters) and More (a grid or a list, and the sorts); a search field to find in
- * it; then the list, a favourite's star beside it. The sorts are Apple Music's own (playlists': its web
- * player's three), as chosen; showing as a grid or list, filtering and finding are here.
+ * 資料庫的一個清單頁。標題右邊是篩選與「更多」兩個控制（格狀或列表、排序），
+ * 下面有即時搜尋欄，再下面才是清單本身。
+ * 排序交給 Apple Music 做；換排序時先留著舊清單，等新答案到才換，避免閃爍。
+ * 篩選最愛與欄內搜尋則在本地即時完成。
  */
 function LibraryShelfPage({
   shelf,
@@ -671,7 +804,7 @@ function LibraryShelfPage({
     },
     useShownAgain(shown),
   )
-  // A new sort shows the list as it was until the sorted one comes.
+  // 記住上一份答案：新排序的答案未到之前，畫面繼續顯示舊的那份。
   const [kept, setKept] = useState(asked.answer)
   if (asked.answer && asked.answer !== kept) setKept(asked.answer)
   const found = asked.answer ?? kept
@@ -680,9 +813,11 @@ function LibraryShelfPage({
   const wanted = query.trim().toLocaleLowerCase()
   const matches = (name: string, by: string) =>
     !wanted || name.toLocaleLowerCase().includes(wanted) || by.toLocaleLowerCase().includes(wanted)
-  const favourites = look.filter === 'favorites'
-  const items = (found?.items ?? []).filter((item) => (!favourites || item.favorite) && matches(item.name, item.by))
-  const songs = (found?.songs ?? []).filter((song) => (!favourites || song.favorite) && matches(song.name, song.artist))
+  const favouritesOnly = look.filter === 'favorites'
+  const items = (found?.items ?? []).filter((item) => (!favouritesOnly || item.favorite) && matches(item.name, item.by))
+  const songs = (found?.songs ?? []).filter(
+    (song) => (!favouritesOnly || song.favorite) && matches(song.name, song.artist),
+  )
   return (
     <Scroll>
       <div className="am-page-head">
@@ -721,8 +856,7 @@ function LibraryShelfPage({
   )
 }
 
-/** A row of a Library list: a favourite's star in the margin, the cover, the name (and who it's by), the
- * chevron. */
+/** 資料庫列表的一行：最愛的星號在邊欄，封面、名稱（專輯加藝人），右邊箭嘴。 */
 function ListRow({ item }: { item: AppleMusicItem }) {
   return (
     <button type="button" className="am-list-item" onClick={() => openItem(item)}>
@@ -739,12 +873,99 @@ function ListRow({ item }: { item: AppleMusicItem }) {
   )
 }
 
-/** Where a menu sits in the app: under its buttons, their right edges together (CSS pixels of the app). */
+/** 彈出選單在 app 內的位置：貼在控制鈕下方，右邊與控制鈕對齊（app 自己的像素）。 */
 type MenuPlace = { app: HTMLElement; top: number; right: number }
 
-/** The filter and More, in a glass capsule; each opens its menu under it. The menu is drawn in the app, not
- *  in the page's scroller: glass inside a scroller leaves the text and hairlines under it sharp (Chromium
- *  composites them over the blur), and over it the veil keeps the page from scrolling away from the menu. */
+/**
+ * 量出彈出選單該放的位置。選單畫在 app 層而不是頁面的捲動區裡：
+ * 玻璃效果在捲動區內會令底下的文字與細線穿透變銳，畫在外面才乾淨，
+ * 而且遮罩能防止頁面在選單打開時捲走。
+ */
+function useMenuPlace(menu: 'filter' | 'more' | null, controls: { current: HTMLDivElement | null }) {
+  const [place, setPlace] = useState<MenuPlace | null>(null)
+  useLayoutEffect(() => {
+    const app = controls.current?.closest<HTMLElement>('.am-app')
+    if (!menu || !app || !controls.current) return
+    const outer = app.getBoundingClientRect()
+    const inner = controls.current.getBoundingClientRect()
+    // 駕駛室可能把整個 app 縮放顯示，換算回 app 自己的像素。
+    const scale = outer.width / app.offsetWidth || 1
+    setPlace({ app, top: (inner.bottom - outer.top) / scale + 10, right: (outer.right - inner.right) / scale })
+  }, [menu, controls])
+  return place
+}
+
+/** 篩選選單：全部，或只看我的最愛。 */
+function FilterMenu({
+  shelf,
+  filtering,
+  place,
+  onChoose,
+}: {
+  shelf: AppleMusicShelf
+  filtering: boolean
+  place: MenuPlace
+  onChoose(change: Partial<LibraryLook>): void
+}) {
+  const text = useText()
+  const words = text.appleMusic
+  return (
+    <div className="am-popover glass" role="menu" style={{ top: place.top, right: place.right }}>
+      <MenuItem on={!filtering} glyph={<AllGlyph size={28} />} onPick={() => onChoose({ filter: 'all' })}>
+        {allOf(text, shelf)}
+      </MenuItem>
+      <hr />
+      <MenuItem on={filtering} glyph={<StarGlyph size={28} />} onPick={() => onChoose({ filter: 'favorites' })}>
+        {words.favorites}
+      </MenuItem>
+    </div>
+  )
+}
+
+/** 「更多」選單：格狀或列表（歌曲清單沒有這一項），以及 Apple Music 給的排序方式。 */
+function MoreMenu({
+  look,
+  views,
+  sorts,
+  sort,
+  place,
+  onChoose,
+}: {
+  look: LibraryLook
+  views: boolean
+  sorts: { id: string; label: string }[]
+  sort: string | null
+  place: MenuPlace
+  onChoose(change: Partial<LibraryLook>): void
+}) {
+  const text = useText()
+  const words = text.appleMusic
+  return (
+    <div className="am-popover glass" role="menu" style={{ top: place.top, right: place.right }}>
+      {views && (
+        <>
+          <MenuItem on={look.view === 'grid'} glyph={<GridGlyph size={28} />} onPick={() => onChoose({ view: 'grid' })}>
+            {words.grid}
+          </MenuItem>
+          <MenuItem on={look.view === 'list'} glyph={<ListGlyph size={28} />} onPick={() => onChoose({ view: 'list' })}>
+            {words.list}
+          </MenuItem>
+        </>
+      )}
+      {views && sorts.length > 0 && <hr />}
+      {sorts.map((each) => (
+        <MenuItem key={each.id} on={each.id === sort} onPick={() => onChoose({ sort: each.id })}>
+          {each.label || words.sorts[each.id as keyof typeof words.sorts] || each.id}
+        </MenuItem>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * 清單頁右上角的控制膠囊：篩選鈕（篩選中時亮起）與「更多」鈕，
+ * 各自在下方打開選單；選了任何一項就套用並收起選單。
+ */
 function LibraryControls({
   shelf,
   look,
@@ -758,17 +979,8 @@ function LibraryControls({
 }) {
   const text = useText()
   const [menu, setMenu] = useState<'filter' | 'more' | null>(null)
-  const [place, setPlace] = useState<MenuPlace | null>(null)
   const controls = useRef<HTMLDivElement>(null)
-  useLayoutEffect(() => {
-    const app = controls.current?.closest<HTMLElement>('.am-app')
-    if (!menu || !app || !controls.current) return
-    const outer = app.getBoundingClientRect()
-    const inner = controls.current.getBoundingClientRect()
-    // The cab may draw the app scaled: back to its own pixels.
-    const scale = outer.width / app.offsetWidth || 1
-    setPlace({ app, top: (inner.bottom - outer.top) / scale + 10, right: (outer.right - inner.right) / scale })
-  }, [menu])
+  const place = useMenuPlace(menu, controls)
   const words = text.appleMusic
   const filtering = look.filter !== 'all'
   const choose = (change: Partial<LibraryLook>) => {
@@ -776,6 +988,7 @@ function LibraryControls({
     setMenu(null)
   }
   const views = shelf !== 'songs'
+  const toggle = (which: 'filter' | 'more') => setMenu(menu === which ? null : which)
   return (
     <div className="am-controls" ref={controls}>
       <div className="am-control-bar glass">
@@ -785,7 +998,7 @@ function LibraryControls({
             className={filtering ? 'am-control on' : 'am-control'}
             aria-label={words.filter}
             aria-expanded={menu === 'filter'}
-            onClick={() => setMenu(menu === 'filter' ? null : 'filter')}
+            onClick={() => toggle('filter')}
           >
             <FilterGlyph size={30} />
           </button>
@@ -796,7 +1009,7 @@ function LibraryControls({
             className="am-control"
             aria-label={words.more}
             aria-expanded={menu === 'more'}
-            onClick={() => setMenu(menu === 'more' ? null : 'more')}
+            onClick={() => toggle('more')}
           >
             <MoreGlyph size={30} />
           </button>
@@ -808,42 +1021,9 @@ function LibraryControls({
           <>
             <div className="am-menu-veil" onClick={() => setMenu(null)} />
             {menu === 'filter' ? (
-              <div className="am-popover glass" role="menu" style={{ top: place.top, right: place.right }}>
-                <MenuItem on={!filtering} glyph={<AllGlyph size={28} />} onPick={() => choose({ filter: 'all' })}>
-                  {allOf(text, shelf)}
-                </MenuItem>
-                <hr />
-                <MenuItem on={filtering} glyph={<StarGlyph size={28} />} onPick={() => choose({ filter: 'favorites' })}>
-                  {words.favorites}
-                </MenuItem>
-              </div>
+              <FilterMenu shelf={shelf} filtering={filtering} place={place} onChoose={choose} />
             ) : (
-              <div className="am-popover glass" role="menu" style={{ top: place.top, right: place.right }}>
-                {views && (
-                  <>
-                    <MenuItem
-                      on={look.view === 'grid'}
-                      glyph={<GridGlyph size={28} />}
-                      onPick={() => choose({ view: 'grid' })}
-                    >
-                      {words.grid}
-                    </MenuItem>
-                    <MenuItem
-                      on={look.view === 'list'}
-                      glyph={<ListGlyph size={28} />}
-                      onPick={() => choose({ view: 'list' })}
-                    >
-                      {words.list}
-                    </MenuItem>
-                  </>
-                )}
-                {views && sorts.length > 0 && <hr />}
-                {sorts.map((each) => (
-                  <MenuItem key={each.id} on={each.id === sort} onPick={() => choose({ sort: each.id })}>
-                    {each.label || words.sorts[each.id as keyof typeof words.sorts] || each.id}
-                  </MenuItem>
-                ))}
-              </div>
+              <MoreMenu look={look} views={views} sorts={sorts} sort={sort} place={place} onChoose={choose} />
             )}
           </>,
           place.app,
@@ -852,7 +1032,7 @@ function LibraryControls({
   )
 }
 
-/** A menu's choice: its check while it's chosen, its glyph, its words. */
+/** 選單裡的一項：選中時左邊有剔號，可帶圖示，右邊是文字。 */
 function MenuItem({
   on,
   glyph,
@@ -873,20 +1053,18 @@ function MenuItem({
   )
 }
 
-/** The Library's songs: Play and Shuffle over them, as Apple's list has. */
+/** 資料庫的歌曲清單：頂部播放與隨機播放，下面逐首列出。 */
 function SongList({ songs }: { songs: AppleMusicTrack[] }) {
   const text = useText()
   return (
     <>
       <div className="am-actions">
-        <button type="button" className="am-pill key" onClick={() => playFrom(null, songs, null, false)}>
-          <PlayGlyph size={26} />
-          {text.appleMusic.play}
-        </button>
-        <button type="button" className="am-pill key" onClick={() => playFrom(null, songs, null, true)}>
-          <ShuffleGlyph size={26} />
-          {text.appleMusic.shuffle}
-        </button>
+        <PlayButtons
+          playLabel={text.appleMusic.play}
+          shuffleLabel={text.appleMusic.shuffle}
+          onPlay={() => playFrom(null, songs, null, false)}
+          onShuffle={() => playFrom(null, songs, null, true)}
+        />
       </div>
       <div className="am-songs">
         {songs.map((track, i) => (

@@ -2,13 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { MediaSource } from '../../../shared/media'
 import { readyToShow, trackKey } from './track'
 
-function source(overrides: Partial<MediaSource> = {}): MediaSource {
+/** 一首虛構的冷鏈公路歌，作為測試用的媒體來源。 */
+function reeferSong(overrides: Partial<MediaSource> = {}): MediaSource {
   return {
     id: 'AppleMusic.exe',
     service: 'appleMusic',
-    title: 'Kış Güneşi',
-    artist: 'Tarkan',
-    album: 'Kış Güneşi',
+    title: '零下二十五度',
+    artist: '霜線公路樂團',
+    album: '冷藏車廂日誌',
     artwork: 'cover-key',
     status: 'playing',
     positionMs: 0,
@@ -21,19 +22,22 @@ function source(overrides: Partial<MediaSource> = {}): MediaSource {
   }
 }
 
-describe('trackKey', () => {
-  it('tells tracks apart, but not progress through one', () => {
-    expect(trackKey(source())).toBe(trackKey(source({ positionMs: 90_000, status: 'paused' })))
-    expect(trackKey(source())).not.toBe(trackKey(source({ title: 'Şımarık' })))
-    expect(trackKey(source())).not.toBe(trackKey(source({ id: 'Spotify.exe' })))
+describe('trackKey 歌曲身分鍵', () => {
+  it('分得清不同歌曲，但不受播放進度影響', () => {
+    // 同一首歌播到一半又暫停，身分不變。
+    expect(trackKey(reeferSong())).toBe(trackKey(reeferSong({ positionMs: 90_000, status: 'paused' })))
+    // 歌名不同，是另一首。
+    expect(trackKey(reeferSong())).not.toBe(trackKey(reeferSong({ title: '預冷完成' })))
+    // 同一首歌改由另一個程式播放，也當切歌處理。
+    expect(trackKey(reeferSong())).not.toBe(trackKey(reeferSong({ id: 'Spotify.exe' })))
   })
 })
 
-describe('readyToShow', () => {
-  it('waits for the cover, unless the track has none or the wait is over', () => {
-    expect(readyToShow(source(), null, false)).toBe(false)
-    expect(readyToShow(source(), 'data:image/jpeg;base64,x', false)).toBe(true)
-    expect(readyToShow(source({ artwork: null }), null, false)).toBe(true)
-    expect(readyToShow(source(), null, true)).toBe(true)
+describe('readyToShow 換場時機', () => {
+  it('封面未到先等；無封面或等候逾時則直接換', () => {
+    expect(readyToShow(reeferSong(), null, false)).toBe(false)
+    expect(readyToShow(reeferSong(), 'data:image/jpeg;base64,x', false)).toBe(true)
+    expect(readyToShow(reeferSong({ artwork: null }), null, false)).toBe(true)
+    expect(readyToShow(reeferSong(), null, true)).toBe(true)
   })
 })

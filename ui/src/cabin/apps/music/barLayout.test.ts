@@ -1,29 +1,32 @@
 import { describe, expect, it } from 'vitest'
 import { barLayout, CIRCLE, framed, GAP, INNER } from './barLayout'
 
+// 一條 1000px 闊的頂欄：左邊無按鈕，右邊佔 150px，分頁列 500px。
 const sizes = { bar: 1000, start: 0, end: 150, tabs: 500 }
 
-describe('the Music bar', () => {
-  it('centres the tabs and the search circle together', () => {
+describe('音樂頂欄佈局', () => {
+  it('兩側無阻礙時，分頁列與搜尋圓鈕整組置中', () => {
     const { tabs, search } = barLayout({ ...sizes, end: 0 }, false)
     const group = 500 + INNER + CIRCLE
     expect(tabs).toEqual({ left: (1000 - group) / 2, width: 500 })
     expect(search).toEqual({ left: tabs.left + 500 + INNER, width: CIRCLE })
   })
 
-  it('keeps them clear of what is at the sides', () => {
-    // Centred, the search circle would run into Sign In: moved left just enough.
+  it('置中會壓到兩側時讓開，左邊優先守住', () => {
+    // 分頁列加闊後，置中會令搜尋圓鈕撞上右邊的登入鈕：
+    // 整組向左退到剛好不撞為止。
     const { search } = barLayout({ ...sizes, tabs: 600 }, false)
     expect(search.left + search.width).toBe(1000 - 150 - GAP)
-    // Back on the left of a narrow bar: never over it, even if the right is then reached.
+    // 窄欄加左邊返回鈕：空間不足時貼左邊界，絕不遮返回鈕，
+    // 即使右邊因此被擠到。
     const narrow = barLayout({ bar: 700, start: 64, end: 150, tabs: 500 }, false)
     expect(narrow.tabs.left).toBe(64 + GAP)
   })
 
-  it('draws each piece at its larger place, slid and cut to the one it shows', () => {
+  it('過渡畫法：排在較大位置，平移加裁切到顯示位置', () => {
     const closed = barLayout(sizes, false)
     const open = barLayout(sizes, true)
-    // The tab bar: laid out as the bar, shown as the circle at the left.
+    // 分頁列以展開寬度排版，顯示成左邊的圓鈕。
     expect(framed(closed.tabs, open.tabs)).toEqual({
       left: closed.tabs.left,
       width: closed.tabs.width,
@@ -31,7 +34,7 @@ describe('the Music bar', () => {
       cut: closed.tabs.width - CIRCLE,
     })
     expect(framed(closed.tabs, closed.tabs)).toMatchObject({ shift: 0, cut: 0 })
-    // The field: laid out open, shown as the circle where it sits closed.
+    // 搜尋欄以展開寬度排版，顯示成未搜尋時的圓鈕。
     expect(framed(open.search, closed.search)).toMatchObject({
       left: open.search.left,
       shift: closed.search.left - open.search.left,
@@ -39,14 +42,14 @@ describe('the Music bar', () => {
     })
   })
 
-  it('folds the tabs into a circle and gives the field the room, searching', () => {
+  it('搜尋中：分頁列縮成圓鈕，搜尋欄佔滿餘下空間', () => {
     const { tabs, search } = barLayout(sizes, true)
     expect(tabs).toEqual({ left: 0, width: CIRCLE })
     expect(search.left).toBe(CIRCLE + INNER)
     expect(search.left + search.width).toBe(1000 - 150 - GAP)
-    // Clear of Back.
+    // 有返回鈕時圓鈕要避開它。
     expect(barLayout({ ...sizes, start: 64 }, true).tabs.left).toBe(64 + GAP)
-    // The account hidden while typing: the field runs to the end.
+    // 輸入時右邊帳戶隱藏，搜尋欄一路伸到欄尾。
     const typing = barLayout({ ...sizes, end: 0 }, true)
     expect(typing.search.left + typing.search.width).toBe(1000)
   })

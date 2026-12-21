@@ -1,20 +1,24 @@
-/* A track change, wherever a track is shown (Music, the Dashboard's Now Playing; TRACK_CHANGE_MS in
-   track.ts): the cover and the background crossfade (Crossfade.tsx), the text slides (TrackSlide.tsx). */
+/* YestPlay 切歌動畫 — 任何顯示歌曲的地方共用（音樂、儀表板的正在播放；
+   時長見 track.ts 的 TRACK_CHANGE_MS）：封面與背景交叉淡化（Crossfade.tsx），
+   文字滑動（TrackSlide.tsx）。獨立重寫：只動 transform / opacity，
+   減少動態時整組停用。此檔不設任何顏色，顏色歸各 app 的深青樣式。 */
+
 :root {
   --track-change: 480ms;
 }
 
+/* 交叉淡化：新舊兩層疊滿容器，舊層淡出、新層淡入。 */
 .crossfade-layer {
   position: absolute;
   inset: 0;
 }
 
 .crossfade-layer.in {
-  animation: track-fade-in var(--track-change) var(--motion-ease) both;
+  animation: track-fade-in var(--track-change) var(--motion-ease, cubic-bezier(0.3, 0, 0, 1)) both;
 }
 
 .crossfade-layer.out {
-  animation: track-fade-out var(--track-change) var(--motion-ease) both;
+  animation: track-fade-out var(--track-change) var(--motion-ease, cubic-bezier(0.3, 0, 0, 1)) both;
 }
 
 @keyframes track-fade-in {
@@ -29,7 +33,7 @@
   }
 }
 
-/* The old lines slide out while the new ones slide in, stacked in one grid cell. */
+/* 文字滑動：舊行滑出、新行滑入，疊在同一格。 */
 .track-slide {
   display: grid;
   overflow: hidden;
@@ -43,19 +47,19 @@
 }
 
 .track-slide.forward .track-slide-layer.entering {
-  animation: track-in-from-right var(--track-change) var(--motion-ease) both;
+  animation: track-in-from-right var(--track-change) var(--motion-ease, cubic-bezier(0.3, 0, 0, 1)) both;
 }
 
 .track-slide.forward .track-slide-layer.leaving {
-  animation: track-out-to-left var(--track-change) var(--motion-ease) both;
+  animation: track-out-to-left var(--track-change) var(--motion-ease, cubic-bezier(0.3, 0, 0, 1)) both;
 }
 
 .track-slide.backward .track-slide-layer.entering {
-  animation: track-in-from-left var(--track-change) var(--motion-ease) both;
+  animation: track-in-from-left var(--track-change) var(--motion-ease, cubic-bezier(0.3, 0, 0, 1)) both;
 }
 
 .track-slide.backward .track-slide-layer.leaving {
-  animation: track-out-to-right var(--track-change) var(--motion-ease) both;
+  animation: track-out-to-right var(--track-change) var(--motion-ease, cubic-bezier(0.3, 0, 0, 1)) both;
 }
 
 @keyframes track-in-from-right {
@@ -83,5 +87,16 @@
   to {
     opacity: 0;
     transform: translateX(var(--track-slide, 72px));
+  }
+}
+
+/* ---------- 減少動態 ---------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .crossfade-layer.in,
+  .crossfade-layer.out,
+  .track-slide .track-slide-layer.entering,
+  .track-slide .track-slide-layer.leaving {
+    animation: none;
   }
 }

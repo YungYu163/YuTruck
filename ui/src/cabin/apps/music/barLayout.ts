@@ -1,31 +1,35 @@
 /**
- * Where the Music app's bar puts its tab bar and its search field (MusicApp.tsx), in pixels from the bar's
- * left: worked out here rather than left to the browser's layout, so the change between the two states is a
- * plain move and resize of each, smooth.
+ * 音樂頂欄的幾何計算（供 MusicApp.tsx 使用）。
  *
- * - Closed: the tab bar and the search circle side by side, centred in the bar, but clear of what's at its
- *   sides (Back on the left, Sign In or the account on the right).
- * - Searching: the tab bar folds into a circle (the close button) at the left, clear of Back, and the field
- *   takes the room from it to the right side's things.
+ * 頂欄中間有兩件東西：分頁列與搜尋入口。兩者的位置不交給瀏覽器
+ * 自動排版，而是先在這裏算好像素座標，狀態切換時便只是平移加
+ * 縮放，動畫自然順滑。
+ *
+ * 兩種狀態：
+ * - 未搜尋：分頁列與搜尋圓鈕並排，整組盡量置中，但不可壓到
+ *   左右兩側的按鈕（左邊返回、右邊登入或帳戶）。
+ * - 搜尋中：分頁列縮成左邊一個圓鈕（即關閉鈕），搜尋欄佔據
+ *   其餘空間，直到右側按鈕之前。
  */
 
-/** The circles' size (the bar's height, `--am-bar` in appleMusic.css) where none is measured (a short screen's bar
- * is smaller: [`BarSizes.circle`]). */
+/** 圓鈕直徑，亦即頂欄高度（對應 appleMusic.css 的 --am-bar）；
+ *  矮螢幕的頂欄較細，屆時由 BarSizes.circle 傳入實測值。 */
 export const CIRCLE = 76
-/** Between the tab bar and the search circle or field. */
+/** 分頁列與搜尋圓鈕／搜尋欄之間的距離。 */
 export const INNER = 14
-/** Between the bar's sides' things and the middle. */
+/** 頂欄兩側按鈕與中間組合之間至少要留的空位。 */
 export const GAP = 16
 
 export interface BarSizes {
-  /** The bar's width. */
+  /** 頂欄全寬。 */
   bar: number
-  /** The width of what's at its left (Back; 0 without it) and right (Sign In, the account; 0 without). */
+  /** 左側佔用寬度（返回鈕；沒有時為 0）。 */
   start: number
+  /** 右側佔用寬度（登入或帳戶；沒有時為 0）。 */
   end: number
-  /** The tab bar's own width, its tabs all showing. */
+  /** 分頁列全部展開時的自身寬度。 */
   tabs: number
-  /** The circles' size, the bar's height ([`CIRCLE`] when not given). */
+  /** 圓鈕直徑；不傳則用 CIRCLE。 */
   circle?: number
 }
 
@@ -35,30 +39,37 @@ export interface Place {
 }
 
 /**
- * How a piece is drawn, between its two places, without changing its layout (a move or resize of glass,
- * blurred, makes the blur around it, the sidebar's, glitch): laid out once at the larger of its places
- * (`box`), slid (`shift`) to where it shows and cut from the right (`cut`) to its size there, its corners
- * rounded.
+ * 過渡期間一件東西的畫法：版面只排一次，排在較大的那個位置
+ * （box），再平移（shift）到實際顯示處，並由右邊裁走多出的
+ * 部分（cut）。直接改寬高會令玻璃模糊重算、連側欄一起閃爍，
+ * 所以用平移加裁切代替。
  */
 export function framed(box: Place, shown: Place): { left: number; width: number; shift: number; cut: number } {
-  return { left: box.left, width: box.width, shift: shown.left - box.left, cut: Math.max(0, box.width - shown.width) }
+  const cut = box.width > shown.width ? box.width - shown.width : 0
+  return { left: box.left, width: box.width, shift: shown.left - box.left, cut }
 }
 
+/** 按目前狀態算出分頁列與搜尋入口各自的位置與寬度。 */
 export function barLayout(sizes: BarSizes, searching: boolean): { tabs: Place; search: Place } {
   const circle = sizes.circle ?? CIRCLE
-  const from = sizes.start > 0 ? sizes.start + GAP : 0
-  const to = sizes.bar - (sizes.end > 0 ? sizes.end + GAP : 0)
+  // 中間組合可用的左右邊界：兩側有按鈕時要再退開 GAP。
+  const leftEdge = sizes.start > 0 ? sizes.start + GAP : 0
+  const rightEdge = sizes.bar - (sizes.end > 0 ? sizes.end + GAP : 0)
+
   if (searching) {
-    const field = from + circle + INNER
+    const fieldLeft = leftEdge + circle + INNER
     return {
-      tabs: { left: from, width: circle },
-      search: { left: field, width: Math.max(circle, to - field) },
+      tabs: { left: leftEdge, width: circle },
+      // 欄位至少保持一個圓鈕寬，空間再窄也不會縮成一條線。
+      search: { left: fieldLeft, width: Math.max(circle, rightEdge - fieldLeft) },
     }
   }
-  const group = sizes.tabs + INNER + circle
-  const centred = (sizes.bar - group) / 2
-  // Centred if it's clear of the sides; as near the middle as it can be if not; from the left if it can't be.
-  const left = Math.max(from, Math.min(centred, to - group))
+
+  const groupWidth = sizes.tabs + INNER + circle
+  const centredLeft = (sizes.bar - groupWidth) / 2
+  // 先求置中；若會壓到右邊便向左退；若連左邊也守不住，
+  // 寧可貼著左邊界（守左不守右），不遮返回鈕。
+  const left = Math.max(leftEdge, Math.min(centredLeft, rightEdge - groupWidth))
   return {
     tabs: { left, width: sizes.tabs },
     search: { left: left + sizes.tabs + INNER, width: circle },

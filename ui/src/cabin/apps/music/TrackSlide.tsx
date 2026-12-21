@@ -3,31 +3,32 @@ import './trackChange.css'
 import type { ShownTrack, TrackTransition } from './useTrackTransition'
 
 /**
- * A track's lines (`render` draws them; `null` is Not Playing). On a track change the old lines slide out
- * and the new ones in: to the left, or to the right after Previous. Spans throughout, so it can sit inside
- * a button; `className` styles the stack, `layerClassName` each track's lines.
+ * 一首歌的文字行（由 render 繪出；傳入 null 代表未在播放）。
+ * 換曲時舊行滑出、新行滑入，方向由 transition 決定。
+ *
+ * 全程用 span，因此可以放進按鈕裏面。className 修飾整個疊層，
+ * layerClassName 修飾每一首歌的那一層。
  */
-export function TrackSlide({
-  transition: { shown, leaving, direction },
-  className,
-  layerClassName,
-  render,
-}: {
+export function TrackSlide(props: {
   transition: TrackTransition
   className: string
   layerClassName: string
   render(track: ShownTrack | null): ReactNode
 }) {
-  const layer = (state: 'entering' | 'leaving' | null) =>
-    `track-slide-layer ${layerClassName}${state ? ` ${state}` : ''}`
+  const { transition, className, layerClassName, render } = props
+  const { shown, leaving, direction } = transition
+
+  const layerClass = (state: 'entering' | 'leaving' | null): string =>
+    state ? `track-slide-layer ${layerClassName} ${state}` : `track-slide-layer ${layerClassName}`
+
   return (
     <span className={`track-slide ${direction} ${className}`}>
-      {leaving && (
-        <span key={`out:${leaving.track?.key ?? 'none'}`} className={layer('leaving')}>
+      {leaving ? (
+        <span key={`out:${leaving.track?.key ?? 'none'}`} className={layerClass('leaving')}>
           {render(leaving.track)}
         </span>
-      )}
-      <span key={shown?.key ?? 'none'} className={layer(leaving ? 'entering' : null)}>
+      ) : null}
+      <span key={shown?.key ?? 'none'} className={layerClass(leaving ? 'entering' : null)}>
         {render(shown)}
       </span>
     </span>
