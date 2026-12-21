@@ -1,11 +1,38 @@
-/* The Settings app (SettingsApp.tsx): iOS 26's Settings, sized for the cab (about 1.35 px per iPhone point:
-   52 pt rows are 70 px, 17 pt text is 24 px), in Apple's colours (shell/apple.css). */
+/* YestPlay Settings — deep-petrol cabin theme.
+   Surfaces and text come from the shell's --apple-* variables, so the light
+   appearance stays light; petrol is mixed in as a tint, never painted over.
+   Ice cyan (#38bdf8) marks anything tappable or selected, amber (#f5b942)
+   marks live status (the EQ curve, the brightness level). Rows are at
+   least 70px tall with text at least 24px, sized to read at arm's length
+   in the cab. Motion is transform/opacity only, 150–250ms, with a 160ms
+   press response. */
 
 .settings-app {
+  --yp-accent: #38bdf8;
+  --yp-accent-fill: rgb(56 189 248 / 0.16);
+  --yp-accent-fill-strong: rgb(56 189 248 / 0.28);
+  --yp-status: #f5b942;
+  --yp-status-fill: rgb(245 185 66 / 0.18);
+  --yp-radius: 28px;
+  --yp-surface: var(--apple-background);
+  --yp-card: var(--apple-card);
+  --yp-line: var(--apple-separator);
+  --yp-press: transform 160ms var(--motion-ease, ease), opacity 160ms var(--motion-ease, ease);
+
   border-radius: var(--panel-radius);
-  background: var(--apple-background);
+  background: var(--yp-surface);
   color: var(--apple-label);
   overflow: hidden;
+}
+
+/* Petrol tint, mixed into the shell colours where the engine allows it;
+   without color-mix the plain --apple-* values above stand. */
+@supports (background: color-mix(in srgb, red 50%, blue)) {
+  .settings-app {
+    --yp-surface: color-mix(in srgb, var(--apple-background) 93%, #0b3b4d);
+    --yp-card: color-mix(in srgb, var(--apple-card) 94%, #0e7490);
+    --yp-line: color-mix(in srgb, var(--apple-separator) 82%, #38bdf8);
+  }
 }
 
 .settings-page {
@@ -13,30 +40,31 @@
   inset: 0;
 }
 
-/* A page pushed on slides in from the right; going back, the list comes in from the left. */
+/* Pushed pages slide in from the right; going back, the list returns from
+   the left. Short travel, mostly a fade — the cab screen is small. */
 .settings-page.went-in {
-  animation: settings-in var(--motion-duration) var(--motion-ease) both;
+  animation: settings-in 220ms var(--motion-ease, ease) both;
 }
 
 .settings-page.went-back {
-  animation: settings-back var(--motion-duration) var(--motion-ease) both;
+  animation: settings-back 220ms var(--motion-ease, ease) both;
 }
 
 @keyframes settings-in {
   from {
-    transform: translateX(36%);
+    transform: translateX(48px);
     opacity: 0;
   }
 }
 
 @keyframes settings-back {
   from {
-    transform: translateX(-24%);
+    transform: translateX(-32px);
     opacity: 0;
   }
 }
 
-/* The content, scrolling under the bar. */
+/* Scrolling content passes under the bar. */
 .settings-scroll {
   position: absolute;
   inset: 0;
@@ -52,7 +80,8 @@
   padding-top: 26px;
 }
 
-/* The list's large title (its height is LARGE_TITLE_HEIGHT in SettingsApp.tsx). */
+/* Large title. Its rendered height (46px × 1.22 ≈ 56px) is the
+   LARGE_TITLE_HEIGHT the scroll handler compares against — keep in step. */
 .settings-large-title {
   flex: none;
   margin: 0 0 -14px 6px;
@@ -62,7 +91,7 @@
   letter-spacing: -0.01em;
 }
 
-/* The bar: the back button, and the page's title centred. */
+/* Top bar: back button left, page title centred, both over the scroll. */
 .settings-bar {
   position: absolute;
   top: 0;
@@ -75,16 +104,16 @@
   pointer-events: none;
 }
 
-/* iOS 26's edge: what scrolls under the bar fades into the background and blurs. */
+/* Once scrolled, content fades and blurs away beneath the bar. */
 .settings-bar::before {
   content: '';
   position: absolute;
   inset: 0 0 -28px;
-  background: linear-gradient(var(--apple-background) 40%, transparent);
+  background: linear-gradient(var(--yp-surface) 40%, transparent);
   backdrop-filter: blur(10px);
   mask-image: linear-gradient(#000 55%, transparent);
   opacity: 0;
-  transition: opacity 200ms var(--motion-ease);
+  transition: opacity 200ms var(--motion-ease, ease);
 }
 
 .settings-bar.scrolled::before {
@@ -99,14 +128,14 @@
   font-weight: 650;
   white-space: nowrap;
   opacity: 0;
-  transition: opacity 200ms var(--motion-ease);
+  transition: opacity 200ms var(--motion-ease, ease);
 }
 
 .settings-bar-title.shown {
   opacity: 1;
 }
 
-/* Back: iOS 26's round glass button. */
+/* Back: a round raised button, ice-tinted ring so it reads as tappable. */
 .shell .settings-back {
   position: relative;
   width: 60px;
@@ -115,16 +144,18 @@
   display: grid;
   place-items: center;
   padding-right: 3px;
-  background: var(--apple-card);
+  background: var(--yp-card);
   color: var(--apple-label);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.1),
+    inset 0 0 0 1px var(--yp-line),
     var(--shadow-raised);
   pointer-events: auto;
+  transition: var(--yp-press);
 }
 
 .shell .settings-back:active {
-  background: var(--apple-card-raised);
+  background: var(--yp-accent-fill-strong);
+  transform: scale(0.94);
 }
 
 .settings-group {
@@ -136,22 +167,24 @@
 
 .settings-group-header {
   margin: 0 22px;
-  font-size: calc(21px * var(--text-scale, 1));
-  font-weight: 600;
+  font-size: calc(24px * var(--text-scale, 1));
+  font-weight: 650;
+  letter-spacing: 0.02em;
   color: var(--apple-label-secondary);
 }
 
 .settings-group-footer {
   margin: 0 22px;
-  font-size: calc(19px * var(--text-scale, 1));
+  font-size: calc(24px * var(--text-scale, 1));
   line-height: 1.35;
   color: var(--apple-label-secondary);
 }
 
-/* A card of rows, each but the first with a separator that starts under its text. */
+/* One card shape for every group: same radius, same petrol-tinted edge. */
 .settings-card {
-  border-radius: 34px;
-  background: var(--apple-card);
+  border-radius: var(--yp-radius);
+  background: var(--yp-card);
+  box-shadow: inset 0 0 0 1px var(--yp-line);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -161,6 +194,7 @@
   position: relative;
 }
 
+/* Hairline between rows, starting under the text rather than the tile. */
 .settings-card > * + *::before {
   content: '';
   position: absolute;
@@ -168,7 +202,7 @@
   left: 22px;
   right: 0;
   height: 1px;
-  background: var(--apple-separator);
+  background: var(--yp-line);
 }
 
 .settings-card > .with-tile + *::before,
@@ -193,17 +227,33 @@
   padding-left: 18px;
 }
 
+/* Pressed rows answer at once: ice wash plus a slight settle. */
+.shell button.settings-row {
+  transition: var(--yp-press);
+}
+
 .shell button.settings-row:active {
-  background: var(--apple-card-raised);
+  background: var(--yp-accent-fill);
+  transform: scale(0.99);
+}
+
+.shell button.settings-row:focus-visible,
+.shell .settings-back:focus-visible,
+.shell .appearance-choice:focus-visible,
+.shell .wallpaper-choice:focus-visible,
+.shell .eq-track-play:focus-visible {
+  outline: 3px solid var(--yp-accent);
+  outline-offset: -3px;
 }
 
 .settings-tile {
   flex: none;
   width: 40px;
   height: 40px;
-  border-radius: 11px;
+  border-radius: 12px;
   display: grid;
   place-items: center;
+  color: #fff;
 }
 
 .settings-label {
@@ -226,7 +276,7 @@
   color: var(--apple-label-tertiary);
 }
 
-/* iOS 26's switch: a pill with a wide white thumb, green when on. */
+/* Switch: a pill with a wide thumb; ice when on, like every selection. */
 .apple-switch {
   flex: none;
   position: relative;
@@ -234,11 +284,10 @@
   height: 38px;
   border-radius: 19px;
   background: var(--apple-fill);
-  transition: background 250ms var(--motion-ease);
 }
 
 .apple-switch.on {
-  background: var(--apple-green);
+  background: var(--yp-accent);
 }
 
 .apple-switch-thumb {
@@ -252,14 +301,15 @@
   box-shadow:
     0 1px 2px rgb(0 0 0 / 0.12),
     0 3px 8px rgb(0 0 0 / 0.16);
-  transition: transform 300ms var(--motion-ease);
+  transition: transform 200ms var(--motion-ease, ease);
 }
 
 .apple-switch.on .apple-switch-thumb {
   transform: translateX(26px);
 }
 
-/* Appearance: Light and Dark side by side, each a picture of the screen, its name and a round tick. */
+/* Appearance: light and dark side by side, each a miniature of the screen
+   with its name and a round tick under it. */
 .appearance-choices {
   display: flex;
   justify-content: center;
@@ -274,6 +324,12 @@
   gap: 12px;
   background: transparent;
   color: var(--apple-label);
+  transition: var(--yp-press);
+}
+
+.shell .appearance-choice:active {
+  transform: scale(0.97);
+  opacity: 0.85;
 }
 
 .screen-picture {
@@ -282,19 +338,24 @@
   aspect-ratio: 16 / 9;
   border-radius: 16px;
   overflow: hidden;
-  box-shadow: 0 0 0 1px var(--apple-separator);
+  box-shadow: 0 0 0 1px var(--yp-line);
+}
+
+/* The chosen appearance is ringed in ice, matching its tick. */
+.appearance-choice[aria-pressed='true'] .screen-picture {
+  box-shadow: 0 0 0 3px var(--yp-accent);
 }
 
 .screen-picture.light {
   --picture-glass: rgb(255 255 255 / 0.62);
-  --picture-widget: rgb(255 255 255 / 0.82);
-  background: linear-gradient(155deg, #bcd8ff, #f3ddff 70%, #ffe9d6);
+  --picture-widget: rgb(255 255 255 / 0.85);
+  background: linear-gradient(155deg, #cdeffd, #e6f4f1 62%, #fdf3e0);
 }
 
 .screen-picture.dark {
-  --picture-glass: rgb(255 255 255 / 0.14);
-  --picture-widget: rgb(44 44 48 / 0.88);
-  background: linear-gradient(155deg, #1d3160, #160f2c 65%, #050508);
+  --picture-glass: rgb(56 189 248 / 0.16);
+  --picture-widget: rgb(10 44 58 / 0.9);
+  background: linear-gradient(155deg, #0d3d52, #082a3a 58%, #04161f);
 }
 
 .screen-picture-sidebar {
@@ -327,8 +388,8 @@
 }
 
 .appearance-name {
-  font-size: calc(22px * var(--text-scale, 1));
-  font-weight: 500;
+  font-size: calc(24px * var(--text-scale, 1));
+  font-weight: 550;
 }
 
 .settings-radio {
@@ -342,11 +403,11 @@
 }
 
 .settings-radio.on {
-  background: var(--apple-blue);
+  background: var(--yp-accent);
   box-shadow: none;
 }
 
-/* Wallpaper: every wallpaper, the chosen one ringed in blue. */
+/* Wallpaper: three across, the chosen one ringed in ice. */
 .wallpaper-choices {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -360,7 +421,13 @@
   gap: 12px;
   background: transparent;
   color: var(--apple-label-secondary);
-  font-size: calc(20px * var(--text-scale, 1));
+  font-size: calc(24px * var(--text-scale, 1));
+  transition: var(--yp-press);
+}
+
+.shell .wallpaper-choice:active {
+  transform: scale(0.97);
+  opacity: 0.85;
 }
 
 .wallpaper-choice img,
@@ -371,7 +438,6 @@
   border-radius: 16px;
   outline: 3px solid transparent;
   outline-offset: 4px;
-  transition: outline-color 200ms var(--motion-ease);
 }
 
 .wallpaper-thumbnail-empty {
@@ -380,18 +446,19 @@
 
 .wallpaper-choice[aria-pressed='true'] img,
 .wallpaper-choice[aria-pressed='true'] .wallpaper-thumbnail-empty {
-  outline-color: var(--apple-blue);
+  outline-color: var(--yp-accent);
 }
 
 .wallpaper-choice[aria-pressed='true'] .wallpaper-name {
   color: var(--apple-label);
+  font-weight: 650;
 }
 
-/* The Equalizer (iOS 27's AirPods one): a blue tick on the row picked. */
+/* The picked equalizer preset carries an ice tick. */
 .settings-check {
   flex: none;
   display: flex;
-  color: var(--apple-blue);
+  color: var(--yp-accent);
 }
 
 .settings-check svg {
@@ -399,7 +466,7 @@
   height: 26px;
 }
 
-/* The track playing, to hear the tone by: its cover, title and artist, and a round button to play or pause. */
+/* Now playing, to hear the tone by: cover, title, artist, round play key. */
 .eq-track {
   display: flex;
   align-items: center;
@@ -442,12 +509,12 @@
 }
 
 .eq-track-title {
-  font-weight: 600;
+  font-weight: 650;
   color: var(--apple-label);
 }
 
 .eq-track-by {
-  color: var(--apple-label);
+  color: var(--apple-label-secondary);
 }
 
 .shell .eq-track-play {
@@ -457,8 +524,14 @@
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: rgb(0 136 255 / 0.14);
-  color: var(--apple-blue);
+  background: var(--yp-accent-fill);
+  color: var(--yp-accent);
+  transition: var(--yp-press);
+}
+
+.shell .eq-track-play:active {
+  background: var(--yp-accent-fill-strong);
+  transform: scale(0.94);
 }
 
 .shell .eq-track-play:disabled {
@@ -466,8 +539,8 @@
   color: var(--apple-label-tertiary);
 }
 
-/* The graph: the bands' dashed lines (the middle one's column shaded), the music's waveform, the curve and
-   its points (Custom), and the bands' names under them. */
+/* EQ graph: dashed band lines over a shaded middle column, the music's
+   waveform in ice, the tone curve in amber — amber is live status. */
 .eq-graph {
   display: block;
   width: 100%;
@@ -483,8 +556,8 @@
 }
 
 .eq-column-middle {
-  stop-color: var(--apple-fill-tertiary);
-  stop-opacity: 1;
+  stop-color: var(--yp-accent);
+  stop-opacity: 0.14;
 }
 
 .eq-band-line {
@@ -493,26 +566,23 @@
   stroke-dasharray: 5 7;
 }
 
-/* The waveform's bars, easing from one measure to the next (the host's come 20 times a second). */
+/* Waveform bars take the host's 20Hz updates as they come. */
 .eq-waveform rect {
-  fill: var(--apple-blue);
-  transition:
-    y 80ms linear,
-    height 80ms linear;
+  fill: var(--yp-accent);
+  opacity: 0.55;
 }
 
 .eq-curve {
   fill: none;
-  stroke: rgb(150 226 130);
+  stroke: var(--yp-status);
   stroke-width: 6;
   stroke-linecap: round;
 }
 
 .eq-point {
-  fill: rgb(150 226 130);
+  fill: var(--yp-status);
   stroke: #fff;
   stroke-width: 3;
-  transition: r 150ms var(--motion-ease);
 }
 
 .eq-point.dragged {
@@ -521,42 +591,33 @@
 
 .eq-band-name {
   fill: var(--apple-label-tertiary);
-  font-size: calc(22px * var(--text-scale, 1));
+  font-size: calc(24px * var(--text-scale, 1));
   letter-spacing: 0.06em;
   text-transform: uppercase;
   text-anchor: middle;
 }
 
-/* A row that does something (Reset): the label in blue, centred; grey while there's nothing to do. */
+/* A row that acts (Reset): centred ice label, greyed when there is
+   nothing to do. */
 .shell button.settings-row.settings-action {
   justify-content: center;
-  color: var(--apple-blue);
-}
-
-.shell button.settings-row.settings-action.destructive {
-  color: var(--apple-red);
-}
-
-/* An app's own icon as its row's tile (Safari's). */
-.settings-app-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
+  color: var(--yp-accent);
+  font-weight: 600;
 }
 
 .shell button.settings-row.settings-action:disabled {
   color: var(--apple-label-tertiary);
 }
 
-/* Text Size: its own text at the size chosen (over the card, as iOS's), and the slider between a small and a
-   large A (those two fixed: they show the range, whatever the size). */
+/* Text size: a sample sentence at the chosen size over the card, then the
+   slider between a small and a large A. The two A's are fixed — they show
+   the range, whatever size is chosen. */
 .text-size-about {
   margin: 8px 22px 26px;
   font-size: calc(26px * var(--text-scale, 1));
   line-height: 1.3;
   text-align: center;
   color: var(--apple-label);
-  transition: font-size 150ms var(--motion-ease);
 }
 
 .text-size-row {
@@ -564,22 +625,25 @@
   align-items: center;
   gap: 26px;
   padding: 18px 28px;
+  min-height: 70px;
 }
 
 .text-size-a {
   flex: none;
-  font-weight: 500;
+  font-weight: 550;
   color: var(--apple-label);
 }
 
 .text-size-a.small {
-  font-size: 22px;
+  font-size: 24px;
 }
 
 .text-size-a.large {
-  font-size: 38px;
+  font-size: 40px;
 }
 
+/* Shared slider track (text size and brightness): a tall touch strip so a
+   finger in a moving cab still lands on it, a 44px thumb on a thick line. */
 .text-size-track {
   position: relative;
   flex: 1;
@@ -591,11 +655,11 @@
 
 .text-size-line {
   position: absolute;
-  top: calc(50% - 1.5px);
+  top: calc(50% - 3px);
   left: 0;
   right: 0;
-  height: 3px;
-  border-radius: 1.5px;
+  height: 6px;
+  border-radius: 3px;
   background: var(--apple-fill-secondary);
 }
 
@@ -617,39 +681,54 @@
   border-radius: 50%;
   background: #fff;
   box-shadow:
-    0 1px 2px rgb(0 0 0 / 0.12),
-    0 3px 10px rgb(0 0 0 / 0.2);
+    0 0 0 2px var(--yp-accent),
+    0 3px 10px rgb(0 0 0 / 0.22);
   transform: translate(-50%, -50%);
-  transition:
-    left 150ms var(--motion-ease),
-    transform 150ms var(--motion-ease);
+  transition: transform 160ms var(--motion-ease, ease);
 }
 
-/* Dragged, the thumb is under the finger at once (no easing after it); let go, it eases onto its step. */
-/* Brightness (SettingsApp.tsx): Text Size's track, filled up to the thumb, between two suns. */
+/* Held, the thumb swells a touch and follows the finger with no lag. */
+.text-size-track.dragging .text-size-thumb {
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+/* Brightness reuses the track: amber fill up to the thumb (a live level),
+   between two suns. */
 .brightness-sun {
   display: grid;
   flex: none;
   place-items: center;
   width: 38px;
-  color: var(--apple-label);
+  color: var(--yp-status);
 }
 
 .brightness-fill {
   position: absolute;
-  top: calc(50% - 1.5px);
+  top: calc(50% - 3px);
   left: 0;
-  height: 3px;
-  border-radius: 1.5px;
-  background: var(--apple-blue);
-  transition: width 150ms var(--motion-ease);
+  height: 6px;
+  border-radius: 3px;
+  background: var(--yp-status);
 }
 
-.text-size-track.dragging .brightness-fill {
-  transition: none;
-}
+/* Reduced motion: pages and presses land instantly, nothing slides. */
+@media (prefers-reduced-motion: reduce) {
+  .settings-page.went-in,
+  .settings-page.went-back {
+    animation: none;
+  }
 
-.text-size-track.dragging .text-size-thumb {
-  transform: translate(-50%, -50%) scale(1.08);
-  transition: transform 150ms var(--motion-ease);
+  .settings-app *,
+  .settings-app *::before,
+  .settings-app *::after {
+    transition: none !important;
+  }
+
+  .shell .settings-back:active,
+  .shell button.settings-row:active,
+  .shell .appearance-choice:active,
+  .shell .wallpaper-choice:active,
+  .shell .eq-track-play:active {
+    transform: none;
+  }
 }
