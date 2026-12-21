@@ -1,17 +1,18 @@
-//! What of a map the player's game has: ATS's base map holds every state's roads, junctions, terrain and buildings,
-//! each guarded by the map DLCs it needs (a road into Washington is there for a player without Washington, hidden
-//! in the game). The game's guards are numbers into its own list of names (`dlc_<state>`, or `dlc_<state>_and_
-//! <state>` for what two states share), each state by its `country_code`; a state the game has is one whose cities
-//! are defined (each state's DLC adds its own `def/city.<dlc>.sii`; the base game, California's).
+//! 玩家的遊戲實際擁有哪些地圖內容。ATS 的基礎地圖收錄了每個州的道路、路口、
+//! 地形與建築，各自由所需的地圖 DLC 把關（通往華盛頓州的道路，對未擁有該 DLC
+//! 的玩家也存在於地圖中，只是在遊戲內隱藏）。把關編號對應遊戲自家的一份名稱
+//! 清單（`dlc_<state>`，兩州共用的內容則為 `dlc_<state>_and_<state>`），每個州
+//! 以其 `country_code` 識別；而一個州是否為遊戲所擁有，視乎其城市有否定義
+//! （每個州的 DLC 帶來自己的 `def/city.<dlc>.sii`，基礎遊戲則帶來加州的）。
 //!
-//! The list is only in the game's executable (`amtrucks.exe`; no def file has it), so it's read from there on every
-//! build ([`read_guards`]): the run of its names, guard 1 the first, 0 the base game's (57 names in 1.61.3.18 and
-//! 1.62.1.1, the same; checked 2026-10-28 against the map, each guard's roads in its states). The guard is an
-//! item's flags' second byte for junctions, map areas, overlays and companies, a road's own (its data's); terrain,
-//! buildings, models and the like have none the map shows, so they're kept or not by the state they lie in. Every
-//! visible road in a state the game hasn't is guarded (the unguarded there are hidden template roads). A guard past
-//! the list (the map has some, for states not out yet) is a DLC no one has. Two states' guards are taken to need
-//! both, so that no road shows that the player can't drive.
+//! 那份清單只存在於遊戲執行檔（`amtrucks.exe`，沒有 def 檔案收錄），因此每次
+//! 建置都從執行檔讀取（見 [`read_guards`]）：清單是一串連續的名稱，把關 1 是
+//! 第一個，0 屬基礎遊戲。把關編號的位置：路口、地圖區域、覆蓋圖與公司的在
+//! 物件 flags 的第二個位元組，道路的在它自己的資料裡；地形、建築、模型之類
+//! 沒有地圖可見的把關編號，改以它們所在的州決定去留。玩家未擁有之州裡，每條
+//! 可見道路都有把關（該處無把關的是隱藏的範本道路）。超出清單範圍的把關編號
+//! （地圖確有這類，屬尚未推出的州）視為無人擁有的 DLC。兩州共用的把關視為
+//! 兩州都要擁有，確保不會顯示玩家走不了的道路。
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,36 +22,45 @@ use crate::sector::ItemData;
 use crate::sii;
 use crate::world::Map;
 
-/// The game's list of its map DLCs' guards, from its executable's bytes, in its order (guard `n` the `n - 1`th):
-/// the one run of NUL-ended names `dlc_<xx>` and `dlc_<xx>_and_<yy>` (two-letter state codes) in it, at least two
-/// long. `None` if there's none, or more than one: then it isn't known which is the list.
+/// 一個名稱是否為把關名稱：`dlc_` 後接以 `_and_` 相連的兩字母小寫州代碼。
+fn is_guard_name(name: &[u8]) -> bool {
+    let Some(codes) = name.strip_prefix(b"dlc_") else { return false };
+    let codes: Vec<&[u8]> = split_state_codes(codes);
+    !codes.is_empty() && codes.iter().all(|code| code.len() == 2 && code.iter().all(u8::is_ascii_lowercase))
+}
+
+/// 由 `start` 起收集一串以 NUL 分隔的把關名稱，回傳名稱與掃描停下的位置。
+fn collect_guard_run(executable: &[u8], start: usize) -> (Vec<String>, usize) {
+    let mut run = Vec::new();
+    let mut next = start;
+    while let Some(end) = executable[next..].iter().position(|b| *b == 0).map(|i| next + i) {
+        let name = &executable[next..end];
+        if !is_guard_name(name) {
+            break;
+        }
+        run.push(String::from_utf8_lossy(name).into_owned());
+        next = end;
+        while executable.get(next) == Some(&0) {
+            next += 1;
+        }
+    }
+    (run, next)
+}
+
+/// 遊戲的地圖 DLC 把關清單，取自其執行檔的位元組，按原有次序排列
+/// （把關 `n` 即第 `n - 1` 個）：執行檔中唯一一串以 NUL 結尾的
+/// `dlc_<xx>` 與 `dlc_<xx>_and_<yy>` 名稱（兩字母州代碼），長度至少為二。
+/// 若找不到或多於一串，則回傳 `None`：無從得知哪一串才是清單。
 pub fn read_guards(executable: &[u8]) -> Option<Vec<String>> {
-    let is_guard = |name: &[u8]| {
-        let Some(codes) = name.strip_prefix(b"dlc_") else { return false };
-        let codes: Vec<&[u8]> = split_and(codes);
-        !codes.is_empty() && codes.iter().all(|code| code.len() == 2 && code.iter().all(u8::is_ascii_lowercase))
-    };
     let mut runs: Vec<Vec<String>> = Vec::new();
     let mut at = 0;
-    while let Some(found) = find(&executable[at..], b"dlc_").map(|i| at + i) {
-        // A name starts after a NUL (strings end in NULs, padded with more).
+    while let Some(found) = find_bytes(&executable[at..], b"dlc_").map(|i| at + i) {
+        // 名稱之前必須是 NUL（字串以 NUL 結尾，並以更多 NUL 填充）。
         if found > 0 && executable[found - 1] != 0 {
             at = found + 1;
             continue;
         }
-        let mut run = Vec::new();
-        let mut next = found;
-        while let Some(end) = executable[next..].iter().position(|b| *b == 0).map(|i| next + i) {
-            let name = &executable[next..end];
-            if !is_guard(name) {
-                break;
-            }
-            run.push(String::from_utf8_lossy(name).into_owned());
-            next = end;
-            while executable.get(next) == Some(&0) {
-                next += 1;
-            }
-        }
+        let (run, next) = collect_guard_run(executable, found);
         at = next.max(found + 1);
         if run.len() >= 2 {
             runs.push(run);
@@ -59,11 +69,11 @@ pub fn read_guards(executable: &[u8]) -> Option<Vec<String>> {
     (runs.len() == 1).then(|| runs.remove(0))
 }
 
-/// `a_and_b_and_c` as `[a, b, c]`.
-fn split_and(codes: &[u8]) -> Vec<&[u8]> {
+/// 把 `a_and_b_and_c` 拆成 `[a, b, c]`。
+fn split_state_codes(codes: &[u8]) -> Vec<&[u8]> {
     let mut parts = Vec::new();
     let mut rest = codes;
-    while let Some(i) = find(rest, b"_and_") {
+    while let Some(i) = find_bytes(rest, b"_and_") {
         parts.push(&rest[..i]);
         rest = &rest[i + 5..];
     }
@@ -71,20 +81,20 @@ fn split_and(codes: &[u8]) -> Vec<&[u8]> {
     parts
 }
 
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|window| window == needle)
 }
 
-/// Which guards and which countries (states) the player's game has.
+/// 玩家的遊戲擁有哪些把關、哪些國家（州）。
 #[derive(Debug, Clone)]
 pub struct Owned {
-    /// By guard: whether the game has everything it needs.
-    guards: [bool; 256],
-    /// By country id (as the map's nodes give them): whether the game has the country.
-    countries: [bool; 256],
+    /// 以把關編號為索引：遊戲是否擁有它所需的全部內容。
+    guard_owned: [bool; 256],
+    /// 以國家 id 為索引（如地圖節點所給）：遊戲是否擁有該國。
+    country_owned: [bool; 256],
 }
 
-/// A country as the game defines it: its id (the map's nodes'), code (`NV`) and name (`nevada`).
+/// 遊戲定義的一個國家：其 id（地圖節點所用）、代碼（如 `NV`）與名稱（如 `nevada`）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct Country {
     pub id: u8,
@@ -93,7 +103,7 @@ pub struct Country {
 }
 
 impl Owned {
-    /// What the player's game has, by its guards' names (its executable's: [`read_guards`]).
+    /// 玩家的遊戲擁有什麼，按其把關名稱判斷（取自執行檔：見 [`read_guards`]）。
     pub fn read(files: &GameFiles, guards: &[String]) -> Result<Self, FileError> {
         let countries = read_countries(files)?;
         let with_cities: HashSet<String> = sii::read_family(files, "/def", "city")?
@@ -103,84 +113,94 @@ impl Owned {
         Ok(Self::from_parts(guards, &countries, &with_cities))
     }
 
-    /// From the guards' names, the game's countries, and the names of those with cities.
+    /// 由把關名稱、遊戲的國家清單，以及有城市定義的國家名稱組裝。
     pub fn from_parts(guards: &[impl AsRef<str>], countries: &[Country], with_cities: &HashSet<String>) -> Self {
-        let mut owned = [false; 256];
+        let mut owned_countries = [false; 256];
         let by_code: HashMap<String, &Country> = countries.iter().map(|c| (c.code.to_lowercase(), c)).collect();
         for country in countries {
-            owned[country.id as usize] = with_cities.contains(&country.name);
+            owned_countries[country.id as usize] = with_cities.contains(&country.name);
         }
-        let mut by_guard = [false; 256];
-        by_guard[0] = true;
-        for (index, name) in guards.iter().enumerate().take(255) {
-            let Some(codes) = name.as_ref().strip_prefix("dlc_") else { continue };
-            // Every state it names, each one the game has.
-            by_guard[index + 1] =
-                codes.split("_and_").all(|code| by_code.get(code).is_some_and(|country| owned[country.id as usize]));
+        let mut owned_guards = [false; 256];
+        owned_guards[0] = true;
+        // 把關 1 起逐個判斷：它提到的每個州，遊戲都要擁有。
+        for (slot, name) in owned_guards.iter_mut().skip(1).zip(guards.iter()) {
+            if let Some(codes) = name.as_ref().strip_prefix("dlc_") {
+                *slot = codes
+                    .split("_and_")
+                    .all(|code| by_code.get(code).is_some_and(|country| owned_countries[country.id as usize]));
+            }
         }
-        Self { guards: by_guard, countries: owned }
+        Self { guard_owned: owned_guards, country_owned: owned_countries }
     }
 
     pub fn guard(&self, guard: u8) -> bool {
-        self.guards[guard as usize]
+        self.guard_owned[guard as usize]
     }
 
-    /// Whether the game has the country `id` (0, none: kept).
+    /// 遊戲是否擁有國家 `id`（0 表示沒有國家：保留）。
     pub fn country(&self, id: u8) -> bool {
-        id == 0 || self.countries[id as usize]
+        id == 0 || self.country_owned[id as usize]
     }
 }
 
-/// The game's countries (`def/country.sii`, its includes, and every `country.*.sii` a DLC or mod adds).
+/// 遊戲的國家清單（`def/country.sii`、其 include 的檔案，以及 DLC 或 mod
+/// 帶來的每個 `country.*.sii`）。
 pub fn read_countries(files: &GameFiles) -> Result<Vec<Country>, FileError> {
     let units = sii::read_family(files, "/def", "country")?;
-    Ok(units
-        .iter()
-        .filter(|unit| unit.class == "country_data")
-        .filter_map(|unit| {
-            let name = unit.name.strip_prefix("country.data.")?.to_owned();
-            let id = unit.get("country_id")?.split_whitespace().next()?.parse().ok()?;
-            let code = unit.get("country_code")?.trim_matches('"').to_owned();
-            Some(Country { id, code, name })
-        })
-        .collect())
+    let mut countries = Vec::new();
+    for unit in units.iter().filter(|unit| unit.class == "country_data") {
+        let (Some(name), Some(id), Some(code)) = (
+            unit.name.strip_prefix("country.data."),
+            unit.get("country_id").and_then(|value| value.split_whitespace().next()).and_then(|word| word.parse().ok()),
+            unit.get("country_code"),
+        ) else {
+            continue;
+        };
+        countries.push(Country { id, code: code.trim_matches('"').to_owned(), name: name.to_owned() });
+    }
+    Ok(countries)
 }
 
-/// What [`keep_owned`] took out of the map: by its guard, and by the state it lies in.
+/// [`keep_owned`] 從地圖移除了多少：按把關移除的，與按所在州移除的。
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Dropped {
     pub guarded: usize,
     pub elsewhere: usize,
 }
 
-/// The map as the player's game has it: items whose guard needs a DLC it hasn't left out, and the unguarded
-/// (terrain, buildings, models…) lying in a state it hasn't (by `countries`, the map's countries grid).
+/// 一個物件的把關編號（如有）與它是否被遊戲隱藏。
+fn item_guard(data: &ItemData) -> (Option<u8>, bool) {
+    match data {
+        ItemData::Road { flags, .. }
+        | ItemData::Prefab { flags, .. }
+        | ItemData::MapArea { flags, .. }
+        | ItemData::MapOverlay { flags, .. } => (Some(flags.dlc_guard), flags.hidden),
+        ItemData::Company { dlc_guard, .. } => (Some(*dlc_guard), false),
+        _ => (None, false),
+    }
+}
+
+/// 把地圖修剪成玩家的遊戲所擁有的樣子：把關需要未擁有 DLC 的物件移除；
+/// 無把關的物件（地形、建築、模型等）若位於未擁有的州（按 `countries`
+/// 國家網格判斷）亦移除。
 pub fn keep_owned(map: &mut Map, owned: &Owned, countries: &Countries) -> Dropped {
     let mut dropped = Dropped::default();
     let in_owned = |x: f32, z: f32| owned.country(countries.at(x, z));
     map.items.retain(|item| {
-        let (guard, hidden) = match &item.data {
-            ItemData::Road { flags, .. }
-            | ItemData::Prefab { flags, .. }
-            | ItemData::MapArea { flags, .. }
-            | ItemData::MapOverlay { flags, .. } => (Some(flags.dlc_guard), flags.hidden),
-            ItemData::Company { dlc_guard, .. } => (Some(*dlc_guard), false),
-            _ => (None, false),
-        };
+        let (guard, hidden) = item_guard(&item.data);
         let [x0, z0, x1, z1] = item.bounds;
         let inside = in_owned((x0 + x1) / 2.0, (z0 + z1) / 2.0);
-        let keep = match guard {
-            // A hidden road, junction or map area (the game's navigation's alone, never drawn: templates in every
-            // state, unguarded) only in a state the game has, too.
-            Some(guard) if hidden => owned.guard(guard) && inside,
-            Some(guard) => owned.guard(guard),
-            None => inside,
+        // 隱藏的道路、路口或地圖區域（只供遊戲導航、從不繪製：各州都有
+        // 這類無把關的範本）還須位於遊戲擁有的州才保留。
+        let keep = match (guard, hidden) {
+            (Some(guard), true) => owned.guard(guard) && inside,
+            (Some(guard), false) => owned.guard(guard),
+            (None, _) => inside,
         };
         if !keep {
-            if guard.is_some() {
-                dropped.guarded += 1;
-            } else {
-                dropped.elsewhere += 1;
+            match guard {
+                Some(_) => dropped.guarded += 1,
+                None => dropped.elsewhere += 1,
             }
         }
         keep
@@ -198,13 +218,13 @@ pub fn keep_owned(map: &mut Map, owned: &Owned, countries: &Countries) -> Droppe
 mod tests {
     use super::*;
 
-    fn country(id: u8, code: &str, name: &str) -> Country {
+    fn make_country(id: u8, code: &str, name: &str) -> Country {
         Country { id, code: code.to_owned(), name: name.to_owned() }
     }
 
     #[test]
     fn a_guard_needs_every_state_it_names_and_a_state_needs_its_cities() {
-        let countries = [country(1, "CA", "california"), country(37, "OR", "oregon"), country(47, "WA", "washington")];
+        let countries = [make_country(1, "CA", "california"), make_country(37, "OR", "oregon"), make_country(47, "WA", "washington")];
         let with_cities: HashSet<String> = ["california", "oregon"].iter().map(|c| c.to_string()).collect();
         let owned = Owned::from_parts(&["dlc_or", "dlc_wa", "dlc_wa_and_or", "dlc_xx"], &countries, &with_cities);
         assert!(owned.guard(0), "the base game's");
@@ -222,14 +242,14 @@ mod tests {
         let mut exe = b"\x01\x02.bat\0\0\0dlc_nv\0dlc_az\0\0\0\0dlc_wa_and_or\0dlc_tx\0dlc_\0".to_vec();
         exe.extend_from_slice(b"\0\0xdlc_ca\0dlc_nope\0dlc_xx_and\0");
         assert_eq!(read_guards(&exe), Some(vec!["dlc_nv".into(), "dlc_az".into(), "dlc_wa_and_or".into(), "dlc_tx".into()]));
-        // Two lists: which is the game's isn't known.
+        // 兩串清單：無從得知哪一串是遊戲的。
         exe.extend_from_slice(b"\0dlc_ut\0dlc_id\0");
         assert_eq!(read_guards(&exe), None);
         assert_eq!(read_guards(b"\0dlc_nv\0other\0"), None, "one name is no list");
     }
 
-    /// The installed game's own list (`WESTPLAY_ATS_EXE`: its `amtrucks.exe`), as measured 2026-10-28 on 1.61.3.18
-    /// and 2026-11-04 on 1.62.1.1.
+    /// 已安裝遊戲的清單本身（`WESTPLAY_ATS_EXE`：其 `amtrucks.exe`），
+    /// 於 1.61.3.18 與 1.62.1.1 量度所得。
     #[test]
     #[ignore = "needs the game: WESTPLAY_ATS_EXE"]
     fn reads_the_games_own_list() {
@@ -237,5 +257,14 @@ mod tests {
         let guards = read_guards(&exe).expect("a list");
         assert_eq!((guards.len(), guards[0].as_str(), guards[21].as_str()), (57, "dlc_nv", "dlc_mt"));
         assert_eq!(guards[56], "dlc_sd_and_wy");
+    }
+
+    #[test]
+    fn no_bytes_and_no_guards_own_nothing_but_the_base_game() {
+        assert_eq!(read_guards(b""), None);
+        assert_eq!(read_guards(b"no guards here"), None);
+        let owned = Owned::from_parts(&[] as &[&str], &[], &HashSet::new());
+        assert!(owned.guard(0) && owned.country(0));
+        assert!(!owned.guard(1) && !owned.country(1));
     }
 }

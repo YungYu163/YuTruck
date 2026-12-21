@@ -1,6 +1,6 @@
-//! Terrain: the ground the game builds beside roads and junctions, and on its own (terrain items and
-//! bezier patches). It's a grid of quads, each painted with one of a few materials, and water (sea,
-//! lakes, rivers) is ground painted with a water material, so this is where the map finds water.
+//! 地形：遊戲在道路與路口兩側、以及獨立地形物件與貝茲曲面片上鋪設的
+//! 地面。它是一張四邊形格網，每格塗一種材質；水（海、湖、河）同樣是
+//! 塗了水材質的地面，因此地圖找水的地方就在這裡。
 
 use std::collections::HashMap;
 
@@ -10,61 +10,64 @@ use crate::sea;
 use crate::sector::{Relief, TerrainSide};
 use crate::world::TerrainProfile;
 
-/// One terrain grid: its materials and, for every quad, which of them it's painted with.
+/// 一張地形格網：材質清單，以及每格塗的是哪一種。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct QuadGrid {
-    /// Material tokens (`terrain_mat.*` in `def/world/terrain_material*.sii`); the first is the main one.
+    /// 材質 token（`def/world/terrain_material*.sii` 的 `terrain_mat.*`）；
+    /// 第一個是主材質。
     pub materials: Vec<u64>,
-    /// Quads across (away from the road or terrain's centre line).
+    /// 橫向格數（由中心線向外）。
     pub rows: u16,
-    /// Quads along.
+    /// 縱向格數（沿中心線）。
     pub cols: u16,
-    /// Per quad, an index into `materials`, column by column (see [`QuadGrid::material_at`]).
+    /// 每格一個材質索引，逐欄存放（見 [`QuadGrid::material_at`]）。
     pub quads: Vec<u8>,
-    /// Hand-sculpted vertex offsets: (x, y) of the vertex in the grid and its offset (x, y, z), metres.
+    /// 手工雕塑的頂點偏移：格網內座標 (x, y) 與偏移量 (x, y, z)，單位米。
     pub offsets: Vec<([u16; 2], [f32; 3])>,
 }
 
 impl QuadGrid {
-    /// The material of the quad at `row` (across, from the centre line out) and `col` (along).
+    /// 第 `row` 列（由中心線向外）、第 `col` 欄那格的材質。
     ///
-    /// Quads are stored column by column: measured over the whole base map, water quads' neighbours are
-    /// water far more often in that order (94% of neighbours agree) than row by row (85%).
+    /// 格子逐欄存放而非逐列：量度整張原版地圖，水格的鄰居在逐欄
+    /// 順序下同為水的比例（94%）明顯高於逐列順序（85%）。
     pub fn material_at(&self, row: u16, col: u16) -> Option<u64> {
-        let index = col as usize * self.rows as usize + row as usize;
-        let material = *self.quads.get(index)?;
-        self.materials.get(material as usize).copied()
+        let slot = col as usize * self.rows as usize + row as usize;
+        let picked = *self.quads.get(slot)?;
+        self.materials.get(picked as usize).copied()
     }
 
-    /// The runs of quads `wanted` picks (given row and column), per column: `(col, first row, last row)`.
+    /// `wanted`（以列、欄判定）挑中的格子，逐欄收成連續段：
+    /// 每段為 `(欄, 起始列, 結束列)`。
     pub fn runs(&self, wanted: impl Fn(u16, u16) -> bool) -> Vec<(u16, u16, u16)> {
-        let mut runs = Vec::new();
+        let mut found = Vec::new();
         for col in 0..self.cols {
-            let mut start = None;
+            let mut open_from: Option<u16> = None;
+            // 多走一列哨兵，令貼著末端的段也能正常收尾。
             for row in 0..=self.rows {
                 let hit = row < self.rows && wanted(row, col);
-                match (hit, start) {
-                    (true, None) => start = Some(row),
+                match (hit, open_from) {
+                    (true, None) => open_from = Some(row),
                     (false, Some(first)) => {
-                        runs.push((col, first, row - 1));
-                        start = None;
+                        found.push((col, first, row - 1));
+                        open_from = None;
                     }
                     _ => {}
                 }
             }
         }
-        runs
+        found
     }
 }
 
-/// A quad grid that can't be read: it runs past the data's end, or its quads aren't its rows times its columns.
+/// 格網讀取失敗：資料越界，或格子數目與列乘欄對不上。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GridError {
     OutOfBounds(OutOfBounds),
-    /// Every one of the 6 million grids of the base map, ProMods and the Oyuncuyusbis map has as many quads as its rows
-    /// times its columns (2026-11-12, `examples/grid_sizes`): one that hasn't is damaged or misread, and its rows and
-    /// columns, each a number of their own, can't be trusted to size its ground by (65,535 of each would be 4 billion
-    /// vertices: the review of 2026-11-11, C4a).
+    /// 原版、ProMods 與 Oyuncuyusbis 三張地圖合共約六百萬張格網，
+    /// 格子數全都等於列乘欄（2026-11-12 以 `examples/grid_sizes`
+    /// 量度）；對不上的即已損壞或讀錯，其列欄各自是獨立數字，
+    /// 不可拿來定地面大小（各 65,535 便會變成四十億個頂點）。
     Quads {
         rows: u16,
         cols: u16,
@@ -91,14 +94,38 @@ impl From<OutOfBounds> for GridError {
     }
 }
 
-/// Reads a quad grid. Normals (lighting of sculpted vertices) are stepped over.
-pub(crate) fn read_quad_grid(r: &mut Reader) -> Result<QuadGrid, GridError> {
-    let material_count = r.u16()?;
-    let mut materials = Vec::with_capacity(material_count.into());
-    for _ in 0..material_count {
+/// 讀材質清單：每種材質一個 token，後跟兩位元組旋轉值（不用，跳過）。
+fn read_materials(r: &mut Reader) -> Result<Vec<u64>, GridError> {
+    let count = r.u16()?;
+    let mut materials = Vec::with_capacity(count.into());
+    for _ in 0..count {
         materials.push(r.u64()?);
-        r.skip(2)?; // rotation
+        r.skip(2)?; // 旋轉
     }
+    Ok(materials)
+}
+
+/// 讀每格的主材質索引：每格四位元組，主材質在第一位元組的低半字節。
+fn read_quad_materials(r: &mut Reader, quad_count: u32) -> Result<Vec<u8>, GridError> {
+    let bytes = r.bytes((quad_count as usize).saturating_mul(4))?;
+    Ok(bytes.chunks_exact(4).map(|quad| quad[0] & 0x0f).collect())
+}
+
+/// 讀手工雕塑的頂點偏移；預留容量以剩餘資料量封頂，
+/// 避免損壞的計數令配置失控。
+fn read_vertex_offsets(r: &mut Reader) -> Result<Vec<([u16; 2], [f32; 3])>, GridError> {
+    let count = r.count()?;
+    let mut offsets = Vec::with_capacity((count as usize).min(r.remaining() / 0x10));
+    for _ in 0..count {
+        let vertex = [r.u16()?, r.u16()?];
+        offsets.push((vertex, [r.f32()?, r.f32()?, r.f32()?]));
+    }
+    Ok(offsets)
+}
+
+/// 讀一張四邊形格網。法線（雕塑頂點的光照）直接跳過。
+pub(crate) fn read_quad_grid(r: &mut Reader) -> Result<QuadGrid, GridError> {
+    let materials = read_materials(r)?;
     let colors = r.u16()?;
     r.skip_records(colors.into(), 4)?;
     let rows = r.u16()?;
@@ -107,43 +134,37 @@ pub(crate) fn read_quad_grid(r: &mut Reader) -> Result<QuadGrid, GridError> {
     if quad_count as usize != usize::from(rows) * usize::from(cols) {
         return Err(GridError::Quads { rows, cols, quads: quad_count });
     }
-    let bytes = r.bytes((quad_count as usize).saturating_mul(4))?;
-    // The main material is the low nibble of each quad's first byte.
-    let quads = bytes.chunks_exact(4).map(|quad| quad[0] & 0x0f).collect();
-    let offset_count = r.count()?;
-    let mut offsets = Vec::with_capacity((offset_count as usize).min(r.remaining() / 0x10));
-    for _ in 0..offset_count {
-        let vertex = [r.u16()?, r.u16()?];
-        offsets.push((vertex, [r.f32()?, r.f32()?, r.f32()?]));
-    }
+    let quads = read_quad_materials(r, quad_count)?;
+    let offsets = read_vertex_offsets(r)?;
     let normals = r.count()?;
     r.skip_records(normals, 0x10)?;
     Ok(QuadGrid { materials, rows, cols, quads, offsets })
 }
 
-/// Row widths of a side without a terrain profile, metres, from the centre line out (the game's default
-/// rows; the last repeats).
-const DEFAULT_STEPS: [f32; 15] = [1.0, 1.0, 1.0, 2.0, 6.0, 6.0, 10.0, 10.0, 10.0, 20.0, 40.0, 50.0, 50.0, 50.0, 100.0];
+/// 沒有地形剖面時各列的寬度（米），由中心線向外；這是遊戲的預設列寬，
+/// 最後一值在列數更多時重複使用。
+const FALLBACK_ROW_WIDTHS: [f32; 15] =
+    [1.0, 1.0, 1.0, 2.0, 6.0, 6.0, 10.0, 10.0, 10.0, 20.0, 40.0, 50.0, 50.0, 50.0, 100.0];
 
-/// How far from the centre line each of a side's `rows + 1` row edges is: the profile's steps (the last
-/// repeating), the outermost cut at the side's `size`.
+/// 一側 `rows + 1` 條列邊各自離中心線多遠：逐列累加剖面的步寬
+/// （最後一步重複），最外邊截在該側的 `size`。
 pub fn row_edges(steps: &[f32], size: f32, rows: u16) -> Vec<f32> {
-    let steps = if steps.is_empty() { &DEFAULT_STEPS[..] } else { steps };
+    let widths = if steps.is_empty() { &FALLBACK_ROW_WIDTHS[..] } else { steps };
     let mut edges = Vec::with_capacity(rows as usize + 1);
     let mut distance = 0.0;
     edges.push(0.0);
     for row in 0..rows as usize {
-        distance = (distance + steps[row.min(steps.len() - 1)]).min(size.max(distance));
+        distance = (distance + widths[row.min(widths.len() - 1)]).min(size.max(distance));
         edges.push(distance);
     }
     edges
 }
 
-/// The ground of one terrain side: where its vertices are and how high, as the game builds it.
+/// 一側地形的地面：各頂點的位置與高度，按遊戲本身的建法。
 pub struct SideGround {
     pub rows: u16,
     pub cols: u16,
-    /// Column by column, `rows + 1` per column (from the centre line out): x, height, z.
+    /// 逐欄存放，每欄 `rows + 1` 個（由中心線向外）：x、高度、z。
     pub vertices: Vec<[f32; 3]>,
 }
 
@@ -153,11 +174,17 @@ impl SideGround {
     }
 }
 
-/// Builds a terrain side's ground. `frames` are its curve's `cols + 1` frames; the side starts `inner`
-/// metres from the curve, on its right (`sign` 1) or left (-1). Each vertex sits at its row edge, as high
-/// as the curve plus the profile's height there (times the coefficient) plus the side's height offset,
-/// unless it was sculpted: then the grid stores its position, relative to `origin` (the strip's start
-/// node), in world axes.
+/// 剖面在某一列的高度貢獻：超出剖面長度時沿用最後一值，
+/// 再乘地形係數；沒有剖面高度時為零。
+fn profile_lift(heights: &[f32], row: usize, coefficient: f32) -> f32 {
+    heights.get(row).or(heights.last()).copied().unwrap_or(0.0) * coefficient
+}
+
+/// 建立一側地形的地面。`frames` 是其曲線的 `cols + 1` 個取樣框；
+/// 該側由離曲線 `inner` 米處開始，位於右側（`sign` 為 1）或
+/// 左側（-1）。每個頂點落在對應列邊上，高度為曲線高度加剖面
+/// 高度（乘係數）加該側高度偏移；手工雕塑過的頂點例外——
+/// 格網存的是它相對 `origin`（該段起始節點）在世界軸上的位置。
 pub fn side_ground(
     frames: &[Frame],
     inner: f32,
@@ -171,74 +198,94 @@ pub fn side_ground(
     let steps = profile.map_or(&[][..], |p| &p.steps);
     let heights = profile.map_or(&[][..], |p| &p.heights);
     let edges = row_edges(steps, side.size, grid.rows);
-    let profile_height = |row: usize| heights.get(row).or(heights.last()).copied().unwrap_or(0.0) * relief.coefficient;
     let mut vertices = Vec::with_capacity((grid.cols as usize + 1) * (grid.rows as usize + 1));
     for frame in frames.iter().take(grid.cols as usize + 1) {
         for (row, &edge) in edges.iter().enumerate() {
-            let d = sign * (inner + edge);
+            let across = sign * (inner + edge);
             vertices.push([
-                frame.point[0] + frame.right[0] * d,
-                frame.height + profile_height(row) + relief.height_offset,
-                frame.point[1] + frame.right[1] * d,
+                frame.point[0] + frame.right[0] * across,
+                frame.height + profile_lift(heights, row, relief.coefficient) + relief.height_offset,
+                frame.point[1] + frame.right[1] * across,
             ]);
         }
     }
-    let rows = grid.rows as usize + 1;
+    apply_sculpted(&mut vertices, grid, origin);
+    SideGround { rows: grid.rows, cols: grid.cols, vertices }
+}
+
+/// 把手工雕塑的頂點覆寫到已建好的地面上：存的是相對起始節點
+/// 的世界軸位置，超出格網範圍的偏移直接忽略。
+fn apply_sculpted(vertices: &mut [[f32; 3]], grid: &QuadGrid, origin: [f32; 3]) {
+    let stride = grid.rows as usize + 1;
     for &([col, row], position) in &grid.offsets {
-        if let Some(vertex) = vertices.get_mut(col as usize * rows + row as usize)
-            && (row as usize) < rows
+        if let Some(vertex) = vertices.get_mut(col as usize * stride + row as usize)
+            && (row as usize) < stride
         {
             *vertex = [origin[0] + position[0], origin[1] + position[1], origin[2] + position[2]];
         }
     }
-    SideGround { rows: grid.rows, cols: grid.cols, vertices }
 }
 
-/// A grid corner: (column, row), from 0 to `cols` and `rows`.
+/// 格網的一個角：(欄, 列)，範圍 0 至 `cols` 與 0 至 `rows`。
 pub type Corner = (u16, u16);
 
-/// The outlines of the regions of a grid's quads that are `inside`, as polygons of grid corners: each an
-/// outline and its holes. Quads that touch only at a corner are separate regions. Outlines go round the
-/// way the quads' own corners do ((c, r), (c + 1, r), (c + 1, r + 1), (c, r + 1)), holes the other way.
-pub fn region_outlines(rows: u16, cols: u16, inside: impl Fn(u16, u16) -> bool) -> Vec<Vec<Vec<Corner>>> {
-    let at = |col: i32, row: i32| {
+/// 一條有向邊：由一個格角指向相鄰格角。
+type GridEdge = (Corner, Corner);
+
+/// 收集區域的全部外向邊：每格朝向區域外的一邊，按格子自身角的
+/// 繞行方向（(c, r)、(c + 1, r)、(c + 1, r + 1)、(c, r + 1)）定向，
+/// 令區域恆在邊的左側。
+fn boundary_edges(rows: u16, cols: u16, inside: &impl Fn(u16, u16) -> bool) -> Vec<GridEdge> {
+    let member = |col: i32, row: i32| {
         col >= 0 && row >= 0 && col < i32::from(cols) && row < i32::from(rows) && inside(row as u16, col as u16)
     };
-    // Every quad's sides that face out of the region, going round as its corners do: the region on
-    // their left (+ cross product, with x the column and y the row).
-    let mut edges: Vec<(Corner, Corner)> = Vec::new();
+    let mut edges: Vec<GridEdge> = Vec::new();
     for col in 0..cols {
         for row in 0..rows {
             if !inside(row, col) {
                 continue;
             }
             let (c, r) = (i32::from(col), i32::from(row));
-            if !at(c, r - 1) {
+            if !member(c, r - 1) {
                 edges.push(((col, row), (col + 1, row)));
             }
-            if !at(c + 1, r) {
+            if !member(c + 1, r) {
                 edges.push(((col + 1, row), (col + 1, row + 1)));
             }
-            if !at(c, r + 1) {
+            if !member(c, r + 1) {
                 edges.push(((col + 1, row + 1), (col, row + 1)));
             }
-            if !at(c - 1, r) {
+            if !member(c - 1, r) {
                 edges.push(((col, row + 1), (col, row)));
             }
         }
     }
+    edges
+}
+
+/// 邊的方向向量（欄、列兩軸的分量）。
+fn edge_heading((a, b): GridEdge) -> (i32, i32) {
+    (i32::from(b.0) - i32::from(a.0), i32::from(b.1) - i32::from(a.1))
+}
+
+/// 在多條邊交匯的角上挑下一條的優先序：先取最向區域內轉的
+/// （這樣只在角上相觸的格子不會被併成同一區），其次直行，
+/// 最後向外轉。數值越小越優先。
+fn turn_priority(from: (i32, i32), to: (i32, i32)) -> i32 {
+    match from.0 * to.1 - from.1 * to.0 {
+        cross if cross > 0 => 0,
+        0 => 1,
+        _ => 2,
+    }
+}
+
+/// 把外向邊逐條接成閉合環：沿邊走到角上，按轉向優先序選下一條，
+/// 回到起點邊即成一環。每條邊只用一次。
+fn stitch_rings(edges: &[GridEdge]) -> Vec<Vec<Corner>> {
     let mut starting: HashMap<Corner, Vec<usize>> = HashMap::new();
     for (index, &(from, _)) in edges.iter().enumerate() {
         starting.entry(from).or_default().push(index);
     }
-    let direction = |(a, b): (Corner, Corner)| (i32::from(b.0) - i32::from(a.0), i32::from(b.1) - i32::from(a.1));
-    // At a corner where several sides go on, the one turning furthest towards the region first (so quads
-    // touching only at a corner aren't joined), then straight on, then away.
-    let turn = |from: (i32, i32), to: (i32, i32)| match from.0 * to.1 - from.1 * to.0 {
-        cross if cross > 0 => 0,
-        0 => 1,
-        _ => 2,
-    };
     let mut used = vec![false; edges.len()];
     let mut rings: Vec<Vec<Corner>> = Vec::new();
     for first in 0..edges.len() {
@@ -249,17 +296,17 @@ pub fn region_outlines(rows: u16, cols: u16, inside: impl Fn(u16, u16) -> bool) 
         let mut ring = vec![edges[first].0];
         let mut current = first;
         loop {
-            let at_corner = edges[current].1;
-            let heading = direction(edges[current]);
-            let next = starting[&at_corner]
+            let corner = edges[current].1;
+            let heading = edge_heading(edges[current]);
+            let next = starting[&corner]
                 .iter()
                 .copied()
                 .filter(|&edge| !used[edge] || edge == first)
-                .min_by_key(|&edge| turn(heading, direction(edges[edge])));
+                .min_by_key(|&edge| turn_priority(heading, edge_heading(edges[edge])));
             match next {
                 Some(edge) if edge == first => break,
                 Some(edge) => {
-                    ring.push(at_corner);
+                    ring.push(corner);
                     used[edge] = true;
                     current = edge;
                 }
@@ -268,36 +315,56 @@ pub fn region_outlines(rows: u16, cols: u16, inside: impl Fn(u16, u16) -> bool) 
         }
         rings.push(ring);
     }
+    rings
+}
 
-    // Outlines (positive area, going round as the quads do) and holes, each hole in the smallest outline
-    // around it.
-    let area = |ring: &[Corner]| -> i64 {
-        (0..ring.len())
-            .map(|i| {
-                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-                i64::from(a.0) * i64::from(b.1) - i64::from(b.0) * i64::from(a.1)
-            })
-            .sum()
-    };
-    let (outlines, holes): (Vec<_>, Vec<_>) = rings.into_iter().partition(|ring| area(ring) > 0);
+/// 環的有向面積（兩倍）：正值代表繞行方向與格子角的順序一致
+/// （外輪廓），負值為洞。
+fn signed_double_area(ring: &[Corner]) -> i64 {
+    (0..ring.len())
+        .map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            i64::from(a.0) * i64::from(b.1) - i64::from(b.0) * i64::from(a.1)
+        })
+        .sum()
+}
+
+/// 洞內的一個取樣點：洞第一條邊右側那格的中心。
+fn hole_sample_point(hole: &[Corner]) -> (f32, f32) {
+    let (a, b) = (hole[0], hole[1 % hole.len()]);
+    let (dx, dy) = (f32::from(b.0) - f32::from(a.0), f32::from(b.1) - f32::from(a.1));
+    (
+        (f32::from(a.0) + f32::from(b.0)) / 2.0 + dy * 0.5,
+        (f32::from(a.1) + f32::from(b.1)) / 2.0 - dx * 0.5,
+    )
+}
+
+/// 把環分成外輪廓與洞，再把每個洞歸入包住它的最小外輪廓。
+fn group_rings(rings: Vec<Vec<Corner>>) -> Vec<Vec<Vec<Corner>>> {
+    let (outlines, holes): (Vec<_>, Vec<_>) = rings.into_iter().partition(|ring| signed_double_area(ring) > 0);
     let mut polygons: Vec<Vec<Vec<Corner>>> = outlines.into_iter().map(|outline| vec![outline]).collect();
     for hole in holes {
-        // A point inside the hole: the middle of the quad just right of its first side.
-        let (a, b) = (hole[0], hole[1 % hole.len()]);
-        let (dx, dy) = (f32::from(b.0) - f32::from(a.0), f32::from(b.1) - f32::from(a.1));
-        let point =
-            ((f32::from(a.0) + f32::from(b.0)) / 2.0 + dy * 0.5, (f32::from(a.1) + f32::from(b.1)) / 2.0 - dx * 0.5);
-        let around =
-            polygons.iter_mut().filter(|polygon| contains(&polygon[0], point)).min_by_key(|polygon| area(&polygon[0]));
-        if let Some(polygon) = around {
+        let point = hole_sample_point(&hole);
+        let host = polygons
+            .iter_mut()
+            .filter(|polygon| ring_contains(&polygon[0], point))
+            .min_by_key(|polygon| signed_double_area(&polygon[0]));
+        if let Some(polygon) = host {
             polygon.push(hole);
         }
     }
     polygons
 }
 
-/// Whether `point` is inside a ring of grid corners (even-odd, [`sea::contains`]).
-fn contains(ring: &[Corner], (x, y): (f32, f32)) -> bool {
+/// 格網中 `inside` 為真的格子所組成區域的輪廓，以格角多邊形表示：
+/// 每個區域一條外輪廓加若干洞。只在角上相觸的格子屬不同區域。
+/// 外輪廓繞行方向與格子角的順序相同，洞則相反。
+pub fn region_outlines(rows: u16, cols: u16, inside: impl Fn(u16, u16) -> bool) -> Vec<Vec<Vec<Corner>>> {
+    group_rings(stitch_rings(&boundary_edges(rows, cols, &inside)))
+}
+
+/// 點是否落在格角環之內（奇偶判定，見 [`sea::contains`]）。
+fn ring_contains(ring: &[Corner], (x, y): (f32, f32)) -> bool {
     sea::contains_by(ring.len(), |i| [f32::from(ring[i].0), f32::from(ring[i].1)], [x, y])
 }
 
@@ -307,20 +374,20 @@ mod tests {
 
     #[test]
     fn outlines_regions_of_quads_with_their_holes() {
-        // A 3x3 ring of water round a dry middle: one outline of 8 corners... and a hole.
+        // 3x3 水環圍著乾的中心：一條外輪廓加一個洞。
         let ring = region_outlines(3, 3, |row, col| !(row == 1 && col == 1));
         assert_eq!(ring.len(), 1);
         assert_eq!(ring[0].len(), 2, "an outline and its hole");
         assert_eq!(ring[0][0].len(), 12, "the outline's corners: 3 a side, round 4 sides");
         assert_eq!(ring[0][1].len(), 4);
-        // A band two quads wide along four columns: one outline, its long sides through every column's corner.
+        // 兩列寬、四欄長的帶狀區：一條外輪廓，長邊經過每欄的角。
         let band = region_outlines(5, 4, |row, _| (1..3).contains(&row));
         assert_eq!(band.len(), 1);
         assert_eq!(
             band[0],
             [vec![(0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (4, 2), (4, 3), (3, 3), (2, 3), (1, 3), (0, 3), (0, 2)]]
         );
-        // Quads touching only at a corner: two regions.
+        // 只在角上相觸的格子：兩個區域。
         assert_eq!(region_outlines(2, 2, |row, col| row == col).len(), 2);
         assert!(region_outlines(2, 2, |_, _| false).is_empty());
     }
@@ -328,7 +395,7 @@ mod tests {
     #[test]
     fn rows_follow_the_profile_and_stop_at_the_side_edge() {
         assert_eq!(row_edges(&[], 10.0, 5), [0.0, 1.0, 2.0, 3.0, 5.0, 10.0]);
-        // 1+1+1+2+6+6+10+10+10+20+40+50+50+50+100 = 357, then 100 m rows.
+        // 1+1+1+2+6+6+10+10+10+20+40+50+50+50+100 = 357，其後每列 100 米。
         assert_eq!(row_edges(&[], 500.0, 17).last(), Some(&500.0));
         assert_eq!(row_edges(&[40.0], 100.0, 3), [0.0, 40.0, 80.0, 100.0]);
     }
@@ -353,9 +420,9 @@ mod tests {
         assert_eq!(ground.vertex(0, 0), [0.0, 5.5, 0.0]);
         assert_eq!(ground.vertex(0, 1), [1.0, 5.0 - 2.0 + 0.5, 0.0]);
         assert_eq!(ground.vertex(0, 2), [3.0, 5.0 - 8.0 + 0.5, 0.0]);
-        // Sculpted: the stored position, from the start node.
+        // 雕塑頂點：用存下來的、相對起始節點的位置。
         assert_eq!(ground.vertex(1, 2), [3.0, -15.0, -10.0]);
-        // On the left the rows run the other way.
+        // 左側的列向相反方向展開。
         let left = side_ground(&frames, 2.0, -1.0, &side, &relief, Some(&profile), [0.0, 5.0, 0.0]);
         assert_eq!(left.vertex(0, 1)[0], -3.0);
     }
@@ -371,8 +438,8 @@ mod tests {
         data.extend(1u16.to_le_bytes());
         data.extend([255, 255, 255, 0]);
         let at_rows = data.len();
-        data.extend(2u16.to_le_bytes()); // rows
-        data.extend(1u16.to_le_bytes()); // cols
+        data.extend(2u16.to_le_bytes()); // 列
+        data.extend(1u16.to_le_bytes()); // 欄
         data.extend(2u32.to_le_bytes());
         data.extend([0x10, 0, 0, 0, 0x01, 0, 0, 0]);
         data.extend(0u32.to_le_bytes());
@@ -381,7 +448,7 @@ mod tests {
         assert_eq!((grid.rows, grid.cols, grid.quads.as_slice()), (2, 1, &[0, 1][..]));
         assert_eq!((grid.material_at(0, 0), grid.material_at(1, 0)), (Some(9), Some(42)));
         assert_eq!(grid.material_at(2, 0), None);
-        // Its quads not its rows times its columns: refused, never sized by its rows and columns.
+        // 格子數與列乘欄對不上：拒絕，絕不按其列欄定大小。
         let mut lying = data.clone();
         lying[at_rows..at_rows + 4].copy_from_slice(&[0xff, 0xff, 0xff, 0xff]);
         assert_eq!(
@@ -392,10 +459,19 @@ mod tests {
 
     #[test]
     fn finds_runs_of_a_material_in_each_column() {
-        // Two columns of three rows, stored column by column: water (0) at rows 1-2, then at row 0.
+        // 兩欄三列，逐欄存放：水（0）在第一欄的第 1–2 列、第二欄的第 0 列。
         let grid =
             QuadGrid { materials: vec![7, 3], rows: 3, cols: 2, quads: vec![1, 0, 0, 0, 1, 1], ..Default::default() };
         assert_eq!(grid.runs(|row, col| grid.material_at(row, col) == Some(7)), [(0, 1, 2), (1, 0, 0)]);
         assert_eq!(grid.runs(|row, col| grid.material_at(row, col) == Some(3)), [(0, 0, 0), (1, 1, 2)]);
+    }
+
+    #[test]
+    fn degenerate_grids_stay_empty() {
+        assert_eq!(row_edges(&[1.0], 10.0, 0), [0.0]);
+        assert!(region_outlines(0, 0, |_, _| true).is_empty());
+        let grid = QuadGrid::default();
+        assert_eq!(grid.material_at(0, 0), None);
+        assert!(grid.runs(|_, _| true).is_empty());
     }
 }
