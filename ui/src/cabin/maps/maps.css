@@ -926,3 +926,136 @@
   pointer-events: none;
   transition-duration: 900ms;
 }
+
+/* ===== YestPlay 地圖 UI 試作：高德＋Google 結合（深青 petrol） ===== */
+.yp-guidance.guidance-banner {
+  --glass: rgb(10 38 50 / 0.92);
+  color: #eef7fa;
+  border: 1px solid rgb(125 211 252 / 0.35);
+  border-radius: 26px;
+  padding: 20px 26px;
+  max-width: min(560px, 58%);
+  box-shadow: 0 14px 36px rgb(0 0 0 / 0.4);
+}
+.yp-guidance .yp-guidance-arrow {
+  color: #7dd3fc;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.yp-guidance .guidance-distance {
+  font-size: calc(60px * var(--text-scale, 1));
+  color: #fff;
+}
+.yp-guidance .guidance-instruction {
+  font-size: calc(33px * var(--text-scale, 1));
+  color: #cfeef8;
+}
+/* The white turn arrow on the route line at the next junction (liveMap.ts): flat on the road,
+   sized in step with the line's width; the dark edge and shadow keep it reading on the blue. */
+.yp-junction {
+  position: absolute;
+  right: 22px;
+  top: 22px;
+  width: 210px;
+  padding: 14px;
+  border-radius: 24px;
+  color: #7dd3fc;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  --glass: rgb(10 38 50 / 0.92);
+  border: 1px solid rgb(125 211 252 / 0.35);
+  box-shadow: 0 14px 36px rgb(0 0 0 / 0.4);
+  pointer-events: none;
+  animation: yp-junction-in 200ms ease-out;
+}
+@keyframes yp-junction-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.yp-junction-distance {
+  justify-self: end;
+  background: #f5a623;
+  color: #241a02;
+  font-weight: 800;
+  font-size: calc(22px * var(--text-scale, 1));
+  padding: 3px 14px;
+  border-radius: 999px;
+}
+.yp-map-controls {
+  left: 22px;
+  right: auto;
+  bottom: 150px;
+  align-items: stretch;
+}
+.yp-map-controls .map-control,
+.yp-search-button {
+  min-width: 76px;
+  min-height: 76px;
+  border-radius: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: rgb(10 38 50 / 0.9);
+  color: #eef7fa;
+  border: 1px solid rgb(125 211 252 / 0.3);
+}
+.yp-map-controls .map-zoom {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: none;
+  box-shadow: none;
+}
+.yp-map-controls .map-zoom-divider {
+  display: none;
+}
+.yp-control-label {
+  font-size: calc(17px * var(--text-scale, 1));
+  font-weight: 700;
+  line-height: 1.1;
+}
+.yp-search-button {
+  width: auto;
+  height: auto;
+  padding: 12px 10px;
+}
+.map-tile .map-search-button.guided {
+  top: 262px;
+}
+.map-tile .map-search {
+  --glass: rgb(10 38 50 / 0.94);
+  color: #eef7fa;
+  border: 1px solid rgb(125 211 252 / 0.3);
+}
+.appearance-light .map-tile .map-search {
+  --glass: rgb(240 248 250 / 0.95);
+  color: #10222b;
+}
+.destinations h3 {
+  color: #7dd3fc;
+  font-size: calc(22px * var(--text-scale, 1));
+}
+.destination-row {
+  min-height: 72px;
+  border-radius: 18px;
+}
+.destination-name {
+  font-size: calc(26px * var(--text-scale, 1));
+}
+@media (prefers-reduced-motion: reduce) {
+  .yp-guidance,
+  .yp-junction {
+    animation: none;
+    transition: none;
+  }
+}

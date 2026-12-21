@@ -288,6 +288,149 @@ export function routeAhead(spans: Spans, span: number, metres: number): Point[] 
   return ahead
 }
 
+/** The white turn arrow on the route line (liveMap.ts): where it sits and which way it points
+ * (compass bearing, degrees clockwise from north). */
+export interface TurnArrow {
+  at: Point
+  bearing: number
+  /** The span point nearest the arrow, for its height on raised roads (routeHeights). */
+  near: Point
+}
+
+/**
+ * Where to paint the turn arrow for the maneuver entered at route node `node`: a little way into
+ * that node's span — the junction's own lanes where the host found them, the road curve otherwise —
+ * so the arrow lies on the drawn line where it is already bending the way the route turns, pointing
+ * along the line there. About halfway through the span, at least 8 m in and at most 45 m (a long
+ * exit ramp still gets its arrow near the turn, not down the ramp). `null` past the route's end.
+ */
+export function turnArrowAt(spans: Spans, node: number): TurnArrow | null {
+  const span = spans[node]
+  if (!span || span.length < 2) return null
+  const line = spans.slice(node).flatMap((points, i) => (i === 0 ? points : points.slice(1)))
+  if (line.length < 2) return null
+  let spanLength = 0
+  for (let i = 1; i < span.length; i++) spanLength += Math.hypot(...sub(span[i], span[i - 1]))
+  const target = Math.min(45, Math.max(8, spanLength * 0.55))
+  let walked = 0
+  for (let i = 1; i < line.length; i++) {
+    const [a, b] = [line[i - 1], line[i]]
+    const length = Math.hypot(...sub(b, a))
+    if (length === 0) continue
+    if (walked + length >= target || i === line.length - 1) {
+      const t = Math.min(1, Math.max(0, (target - walked) / length))
+      const at: Point = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+      const bearing = ((Math.atan2(b[0] - a[0], -(b[1] - a[1])) * 180) / Math.PI + 360) % 360
+      return { at, bearing, near: t < 0.5 ? a : b }
+    }
+    walked += length
+  }
+  return null
+}
+
+/** 貼合地形的白色轉彎箭頭：箭身就是路線本身的一段折線，逐點沿實際路形彎折。 */
+export interface TurnArrowPath {
+  /** 箭身折線（入路口前至出路口後，約每 2 米一點，全部落在路線幾何上）。 */
+  line: Point[]
+  /**
+   * 箭頭實心三角多邊形（圓角取樣後的環，首尾不重複），按箭身末端切線生成；
+   * Yu 2026-12-21 選定的款式——實心粗箭身加大三角箭頭、圓角——與轉向卡
+   * ManeuverGlyph 同一畫法。繪製時白色填色加深色描邊墊底。
+   */
+  head: Point[]
+  /** 路口節點在 line 中的位置（0..1），供測試與除錯。 */
+  nodeAt: number
+}
+
+/** 箭身在路口前／後各取多少米：夠看清彎向，又不蓋住整段路線。 */
+const ARROW_BEFORE = 75
+const ARROW_AFTER = 75
+/** 箭身取樣間距（米）：路線點本身約每 8 米，加密到 2 米令彎折平滑貼路。 */
+const ARROW_STEP = 2
+
+/**
+ * 貼合地形算法：以路口節點 `node` 為中心，沿路線折線（spans 展平、去重接點）
+ * 向前後各走 ARROW_BEFORE／ARROW_AFTER 米（乘 zoomScale：地圖縮小時放大地理尺寸，
+ * 螢幕上保持明顯），逐段按弧長取樣（線性插值落在原折線段上，不平滑、
+ * 不抄近路），箭身因此與藍色行車線逐點重合——路怎樣彎，箭怎樣彎，包括
+ * 迴旋處與匝道。箭頭按末端約 16 米的平均切線定向，樣式是 Yu 2026-12-21
+ * 選定的款式（他給的參考圖），與轉向卡 ManeuverGlyph 統一：實心粗箭身
+ * 均勻不漸細、圓頭圓角，箭頭是實心大三角、圓角——尖端伸出箭身末端
+ * 24 米、底邊在末端後 16 米、翼寬各 30 米（頭寬 60、頭深 40），
+ * 小駕駛屏幕一眼看清。路線太短或節點不存在回傳 null。
+ */
+export function turnArrowPath(spans: Spans, node: number, zoomScale = 1): TurnArrowPath | null {
+  const size = Math.min(4, Math.max(1, zoomScale))
+  if (!spans[node] || spans[node].length < 2) return null
+  // 展平並記下路口節點（spans[node] 起點）在展平折線中的索引。
+  const flat: Point[] = []
+  let nodeIndex = -1
+  spans.forEach((points, span) => {
+    if (span === node) nodeIndex = flat.length === 0 ? 0 : flat.length - 1
+    points.forEach((point, i) => {
+      if (span > 0 && i === 0) return
+      flat.push(point)
+    })
+  })
+  if (nodeIndex < 0 || flat.length < 2) return null
+  // 累計弧長。
+  const arc = [0]
+  for (let i = 1; i < flat.length; i++) arc.push(arc[i - 1] + Math.hypot(...sub(flat[i], flat[i - 1])))
+  const nodeArc = arc[nodeIndex]
+  const from = Math.max(0, nodeArc - ARROW_BEFORE * size)
+  const to = Math.min(arc[arc.length - 1], nodeArc + ARROW_AFTER * size)
+  if (to - from < 32 * size || to - nodeArc < 12 * size) return null
+  // 按弧長逐點取樣：每點都插值在原折線段上，保證貼路。
+  const at = (distance: number): Point => {
+    let i = 1
+    while (i < arc.length - 1 && arc[i] < distance) i++
+    const length = arc[i] - arc[i - 1]
+    const t = length === 0 ? 0 : (distance - arc[i - 1]) / length
+    return [flat[i - 1][0] + (flat[i][0] - flat[i - 1][0]) * t, flat[i - 1][1] + (flat[i][1] - flat[i - 1][1]) * t]
+  }
+  const line: Point[] = []
+  for (let d = from; d < to; d += ARROW_STEP) line.push(at(d))
+  line.push(at(to))
+  // 末端切線：取最後約 16 米的平均方向，避免單段抖動令箭頭歪斜。
+  const tail = at(Math.max(from, to - 16 * size))
+  const end = line[line.length - 1]
+  const way = unit(sub(end, tail))
+  if (way[0] === 0 && way[1] === 0) return null
+  const side: Point = [-way[1], way[0]]
+  // 實心大三角箭頭（Yu 款式，轉向卡同款）：尖端在前、底邊兩翼在後，圓角。
+  const tip = add(end, scale(way, 24 * size))
+  const base = add(end, scale(way, -16 * size))
+  const head = roundedTriangle(tip, add(base, scale(side, 30 * size)), add(base, scale(side, -30 * size)), 7 * size)
+  return { line, head, nodeAt: (nodeArc - from) / (to - from) }
+}
+
+/** 三角形三頂點圓角化：每角以半徑 radius 的圓弧取樣（二次貝塞爾近似），回傳環點列（首尾不重複）。 */
+function roundedTriangle(a: Point, b: Point, c: Point, radius: number): Point[] {
+  const corners: Point[] = [a, b, c]
+  const ring: Point[] = []
+  for (let i = 0; i < 3; i++) {
+    const corner = corners[i]
+    const prev = corners[(i + 2) % 3]
+    const next = corners[(i + 1) % 3]
+    const inWay = unit(sub(corner, prev))
+    const outWay = unit(sub(next, corner))
+    const cut = Math.min(radius, Math.hypot(...sub(corner, prev)) / 3, Math.hypot(...sub(next, corner)) / 3)
+    const start = add(corner, scale(inWay, -cut))
+    const finish = add(corner, scale(outWay, cut))
+    ring.push(start)
+    for (let step = 1; step < 4; step++) {
+      const t = step / 4
+      const u = 1 - t
+      ring.push([
+        u * u * start[0] + 2 * u * t * corner[0] + t * t * finish[0],
+        u * u * start[1] + 2 * u * t * corner[1] + t * t * finish[1],
+      ])
+    }
+    ring.push(finish)
+  }
+  return ring
+}
+
 function closestOnSegment(a: Point, b: Point, p: Point): Point {
   const ab = sub(b, a)
   const length2 = dot(ab, ab)

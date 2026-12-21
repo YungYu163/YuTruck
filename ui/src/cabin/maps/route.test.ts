@@ -13,6 +13,8 @@ import {
   type RouteNode,
   routeSpans,
   snapToRoute,
+  turnArrowAt,
+  turnArrowPath,
   type SurfaceAt,
 } from './route'
 
@@ -262,7 +264,10 @@ describe('the route on raised roads', () => {
       [line[3], 4],
     ])
     const { flat, raised } = cutRaised(line, (point) => high.get(point) ?? 0)
-    expect(flat).toEqual([[line[0], line[1]], [line[4], line[5]]])
+    expect(flat).toEqual([
+      [line[0], line[1]],
+      [line[4], line[5]],
+    ])
     expect(raised).toEqual([
       [
         [10, 0, 0],
@@ -285,5 +290,170 @@ describe('the route on raised roads', () => {
       [line[1], 4],
     ])
     expect(heightOnSpan(line, { span: 0, index: 0, at: [5, 0], distance: 0 }, heights)).toBeCloseTo(3)
+  })
+})
+
+describe('turnArrowAt', () => {
+  it('sits on the line a little into the junction span, pointing the way the route turns', () => {
+    // East into the junction at node 1, then the junction path bends south (a right turn).
+    const spans: Point[][] = [
+      [
+        [-100, 0],
+        [0, 0],
+      ],
+      [
+        [0, 0],
+        [10, 2],
+        [16, 10],
+        [18, 24],
+        [18, 60],
+      ],
+      [
+        [18, 60],
+        [18, 160],
+      ],
+    ]
+    const arrow = turnArrowAt(spans, 1)
+    expect(arrow).not.toBeNull()
+    // On the bending part of the line, past the entry, and pointing mostly south (bearing ~180).
+    expect(arrow!.at[0]).toBeGreaterThan(10)
+    expect(arrow!.at[1]).toBeGreaterThan(2)
+    expect(arrow!.bearing).toBeGreaterThan(135)
+    expect(arrow!.bearing).toBeLessThan(225)
+  })
+
+  it('points east on a straight eastbound span and caps how far in it sits', () => {
+    const spans: Point[][] = [
+      [
+        [0, 0],
+        [400, 0],
+      ],
+    ]
+    const arrow = turnArrowAt(spans, 0)
+    expect(arrow!.at).toEqual([45, 0])
+    expect(arrow!.bearing).toBeCloseTo(90)
+  })
+
+  it('is null past the end of the route', () => {
+    expect(
+      turnArrowAt(
+        [
+          [
+            [0, 0],
+            [10, 0],
+          ],
+        ],
+        1,
+      ),
+    ).toBeNull()
+    expect(turnArrowAt([], 0)).toBeNull()
+  })
+})
+
+describe('turnArrowPath（貼合地形）', () => {
+  const spans: Point[][] = [
+    [
+      [-100, 0],
+      [0, 0],
+    ],
+    [
+      [0, 0],
+      [10, 2],
+      [16, 10],
+      [18, 24],
+      [18, 60],
+    ],
+    [
+      [18, 60],
+      [18, 160],
+    ],
+  ]
+
+  it('箭身逐點落在路線折線上，路口前後各約 75 米', () => {
+    const path = turnArrowPath(spans, 1)
+    expect(path).not.toBeNull()
+    // 起點在入路口直路上（z=0），終點在出路口直路上（x=18）。
+    expect(path!.line[0][1]).toBeCloseTo(0)
+    expect(path!.line[0][0]).toBeCloseTo(-75)
+    expect(path!.line[path!.line.length - 1][0]).toBeGreaterThan(17)
+    // 每點到路線折線的距離為零（貼路，不抄近路）。
+    const flat = spans.flat()
+    for (const point of path!.line) {
+      let best = Infinity
+      for (let i = 1; i < flat.length; i++) {
+        const [a, b] = [flat[i - 1], flat[i]]
+        const ab: Point = [b[0] - a[0], b[1] - a[1]]
+        const len2 = ab[0] ** 2 + ab[1] ** 2
+        const t =
+          len2 === 0 ? 0 : Math.min(1, Math.max(0, ((point[0] - a[0]) * ab[0] + (point[1] - a[1]) * ab[1]) / len2))
+        best = Math.min(best, Math.hypot(point[0] - (a[0] + ab[0] * t), point[1] - (a[1] + ab[1] * t)))
+      }
+      expect(best).toBeLessThan(0.001)
+    }
+    // 箭身確實彎折：中段同時有 x、z 變化，不是直線捷徑。
+    const mid = path!.line[Math.floor((path!.line.length * 3) / 4)]
+    expect(mid[0]).toBeGreaterThan(0)
+    expect(mid[1]).toBeGreaterThan(0)
+  })
+
+  it('箭頭尖端沿末端切線伸出（向南）', () => {
+    const path = turnArrowPath(spans, 1)!
+    const end = path.line[path.line.length - 1]
+    // 圓角後尖端略收，仍在末端前約 24 米、橫向對正箭身。
+    const tipZ = Math.max(...path.head.map((point) => point[1]))
+    expect(tipZ).toBeGreaterThan(end[1] + 20)
+    expect(tipZ).toBeLessThanOrEqual(end[1] + 24)
+    const tip = path.head.reduce((a, b) => (b[1] > a[1] ? b : a))
+    expect(Math.abs(tip[0] - end[0])).toBeLessThan(2)
+  })
+
+  it('箭頭是 Yu 款式實心大三角：圓角環、頭寬約 60 米、頭深約 40 米', () => {
+    const path = turnArrowPath(spans, 1)!
+    const end = path.line[path.line.length - 1]
+    // 圓角取樣環：三個角各數點，不是尖三點。
+    expect(path.head.length).toBeGreaterThan(9)
+    const xs = path.head.map((point) => point[0])
+    const zs = path.head.map((point) => point[1])
+    // 翼寬各 30 米（圓角略收），底邊在末端後 16 米。
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(54)
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThanOrEqual(60)
+    expect(Math.min(...zs)).toBeCloseTo(end[1] - 16)
+    expect(Math.max(...zs) - Math.min(...zs)).toBeGreaterThan(36)
+    expect(Math.max(...zs) - Math.min(...zs)).toBeLessThanOrEqual(40)
+  })
+
+  it('scale 放大箭身與箭頭（地圖縮小時保持明顯），仍貼路', () => {
+    const big = turnArrowPath(spans, 1, 2)!
+    expect(big.line[0][0]).toBeCloseTo(-100)
+    const end = big.line[big.line.length - 1]
+    expect(Math.max(...big.head.map((point) => point[1]))).toBeGreaterThan(end[1] + 40)
+  })
+
+  it('scale 上限 4 倍：再拉遠也不無限放大，尖端伸出 24 米乘 4', () => {
+    const capped = turnArrowPath(spans, 1, 10)!
+    const end = capped.line[capped.line.length - 1]
+    const tipZ = Math.max(...capped.head.map((point) => point[1]))
+    expect(tipZ).toBeGreaterThan(end[1] + 80)
+    expect(tipZ).toBeLessThanOrEqual(end[1] + 96)
+    // 翼寬各 30 米乘 4，頭寬約 240 米（圓角略收）。
+    const xs = capped.head.map((point) => point[0])
+    expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(216)
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThanOrEqual(240)
+  })
+
+  it('路線太短或節點不存在回傳 null', () => {
+    expect(turnArrowPath(spans, 9)).toBeNull()
+    expect(
+      turnArrowPath(
+        [
+          [
+            [0, 0],
+            [5, 0],
+          ],
+        ],
+        0,
+      ),
+    ).toBeNull()
+    expect(turnArrowPath([], 0)).toBeNull()
   })
 })

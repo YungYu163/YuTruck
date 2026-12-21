@@ -1,4 +1,4 @@
-import { type CSSProperties, useEffect, useMemo, useState } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { formatTripDistance, formatTripTime } from '../../shared/format'
 import type { PlannedRoute, RouteAction, RouteAnswer } from '../../shared/host'
@@ -25,131 +25,162 @@ import { askDetours, changeRoute, followRoute, planRoutes } from './routeChange'
 import { corridorOf, trafficAlong } from './traffic'
 import { setRouteCorridor, useTruckersMp } from './truckersmp'
 
-/** The kinds Find nearby offers, in its order. */
-const NEARBY: DestinationKind[] = ['fuel', 'parking', 'service', 'hotel', 'company', 'dealer', 'ferry', 'city']
+/** 目的地面板：掛在地圖搜尋欄下方，負責「找地方」與「改路線」兩件事。 */
 
-/** How far the truck may move before the lists' distances are worked out again, metres. */
-const WHERE_STEP = 250
+/** 經緯度一對：[lng, lat]。 */
+type LngLat = [number, number]
 
-/** Where the truck is (lng, lat), to the nearest `WHERE_STEP` (the lists don't redraw with every metre). */
-function useTruckAt(): [number, number] | null {
-  const at = useLive(
+/** 「找附近」格子顯示的分類，次序固定，不隨語言或資料變動。 */
+const NEARBY_KINDS: DestinationKind[] = ['fuel', 'parking', 'service', 'hotel', 'company', 'dealer', 'ferry', 'city']
+
+/** 沿路線清單最多列多少個停靠點，免得清單長到滑不完。 */
+const ALONG_LIMIT = 40
+
+/** 位置吸附粒度（米）：距離不逐米刷新，駛出這一格清單才重算。 */
+const POSITION_STEP = 250
+
+const snapToStep = (value: number) => Math.round(value / POSITION_STEP) * POSITION_STEP
+
+/** 貨車目前位置（經緯度，經吸附取整）；沒有遙測資料時為 null。 */
+function useTruckPosition(): LngLat | null {
+  const snapped = useLive(
     useShallow((state) => {
-      const t = state.telemetry
-      return t ? [Math.round(t.x / WHERE_STEP) * WHERE_STEP, Math.round(t.z / WHERE_STEP) * WHERE_STEP] : null
+      const telemetry = state.telemetry
+      if (!telemetry) return null
+      return [snapToStep(telemetry.x), snapToStep(telemetry.z)]
     }),
   )
-  return at ? toLngLat(at[0], at[1]) : null
+  return snapped ? toLngLat(snapped[0], snapped[1]) : null
 }
 
-/** What the game's route allows: on a job, only stops (the destination is the job's). */
-interface RouteState {
-  job: boolean
-  route: boolean
+/** 任務／路線旗標：有任務時目的地屬於任務、只能加停靠點；有路線無任務時可結束路線。 */
+function useRouteFlags(): { onJob: boolean; hasRoute: boolean } {
+  return useLive(useShallow((state) => ({ onJob: state.job !== null, hasRoute: state.route !== null })))
 }
 
-function useRouteState(): RouteState {
-  return useLive(useShallow((state) => ({ job: state.job !== null, route: state.route !== null })))
-}
-
-interface DestinationsProps {
-  query: string
-  /** The search field's id, to put the keyboard away when a list or a place is chosen. */
-  field: string
-  /** A route change the game made: what to tell the player (the panel closes). */
-  onDone(message: string): void
-}
-
-/**
- * Destinations, under the search field (MapSearch.tsx): with nothing typed, the player's favourites (their
- * headquarters' garage, their other garages), Find nearby, and recent places; as they type, the places
- * matching. A place opens its card, whose button changes the game's own route (routeChange.ts): Go, or on a
- * route Add stop (a job's destination stays the job's).
- */
-export function Destinations({ query, field, onDone }: DestinationsProps) {
-  const text = useText()
-  const places = usePlaces()
-  const from = useTruckAt()
-  // On a route, the stops it offers are along the rest of it, nearest along it first: never behind the truck
-  // (PLAN.md: Navigation plan, A). Worked out again as the truck moves (`from` changes).
-  const onRoute = useLive((state) => state.route !== null)
-  const live = onRoute && places ? liveRouteProgress() : null
-  const ahead = live && places ? placesAhead(places, live.spans, live.progress) : null
-  const along = ahead ? new Map(ahead.map(({ place, along }) => [place, along])) : undefined
-  const [kind, setKind] = useState<DestinationKind | null>(null)
-  const [chosen, setChosen] = useState<Destination | null>(null)
-  // Choosing a list or a place puts the keyboard away, as on the iPhone: what's chosen has the room.
-  const choose = (place: Destination) => {
-    useKeyboard.getState().detach(field)
-    setChosen(place)
-  }
-  const open = (kind: DestinationKind) => {
-    useKeyboard.getState().detach(field)
-    setKind(kind)
-  }
-
-  // Which view shows, and how deep it is (Home or the results, a list, a place): a deeper one slides in from
-  // the right, a shallower one from the left. The results change in place as the player types.
-  const view = chosen ? `place:${chosen.node}` : query.trim() ? 'results' : kind ? `kind:${kind}` : 'home'
-  const depth = chosen ? 2 : kind && !query.trim() ? 1 : 0
+/** 切換滑動方向：往深一層由右入、退回淺一層由左入，同層換內容不滑動。 */
+function useSlideDirection(view: string, depth: number): string {
   const [shown, setShown] = useState({ view, depth, direction: '' })
   if (shown.view !== view) {
     const direction = depth > shown.depth ? 'forward' : depth < shown.depth ? 'back' : ''
     setShown({ view, depth, direction })
   }
+  return shown.direction
+}
 
-  let content
+interface DestinationsProps {
+  query: string
+  /** 搜尋欄 id：選了清單或地點後用它收起鍵盤。 */
+  field: string
+  /** 路線改好後要顯示的訊息；上層收到隨即關閉面板。 */
+  onDone(message: string): void
+}
+
+export function Destinations({ query, field, onDone }: DestinationsProps) {
+  const text = useText()
+  const places = usePlaces()
+  const from = useTruckPosition()
+  const [openKind, setOpenKind] = useState<DestinationKind | null>(null)
+  const [chosen, setChosen] = useState<Destination | null>(null)
+
+  // 有路線時，清單只推介路線前方還未駛過的停靠點，並按沿路距離排序；
+  // 貨車位置（from）一變就重新推算，駛過的地點自然掉出清單。
+  const hasRoute = useLive((state) => state.route !== null)
+  const progress = hasRoute && places ? liveRouteProgress() : null
+  const ahead = progress && places ? placesAhead(places, progress.spans, progress.progress) : null
+  const alongByPlace = ahead ? new Map(ahead.map((entry) => [entry.place, entry.along])) : undefined
+
+  // 選了東西就收鍵盤：被選的清單或地點卡需要整塊空間。
+  const dismissKeyboard = () => useKeyboard.getState().detach(field)
+  const choosePlace = (place: Destination) => {
+    dismissKeyboard()
+    setChosen(place)
+  }
+  const openNearbyKind = (kind: DestinationKind) => {
+    dismissKeyboard()
+    setOpenKind(kind)
+  }
+
+  const searching = query.trim() !== ''
+  const view = chosen ? `place:${chosen.node}` : searching ? 'results' : openKind ? `kind:${openKind}` : 'home'
+  const depth = chosen ? 2 : openKind && !searching ? 1 : 0
+  const direction = useSlideDirection(view, depth)
+
+  let body: ReactNode
   if (chosen) {
-    content = (
-      <PlaceCard place={chosen} from={from} along={along?.get(chosen)} onBack={() => setChosen(null)} onDone={onDone} />
+    body = (
+      <DetailCard
+        place={chosen}
+        from={from}
+        along={alongByPlace?.get(chosen)}
+        onBack={() => setChosen(null)}
+        onDone={onDone}
+      />
     )
   } else if (places === undefined) {
-    content = <p className="destinations-note">{text.destinations.loading}</p>
+    body = <Note>{text.destinations.loading}</Note>
   } else if (places === null) {
-    content = <p className="destinations-note">{text.destinations.noPlaces}</p>
-  } else if (query.trim()) {
-    const found = along
-      ? searchPlaces([...along.keys()], query, from, text.destinations.kinds, (place) => along.get(place) ?? 0)
+    body = <Note>{text.destinations.noPlaces}</Note>
+  } else if (searching) {
+    // 沿路線時搜尋範圍收窄到前方停靠點，排序距離也改用沿路距離。
+    const found = alongByPlace
+      ? searchPlaces(
+          [...alongByPlace.keys()],
+          query,
+          from,
+          text.destinations.kinds,
+          (place) => alongByPlace.get(place) ?? 0,
+        )
       : searchPlaces(places, query, from, text.destinations.kinds)
-    content =
+    body =
       found.length === 0 ? (
-        <p className="destinations-note">{text.destinations.noResults}</p>
+        <Note>{text.destinations.noResults}</Note>
       ) : (
-        <PlaceList places={found} from={from} along={along} onChoose={choose} />
+        <PlaceRows places={found} from={from} along={alongByPlace} onChoose={choosePlace} />
       )
-  } else if (kind) {
-    content = (
+  } else if (openKind) {
+    const listed = ahead
+      ? ahead
+          .filter((entry) => entry.place.kind === openKind)
+          .map((entry) => entry.place)
+          .slice(0, ALONG_LIMIT)
+      : nearestOfKind(places, openKind, from)
+    body = (
       <>
-        <button type="button" className="destinations-back" onClick={() => setKind(null)}>
-          <BackGlyph />
-          {text.destinations.nearby[kind]}
-        </button>
-        <PlaceList
-          places={
-            ahead
-              ? ahead
-                  .filter(({ place }) => place.kind === kind)
-                  .map(({ place }) => place)
-                  .slice(0, AHEAD_RESULTS)
-              : nearestOfKind(places, kind, from)
-          }
-          from={from}
-          along={along}
-          onChoose={choose}
-        />
+        <BackButton label={text.destinations.nearby[openKind]} onClick={() => setOpenKind(null)} />
+        <PlaceRows places={listed} from={from} along={alongByPlace} onChoose={choosePlace} />
       </>
     )
   } else {
-    content = <Home places={places} from={from} onKind={open} onChoose={choose} onDone={onDone} />
+    body = <Overview places={places} from={from} onKind={openNearbyKind} onChoose={choosePlace} onDone={onDone} />
   }
+
   return (
-    <div key={view} className={`destinations-view ${shown.direction}`}>
-      {content}
+    <div key={view} className={`destinations-view ${direction}`}>
+      {body}
     </div>
   )
 }
 
-function Home({
+/** 面板內的提示一行（載入中、無資料、無結果、錯誤）。 */
+function Note({ children, error }: { children: ReactNode; error?: boolean }) {
+  return <p className={error ? 'destinations-note error' : 'destinations-note'}>{children}</p>
+}
+
+/** 返回上一層的按鈕：左箭頭加上一層的名稱，分類清單與地點卡共用。 */
+function BackButton({ label, onClick }: { label: ReactNode; onClick(): void }) {
+  return (
+    <button type="button" className="destinations-back" onClick={onClick}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M15 5 8 12l7 7" />
+      </svg>
+      {label}
+    </button>
+  )
+}
+
+/** 總覽：由上而下是結束路線（適用時）、自己的車庫、附近分類格、最近去過。 */
+function Overview({
   places,
   from,
   onKind,
@@ -157,35 +188,33 @@ function Home({
   onDone,
 }: {
   places: Destination[]
-  from: [number, number] | null
+  from: LngLat | null
   onKind(kind: DestinationKind): void
   onChoose(place: Destination): void
   onDone(message: string): void
 }) {
   const text = useText()
-  const owned = useLive((state) => state.ownedGarages)
+  const ownedGarages = useLive((state) => state.ownedGarages)
   const headquarters = useLive((state) => state.headquarters)
   const recents = useRecents((state) => state.places)
-  const { job, route } = useRouteState()
-  const garages = ownGarages(places, owned, headquarters)
-  const [ending, setEnding] = useState<string | null>(null)
+  const { onJob, hasRoute } = useRouteFlags()
+  const garages = ownGarages(places, ownedGarages, headquarters)
+  const [endProblem, setEndProblem] = useState<string | null>(null)
+
+  const endRoute = async () => {
+    const answer = await changeRoute('end')
+    if (answer === 'done') onDone(text.destinations.done.end)
+    else setEndProblem(answerMessage(answer, text))
+  }
 
   return (
     <>
-      {route && !job && (
-        <button
-          type="button"
-          className="destinations-end"
-          onClick={async () => {
-            const answer = await changeRoute('end')
-            if (answer === 'done') onDone(text.destinations.done.end)
-            else setEnding(answerText(answer, text))
-          }}
-        >
+      {hasRoute && !onJob && (
+        <button type="button" className="destinations-end" onClick={endRoute}>
           {text.destinations.endRoute}
         </button>
       )}
-      {ending && <p className="destinations-note error">{ending}</p>}
+      {endProblem && <Note error>{endProblem}</Note>}
       {garages.length > 0 && (
         <section>
           <h3>{text.destinations.favourites}</h3>
@@ -201,81 +230,76 @@ function Home({
         </section>
       )}
       <section>
-        <h3>{route ? text.destinations.alongRoute : text.destinations.findNearby}</h3>
+        <h3>{hasRoute ? text.destinations.alongRoute : text.destinations.findNearby}</h3>
         <div className="destinations-nearby">
-          {NEARBY.map((kind) => (
-            <button key={kind} type="button" onClick={() => onKind(kind)}>
-              <PlaceBadge kind={kind} />
-              <span style={{ '--longest': longestWord(text.destinations.nearby[kind] ?? '') } as CSSProperties}>
-                {text.destinations.nearby[kind]}
-              </span>
-            </button>
-          ))}
+          {NEARBY_KINDS.map((kind) => {
+            const label = text.destinations.nearby[kind]
+            return (
+              <button key={kind} type="button" onClick={() => onKind(kind)}>
+                <PlaceBadge kind={kind} />
+                {/* --longest 告訴 css 這格最長的詞有多長，好把字級縮到一行放得下。 */}
+                <span style={{ '--longest': longestWord(label ?? '') } as CSSProperties}>{label}</span>
+              </button>
+            )
+          })}
         </div>
       </section>
       {recents.length > 0 && (
         <section>
           <h3>{text.destinations.recents}</h3>
-          <PlaceList places={recents} from={from} onChoose={onChoose} />
+          <PlaceRows places={recents} from={from} onChoose={onChoose} />
         </section>
       )}
     </>
   )
 }
 
-/** What stopping at each of `places` would add to the trip (seconds on the map's ground), by place: asked
- * of the host once per set of places shown, on a route. */
-function useDetours(places: Destination[], onRoute: boolean): Map<Destination, number> {
-  const [found, setFound] = useState<{ key: string; seconds: Map<Destination, number> }>({
+/** 沿路線時逐個問主機停靠增時；以節點串成的 key 辨認同一批清單，只問一次。 */
+function useDetourSeconds(places: Destination[], onRoute: boolean): Map<Destination, number> {
+  const [result, setResult] = useState<{ key: string; seconds: Map<Destination, number> }>({
     key: '',
     seconds: new Map(),
   })
   const key = onRoute ? places.map((place) => place.node).join(',') : ''
+
   useEffect(() => {
     if (!key) return
-    let current = true
-    askDetours(places.map((place) => place.node)).then((seconds) => {
-      if (!current) return
+    let stillCurrent = true
+    askDetours(places.map((place) => place.node)).then((answers) => {
+      if (!stillCurrent) return
       const byPlace = new Map<Destination, number>()
-      places.forEach((place, index) => {
-        const added = seconds[index]
-        if (added !== null && added !== undefined) byPlace.set(place, added)
+      answers.forEach((added, index) => {
+        const place = places[index]
+        if (place && added !== null && added !== undefined) byPlace.set(place, added)
       })
-      setFound({ key, seconds: byPlace })
+      setResult({ key, seconds: byPlace })
     })
     return () => {
-      current = false
+      stillCurrent = false
     }
-    // `key` stands for the places: a new list of the same places asks nothing again.
+    // key 已代表整批地點；同一批地點的新陣列不應觸發重問。
   }, [key])
-  return found.key === key ? found.seconds : new Map()
+
+  return result.key === key ? result.seconds : new Map()
 }
 
-/** "+5 min": what a stop adds to the trip, in the game's scale (`scale`, the map's). */
-function detourText(seconds: number, text: Strings, scale: number): string {
-  return `+${formatTripTime(Math.max(1, (seconds * scale) / 60), text)}`
-}
-
-/** The most stops along the route a list offers. */
-const AHEAD_RESULTS = 40
-
-/** Places in a list; with `along` (on a route), each one's distance is how far along the route it is. */
-function PlaceList({
+/** 一批地點列。 */
+function PlaceRows({
   places,
   from,
   along,
   onChoose,
 }: {
   places: Destination[]
-  from: [number, number] | null
+  from: LngLat | null
   along?: Map<Destination, number>
   onChoose(place: Destination): void
 }) {
-  const detours = useDetours(places, along !== undefined)
+  const detours = useDetourSeconds(places, along !== undefined)
   return (
     <div className="destinations-list">
       {places.map((place, index) => (
-        // Rows hold no state of their own: by position, whatever the places (two may share a node).
+        // 列本身無狀態，以位置作 key 即可（不同地點可能共用同一節點）。
         <PlaceRow
           key={index}
           place={place}
@@ -289,6 +313,23 @@ function PlaceList({
   )
 }
 
+/** 副標：類別、城市、額外資訊；與主名重複的部分不重覆寫。 */
+function subtitleParts(name: string, kindName: string, city: string | undefined, extra?: string | null): string[] {
+  const parts = [kindName !== name ? kindName : null, city !== name ? city : null, extra]
+  return parts.filter((part): part is string => Boolean(part))
+}
+
+/** 直線距離文字，按地圖比例換算成遊戲 GPS 的距離單位。 */
+function straightDistanceText(place: Destination, from: LngLat, text: Strings, scale: number, mph: boolean): string {
+  return formatTripDistance(distanceTo(place, from) * scale, text.decimal, mph)
+}
+
+/** 繞路增時文字，例如「+5 分鐘」；秒數是地圖地面時間，要乘比例並最少顯示一分鐘。 */
+function detourLabel(seconds: number, text: Strings, scale: number): string {
+  const minutes = Math.max(1, (seconds * scale) / 60)
+  return `+${formatTripTime(minutes, text)}`
+}
+
 function PlaceRow({
   place,
   title,
@@ -298,12 +339,10 @@ function PlaceRow({
   onChoose,
 }: {
   place: Destination
-  title?: string
-  from: [number, number] | null
-  /** How far along the route it is (metres), on a route. */
-  along?: number
-  /** What stopping there adds to the trip (seconds on the map's ground), once known. */
-  detour?: number
+  title?: string // 覆寫顯示名（車庫列用），不給就用地點名字
+  from: LngLat | null
+  along?: number // 沿路線距離（米），有值即路線模式
+  detour?: number // 停靠增時（秒，地圖地面），未知不顯示
   onChoose(place: Destination): void
 }) {
   const text = useText()
@@ -311,12 +350,13 @@ function PlaceRow({
   const mph = useLive((state) => state.mph)
   const kindName = text.destinations.kinds[place.kind]
   const name = title ?? nameOf(place, kindName)
-  // What it is and where, without saying either twice ("Garage · Bari", "Taranto · City"), and what it adds.
-  const detail = [
-    kindName !== name ? kindName : null,
-    place.city !== name ? place.city : null,
-    detour !== undefined ? detourText(detour, text, scale) : null,
-  ].filter(Boolean)
+  const detail = subtitleParts(
+    name,
+    kindName,
+    place.city,
+    detour !== undefined ? detourLabel(detour, text, scale) : null,
+  )
+
   return (
     <button type="button" className="destination-row" onClick={() => onChoose(place)}>
       <PlaceBadge kind={place.kind} />
@@ -327,13 +367,28 @@ function PlaceRow({
       {along !== undefined ? (
         <span className="destination-distance">{formatTripDistance(along * scale, text.decimal, mph)}</span>
       ) : (
-        from && <span className="destination-distance">{distanceText(place, from, text, scale, mph)}</span>
+        from && <span className="destination-distance">{straightDistanceText(place, from, text, scale, mph)}</span>
       )}
     </button>
   )
 }
 
-function PlaceCard({
+/** 已規劃好、正等玩家挑選的一組路線。 */
+interface OfferedRoutes {
+  id: number
+  routes: PlannedRoute[]
+  picked: number
+}
+
+/** 方向選擇的狀態：未開始、規劃中、或已有路線可挑。 */
+type DirectionsState = OfferedRoutes | 'finding' | null
+
+function asOffered(state: DirectionsState): OfferedRoutes | null {
+  return typeof state === 'object' && state !== null ? state : null
+}
+
+/** 地點卡：出發先規劃路線給玩家挑、挑好交遊戲跟隨；加停靠點直接請遊戲改。 */
+function DetailCard({
   place,
   from,
   along,
@@ -341,8 +396,7 @@ function PlaceCard({
   onDone,
 }: {
   place: Destination
-  from: [number, number] | null
-  /** How far along the route it is (metres), on a route. */
+  from: LngLat | null
   along?: number
   onBack(): void
   onDone(message: string): void
@@ -351,14 +405,21 @@ function PlaceCard({
   const scale = useMapScale()
   const mph = useLive((state) => state.mph)
   const remember = useRecents((state) => state.remember)
-  const { job, route } = useRouteState()
+  const { onJob, hasRoute } = useRouteFlags()
+  const offeredLines = useLive((state) => state.offeredLines)
+  const playersAlong = useTruckersMp((state) => state.along)
+
   const [asking, setAsking] = useState(false)
-  // Go first offers the routes there (Directions, as Apple Maps): WestPlay's own, the one picked then handed
-  // to the game's GPS (PLAN.md: Navigation plan, B). `finding` while they're planned.
-  const [directions, setDirections] = useState<
-    { id: number; routes: PlannedRoute[]; picked: number } | 'finding' | null
-  >(null)
-  // The routes offered go from the map with the card, their traffic with them.
+  const [directions, setDirections] = useState<DirectionsState>(null)
+  // 失敗訊息帶序號：連按兩次都失敗時，key 改變令訊息重新出現一次。
+  const [problem, setProblem] = useState<{ message: string; id: number } | null>(null)
+
+  const offered = asOffered(directions)
+  const kindName = text.destinations.kinds[place.kind]
+  const name = nameOf(place, kindName)
+  const actions: ('go' | 'addStop')[] = onJob ? ['addStop'] : hasRoute ? ['go', 'addStop'] : ['go']
+
+  // 卡關閉時，地圖上預覽的路線、沿途交通與走廊範圍一併清走。
   useEffect(
     () => () => {
       showOfferedRoutes([], null)
@@ -367,104 +428,105 @@ function PlaceCard({
     },
     [],
   )
-  // Why the game didn't take it; each answer anew (a second press shows it again).
-  const [problem, setProblem] = useState<{ text: string; id: number } | null>(null)
-  const kindName = text.destinations.kinds[place.kind]
-  const name = nameOf(place, kindName)
-  // Without a job: Go, and on a route also Add stop; on a job only stops.
-  const actions: ('go' | 'addStop')[] = job ? ['addStop'] : route ? ['go', 'addStop'] : ['go']
 
-  const offer = async () => {
-    setProblem(null)
-    setDirections('finding')
-    const { id, routes } = await planRoutes(place.node, place.also)
-    // None (a map built before WestPlay planned routes, no way there): straight to the game, as before.
-    if (routes.length === 0) {
-      setDirections(null)
-      await ask('go')
-      return
-    }
-    setDirections({ id, routes, picked: 0 })
-  }
-  const pick = (index: number) =>
-    setDirections((shown) => (typeof shown === 'object' && shown !== null ? { ...shown, picked: index } : shown))
-  // Their lines: straight through their map nodes, then along the roads and junctions as the route after Go once the
-  // host has read those (owner 2026-10-31: "too harsh, sometimes out of the road").
-  const offeredLines = useLive((state) => state.offeredLines)
-  const lines = useMemo(() => {
-    if (typeof directions !== 'object' || directions === null) return []
-    const drawn = offeredLines?.id === directions.id ? offeredLines.lines : []
-    return directions.routes.map((route, index) => drawn[index] ?? route.line)
-  }, [directions, offeredLines])
-  // On the map as they're offered or another is picked, once the card has its narrower Directions width (the
-  // map frames them beside it); a line tapped there picks it too.
-  useEffect(() => {
-    if (typeof directions !== 'object' || directions === null) return
-    showOfferedRoutes(lines, directions.picked, pick)
-  }, [directions, lines])
-  // TruckersMP: the traffic on the route previewed, from the other players along it (its corridor read every
-  // few seconds), anew with each read of them.
-  useEffect(() => {
-    if (typeof directions !== 'object' || directions === null) return
-    setRouteCorridor(corridorOf(lines[directions.picked] ?? []))
-  }, [directions, lines])
-  const playersAlong = useTruckersMp((state) => state.along)
-  useEffect(() => {
-    if (typeof directions !== 'object' || directions === null) return
-    showTraffic(trafficAlong(lines[directions.picked] ?? [], playersAlong))
-  }, [directions, lines, playersAlong])
-  const start = async () => {
-    if (typeof directions !== 'object' || directions === null) return
+  const reportProblem = (answer: RouteAnswer) =>
+    setProblem((last) => ({ message: answerMessage(answer, text), id: (last?.id ?? 0) + 1 }))
+
+  /** 直接請遊戲改路線（加停靠點，或規劃不到路線時的出發）。 */
+  const askGame = async (action: RouteAction) => {
     setAsking(true)
     setProblem(null)
-    const { follows, answer } = await followRoute(directions.id, directions.picked)
+    // 先記下改之前的剩餘距離與時間，之後的差額就是停靠點的代價。
+    const before = useLive.getState().telemetry
+    const answer = await changeRoute(action, place.node)
+
+    if (answer === 'done' && action === 'addStop' && before && before.navigationDistance > 0) {
+      const message = await measureStopCost(place, before, text)
+      setAsking(false)
+      remember(place)
+      onDone(message)
+      return
+    }
+
+    setAsking(false)
+    if (answer === 'done') {
+      remember(place)
+      onDone(text.destinations.done[action])
+    } else {
+      reportProblem(answer)
+    }
+  }
+
+  /** 按「出發」：先規劃路線給玩家挑；一條都規劃不到就退回請遊戲導航。 */
+  const offerDirections = async () => {
+    setProblem(null)
+    setDirections('finding')
+    const planned = await planRoutes(place.node, place.also)
+    if (planned.routes.length === 0) {
+      setDirections(null)
+      await askGame('go')
+      return
+    }
+    setDirections({ id: planned.id, routes: planned.routes, picked: 0 })
+  }
+
+  const pickRoute = (index: number) =>
+    setDirections((current) => {
+      const currentOffered = asOffered(current)
+      return currentOffered ? { ...currentOffered, picked: index } : current
+    })
+
+  // 每條候選路線在地圖上的畫法：主機讀好路面走向後用貼路的線，未讀好前先用節點連線。
+  const lines = useMemo(() => {
+    if (!offered) return []
+    const drawn = offeredLines?.id === offered.id ? offeredLines.lines : []
+    return offered.routes.map((route, index) => drawn[index] ?? route.line)
+  }, [offered, offeredLines])
+
+  // 候選路線畫上地圖並標出正預覽的一條；在地圖上點線也可改選。
+  useEffect(() => {
+    if (!offered) return
+    showOfferedRoutes(lines, offered.picked, pickRoute)
+  }, [offered, lines])
+
+  // TruckersMP：只查正預覽路線走廊內的玩家，換一條就換走廊。
+  useEffect(() => {
+    if (!offered) return
+    setRouteCorridor(corridorOf(lines[offered.picked] ?? []))
+  }, [offered, lines])
+
+  useEffect(() => {
+    if (!offered) return
+    showTraffic(trafficAlong(lines[offered.picked] ?? [], playersAlong))
+  }, [offered, lines, playersAlong])
+
+  /** 挑好路線後出發：請遊戲 GPS 跟隨這一條。 */
+  const startPicked = async () => {
+    if (!offered) return
+    setAsking(true)
+    setProblem(null)
+    const { follows, answer } = await followRoute(offered.id, offered.picked)
     setAsking(false)
     if (follows || answer === 'ownWay') {
+      // 已出發：預覽線、交通與走廊都不再需要。
       showOfferedRoutes([], null)
       showTraffic([])
       setRouteCorridor(null)
       remember(place)
       onDone(follows ? text.destinations.done.go : text.destinations.ownWay)
     } else {
-      setProblem((last) => ({ text: answerText(answer as RouteAnswer, text), id: (last?.id ?? 0) + 1 }))
-    }
-  }
-
-  const ask = async (action: RouteAction) => {
-    setAsking(true)
-    setProblem(null)
-    // The route's distance and time left before a stop: what the stop adds is the difference after.
-    const before = useLive.getState().telemetry
-    const answer = await changeRoute(action, place.node)
-    if (answer === 'done' && action === 'addStop' && before && before.navigationDistance > 0) {
-      const added = await stopAdded(place, before, text)
-      setAsking(false)
-      remember(place)
-      onDone(added)
-      return
-    }
-    setAsking(false)
-    if (answer === 'done') {
-      remember(place)
-      onDone(text.destinations.done[action])
-    } else {
-      setProblem((last) => ({ text: answerText(answer, text), id: (last?.id ?? 0) + 1 }))
+      reportProblem(answer as RouteAnswer)
     }
   }
 
   return (
     <div className="destination-card">
-      <button type="button" className="destinations-back" onClick={onBack}>
-        <BackGlyph />
-        {text.destinations.back}
-      </button>
+      <BackButton label={text.destinations.back} onClick={onBack} />
       <div className="destination-card-head">
         <PlaceBadge kind={place.kind} />
         <div>
           <h2>{name}</h2>
-          <p>
-            {[kindName !== name ? kindName : null, place.city !== name ? place.city : null].filter(Boolean).join(' · ')}
-          </p>
+          <p>{subtitleParts(name, kindName, place.city).join(' · ')}</p>
         </div>
       </div>
       {along !== undefined ? (
@@ -473,36 +535,19 @@ function PlaceCard({
         </p>
       ) : (
         from && (
-          <p className="destination-away">{text.destinations.straightLine(distanceText(place, from, text, scale, mph))}</p>
+          <p className="destination-away">
+            {text.destinations.straightLine(straightDistanceText(place, from, text, scale, mph))}
+          </p>
         )
       )}
       {problem && (
         <p key={problem.id} className="destination-problem" role="status">
-          {problem.text}
+          {problem.message}
         </p>
       )}
       {directions === 'finding' && <p className="destination-away">{text.destinations.finding}</p>}
-      {typeof directions === 'object' && directions !== null && (
-        // The route in focus carries Go in its own row (owner 2026-10-21), moving to whichever is previewed.
-        <div className="directions">
-          {directions.routes.map((route, index) => (
-            <div key={index} className="direction" data-picked={index === directions.picked || undefined}>
-              <button type="button" className="direction-pick" onClick={() => pick(index)}>
-                <span className="direction-time">{formatTripTime((route.seconds * scale) / 60, text)}</span>
-                <span className="direction-detail">
-                  {text.destinations.plans[route.plan]} · {formatTripDistance(route.length * scale, text.decimal, mph)}
-                </span>
-              </button>
-              {index === directions.picked && (
-                <button type="button" className="direction-go" disabled={asking} onClick={start}>
-                  {text.destinations.go}
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
-      )}
-      {!(typeof directions === 'object' && directions !== null) && (
+      {offered && <DirectionOptions offered={offered} asking={asking} onPick={pickRoute} onStart={startPicked} />}
+      {!offered && (
         <div className="destination-actions">
           {actions.map((action, index) => (
             <button
@@ -510,7 +555,7 @@ function PlaceCard({
               type="button"
               className={index === 0 ? 'destination-action primary' : 'destination-action'}
               disabled={asking || directions === 'finding'}
-              onClick={() => (action === 'go' ? offer() : ask(action))}
+              onClick={() => (action === 'go' ? offerDirections() : askGame(action))}
             >
               {text.destinations[action]}
             </button>
@@ -521,74 +566,97 @@ function PlaceCard({
   )
 }
 
-/** How far a place is in a straight line, in the units the game's GPS gives distances in (`scale`, the map's). */
-function distanceText(place: Destination, from: [number, number], text: Strings, scale: number, mph: boolean): string {
-  return formatTripDistance(distanceTo(place, from) * scale, text.decimal, mph)
+/** 方向選擇清單：每條路線一行，顯示預計時間、規劃方式與距離。 */
+function DirectionOptions({
+  offered,
+  asking,
+  onPick,
+  onStart,
+}: {
+  offered: OfferedRoutes
+  asking: boolean
+  onPick(index: number): void
+  onStart(): void
+}) {
+  const text = useText()
+  const scale = useMapScale()
+  const mph = useLive((state) => state.mph)
+  const { routes, picked } = offered
+  return (
+    <div className="directions">
+      {routes.map((route, index) => {
+        const isPicked = index === picked
+        return (
+          <div key={index} className="direction" data-picked={isPicked || undefined}>
+            <button type="button" className="direction-pick" onClick={() => onPick(index)}>
+              <span className="direction-time">{formatTripTime((route.seconds * scale) / 60, text)}</span>
+              <span className="direction-detail">
+                {text.destinations.plans[route.plan]} · {formatTripDistance(route.length * scale, text.decimal, mph)}
+              </span>
+            </button>
+            {isPicked && (
+              <button type="button" className="direction-go" disabled={asking} onClick={onStart}>
+                {text.destinations.go}
+              </button>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/**
- * Once the game has a stop: waits (a few seconds at most) for its new route, then says what the stop adds
- * (the game's own distance and time left, after less before), or that the new route doesn't pass it.
- */
-async function stopAdded(
+/** 停靠點加入後量度實際增程：等遊戲換新路線，再比前後剩餘距離與時間。 */
+async function measureStopCost(
   place: Destination,
   before: { navigationDistance: number; navigationTime: number },
   text: Strings,
 ): Promise<string> {
-  const plain = text.destinations.done.addStop
-  const old = useLive.getState().route
-  const until = performance.now() + 5000
-  while (useLive.getState().route === old && performance.now() < until) await sleep(200)
-  if (useLive.getState().route === old) return plain
-  // The map draws the new route on its next frame, and the game's distance left follows within a second.
-  await sleep(1200)
-  const live = liveRouteProgress()
-  if (live && placesAhead([place], live.spans, live.progress).length === 0) return text.destinations.notOnRoute
-  const after = useLive.getState().telemetry
-  if (!after || after.navigationDistance <= 0) return plain
-  const metres = after.navigationDistance - before.navigationDistance
-  const minutes = (after.navigationTime - before.navigationTime) / 60
-  if (metres <= 0) return plain
-  return text.destinations.stopAdds(
-    formatTripDistance(metres, text.decimal, useLive.getState().mph),
-    formatTripTime(Math.max(1, minutes), text),
-  )
-}
-
-/** What the game's answer means for the player, when it wasn't done. */
-function answerText(answer: RouteAnswer, text: Strings): string {
-  switch (answer) {
-    case 'alreadyThere':
-      return text.destinations.alreadyThere
-    case 'full':
-      return text.destinations.full
-    case 'onJob':
-      return text.destinations.onJob
-    case 'unsupported':
-      return text.destinations.unsupported
-    case 'noAnswer':
-      return text.destinations.noAnswer
-    case 'elevated':
-      return text.destinations.elevated
-    case 'noSuchNode':
-    case 'unexpected':
-    case 'done':
-      return text.destinations.failed
+  const plainMessage = text.destinations.done.addStop
+  const routeBefore = useLive.getState().route
+  const deadline = performance.now() + 5000
+  while (useLive.getState().route === routeBefore && performance.now() < deadline) {
+    await wait(200)
   }
-}
+  if (useLive.getState().route === routeBefore) return plainMessage
 
-function BackGlyph() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path d="M15 5 8 12l7 7" />
-    </svg>
+  await wait(1200)
+  const progress = liveRouteProgress()
+  if (progress && placesAhead([place], progress.spans, progress.progress).length === 0) {
+    return text.destinations.notOnRoute
+  }
+
+  const after = useLive.getState().telemetry
+  if (!after || after.navigationDistance <= 0) return plainMessage
+  const extraMetres = after.navigationDistance - before.navigationDistance
+  if (extraMetres <= 0) return plainMessage
+  const extraMinutes = (after.navigationTime - before.navigationTime) / 60
+  return text.destinations.stopAdds(
+    formatTripDistance(extraMetres, text.decimal, useLive.getState().mph),
+    formatTripTime(Math.max(1, extraMinutes), text),
   )
 }
 
-/** The letters in a label's longest word (or part of one, between soft hyphens, where it may break), for its
- * size to fit it on one line (maps.css: Find nearby). */
+/** 遊戲回覆翻譯成玩家看得懂的一句；無法歸類的失敗統一說失敗。 */
+function answerMessage(answer: RouteAnswer, text: Strings): string {
+  const messages: Record<RouteAnswer, string> = {
+    done: text.destinations.failed,
+    alreadyThere: text.destinations.alreadyThere,
+    full: text.destinations.full,
+    onJob: text.destinations.onJob,
+    unsupported: text.destinations.unsupported,
+    noAnswer: text.destinations.noAnswer,
+    elevated: text.destinations.elevated,
+    noSuchNode: text.destinations.failed,
+    unexpected: text.destinations.failed,
+  }
+  return messages[answer]
+}
+
+/** 標籤最長詞的字母數（軟連字號可斷行），供附近格決定字級。 */
 function longestWord(label: string): number {
-  return Math.max(1, ...label.split(/[\s\u00ad]+/u).map((word) => Array.from(word).length))
+  const lengths = label.split(/[\s\u00ad]+/u).map((word) => Array.from(word).length)
+  return Math.max(1, ...lengths)
 }

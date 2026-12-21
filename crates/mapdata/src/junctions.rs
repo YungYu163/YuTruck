@@ -458,15 +458,16 @@ const SHARP: f32 = 165.0;
 /// to do: no choice there (a bend, a lane closing, a one-way piece: only the one way on from where it
 /// comes in), or the road simply goes on (straight through a crossing, on along a motorway past an exit).
 ///
-/// - A roundabout (lanes running in a loop): out at the exit it reaches in turn, the exits nearer along
-///   the ring (shorter ways from the way in) counted first.
+/// - A roundabout (lanes running in a loop, and the route actually rounds it): out at the exit it
+///   reaches in turn, the exits nearer along the ring counted first; back out the way it came
+///   (angle at least `SHARP`) is a U-turn, not a roundabout exit.
 /// - Otherwise by how far the way out turns from the way in. Where another way goes on straight too, it's
 ///   a fork: an exit where the way taken has fewer lanes than the one going on (a motorway's slip road),
 ///   nothing where it has more (the motorway, past its exit), else kept to on its side (the side of its
 ///   end across the way in). Otherwise a slight, plain or sharp turn, or back the way it came; straight on
 ///   is nothing to do.
 pub fn maneuver(prefab: &Prefab, from: usize, to: usize) -> Option<Maneuver> {
-    let (_, taken) = prefab.lanes(from, to)?;
+    let (chain, taken) = prefab.lanes(from, to)?;
     let ways: Vec<(usize, f32)> = (0..prefab.nodes.len())
         .filter(|&end| end != from && end != to)
         .filter_map(|end| prefab.lanes(from, end).map(|(_, length)| (end, length)))
@@ -479,7 +480,13 @@ pub fn maneuver(prefab: &Prefab, from: usize, to: usize) -> Option<Maneuver> {
     let way_in = prefab.nodes[from].direction;
     let turn_to = |end: usize| signed_angle(way_in, prefab.nodes[end].direction.map(|d| -d));
     let angle = turn_to(to);
-    if prefab.has_ring() {
+    // 圓環判定須同時滿足：prefab 有環、且路線實際行經環上車道（其他位置的
+    // 迴圈——停車場、貨場掉頭圈——不算圓環）。經圓環原路折返（出口方向與
+    // 來路相差達 SHARP）司機要做的是掉頭，報 UTurn 不報「圓環第 N 出口」。
+    if prefab.has_ring() && chain_rounds_ring(prefab, &chain) {
+        if angle.abs() >= SHARP {
+            return Some(Maneuver { turn: Turn::UTurn, angle });
+        }
         let nearer = ways.iter().filter(|&&(_, length)| length < taken).count();
         return Some(Maneuver { turn: Turn::Roundabout((nearer + 1).min(u8::MAX as usize) as u8), angle });
     }
@@ -528,6 +535,28 @@ pub fn maneuver(prefab: &Prefab, from: usize, to: usize) -> Option<Maneuver> {
         _ => Turn::UTurn,
     };
     Some(Maneuver { turn, angle })
+}
+
+/// 路線車道鏈是否實際行經環：鏈上任一車道能沿 `next` 回到自身（在 directed
+/// cycle 上）。prefab 其他位置有迴圈但路線沒走，不算圓環。
+fn chain_rounds_ring(prefab: &Prefab, chain: &[usize]) -> bool {
+    chain.iter().any(|&start| {
+        let mut seen = vec![false; prefab.curves.len()];
+        let mut stack: Vec<usize> = prefab.curves.get(start).map(|c| c.next.clone()).unwrap_or_default();
+        while let Some(curve) = stack.pop() {
+            if curve == start {
+                return true;
+            }
+            if seen.get(curve).copied().unwrap_or(true) {
+                continue;
+            }
+            seen[curve] = true;
+            if let Some(next) = prefab.curves.get(curve) {
+                stack.extend(next.next.iter().copied());
+            }
+        }
+        false
+    })
 }
 
 /// The turn from the way `from` to the way `to` (unit directions on the ground, x east and z south),
@@ -795,6 +824,65 @@ mod tests {
         assert_eq!(turn(&roundabout, 0, 1), Some(Turn::Roundabout(1)));
         assert_eq!(turn(&roundabout, 0, 2), Some(Turn::Roundabout(2)));
         assert_eq!(turn(&roundabout, 0, 3), Some(Turn::Roundabout(3)));
+    }
+
+    #[test]
+    fn back_out_of_a_roundabout_the_way_it_came_is_a_u_turn_not_an_exit() {
+        // Same ring, plus a way back south (the entry road's other carriageway):
+        // in from the south, right round the ring and back the way it came.
+        // The driver is making a U-turn, not taking a numbered exit.
+        let ring = [[0.0, 10.0], [10.0, 0.0], [0.0, -10.0], [-10.0, 0.0]];
+        let (south, east, north, west, back) =
+            ([0.0, 30.0], [30.0, 0.0], [0.0, -30.0], [-30.0, 0.0], [6.0, 30.0]);
+        let roundabout = prefab(
+            &[
+                (south, [0.0, -1.0]),
+                (east, [-1.0, 0.0]),
+                (north, [0.0, 1.0]),
+                (west, [1.0, 0.0]),
+                (back, [0.0, -1.0]),
+            ],
+            &[
+                (south, ring[0], vec![1]),
+                (ring[0], ring[1], vec![2, 5]),
+                (ring[1], ring[2], vec![3, 6]),
+                (ring[2], ring[3], vec![4, 7]),
+                (ring[3], ring[0], vec![1]),
+                (ring[1], east, vec![]),
+                (ring[2], north, vec![]),
+                (ring[3], west, vec![]),
+                (ring[3], back, vec![]),
+            ],
+        );
+        assert!(roundabout.has_ring());
+        assert_eq!(turn(&roundabout, 0, 4), Some(Turn::UTurn));
+        // Ordinary exits still count as roundabout exits.
+        assert_eq!(turn(&roundabout, 0, 1), Some(Turn::Roundabout(1)));
+        assert_eq!(turn(&roundabout, 0, 2), Some(Turn::Roundabout(2)));
+    }
+
+    #[test]
+    fn a_loop_elsewhere_in_the_prefab_does_not_make_a_crossing_a_roundabout() {
+        // A crossing whose prefab also holds a turning loop the route never
+        // drives (a yard loop beside it): has_ring is true, but the turn
+        // through the crossing is still just a right turn.
+        let (south, east, north, west) = ([0.0, 20.0], [20.0, 0.0], [0.0, -20.0], [-20.0, 0.0]);
+        let (a, b, c, d) = ([60.0, 60.0], [70.0, 60.0], [70.0, 70.0], [60.0, 70.0]);
+        let crossing = prefab(
+            &[(south, [0.0, -1.0]), (east, [-1.0, 0.0]), (north, [0.0, 1.0]), (west, [1.0, 0.0])],
+            &[
+                (south, east, vec![]),
+                (south, north, vec![]),
+                (south, west, vec![]),
+                (a, b, vec![4]),
+                (b, c, vec![5]),
+                (c, d, vec![6]),
+                (d, a, vec![3]),
+            ],
+        );
+        assert!(crossing.has_ring());
+        assert_eq!(turn(&crossing, 0, 1), Some(Turn::Right));
+        assert_eq!(turn(&crossing, 0, 3), Some(Turn::Left));
     }
 
     #[test]

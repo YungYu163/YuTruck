@@ -3,10 +3,10 @@ import { useShallow } from 'zustand/react/shallow'
 import { formatTripDistance } from '../../shared/format'
 import { useLive } from '../state/store'
 import { type Strings, useText } from '../state/text'
-import { guidanceOf, type Maneuver, NOW_WITHIN, type Step } from './guidance'
+import { guidanceOf, type Maneuver, NOW_WITHIN, shownTurn, type Step } from './guidance'
 import { ManeuverGlyph } from './ManeuverGlyph'
 
-/** A step as the store can compare it: the maneuver itself (the route's own object, the same from one
+/** 步驟比較鍵: the maneuver itself (the route's own object, the same from one
  * read to the next) or `'arrive'`. */
 type StepRef = Maneuver | 'arrive'
 
@@ -18,52 +18,65 @@ function stepOf(ref: StepRef): Step {
   return ref === 'arrive' ? { kind: 'arrive' } : { kind: 'turn', maneuver: ref }
 }
 
-/** The route's next step as shown: what, how far (already worded, so the card redraws only when the words
+/** 下一步顯示資料: what, how far (already worded, so the card redraws only when the words
  * change), and what follows right after. `step` is `null` without a route. Read as values that stay the
  * same while nothing changes (a new object on every read would redraw the card forever). */
-function useGuidance(): { step: Step | null; distance: string; then: Step | null } {
+/** 路口卡顯示距離：接近路口 500 米內才出現，遠距離只留左上轉向卡，避免重複。 */
+const JUNCTION_WITHIN = 500
+
+function useGuidance(): { step: Step | null; distance: string; then: Step | null; nearJunction: boolean } {
   const text = useText()
-  const { step, distance, then } = useLive(
+  const { step, distance, then, nearJunction } = useLive(
     useShallow((state) => {
       const { route, routeNext, telemetry } = state
       const guidance = route
         ? guidanceOf(route.distances, route.maneuvers, routeNext, telemetry?.navigationDistance ?? 0)
         : null
-      if (!guidance) return { step: null, distance: '', then: null }
+      if (!guidance) return { step: null, distance: '', then: null, nearJunction: false }
       const distance =
         guidance.distance < NOW_WITHIN ? text.now : formatTripDistance(guidance.distance, text.decimal, state.mph)
-      return { step: refOf(guidance.step), distance, then: refOf(guidance.then) }
+      return {
+        step: refOf(guidance.step),
+        distance,
+        then: refOf(guidance.then),
+        nearJunction: guidance.distance <= JUNCTION_WITHIN,
+      }
     }),
   )
-  return useMemo(() => ({ step: step && stepOf(step), distance, then: then && stepOf(then) }), [step, distance, then])
+  return useMemo(
+    () => ({ step: step && stepOf(step), distance, then: then && stepOf(then), nearJunction }),
+    [step, distance, then, nearJunction],
+  )
 }
 
-/** What a step says: "Turn right", "At the roundabout, take the second exit". */
+/** 步驟文案: "Turn right", "At the roundabout, take the second exit". */
 function instructionFor(step: Step, text: Strings): string {
   if (step.kind === 'arrive') return text.arrive
-  const { turn, exit } = step.maneuver
-  return turn === 'roundabout' ? text.roundabout(exit ?? 1) : text.turns[turn]
+  // 經圓環折返顯示掉頭文案（shownTurn），不說「圓環走第 N 個出口」。
+  const turn = shownTurn(step.maneuver)
+  return turn === 'roundabout' ? text.roundabout(step.maneuver.exit ?? 1) : text.turns[turn]
 }
 
-/** How long a change of step, the card's coming and the "then" row's opening take, ms (the spring the UI
+/** 轉場時間, the card's coming and the "then" row's opening take, ms (the spring the UI
  * opens apps with: `--motion-spring-duration`, shell/transitions.css), and its going. */
 const STEP_CHANGE_MS = 560
 const CLOSE_MS = 320
 
-/** A step as shown: what, how far, and the step after it. */
+/** 顯示中步驟: what, how far, and the step after it. */
 interface Shown {
   key: string
   step: Step
   distance: string
   then: Step | null
+  nearJunction: boolean
 }
 
 function keyOf(step: Step): string {
-  return step.kind === 'arrive' ? 'arrive' : `${step.maneuver.node}:${step.maneuver.turn}`
+  return step.kind === 'arrive' ? 'arrive' : `${step.maneuver.node}:${shownTurn(step.maneuver)}`
 }
 
 /**
- * The steps on show as the route goes on: the current one (its distance live), the one it replaced while
+ * 步驟切換狀態: the current one (its distance live), the one it replaced while
  * that slides away, and whether the card is closing (the route ended: the last step stays while it goes).
  */
 function useStepChange(current: Shown | null): { shown: Shown | null; leaving: Shown | null; closing: boolean } {
@@ -91,7 +104,7 @@ function useStepChange(current: Shown | null): { shown: Shown | null; leaving: S
   return { shown, leaving, closing }
 }
 
-/** `value`, or while it's `null` the last value it had (to show a row while it closes). */
+/** 保留最後值供收起動畫 */
 function useKept<T>(value: T | null): T | null {
   const [kept, setKept] = useState(value)
   if (value !== null && value !== kept) setKept(value)
@@ -99,25 +112,25 @@ function useKept<T>(value: T | null): T | null {
 }
 
 /**
- * Turn-by-turn, CarPlay's way: the next step's arrow, how far it is and what to do, and the step right
- * after it when it's close behind. On the Dashboard it's the top widget; in the Maps app, a banner over
- * the map. Nothing without a route.
- *
- * In motion with Apple's curves: the card springs in when a route starts and fades away when it ends; a
- * step done slides up and away as the next rises in its place; the "then" row opens and closes; and on
- * the Dashboard the widgets below make room for the card, and take it back, as it comes and goes.
+ * 引導卡（高德＋Google 結合試作）：左上大轉向卡只留距離大字加方向指示，
+ * 卡下不再加方向大格（Yu 樣式）；轉彎強調改由行車線上的白色粗箭頭承擔。右上路口示意放大只在接近路口
+ * 500 米內出現（以真實轉向角度繪製示意，非假造車道數），遠距離只留左上
+ * 轉向卡避免重複；儀表板小工具維持精簡。無路線不顯示。
  */
 export function GuidanceCard({ variant }: { variant: 'widget' | 'banner' }) {
   const text = useText()
-  const { step, distance, then } = useGuidance()
-  const current = useMemo(() => (step ? { key: keyOf(step), step, distance, then } : null), [step, distance, then])
+  const { step, distance, then, nearJunction } = useGuidance()
+  const current = useMemo(
+    () => (step ? { key: keyOf(step), step, distance, then, nearJunction } : null),
+    [step, distance, then, nearJunction],
+  )
   const { shown, leaving, closing } = useStepChange(current)
   const thenShown = useKept(shown?.then ?? null)
-  const glyphSize = variant === 'widget' ? 62 : 70
+  const glyphSize = variant === 'widget' ? 62 : 84
 
   const card = shown && (
     <article
-      className={`guidance guidance-${variant} ${variant === 'widget' ? 'glass lg-system widget' : 'glass'}${closing ? ' closing' : ''}`}
+      className={`guidance guidance-${variant} yp-guidance ${variant === 'widget' ? 'glass lg-system widget' : 'glass'}${closing ? ' closing' : ''}`}
       aria-label={`${shown.distance} ${instructionFor(shown.step, text)}`}
     >
       <div className="guidance-steps">
@@ -135,23 +148,35 @@ export function GuidanceCard({ variant }: { variant: 'widget' | 'banner' }) {
           <div className="guidance-then">
             <span>{text.then}</span>
             {thenShown && <ManeuverGlyph step={thenShown} size={30} />}
+            {thenShown && <span>{instructionFor(thenShown, text)}</span>}
           </div>
         </div>
       </div>
     </article>
   )
-  // On the Dashboard the card sits in a slot that grows into the column as it comes and shrinks as it goes.
   if (variant === 'widget') {
     return <div className={`widget-slot${shown && !closing ? ' open' : ''}`}>{card}</div>
   }
-  return card
+  return (
+    <>
+      {card}
+      {shown && !closing && shown.nearJunction && shown.step.kind === 'turn' && (
+        <div className="yp-junction glass" aria-hidden>
+          <span className="yp-junction-distance">{shown.distance}</span>
+          <ManeuverGlyph step={shown.step} size={110} />
+        </div>
+      )}
+    </>
+  )
 }
 
 function StepLines({ shown, size, text }: { shown: Shown; size: number; text: Strings }) {
   return (
     <>
-      <ManeuverGlyph step={shown.step} size={size} />
-      <div>
+      <span className="yp-guidance-arrow">
+        <ManeuverGlyph step={shown.step} size={size} />
+      </span>
+      <div className="yp-guidance-words">
         <div className="guidance-distance">{shown.distance}</div>
         <div className="guidance-instruction">{instructionFor(shown.step, text)}</div>
       </div>

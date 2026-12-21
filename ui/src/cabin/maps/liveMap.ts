@@ -25,6 +25,7 @@ import {
   zoomOffsetFor,
 } from './camera'
 import { buildingFilter, type Canopy, canopiesOver } from './buildings'
+import { guidanceOf } from './guidance'
 import { labelLines, placeLabels } from './labels'
 import { NO_ENTRY_ICON, drawNoEntry, drawPlaceIcon, parsePlaceIcon } from './placeIcons'
 import { type BuildingMeshes, buildingMeshes } from './buildingMeshes'
@@ -48,6 +49,7 @@ import {
   routeSpans,
   snapToRoute,
   type Spans,
+  turnArrowPath,
 } from './route'
 import {
   BUILDING_FLAT_LAYER,
@@ -61,6 +63,7 @@ import {
   placeImagesFor,
   ROUTE_HEAD_SOURCE,
   ROUTE_SOURCE,
+  routeWidth,
   TRAFFIC_SOURCE,
 } from './style'
 import { corridorOf, type TrafficStretch, trafficAlong } from './traffic'
@@ -126,6 +129,10 @@ interface LiveMap {
   puckHeight: number
   /** The end of the route. */
   destination: maplibregl.Marker
+  /** What the terrain-hugging turn arrow last showed (`''`: nothing), so a parked truck
+   * doesn't redraw it; the arrow itself is GeoJSON layers (syncTurnArrow). */
+  turnArrowShown: string
+  turnArrowZoom: number
   /** The route drawn (`route`, as the store has it), as spans, with the span the rest of it is drawn after
    * and where its head was last drawn from (`null`: not drawn yet). */
   routeShown: {
@@ -333,6 +340,8 @@ function create(data: MapData, appearance: Appearance): LiveMap {
     puckHeight: 0,
     puck,
     destination,
+    turnArrowShown: '',
+    turnArrowZoom: -1,
     routeShown: null,
     progress: null,
     canopies: { hidden: '', at: -Infinity },
@@ -709,7 +718,8 @@ export function showLiveMap(
     live?.map.remove()
     live = create(data, appearance)
     // Development: the map, for inspecting it from the browser's console.
-    if (import.meta.env.DEV) Object.assign(window, { westplayMap: live.map, westplayRaised: live.raised, westplayMeshes: live.meshes })
+    if (import.meta.env.DEV)
+      Object.assign(window, { westplayMap: live.map, westplayRaised: live.raised, westplayMeshes: live.meshes })
   }
   live.wanted = appearance
   syncAppearance(live)
@@ -1006,6 +1016,95 @@ function syncCanopies(target: LiveMap, now: number) {
   map.setFilter(BUILDING_LAYER, buildingFilter(hidden))
 }
 
+/** 貼合地形箭頭的圖層／來源 id（自家命名，樣式重載後由 syncTurnArrow 重建）。 */
+const TURN_ARROW_SOURCE = 'yp-turn-arrow'
+const TURN_ARROW_SHAFT = 'yp-turn-arrow-shaft'
+const TURN_ARROW_HEAD = 'yp-turn-arrow-head'
+/** 舊版深色描邊（casing）圖層 id：Yu 2026-12-21 要求箭頭裏面不要任何線條，
+ * 純實心白箭頭，殘留圖層（開發熱更新）一律移除（見 ensureTurnArrowLayers）。 */
+const TURN_ARROW_LEGACY_CASING = ['yp-turn-arrow-casing', 'yp-turn-arrow-head-casing']
+
+/** 確保箭頭來源與圖層存在（換外觀重載樣式後會消失，逐幀檢查、缺了重建）。 */
+function ensureTurnArrowLayers(map: maplibregl.Map) {
+  if (!map.getSource(TURN_ARROW_SOURCE)) {
+    map.addSource(TURN_ARROW_SOURCE, { type: 'geojson', data: NO_LINE })
+  }
+  // 純實心白箭頭（Yu 2026-12-21）：不要任何描邊線條，舊版 casing 圖層殘留先移除。
+  for (const legacy of TURN_ARROW_LEGACY_CASING) {
+    if (map.getLayer(legacy)) map.removeLayer(legacy)
+  }
+  if (!map.getLayer(TURN_ARROW_SHAFT)) {
+    map.addLayer({
+      id: TURN_ARROW_SHAFT,
+      type: 'line',
+      source: TURN_ARROW_SOURCE,
+      filter: ['==', ['get', 'part'], 'shaft'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#ffffff', 'line-width': ['*', ['get', 'w'], 21] },
+    })
+  }
+  // 箭頭是實心三角（Yu 款式）：只有白色填色，無描邊。舊版 V 形筆畫同 id 殘留
+  // （開發熱更新）類型不同，先移除再以填色重建。
+  const oldHead = map.getLayer(TURN_ARROW_HEAD)
+  if (oldHead && oldHead.type !== 'fill') map.removeLayer(TURN_ARROW_HEAD)
+  if (!map.getLayer(TURN_ARROW_HEAD)) {
+    map.addLayer({
+      id: TURN_ARROW_HEAD,
+      type: 'fill',
+      source: TURN_ARROW_SOURCE,
+      filter: ['==', ['get', 'part'], 'head'],
+      paint: { 'fill-color': '#ffffff' },
+    })
+  }
+}
+
+/**
+ * 白色轉彎箭頭（貼合地形版）：箭身是路線折線本身的一段（route.ts turnArrowPath
+ * 逐點取樣），以 GeoJSON 線圖層平貼路面繪製——路怎樣彎箭怎樣彎，隨地圖傾斜、
+ * 旋轉、縮放，不再是浮在地圖上的固定圖標。樣式是 Yu 2026-12-21 選定的
+ * 款式（他給的參考圖），與轉向卡 ManeuverGlyph 統一：實心粗箭身均勻
+ * 不漸細、圓頭圓角，箭頭是實心大三角、圓角。純實心白箭頭，裏面不要任何
+ * 線條（Yu 2026-12-21）：無描邊、無 casing，只有白色箭身加白色三角。
+ * 無路線／即將到達不顯示。
+ */
+function syncTurnArrow(target: LiveMap, route: LiveState['route'], routeNext: number, distanceLeft: number) {
+  const shown = target.routeShown
+  const guidance = route ? guidanceOf(route.distances, route.maneuvers, routeNext, distanceLeft) : null
+  // 縮放越遠箭頭地理尺寸越大（0.25 級量化，避免逐幀重畫），螢幕上保持明顯。
+  const arrowScale = Math.round(Math.min(4, Math.max(1, 2 ** (16.2 - target.map.getZoom()))) * 4) / 4
+  const path =
+    guidance?.step.kind === 'turn' && shown ? turnArrowPath(shown.spans, guidance.step.maneuver.node, arrowScale) : null
+  ensureTurnArrowLayers(target.map)
+  const source = target.map.getSource<GeoJSONSource>(TURN_ARROW_SOURCE)
+  if (!source) return
+  const key = path
+    ? `${path.line[0][0].toFixed(1)},${path.line[0][1].toFixed(1)},${path.line[path.line.length - 1][0].toFixed(1)},${path.line[path.line.length - 1][1].toFixed(1)},${path.line.length}`
+    : ''
+  if (key !== target.turnArrowShown) {
+    target.turnArrowShown = key
+    if (!path) {
+      source.setData(NO_LINE)
+    } else {
+      // 純實心白箭頭：只有白色箭身加白色實心三角，無任何描邊線條。
+      const shaft = path.line.map(([x, z]) => toLngLat(x, z))
+      const ring = path.head.map(([x, z]) => toLngLat(x, z))
+      const closed = [...ring, ring[0]]
+      const features: object[] = [
+        { type: 'Feature', properties: { part: 'shaft', w: 1 }, geometry: { type: 'LineString', coordinates: shaft } },
+        { type: 'Feature', properties: { part: 'head', w: 1 }, geometry: { type: 'Polygon', coordinates: [closed] } },
+      ]
+      source.setData({ type: 'FeatureCollection', features } as LineData)
+    }
+  }
+  // 線寬跟路線寬度走（縮放變化 0.25 級才更新，避免逐幀改 paint）。
+  const zoom = Math.round(target.map.getZoom() * 4) / 4
+  if (path && zoom !== target.turnArrowZoom) {
+    target.turnArrowZoom = zoom
+    const width = Math.min(44, Math.max(20, routeWidth(zoom) * 1.6))
+    target.map.setPaintProperty(TURN_ARROW_SHAFT, 'line-width', ['*', ['get', 'w'], width])
+  }
+}
+
 /**
  * Draws the game's GPS route (route.ts) as it changes, and the part ahead of the truck as it moves: the
  * rest of the route only when the truck reaches its next span, the head (to the end of the truck's span)
@@ -1018,7 +1117,7 @@ function syncRoute(target: LiveMap, now: number) {
   const head = map.getSource<GeoJSONSource>(ROUTE_HEAD_SOURCE)
   target.progress = null
   if (!rest || !head) return
-  const { route, routeNext } = useLive.getState()
+  const { route, routeNext, telemetry } = useLive.getState()
   if (target.routeShown?.route !== route) {
     target.routeShown = {
       route,
@@ -1042,6 +1141,7 @@ function syncRoute(target: LiveMap, now: number) {
     }
   }
   const shown = target.routeShown
+  syncTurnArrow(target, route, routeNext, telemetry?.navigationDistance ?? 0)
   // The raised roads the route is on come and go with the tiles round the view.
   if (route && target.raised && shown.heightsFor !== target.raised.tilesChanged()) {
     shown.heightsFor = target.raised.tilesChanged()
@@ -1097,7 +1197,8 @@ function updateCamera(target: LiveMap, now: number, dt: number) {
     puck.setOffset(target.raised.screenLift(shown[0], shown[1], target.puckHeight))
     // The flag at the end of the route too, on the road the route ends on.
     const end = target.routeShown?.spans.at(-1)?.at(-1)
-    if (end) target.destination.setOffset(target.raised.screenLift(end[0], end[1], target.routeShown?.heights.get(end) ?? 0))
+    if (end)
+      target.destination.setOffset(target.raised.screenLift(end[0], end[1], target.routeShown?.heights.get(end) ?? 0))
   }
   if (!puck.getElement().isConnected) puck.addTo(map)
 

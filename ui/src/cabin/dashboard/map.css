@@ -121,7 +121,7 @@
   padding: 10px 24px;
   border-radius: 999px;
   white-space: nowrap;
-  font-size: calc(27px * var(--text-scale, 1));
+  font-size: calc(24px * var(--text-scale, 1));
   font-weight: 500;
   /* Liquid Glass over the map (liquidGlass.css), its own tint the look's. */
   color: #fff;
@@ -156,7 +156,7 @@
    the real sign's are narrower (owner 2026-11-13: grown with the Text Size, two digits touched the ring at its 100%
    and three ran through it). */
 .speed-limit {
-  --sign: 80px;
+  --sign: 66px;
   width: var(--sign);
   height: var(--sign);
   box-sizing: border-box;
@@ -164,7 +164,7 @@
   display: grid;
   place-items: center;
   background: #fff;
-  border: calc(var(--sign) * 8 / 80) solid #e3141b;
+  border: calc(var(--sign) * 7 / 66) solid #e3141b;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
   color: #111;
   font-size: calc(var(--sign) * 0.38);
@@ -179,8 +179,8 @@
 }
 
 .speed-badge {
-  width: 88px;
-  height: 88px;
+  width: 74px;
+  height: 74px;
   border-radius: 50%;
   display: grid;
   place-items: center;
@@ -189,7 +189,7 @@
   transition:
     color var(--motion-duration) var(--motion-ease),
     background-color var(--motion-duration) var(--motion-ease);
-  font-size: 36px;
+  font-size: 30px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -268,13 +268,13 @@
   }
 
   .dashboard .speed-limit {
-    --sign: 56px;
+    --sign: 46px;
   }
 
   .dashboard .speed-badge {
-    width: 62px;
-    height: 62px;
-    font-size: calc(25px * var(--text-scale, 1));
+    width: 52px;
+    height: 52px;
+    font-size: calc(21px * var(--text-scale, 1));
   }
 
   .dashboard .map-controls {
@@ -299,4 +299,59 @@
   .dashboard .map-zoom-divider {
     width: 24px;
   }
+}
+
+/* YestPlay 到達卡（Google 式）與超速提示（真實限速／車速） */
+.yp-arrival-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  background: #f4fafc;
+  color: #0b2a38;
+  border-radius: 26px;
+  padding: 16px 34px;
+  box-shadow: 0 16px 40px rgb(0 0 0 / 0.4);
+  bottom: 26px;
+}
+.yp-arrival-main {
+  font-size: calc(38px * var(--text-scale, 1));
+  font-weight: 700;
+  line-height: 1.1;
+}
+.yp-arrival-main b {
+  font-variant-numeric: tabular-nums;
+}
+.yp-arrival-sub {
+  font-size: calc(24px * var(--text-scale, 1));
+  color: #40606f;
+  font-weight: 600;
+}
+.yp-map-app .speed-stack {
+  left: auto;
+  right: 26px;
+  bottom: 150px;
+}
+.yp-map-app .speed-limit {
+  --sign: 88px;
+}
+.yp-map-app .speed-badge {
+  width: auto;
+  min-width: 92px;
+  height: 76px;
+  border-radius: 20px;
+  padding: 0 16px;
+  background: rgb(10 38 50 / 0.92);
+  color: #fff;
+  font-size: 40px;
+  border: 1px solid rgb(125 211 252 / 0.3);
+}
+.yp-over-limit {
+  background: #f5a623;
+  color: #241a02;
+  font-weight: 800;
+  border-radius: 16px;
+  padding: 10px 16px;
+  font-size: calc(22px * var(--text-scale, 1));
+  white-space: nowrap;
 }

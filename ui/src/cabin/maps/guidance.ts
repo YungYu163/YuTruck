@@ -33,6 +33,19 @@ export interface Maneuver {
   exit: number | null
 }
 
+/** 掉頭門檻（度）：出口方向與來路相差達此角度，即原路折返。與主機
+ * crates/mapdata junctions.rs 的 SHARP 同值，兩邊須一致。 */
+export const U_TURN_WITHIN = 165
+
+/**
+ * 顯示用轉向種類：經圓環原路折返（出口方向幾乎與來路相反）是掉頭，
+ * 不是「圓環走第 N 個出口」——司機要做的是掉頭。主機已如此判定，
+ * 這裡再守一層，舊主機資料也不會說錯。真圓環出口（角度未達門檻）不變。
+ */
+export function shownTurn(maneuver: Maneuver): TurnKind {
+  return maneuver.turn === 'roundabout' && Math.abs(maneuver.angle) >= U_TURN_WITHIN ? 'u-turn' : maneuver.turn
+}
+
 /** What to do next: a turn, or arrive. */
 export type Step = { kind: 'turn'; maneuver: Maneuver } | { kind: 'arrive' }
 

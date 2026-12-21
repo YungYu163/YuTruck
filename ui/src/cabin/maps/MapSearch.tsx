@@ -93,7 +93,9 @@ export function MapSearch() {
       ) : (
         <button
           type="button"
-          className={guided ? 'map-search-button glass guided' : 'map-search-button glass'}
+          className={
+            guided ? 'map-search-button glass guided yp-search-button' : 'map-search-button glass yp-search-button'
+          }
           aria-label={text.search}
           onClick={() => {
             setOpenedRight(guided)
@@ -101,6 +103,7 @@ export function MapSearch() {
           }}
         >
           <SearchGlyph />
+          <span className="yp-control-label">{text.search}</span>
         </button>
       )}
       {confirmation && (

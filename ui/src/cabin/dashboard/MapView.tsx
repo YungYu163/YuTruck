@@ -1,8 +1,5 @@
-import { useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { formatTripDistance, formatTripTime, roadSpeed } from '../../shared/format'
-import { formatDeadline } from './destination'
-import { nextOverSpeed } from './speedState'
+import { formatGameTime, formatTripDistance, formatTripTime, roadSpeed } from '../../shared/format'
 import { hvtMapMessage } from '../maps/blockedMap'
 import { GuidanceCard } from '../maps/GuidanceCard'
 import { DashboardMapControls, MapControls } from '../maps/MapControls'
@@ -32,9 +29,6 @@ export function MapView({ interactive = false }: { interactive?: boolean }) {
   const hvtMap = useLive((state) => state.hvtMap)
   const chosen = useLive((state) => state.chosenLanguage)
   const text = useText()
-  const [over, setOver] = useState(false)
-  const nextOver = nextOverSpeed(over, speed, limit)
-  if (nextOver !== over) setOver(nextOver)
 
   if (hvtMap) {
     return (
@@ -53,7 +47,7 @@ export function MapView({ interactive = false }: { interactive?: boolean }) {
   // shows of it) slides against it, and the speeds against it all the way, standing still; its shadow in two
   // parts, the left one still, the rest sliding. In the Maps app, all of them simply the tile.
   return (
-    <div className="map-tile">
+    <div className={interactive ? 'map-tile yp-map-app' : 'map-tile'}>
       <div className="map-shadow map-shadow-left" aria-hidden />
       <div className="map-shadow-clip" aria-hidden>
         <div className="map-shadow map-shadow-moving" />
@@ -77,7 +71,7 @@ export function MapView({ interactive = false }: { interactive?: boolean }) {
               )
             )}
             <div className="map-shade" />
-            <TripPill />
+            <TripPill card={interactive} />
           </div>
           <div className="map-still">
             <div className="speed-stack">
@@ -89,7 +83,12 @@ export function MapView({ interactive = false }: { interactive?: boolean }) {
                   {limit}
                 </div>
               )}
-              {speed > 0 && <div className={`speed-badge${over ? ' over' : ''}`}>{speed}</div>}
+              {speed > 0 && <div className={`speed-badge${limit > 0 && speed > limit ? ' over' : ''}`}>{speed}</div>}
+              {interactive && limit > 0 && speed > limit && (
+                <div className="yp-over-limit" role="status">
+                  {text.speedLimit(limit)}
+                </div>
+              )}
             </div>
           </div>
           {interactive && <GuidanceCard variant="banner" />}
@@ -108,20 +107,13 @@ export function MapView({ interactive = false }: { interactive?: boolean }) {
  * its own GPS shows). With a stop of the player's ahead, the time to it first ("30 min | 3 h 5 min"), the
  * next one's only, the one after once it's reached (owner 2026-10-21).
  */
-function TripPill() {
+function TripPill({ card = false }: { card?: boolean }) {
   const text = useText()
   const clock = useClockStyle()
   const trip = useLive(
     useShallow((state) => {
       const telemetry = state.telemetry
-      if (
-        !telemetry ||
-        !Number.isFinite(telemetry.navigationDistance) ||
-        telemetry.navigationDistance <= 0 ||
-        !Number.isFinite(telemetry.navigationTime) ||
-        telemetry.navigationTime < 0
-      )
-        return null
+      if (!telemetry || telemetry.navigationDistance <= 0) return null
       const minutes = telemetry.navigationTime / 60
       const stop = state.route
         ? nextStop(
@@ -134,12 +126,7 @@ function TripPill() {
         : null
       const total = formatTripTime(minutes, text)
       return [
-        formatDeadline(
-          Math.round(cabClock(telemetry, state.clockShift) + minutes),
-          cabClock(telemetry, state.clockShift),
-          text.days,
-          clock,
-        ),
+        formatGameTime(Math.round(cabClock(telemetry, state.clockShift) + minutes), clock),
         stop ? `${formatTripTime(stop.minutes, text)} | ${total}` : total,
         formatTripDistance(telemetry.navigationDistance, text.decimal, state.mph),
       ]
@@ -147,6 +134,18 @@ function TripPill() {
   )
   if (!trip) return null
   const [arrival, time, distance] = trip
+  if (card) {
+    return (
+      <div className="eta-pill yp-arrival-card">
+        <span className="yp-arrival-main">
+          <b>{arrival}</b> {text.arrival}
+        </span>
+        <span className="yp-arrival-sub">
+          {time} <span className="dot">·</span> {distance}
+        </span>
+      </div>
+    )
+  }
   return (
     <div className="eta-pill glass">
       <b>{arrival}</b> {text.arrival} <span className="dot">·</span> {time} <span className="dot">·</span> {distance}

@@ -12,7 +12,7 @@ export function MapControls() {
   const browsing = useMapBrowsing((state) => state.browsing)
   const text = useText()
   return (
-    <div className="map-controls">
+    <div className="map-controls yp-map-controls">
       <button
         type="button"
         className={browsing ? 'map-control map-recentre glass shown' : 'map-control map-recentre glass'}
@@ -24,14 +24,15 @@ export function MapControls() {
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M20.5 3.5 3.8 10.6c-.8.4-.7 1.6.2 1.8l6.6 1.1 1.1 6.6c.2.9 1.4 1 1.8.2Z" fill="currentColor" />
         </svg>
+        <span className="yp-control-label">{text.recentre}</span>
       </button>
       <MapCompass label={text.northUp} />
-      <MapZoom />
+      <MapZoom labelled />
     </div>
   )
 }
 
-/** How long the Dashboard's zoom buttons stay after the player last used the map, ms (owner 2026-10-21). */
+/** 儀表板縮放鈕閒置隱藏時間（毫秒）。 */
 const DASHBOARD_IDLE_MS = 15_000
 
 /**
@@ -67,7 +68,7 @@ export function DashboardMapControls() {
 }
 
 /** Zoom in and out a step, a pair of buttons in one glass. */
-function MapZoom() {
+function MapZoom({ labelled = false }: { labelled?: boolean }) {
   const text = useText()
   return (
     <div className="map-zoom glass">
@@ -81,6 +82,7 @@ function MapZoom() {
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 5v14M5 12h14" />
         </svg>
+        {labelled && <span className="yp-control-label">{text.zoomIn}</span>}
       </button>
       <span className="map-zoom-divider" aria-hidden />
       <button
@@ -93,6 +95,7 @@ function MapZoom() {
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M5 12h14" />
         </svg>
+        {labelled && <span className="yp-control-label">{text.zoomOut}</span>}
       </button>
     </div>
   )

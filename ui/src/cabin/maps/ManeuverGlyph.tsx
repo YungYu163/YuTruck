@@ -1,15 +1,18 @@
-import type { Step } from './guidance'
+import { shownTurn, type Step } from './guidance'
 
 /**
- * A turn's arrow, drawn in-house in the spirit of CarPlay's: thick rounded strokes on a 48-unit square,
- * the way in from the bottom. A turn points where the road actually goes (its angle); a fork or an exit
- * shows the way not taken faintly; a roundabout shows its ring, the way round to the exit bright (round
- * anticlockwise, driving on the right), and the exit where it is.
+ * A turn's arrow in Yu's chosen style (2026-12-21, his reference picture): a solid thick shaft
+ * ending in a big filled triangular head with rounded corners — the same style the white turn
+ * arrow on the route line uses (route.ts turnArrowPath / liveMap.ts), so the guidance card and
+ * the map arrow read as one family. On a 48-unit square, the way in from the bottom. A turn
+ * points where the road actually goes (its angle); a fork or an exit shows the way not taken
+ * faintly; a roundabout shows its ring, the way round to the exit bright (round anticlockwise,
+ * driving on the right), and the exit where it is.
  */
 export function ManeuverGlyph({ step, size }: { step: Step; size: number }) {
   return (
     <svg viewBox="0 0 48 48" width={size} height={size} aria-hidden className="maneuver-glyph">
-      <g fill="none" stroke="currentColor" strokeWidth={5} strokeLinecap="round" strokeLinejoin="round">
+      <g fill="none" stroke="currentColor" strokeWidth={7.5} strokeLinecap="round" strokeLinejoin="round">
         {glyph(step)}
       </g>
     </svg>
@@ -17,9 +20,12 @@ export function ManeuverGlyph({ step, size }: { step: Step; size: number }) {
 }
 
 const FAINT = 0.35
-/** How far an arrowhead's tip reaches past its line's end, and the square's edges a tip stays inside (its
- * stroke reaching a little further). */
-const ARROW_TIP = 3
+/** Yu's solid head, in square units: the tip reaches this far past its line's end, the head's base
+ * sits HEAD_BACK behind that end and spreads HEAD_HALF to each side (head 19 wide, 11 deep, shaft
+ * 7.5 thick — the reference picture's proportions), and the square's edges a tip stays inside. */
+const ARROW_TIP = 5
+const HEAD_BACK = 6
+const HEAD_HALF = 9.5
 const EDGE_NEAR = 2.5
 const EDGE_FAR = 45.5
 
@@ -39,8 +45,12 @@ function arrow(from: [number, number], to: [number, number], opacity = 1) {
     `${to[0] - d[0] * k + across[0] * side} ${to[1] - d[1] * k + across[1] * side}`
   return (
     <g opacity={opacity}>
-      <path d={`M${from[0]} ${from[1]} L${to[0] - d[0] * ARROW_TIP} ${to[1] - d[1] * ARROW_TIP}`} />
-      <path d={`M${tip[0]} ${tip[1]} L${back(5, 6.5)} L${back(5, -6.5)} Z`} fill="currentColor" strokeWidth={2} />
+      <path d={`M${from[0]} ${from[1]} L${to[0] - d[0] * 3} ${to[1] - d[1] * 3}`} />
+      <path
+        d={`M${tip[0]} ${tip[1]} L${back(HEAD_BACK, HEAD_HALF)} L${back(HEAD_BACK, -HEAD_HALF)} Z`}
+        fill="currentColor"
+        strokeWidth={3}
+      />
     </g>
   )
 }
@@ -54,7 +64,9 @@ function glyph(step: Step) {
       </>
     )
   }
-  const { turn, angle } = step.maneuver
+  // 經圓環折返畫掉頭圖示，與文案一致（shownTurn）。
+  const turn = shownTurn(step.maneuver)
+  const { angle } = step.maneuver
   const stem = <path d="M24 44V26" />
   switch (turn) {
     case 'u-turn':
