@@ -3,13 +3,14 @@ import { call } from './bridge'
 import type { Words } from './onboarding/words'
 import { KEY_PRESETS, type KeyCode, type KeyPreset } from './useSettings'
 
-/**
- * Keys as Windows numbers them (virtual-key codes, which the plugin checks in the game), from the companion's
- * own key and mouse events, and their names for the player.
- */
+// 按鍵編號一律用 Windows 虛擬鍵碼：遊戲插件在遊戲內檢查的正是這套編號，
+// companion 的鍵盤／滑鼠事件也要換算成同一套，玩家選的鍵才對得上。
 
-/** A side's own code for Shift, Ctrl, Alt and the Windows keys (the event's `keyCode` is the same for both). */
-const SIDED: Record<string, KeyCode> = {
+/**
+ * 左右分開的修飾鍵：事件的 keyCode 左右相同，靠 code 分辨，
+ * 再給各自的虛擬鍵碼（Shift／Ctrl／Alt／Windows 鍵）。
+ */
+const SIDED_CODES: Record<string, KeyCode> = {
   ShiftLeft: 0xa0,
   ShiftRight: 0xa1,
   ControlLeft: 0xa2,
@@ -20,61 +21,78 @@ const SIDED: Record<string, KeyCode> = {
   MetaRight: 0x5c,
 }
 
-/** The key pressed: its virtual-key code (in Windows' browser, a key event's `keyCode` is one); `null`: none. */
+/** 按下的鍵換成虛擬鍵碼；無法辨認回傳 null。 */
 export function keyOf(event: KeyboardEvent): KeyCode | null {
-  const sided = SIDED[event.code]
+  const sided = SIDED_CODES[event.code]
   if (sided !== undefined) return sided
   return event.keyCode > 0 && event.keyCode < 0xff ? event.keyCode : null
 }
 
-/** A mouse button's code (`event.button`: 0 left, 1 middle, 2 right, 3 back, 4 forward). */
+/** 滑鼠按鈕（0 左、1 中、2 右、3 後退、4 前進）換成虛擬鍵碼。 */
+const MOUSE_CODES: readonly (KeyCode | undefined)[] = [0x01, 0x04, 0x02, 0x05, 0x06]
+
 export function buttonOf(button: number): KeyCode | null {
-  return [0x01, 0x04, 0x02, 0x05, 0x06][button] ?? null
+  return MOUSE_CODES[button] ?? null
 }
 
-/** Shift, Ctrl and Alt: pressed with another key (AltGr is Ctrl and Right Alt), so taken when let go alone. */
+/**
+ * Shift／Ctrl／Alt 是修飾鍵：通常與別的鍵同按（AltGr 即 Ctrl 加右 Alt），
+ * 所以要等它單獨放開時才算選定。
+ */
 export function isModifier(key: KeyCode): boolean {
   return key >= 0xa0 && key <= 0xa5
 }
 
-/** Keys that can't be bound: the mouse's left, right and middle buttons (the screen's), the Windows keys
- * (Windows' own), and Esc (it cancels choosing). */
+/**
+ * 不能綁定的鍵：滑鼠左／右／中鍵留給玻璃操作，Windows 鍵歸系統，
+ * Esc 用來取消選鍵。
+ */
+const RESERVED: ReadonlySet<KeyCode> = new Set([0x01, 0x02, 0x04, 0x5b, 0x5c, 0x1b])
+
 export function bindable(key: KeyCode): boolean {
-  return ![0x01, 0x02, 0x04, 0x5b, 0x5c, 0x1b].includes(key)
+  return !RESERVED.has(key)
 }
 
+/** 這個編號是否正是某個預設鍵。 */
 export function presetOf(key: KeyCode): KeyPreset | null {
-  const found = Object.entries(KEY_PRESETS).find(([, code]) => code === key)
-  return found ? (found[0] as KeyPreset) : null
-}
-
-/** Windows' names for keys, asked once each. */
-const names = new Map<KeyCode, Promise<string | null>>()
-
-function nameOf(key: KeyCode): Promise<string | null> {
-  let name = names.get(key)
-  if (!name) {
-    name = call<string | null>('key_name', { key }).catch(() => null)
-    names.set(key, name)
+  for (const [name, code] of Object.entries(KEY_PRESETS)) {
+    if (code === key) return name as KeyPreset
   }
-  return name
+  return null
 }
 
-/** A key's name for the player: the onboarding's for its keys (in their language), else Windows' for the
- * player's keyboard ("Num 4", "F9", "Q"). */
+// 向 Windows 問鍵名（配合玩家鍵盤佈局），同一鍵只問一次。
+const nameCache = new Map<KeyCode, Promise<string | null>>()
+
+function askWindowsName(key: KeyCode): Promise<string | null> {
+  let pending = nameCache.get(key)
+  if (!pending) {
+    pending = call<string | null>('key_name', { key }).catch(() => null)
+    nameCache.set(key, pending)
+  }
+  return pending
+}
+
+/**
+ * 給玩家看的鍵名：預設鍵用介面語言的譯名；自選鍵問 Windows
+ * （如 Num 4、F9、Q），問不到便顯示十六進位編號。
+ */
 export function useKeyName(key: KeyCode, words: Words): string {
   const preset = presetOf(key)
-  const [asked, setAsked] = useState<{ key: KeyCode; name: string | null } | null>(null)
+  const [answer, setAnswer] = useState<{ key: KeyCode; name: string | null } | null>(null)
+
   useEffect(() => {
     if (preset) return
-    let active = true
-    nameOf(key).then((name) => active && setAsked({ key, name }))
+    let current = true
+    askWindowsName(key).then((name) => {
+      if (current) setAnswer({ key, name })
+    })
     return () => {
-      active = false
+      current = false
     }
   }, [key, preset])
+
   if (preset) return words.controls.keys[preset]
-  if (asked?.key !== key) return '…'
-  // A key Windows has no name for: its number, as Windows has it.
-  return asked.name ?? `0x${key.toString(16).toUpperCase().padStart(2, '0')}`
+  if (answer?.key !== key) return '…'
+  return answer.name ?? `0x${key.toString(16).toUpperCase().padStart(2, '0')}`
 }

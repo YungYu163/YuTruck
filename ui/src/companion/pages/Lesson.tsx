@@ -7,22 +7,37 @@ import type { KeyCode } from '../useSettings'
 import type { CompanionWords } from './words'
 import './Lesson.css'
 
+// 教學第一段：玩家親手按住互動鍵，在玻璃上開應用、回主頁、去儀表板，
+// 最後放手。每一步真的做到才前進；中途放手，橫幅改為提醒再按住。
+// 文字全部來自語言檔，本檔只負責步驟判定與橫幅／光暈同步。
+
 type Step = 'hold' | 'open' | 'home' | 'dashboard' | 'letGo' | 'done'
 
-/** The light the screen casts on each place the player goes. */
-function glowAt(route: string): string {
-  const app = route.startsWith('app:') ? route.slice(4) : null
-  if (route === 'dashboard') return GLOW.dashboard
-  if (app && app in GLOW) return GLOW[app as keyof typeof GLOW]
-  return app ? GLOW.music : GLOW.home
+interface Situation {
+  held: boolean
+  route: string
 }
 
-/**
- * The tutorial's first part, in the screen, full size: how WestPlay is used in the cab. The player holds
- * their key (the screen takes their mouse), opens an app, goes back Home, on to the Dashboard, and lets go;
- * each step moves on when it's done, its words under the screen and a banner on it. Let go too soon, and the
- * screen asks for the key again.
- */
+/** 每一步的完成條件與下一站；done 之後不再前進。 */
+const ADVANCE: Partial<Record<Step, { when(s: Situation): boolean; to: Step }>> = {
+  hold: { when: (s) => s.held, to: 'open' },
+  open: { when: (s) => s.held && s.route.startsWith('app:'), to: 'home' },
+  home: { when: (s) => s.route === 'home', to: 'dashboard' },
+  dashboard: { when: (s) => s.route === 'dashboard', to: 'letGo' },
+  letGo: { when: (s) => !s.held, to: 'done' },
+}
+
+/** 中途放手時要提醒再按住的步驟（hold 本身與完成後不提醒）。 */
+const NEEDS_HOLD: ReadonlySet<Step> = new Set(['open', 'home', 'dashboard'])
+
+/** 目前位置在玻璃上投下的光暈顏色；未知應用用音樂的光暈。 */
+function glowFor(route: string): string {
+  if (route === 'dashboard') return GLOW.dashboard
+  if (!route.startsWith('app:')) return GLOW.home
+  const app = route.slice('app:'.length)
+  return app in GLOW ? GLOW[app as keyof typeof GLOW] : GLOW.music
+}
+
 export function Lesson({
   cw,
   interactionKey,
@@ -33,7 +48,7 @@ export function Lesson({
   cw: CompanionWords
   interactionKey: KeyCode
   held: boolean
-  /** Where WestPlay is (`home`, `dashboard`, `app:music`), as it says. */
+  /** 駕駛室目前位置（home、dashboard、app:music 等），由主機回報。 */
   route: string
   next(): void
 }) {
@@ -41,42 +56,43 @@ export function Lesson({
   const words = useWords()
   const t = cw.tutorial
   const keyName = useKeyName(interactionKey, words)
-  const fill = (text: string) => text.replaceAll('{key}', keyName)
+  const fillKey = (text: string) => text.replaceAll('{key}', keyName)
   const [step, setStep] = useState<Step>('hold')
 
-  // Each step done, the next: as the player does it.
-  if (step === 'hold' && held) setStep('open')
-  else if (step === 'open' && held && route.startsWith('app:')) setStep('home')
-  else if (step === 'home' && route === 'home') setStep('dashboard')
-  else if (step === 'dashboard' && route === 'dashboard') setStep('letGo')
-  else if (step === 'letGo' && !held) setStep('done')
+  // 條件一成立便即時前進（render 期間調整狀態，橫幅不落後一幀）；
+  // 一次只走一步，與玩家實際操作同步。
+  const advance = ADVANCE[step]
+  if (advance?.when({ held, route })) setStep(advance.to)
 
-  // It starts on Home.
+  // 教學由主頁開始，只在進入時送一次。
   useEffect(() => {
     screen.go('home')
-    // Once, as it starts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
   useEffect(() => {
-    screen.glow(glowAt(route))
+    screen.glow(glowFor(route))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [route])
-  const letGoTooSoon = !held && (step === 'open' || step === 'home' || step === 'dashboard')
-  const shown = letGoTooSoon ? t.holdAgain : t[step].banner
-  const bannerKey = `${fill(shown.title)}|${shown.text}`
+
+  const letGoTooSoon = !held && NEEDS_HOLD.has(step)
+  const banner = letGoTooSoon ? t.holdAgain : t[step].banner
+  const bannerTitle = fillKey(banner.title)
+  const bannerKey = `${bannerTitle}|${banner.text}`
+
   useEffect(() => {
-    screen.banner({ title: fill(shown.title), detail: shown.text })
-    // Icons on the glass slide down to clear the banner (demo.css
-    // `data-yield`); re-sent each step so a late-ready demo still
-    // yields, without toggling off between steps.
+    screen.banner({ title: bannerTitle, detail: banner.text })
+    // 橫幅出現時玻璃上的圖示自動下移避讓（demo.css 的 data-yield）；
+    // 每一步重送，令遲就緒的示範畫面也避讓，步驟之間不閃爍。
     screen.send({ type: 'yield', on: true })
     return () => screen.banner(null)
-    // Keyed by its words.
+    // 以橫幅文字為鍵：文字不變便不重送。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bannerKey])
+
+  // 離開教學：圖示滑回原位。
   useEffect(
     () => () => screen.send({ type: 'yield', on: false }),
-    // Leaving the lesson: icons glide back. Once, as it leaves.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   )
@@ -85,52 +101,64 @@ export function Lesson({
   return (
     <Panel
       place="below"
-      title={fill(lesson.title)}
-      sub={fill(lesson.sub)}
+      title={fillKey(lesson.title)}
+      sub={fillKey(lesson.sub)}
       action={step === 'done' ? <Button onClick={next}>{t.next}</Button> : undefined}
     />
   )
 }
 
+// 玻璃的邏輯尺寸：點擊座標換算到這裡，駕駛室才對得準。
+const GLASS = { width: 1280, height: 720 } as const
+
 /**
- * Over the screen while the player's key is held: their mouse, as a cursor on the glass that follows it
- * exactly (set on the element as the mouse moves: no easing, nothing drawn again but it), and their clicks
- * pressed on WestPlay (in the screen's own pixels). The window keeps the keyboard, to know the key's let go.
+ * 按住互動鍵期間覆蓋玻璃的觸控層：滑鼠即游標，逐點跟隨不做平滑；
+ * 左鍵點擊換算成玻璃座標送入駕駛室。鍵盤仍歸視窗，藉此知道何時放手。
  */
 export function TouchLayer({ active, press }: { active: boolean; press(at: { x: number; y: number }): void }) {
   const cursor = useRef<HTMLDivElement>(null)
-  const at = (event: PointerEvent<HTMLDivElement>) => {
+
+  const glassPoint = (event: PointerEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect()
-    return { x: ((event.clientX - box.left) / box.width) * 1280, y: ((event.clientY - box.top) / box.height) * 720 }
+    return {
+      x: ((event.clientX - box.left) / box.width) * GLASS.width,
+      y: ((event.clientY - box.top) / box.height) * GLASS.height,
+    }
   }
-  const place = (event: PointerEvent<HTMLDivElement>) => {
-    const { x, y } = at(event)
+
+  const moveCursor = (event: PointerEvent<HTMLDivElement>) => {
     const element = cursor.current
     if (!element) return
+    const { x, y } = glassPoint(event)
     element.style.transform = `translate(${x}px, ${y}px)`
     element.dataset.visible = ''
   }
-  const pressing = (on: boolean) => {
+
+  const setPressing = (on: boolean) => {
     if (on) cursor.current?.setAttribute('data-pressing', '')
     else cursor.current?.removeAttribute('data-pressing')
   }
+
+  const hideCursor = () => cursor.current?.removeAttribute('data-visible')
+
   useEffect(() => {
-    if (!active) cursor.current?.removeAttribute('data-visible')
+    if (!active) hideCursor()
   }, [active])
+
   return (
     <div
       className="ts-touch"
       data-active={active || undefined}
-      onPointerMove={(event) => active && place(event)}
-      onPointerLeave={() => cursor.current?.removeAttribute('data-visible')}
+      onPointerMove={(event) => active && moveCursor(event)}
+      onPointerLeave={hideCursor}
       onPointerDown={(event) => {
         if (!active || event.button !== 0) return
         event.preventDefault()
-        place(event)
-        pressing(true)
-        press(at(event))
+        moveCursor(event)
+        setPressing(true)
+        press(glassPoint(event))
       }}
-      onPointerUp={() => pressing(false)}
+      onPointerUp={() => setPressing(false)}
     >
       <div ref={cursor} className="ts-cursor" data-live>
         <i />

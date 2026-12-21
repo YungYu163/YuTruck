@@ -1,15 +1,11 @@
-/* Lesson phase only: the guidance banner at the original board size
-   (600x96, icon 60, title 25, sub 21) for at-a-glance reading, while the app
-   icons on the glass slide down out of its way (cabin/demo.css,
-   `data-yield`, sent by Lesson.tsx) and glide back when it goes.
-   The tablet stays lifted/shrunk so the words below never overlap
-   its lower edge, and the words reserve the final step's height
-   (title + sub + the Next button) on every step, so their top edge
-   sits the same distance under the tablet throughout — the spacing
-   Yu approved on the final step — instead of sinking to the bottom
-   on the buttonless steps. Deep petrol, matching the rewritten companion
-   pages. Specificity beats companion.css safe-mode rules regardless
-   of load order. */
+/* 教學階段專用樣式（Yu 實機定案的尺寸，勿隨意改動）：
+   橫幅維持原版大小（600x96、圖示 60、標題 25、副題 21）一眼看清；
+   玻璃上的應用圖示自動下移避讓（cabin/demo.css 的 data-yield，
+   由 Lesson.tsx 送出），離開教學時滑回。平板抬起縮小，令下方文字
+   不壓到平板下緣；文字區預留最後一步的高度（標題＋副題＋下一步鈕），
+   每一步標題與平板的距離一致，不會在無按鈕的步驟沉到底部。
+   深青配色與重寫後的 companion 頁面統一；選擇器權重壓過
+   companion.css 的安全模式規則，與載入順序無關。 */
 
 .cp[data-phase='lesson'] .ts[data-pose='full'] {
   transform: translate3d(0, -12svh, 0) scale(1.08);
@@ -44,10 +40,9 @@
 
 .cp[data-phase='lesson'] .ob-words[data-place='below'] {
   bottom: 14px;
-  /* Final-step height: 27 title + 6 + 20 sub + 12 + 44 button.
-     Reserving it on every step aligns each step's title with the
-     final step's; longer copy grows upward from the same bottom,
-     still clear of the tablet (bottom edge about y=427 at 900x600,
-     words top about y=477, a 50px gap on every step). */
+
+  /* 最後一步高度：27 標題＋6＋20 副題＋12＋44 按鈕。
+     每一步都預留，標題位置全程一致；文字較長時向上生長，
+     仍與平板下緣保持距離。 */
   min-height: 109px;
 }
