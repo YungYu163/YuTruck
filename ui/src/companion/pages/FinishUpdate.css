@@ -1,0 +1,148 @@
+/* YestPlay 完成更新彈窗（companion 重寫，第 5 批安裝組）：深 petrol 彈窗、冰青邊框，與前批同一設計語言。琥珀只表示目前狀態，冰青只表示可按；按下 160ms 縮放；入場 200ms 只用 transform/opacity。class 一律 .cp-finishupdate 前綴本彈窗獨有，不掛 .cp-sheet，不受 CSS 載入次序影響。 */
+
+.cp-finishupdate-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(2 18 26 / 0.55);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  animation: cp-finishupdate-fade 200ms ease both;
+}
+@keyframes cp-finishupdate-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.cp-finishupdate {
+  box-sizing: border-box;
+  width: min(400px, 100%);
+  max-height: min(80vh, 720px);
+  overflow-y: auto;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 22px 22px 18px;
+  border: 1px solid rgb(125 225 242 / 0.25);
+  border-radius: 20px 20px 20px 6px;
+  background:
+    radial-gradient(420px 220px at 92% -20%, rgb(18 181 203 / 0.18), transparent 64%),
+    linear-gradient(160deg, rgb(8 56 74 / 0.98), rgb(3 25 35 / 0.98));
+  box-shadow:
+    0 24px 60px rgb(0 0 0 / 0.45),
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+  color: var(--text);
+  animation: cp-finishupdate-in 200ms ease both;
+}
+@keyframes cp-finishupdate-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-finishupdate-veil,
+  .cp-finishupdate {
+    animation: none;
+  }
+}
+.cp-finishupdate h2 {
+  margin: 0 0 6px;
+  font-size: 19px;
+  font-weight: 650;
+  color: #fff;
+}
+.cp-finishupdate > p {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: rgb(214 238 245 / 0.78);
+}
+
+.cp-finishupdate-note {
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 14px 14px 14px 5px;
+  background: rgb(10 54 72 / 0.45);
+  color: rgb(214 238 245 / 0.88);
+  overflow-wrap: anywhere;
+}
+.cp-finishupdate-note[data-tone='bad'] {
+  border-color: rgb(255 138 128 / 0.45);
+  color: #ffc9c4;
+}
+.cp-finishupdate-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.cp-finishupdate-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border: 1px solid rgb(125 225 242 / 0.35);
+  border-radius: 999px;
+  background: rgb(10 54 72 / 0.65);
+  color: #dff6fb;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 160ms ease,
+    opacity 160ms ease;
+}
+.cp-finishupdate-button:hover:not(:disabled) {
+  background: rgb(18 90 112 / 0.75);
+}
+.cp-finishupdate-button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.cp-finishupdate-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cp-finishupdate-button:focus-visible {
+  outline: 2px solid #7de1f2;
+  outline-offset: 2px;
+}
+.cp-finishupdate-button[data-primary] {
+  background: #0e7d94;
+  border-color: rgb(125 225 242 / 0.55);
+  color: #fff;
+}
+.cp-finishupdate-button[data-danger] {
+  background: rgb(120 30 28 / 0.55);
+  border-color: rgb(255 138 128 / 0.5);
+  color: #ffd9d4;
+}
+.cp-finishupdate-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgb(125 225 242 / 0.25);
+  border-top-color: #7de1f2;
+  animation: cp-finishupdate-spin 800ms linear infinite;
+}
+@keyframes cp-finishupdate-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-finishupdate-spinner {
+    animation: none;
+  }
+}

@@ -1,0 +1,256 @@
+/* YestPlay 卸載彈窗（companion 重寫，第 5 批安裝組）：深 petrol 彈窗、冰青邊框，與前批同一設計語言。琥珀只表示目前狀態，冰青只表示可按；按下 160ms 縮放；入場 200ms 只用 transform/opacity。class 一律 .cp-uninstall 前綴本彈窗獨有，不掛 .cp-sheet，不受 CSS 載入次序影響。 */
+
+.cp-uninstall-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(2 18 26 / 0.55);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  animation: cp-uninstall-fade 200ms ease both;
+}
+@keyframes cp-uninstall-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.cp-uninstall {
+  box-sizing: border-box;
+  width: min(400px, 100%);
+  max-height: min(80vh, 720px);
+  overflow-y: auto;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 22px 22px 18px;
+  border: 1px solid rgb(125 225 242 / 0.25);
+  border-radius: 20px 20px 20px 6px;
+  background:
+    radial-gradient(420px 220px at 92% -20%, rgb(18 181 203 / 0.18), transparent 64%),
+    linear-gradient(160deg, rgb(8 56 74 / 0.98), rgb(3 25 35 / 0.98));
+  box-shadow:
+    0 24px 60px rgb(0 0 0 / 0.45),
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+  color: var(--text);
+  animation: cp-uninstall-in 200ms ease both;
+}
+@keyframes cp-uninstall-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-uninstall-veil,
+  .cp-uninstall {
+    animation: none;
+  }
+}
+.cp-uninstall h2 {
+  margin: 0 0 6px;
+  font-size: 19px;
+  font-weight: 650;
+  color: #fff;
+}
+.cp-uninstall > p {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: rgb(214 238 245 / 0.78);
+}
+
+.cp-uninstall-note {
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 14px 14px 14px 5px;
+  background: rgb(10 54 72 / 0.45);
+  color: rgb(214 238 245 / 0.88);
+  overflow-wrap: anywhere;
+}
+.cp-uninstall-note[data-tone='bad'] {
+  border-color: rgb(255 138 128 / 0.45);
+  color: #ffc9c4;
+}
+.cp-uninstall-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}
+.cp-uninstall-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 20px;
+  border: 1px solid rgb(125 225 242 / 0.35);
+  border-radius: 999px;
+  background: rgb(10 54 72 / 0.65);
+  color: #dff6fb;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 160ms ease,
+    opacity 160ms ease;
+}
+.cp-uninstall-button:hover:not(:disabled) {
+  background: rgb(18 90 112 / 0.75);
+}
+.cp-uninstall-button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.cp-uninstall-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cp-uninstall-button:focus-visible {
+  outline: 2px solid #7de1f2;
+  outline-offset: 2px;
+}
+.cp-uninstall-button[data-primary] {
+  background: #0e7d94;
+  border-color: rgb(125 225 242 / 0.55);
+  color: #fff;
+}
+.cp-uninstall-button[data-danger] {
+  background: rgb(120 30 28 / 0.55);
+  border-color: rgb(255 138 128 / 0.5);
+  color: #ffd9d4;
+}
+.cp-uninstall-spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgb(125 225 242 / 0.25);
+  border-top-color: #7de1f2;
+  animation: cp-uninstall-spin 800ms linear infinite;
+}
+@keyframes cp-uninstall-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-uninstall-spinner {
+    animation: none;
+  }
+}
+
+.cp-uninstall-keep {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 14px 14px 14px 5px;
+  background: rgb(10 54 72 / 0.45);
+}
+.cp-uninstall-keep-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cp-uninstall-keep-text b {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+.cp-uninstall-keep-text span {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgb(214 238 245 / 0.72);
+  overflow-wrap: anywhere;
+}
+.cp-uninstall-switch {
+  flex-shrink: 0;
+  width: 52px;
+  height: 32px;
+  padding: 3px;
+  border: 1px solid rgb(125 225 242 / 0.3);
+  border-radius: 999px;
+  background: rgb(10 54 72 / 0.7);
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    transform 160ms ease;
+}
+.cp-uninstall-switch:active {
+  transform: scale(0.96);
+}
+.cp-uninstall-switch:focus-visible {
+  outline: 2px solid #7de1f2;
+  outline-offset: 2px;
+}
+.cp-uninstall-switch i {
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #bfeef7;
+  transition: transform 200ms ease;
+}
+.cp-uninstall-switch[data-on] {
+  background: #0e7d94;
+}
+.cp-uninstall-switch[data-on] i {
+  transform: translateX(20px);
+  background: #fff;
+}
+.cp-uninstall-steps {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+}
+.cp-uninstall-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: rgb(214 238 245 / 0.72);
+}
+.cp-uninstall-steps li[data-now] {
+  color: #fff;
+  font-weight: 650;
+}
+.cp-uninstall-working {
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  margin: 0 5px;
+  border-radius: 50%;
+  background: #ffb703;
+  animation: cp-uninstall-pulse 1200ms ease-in-out infinite;
+}
+@keyframes cp-uninstall-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.cp-uninstall-tick {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  color: #ffd166;
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-uninstall-working {
+    animation: none;
+  }
+}

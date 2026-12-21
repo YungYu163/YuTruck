@@ -1,24 +1,27 @@
-import { useEffect, useState } from 'react'
-import { Button, Group, Note, Row, Switch, Tick } from '../room/parts'
+import { useEffect, useState, type ReactNode } from 'react'
 import { banner, explain, useGameRunning, useWords } from '../room/room'
 import { useScreen } from '../room/screen'
 import { leavePc, removeData, type UninstallReport, uninstallFromGame } from '../setup'
 import type { CompanionWords } from './words'
+import './UninstallSheet.css'
 
-/** How long each step's tick takes to follow the last, once they're done. */
+/** 每步完成勾號跟隨上一步的間隔。 */
 const TICK_MS = 380
-/** The goodbye on the screen, before it goes dark. */
+/** 螢幕告別後變暗的等待。 */
 const GOODBYE_MS = 1700
-/** The screen dark and the room fading, before WestPlay quits. */
+/** 螢幕變暗、房間淡出後 YestPlay 退出的等待。 */
 const FAREWELL_MS = 1900
 
 const STEPS = ['profiles', 'plugin', 'data'] as const
 
 /**
- * Uninstalling WestPlay, in a sheet over the room: what goes (and a choice to keep settings and maps), then
- * each step ticked off as it's done, the screen saying so. Done, the screen says goodbye and goes dark, the
- * room fades, and WestPlay leaves the PC and quits (`leavePc`). The game has to be closed; the plugin may
- * need Windows' permission, as when it was installed.
+ * YestPlay companion 重寫（第 5 批安裝組）：卸載彈窗。
+ * 行為與原彈窗逐項一致：說明移除範圍、可選保留設定與地圖、
+ * 遊戲運作中停用確認、需要管理員時按鈕改為以管理員身分、
+ * 卸載中三步逐一打勾、完成後螢幕告別變暗、房間淡出、
+ * YestPlay 離開電腦並退出（leavePc）。刪除邏輯在 setup.ts，
+ * 本彈窗只顯示與觸發；忙碌或完成後不可點遮罩關閉。
+ * 文案全用語言系統既有鍵，43 語言跟隨。
  */
 export function UninstallSheet({
   cw,
@@ -27,7 +30,7 @@ export function UninstallSheet({
 }: {
   cw: CompanionWords
   close(): void
-  /** The room fades: WestPlay is leaving. */
+  /** 房間淡出：YestPlay 正在離開。 */
   farewell(): void
 }) {
   const w = cw.uninstall
@@ -41,7 +44,7 @@ export function UninstallSheet({
   const [ticked, setTicked] = useState(0)
   const done = report?.done ?? false
 
-  // Done: the steps tick off in turn, the screen says goodbye and goes dark, and WestPlay leaves.
+  // 完成：三步逐一打勾，螢幕告別變暗，YestPlay 離開。
   useEffect(() => {
     if (!done) return
     const timers = STEPS.map((_, at) => window.setTimeout(() => setTicked(at + 1), (at + 1) * TICK_MS))
@@ -58,7 +61,7 @@ export function UninstallSheet({
       window.setTimeout(() => leavePc(keep).catch((e: unknown) => setError(String(e))), end + GOODBYE_MS + FAREWELL_MS),
     )
     return () => timers.forEach(window.clearTimeout)
-    // Once, as it's done.
+    // 完成時只跑一次。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [done])
 
@@ -68,8 +71,8 @@ export function UninstallSheet({
     screen.banner(banner(w.banners.working, true))
     try {
       const result = await uninstallFromGame(administrator)
-      // Out of the game: WestPlay's own data goes now, the red button turning (the maps and the browsers'
-      // sign-ins can take a while), before anything says it's done.
+      // 已離開遊戲：YestPlay 自家資料即時移除（地圖與瀏覽器
+      // 登入資料需時），在任何完成訊息之前。
       if (result.done) await removeData(keep)
       setReport(result)
       if (!result.done) screen.banner(null)
@@ -84,28 +87,45 @@ export function UninstallSheet({
   const plugin = report?.plugin
   const asAdministrator = plugin?.state === 'needsAdministrator' || plugin?.state === 'declined'
   const busy = working || done
+  const finished = done && ticked === STEPS.length
   return (
-    <div className="cp-veil" onClick={busy ? undefined : close}>
-      <section className="cp-sheet" role="dialog" aria-label={w.title} onClick={(event) => event.stopPropagation()}>
-        <h2>{done && ticked === STEPS.length ? w.doneTitle : w.title}</h2>
-        <p>{done && ticked === STEPS.length ? w.doneSub : w.text}</p>
+    <div className="cp-uninstall-veil" onClick={busy ? undefined : close}>
+      <section
+        className="cp-uninstall"
+        role="dialog"
+        aria-modal="true"
+        aria-label={w.title}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h2>{finished ? w.doneTitle : w.title}</h2>
+        <p>{finished ? w.doneSub : w.text}</p>
         {busy ? (
-          <ol className="ob-stages cp-sheet-steps">
+          <ol className="cp-uninstall-steps">
             {STEPS.map((step, at) => (
               <li key={step} data-now={(!done && at === 0) || (done && at === ticked) || undefined}>
-                {at < ticked ? <Tick done /> : <i className="ob-working" />}
+                {at < ticked ? <Tick /> : <i className="cp-uninstall-working" aria-hidden />}
                 <span>{w.steps[step]}</span>
               </li>
             ))}
           </ol>
         ) : (
-          <Group place={0}>
-            <Row
-              title={w.keep}
-              detail={w.keepDetail}
-              accessory={<Switch on={keep} label={w.keep} change={setKeep} />}
-            />
-          </Group>
+          <div className="cp-uninstall-keep">
+            <span className="cp-uninstall-keep-text">
+              <b>{w.keep}</b>
+              <span>{w.keepDetail}</span>
+            </span>
+            <button
+              type="button"
+              className="cp-uninstall-switch"
+              role="switch"
+              aria-checked={keep}
+              aria-label={w.keep}
+              data-on={keep || undefined}
+              onClick={() => setKeep(!keep)}
+            >
+              <i aria-hidden />
+            </button>
+          </div>
         )}
         {running && !busy && (
           <Note>
@@ -113,7 +133,7 @@ export function UninstallSheet({
           </Note>
         )}
         {plugin?.state === 'needsAdministrator' && (
-          <Note tone="calm">
+          <Note>
             <b>{words.install.needsAdministrator.title}</b> {words.install.needsAdministrator.text}
           </Note>
         )}
@@ -127,23 +147,53 @@ export function UninstallSheet({
             <b>{w.closeGame.title}</b> {w.closeGame.text}
           </Note>
         )}
-        {plugin?.state === 'failed' && <Note tone="bad">{explain(words, plugin.error)}</Note>}
-        {report?.modError && <Note tone="bad">{report.modError}</Note>}
+        {plugin?.state === 'failed' && <Note bad>{explain(words, plugin.error)}</Note>}
+        {report?.modError && <Note bad>{report.modError}</Note>}
         {report && report.profilesFailed > 0 && (
           <Note>{w.profilesFailed.replace('{n}', String(report.profilesFailed))}</Note>
         )}
-        {error && <Note tone="bad">{error}</Note>}
+        {error && <Note bad>{error}</Note>}
         {!done && (
-          <div className="cp-sheet-actions">
-            <Button glass onClick={close} disabled={working}>
+          <div className="cp-uninstall-actions">
+            <button type="button" className="cp-uninstall-button" onClick={close} disabled={working}>
               {w.cancel}
-            </Button>
-            <Button danger busy={working} onClick={() => uninstall(asAdministrator)} disabled={running !== false}>
+            </button>
+            <button
+              type="button"
+              className="cp-uninstall-button"
+              data-danger
+              onClick={() => uninstall(asAdministrator)}
+              disabled={working || running !== false}
+            >
+              {working && <i className="cp-uninstall-spinner" aria-hidden />}
               {asAdministrator ? w.asAdministrator : w.confirm}
-            </Button>
+            </button>
           </div>
         )}
       </section>
     </div>
+  )
+}
+
+function Note({ bad, children }: { bad?: boolean; children: ReactNode }) {
+  return (
+    <p className="cp-uninstall-note" data-tone={bad ? 'bad' : undefined}>
+      {children}
+    </p>
+  )
+}
+
+function Tick() {
+  return (
+    <svg className="cp-uninstall-tick" viewBox="0 0 20 20" aria-hidden>
+      <path
+        d="M4 10.5 8.2 14.5 16 5.5"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
   )
 }
