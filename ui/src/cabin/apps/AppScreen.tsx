@@ -1,92 +1,94 @@
-import { startTransition, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { startTransition, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { MapView } from '../dashboard/MapView'
 import type { AppId } from '../state/apps'
 import { useLaunchStyle, whenTransitionEnds } from '../state/launch'
 import { useLanguage, useText } from '../state/text'
 import { isCopied, noteOpened, openedBefore, saveCopy, savedCopy } from './launchCopies'
 import { MusicApp } from './music/MusicApp'
+import { ReeferApp } from './reefer/ReeferApp'
 import { SettingsApp } from './settings/SettingsApp'
 import { SpotifyApp } from './spotify/SpotifyApp'
-import { YouTubeMusicApp } from './youtubeMusic/YouTubeMusicApp'
-import { ReeferApp } from './reefer/ReeferApp'
 import { YouTubeApp } from './youtube/YouTubeApp'
+import { YouTubeMusicApp } from './youtubeMusic/YouTubeMusicApp'
 import './apps.css'
 
-/**
- * An open app: its window, which grows out of the icon that opened it and shrinks back into its Home icon
- * (state/launch.ts). Like CarPlay's, app windows are opaque: the wallpaper belongs to Home and the
- * Dashboard. Each app replaces its placeholder as it is built (M4-M6).
- *
- * A heavy app the player opens for the first time since the page loaded (apps/launchCopies.ts) first shows
- * its saved launch copy, static: the window
- * grows out of the icon with that, nothing to build in the frame it starts. Once the window has opened, the
- * real app is built (in slices) and takes the copy's place; its first frame, as the player sees it (signed
- * in or not, their language and appearance), is saved as the copy for the next opening.
- */
+// 應用視窗：不透明底，蓋住主畫面桌布，側欄浮在上方。
+// 重型應用在本頁首次開啟時，先以靜態快照撐過視窗動畫，動畫完才掛真身，
+// 避免冷啟動建置拖慢展開；真身首幀隨即存為下次快照（見 launchCopies）。
 export function AppScreen({ app }: { app: AppId }) {
   const launch = useLaunchStyle(app, { kind: 'window' })
   const language = useLanguage()
-  // Its first opening since the page loaded: the cold one, through the copy.
-  const [first] = useState(() => isCopied(app) && !openedBefore(app))
-  const [copy] = useState(() => (first ? savedCopy(app, language) : null))
-  const [live, setLive] = useState(copy === null)
-  // The real app's first frame at a first opening (cold: its own loading looks, signed in or not), saved as
-  // the next first opening's copy, before it's drawn: what's saved is what replaces the copy. (A copy built
-  // apart showed the signed-out app; one saved at a later opening held its content: owner 2026-10-21.)
-  const appWindow = useRef<HTMLDivElement>(null)
-  const saved = useRef(false)
+
+  // 首次與否、快照內容只在掛載時定一次，之後不隨重繪改變。
+  const [coldOpen] = useState(() => isCopied(app) && !openedBefore(app))
+  const [snapshot] = useState(() => (coldOpen ? savedCopy(app, language) : null))
+  // 有快照先顯示快照；沒有（非首次或未存過）直接上真身。
+  const [live, setLive] = useState(snapshot === null)
+
+  const windowRef = useRef<HTMLDivElement>(null)
+  const captured = useRef(false)
+
+  // 真身上場後、繪製前抓首幀存檔：存下的正是玩家看到的登入狀態、語言與外觀，
+  // 下次快照與真身首幀一致，交接時看不出切換。只抓一次。
   useLayoutEffect(() => {
-    if (!live || saved.current || !first) return
-    saved.current = true
+    if (!live || !coldOpen || captured.current) return
+    captured.current = true
     noteOpened(app)
-    const markup = appWindow.current?.innerHTML
+    const markup = windowRef.current?.innerHTML
     if (markup) saveCopy(app, language, markup)
-  }, [live, first, app, language])
+  }, [live, coldOpen, app, language])
+
+  // 快照階段等視窗動畫結束，再以 transition 掛真身，建置工作可分片進行。
   useEffect(() => {
     if (live) return
-    let gone = false
+    let cancelled = false
     whenTransitionEnds(() => {
-      if (!gone) startTransition(() => setLive(true))
+      if (!cancelled) startTransition(() => setLive(true))
     })
     return () => {
-      gone = true
+      cancelled = true
     }
   }, [live])
-  if (!live && copy !== null) {
-    // The copy: markup this page saved from its own app, shown as it was (no script in it).
+
+  if (!live && snapshot !== null) {
+    // 快照是本頁先前自家應用存下的標記，原樣靜態呈現，內無腳本。
     return (
-      <div ref={appWindow} className="screen app-window" style={launch} dangerouslySetInnerHTML={{ __html: copy }} />
+      <div
+        ref={windowRef}
+        className="screen app-window"
+        style={launch}
+        dangerouslySetInnerHTML={{ __html: snapshot }}
+      />
     )
   }
+
   return (
-    <div ref={appWindow} className="screen app-window" style={launch}>
-      <AppContent app={app} />
+    <div ref={windowRef} className="screen app-window" style={launch}>
+      <AppBody app={app} />
     </div>
   )
 }
 
-function AppContent({ app }: { app: AppId }) {
+// 各應用本體：地圖需互動檢視加無障礙標籤，podcasts 已移除只留空位，其餘直接掛載。
+function AppBody({ app }: { app: AppId }) {
   const text = useText()
-  switch (app) {
-    case 'maps':
-      return (
-        <section className="app-panel maps-app" aria-label={text.apps.maps}>
-          <MapView interactive />
-        </section>
-      )
-    case 'music':
-      return <MusicApp />
-    case 'youtube':
-      return <YouTubeApp />
-    case 'spotify':
-      return <SpotifyApp />
-    case 'youtubeMusic':
-      return <YouTubeMusicApp />
-    case 'settings':
-      return <SettingsApp />
-    case 'reefer':
-      return <ReeferApp />
-    case 'podcasts':
-      return null
+
+  if (app === 'maps') {
+    return (
+      <section className="app-panel maps-app" aria-label={text.apps.maps}>
+        <MapView interactive />
+      </section>
+    )
   }
+  if (app === 'podcasts') return null
+
+  const bodies: Partial<Record<AppId, ReactNode>> = {
+    music: <MusicApp />,
+    youtube: <YouTubeApp />,
+    spotify: <SpotifyApp />,
+    youtubeMusic: <YouTubeMusicApp />,
+    settings: <SettingsApp />,
+    reefer: <ReeferApp />,
+  }
+  return <>{bodies[app] ?? null}</>
 }

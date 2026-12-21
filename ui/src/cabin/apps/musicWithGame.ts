@@ -3,74 +3,78 @@ import { fadeOutAndPause, playAndFadeIn } from './fade'
 import { poweredOff, withGame } from './youtube/withGame'
 
 /**
- * A music app with the game (YouTube, Spotify, Apple Music, YouTube Music, Player; the rule: youtube/withGame.ts):
- * the music playing here fades out and pauses while the player is away from the game (it's paused, or its
- * window minimised) and plays on fading in as they come back, only if it was WestPlay that paused it; it stops at once
- * as the truck's electrics go off, and nothing plays while they're off. Music playing elsewhere (Spotify on a
- * phone) is left as it is.
+ * 音樂跟隨遊戲的共用接線（各音樂 app 共用同一套規則，判定沿用 youtube/withGame）：
+ * 玩家離開遊戲時，在本機播著的音樂淡出暫停；回來時只恢復「被我們暫停」的那個，
+ * 玩家自己暫停的不擅自續播。貨車電門關閉則立即停（不淡出），
+ * 電門關著期間新開始的播放也即時暫停。在別處播的音樂（例如手機）不受影響。
  */
 export interface MusicPlayer {
-  /** Its name: one fade at a time for each (fade.ts). */
+  /** 名稱：淡變以此區分每個播放器，互不干擾。 */
   name: string
-  /** Whether music plays here now. */
+  /** 是否正在本機播放。 */
   playingHere(): boolean
   pauseHere(): void
   resumeHere(): void
-  /** The volume it plays at here (0 to 1), as the player chose it; `null` if there's none to set. */
+  /** 玩家選定的音量（0 至 1）；無可設定的音量時為 `null`。 */
   volume(): number | null
-  /** Sets the volume it plays at (0 to 1) without making it the player's choice: for a fade. */
+  /** 只改當下實際音量，不改選定值：淡變用。 */
   sendVolume(share: number): void
-  /** Sets the volume it plays at (0 to 1) as the player's choice, as its own slider does: a keybind. */
+  /** 改選定音量，如同拖動它自己的滑桿：按鍵用。 */
   setVolume(share: number): void
-  /** Its own Next (1) or Back (-1), as its buttons do: Back past a song's first seconds is the song's start. */
+  /** 上一首（-1）／下一首（1），同它自己的按鈕（上一首在開頭數秒內是重播本首）。 */
   skip(direction: 1 | -1): void
-  /** Called whenever the app's music changes: `started` when it just began playing here. */
+  /** 音樂狀態變化時呼叫；`started` 表示剛在本機開始播放。回傳取消訂閱函式。 */
   subscribe(changed: (started: boolean) => void): () => void
 }
 
-/** Away: the game's window not showing (minimised; in front or not: owner 2026-10-28, as Lossless Scaling's
- * window is in front of the game it scales), or the game paused with its menu up (its menu gone, it's about to
- * run: back, owner 2026-10-21; the game itself says it runs some 1.5 s later). */
-function isAway(live: LiveState): boolean {
-  return ((live.telemetry?.paused ?? false) && !live.menuGone) || !live.gameShown
+/**
+ * 是否已離開遊戲：遊戲視窗不顯示（最小化；在前景與否不計），
+ * 或遊戲暫停且選單還在（選單一消失即視為回來，遊戲本身稍後才回報運作中）。
+ */
+function awayFromGame(live: LiveState): boolean {
+  const pausedWithMenu = (live.telemetry?.paused ?? false) && !live.menuGone
+  return pausedWithMenu || !live.gameShown
 }
 
-/** The truck's electrics are off (as seen: not before the first telemetry says so). */
-function isOff(): boolean {
+/** 電門是否已確認關閉（首次遙測未到之前不算關閉）。 */
+function electricsOff(): boolean {
   const { power } = useCabin.getState()
   return power.observed && power.phase === 'off'
 }
 
-/** Pauses `player` with the game, and stops it as the truck's electrics go off, from now on. Returns the
- * function that stops it. */
+/** 開始讓 `player` 跟隨遊戲與電門；回傳停止跟隨的函式。 */
 export function pauseMusicWithGame(player: MusicPlayer): () => void {
-  let paused = false
-  const game = useLive.subscribe((live, before) => {
-    const away = isAway(live)
-    const wasAway = isAway(before)
+  let pausedByUs = false
+
+  const stopLive = useLive.subscribe((live, before) => {
+    const away = awayFromGame(live)
+    const wasAway = awayFromGame(before)
     if (away === wasAway) return
-    const action = withGame(away, wasAway, player.playingHere(), paused, !isOff())
-    if (action === 'pause') {
+    const verdict = withGame(away, wasAway, player.playingHere(), pausedByUs, !electricsOff())
+    if (verdict === 'pause') {
       fadeOutAndPause(player)
-      paused = true
-    } else if (action === 'play') {
+      pausedByUs = true
+    } else if (verdict === 'play') {
       playAndFadeIn(player)
     }
-    if (!away) paused = false
+    // 回到遊戲後清掉標記：下次離開重新判定，不沿用這次的暫停。
+    if (!away) pausedByUs = false
   })
-  const power = useCabin.subscribe((cabin, before) => {
+
+  const stopCabin = useCabin.subscribe((cabin, before) => {
     if (!poweredOff(before.power.phase === 'off', cabin.power.phase === 'off')) return
-    // Whatever it's doing, at once (no fade: owner 2026-10-21), and not played on after.
+    // 電門一關立即停，不淡出，之後也不自動續播。
     if (player.playingHere()) player.pauseHere()
-    paused = false
+    pausedByUs = false
   })
-  // Nothing plays while they're off: music that starts playing here then is paused as it starts.
-  const dark = player.subscribe((started) => {
-    if (isOff() && started) player.pauseHere()
+
+  const stopPlayer = player.subscribe((started) => {
+    if (started && electricsOff()) player.pauseHere()
   })
+
   return () => {
-    game()
-    power()
-    dark()
+    stopLive()
+    stopCabin()
+    stopPlayer()
   }
 }

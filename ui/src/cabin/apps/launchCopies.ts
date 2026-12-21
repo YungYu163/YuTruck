@@ -1,81 +1,69 @@
 import type { AppId } from '../state/apps'
 import type { Language } from '../state/text'
 
-/**
- * Launch copies (owner 2026-10-21): a saved copy of each heavy app as it first shows when opened, its own
- * skeletons, kept in the page's storage on disk. Opening one, its window grows out of the icon showing that
- * light, static copy; the real app mounts once the window has opened, fetches its data, and takes the copy's
- * place (its first frame is the copy's look, so nothing changes to the eye), its content filling in as ever.
- *
- * Only an app's first opening since the page loaded goes through its copy: that one built the app cold and
- * froze; later openings were always smooth, and open the app straight away (owner 2026-10-21).
- *
- * A copy is the real app's first frame at its last opening (apps/AppScreen.tsx), as the player saw it:
- * signed in or not, in their language and appearance (each kept apart). A copy built apart, knowing nothing
- * of the account, showed the signed-out app (owner 2026-10-21). The first opening of an app, with no copy
- * yet, builds it at once, as before.
- */
+// 啟動快照：重型應用首次開啟（本頁載入後第一次）冷建置較慢，先顯示上次存下的
+// 首幀靜態標記撐過視窗展開動畫，動畫完真身才掛載並取而代之；因快照即真身
+// 首幀原樣，交接無視覺跳變。其後再開啟已是熱啟動，直接掛真身，不經快照。
+// 快照按語言與淺／深外觀分開存，登入狀態亦隨首幀一併保存，不會閃出未登入畫面。
 
-/** The apps opened through a launch copy: those whose building held up their window's opening. */
+// 走快照開啟的應用：建置曾拖慢視窗動畫者。
 export const COPIED: readonly AppId[] = ['music', 'spotify', 'youtubeMusic']
 
 export function isCopied(app: AppId): boolean {
   return COPIED.includes(app)
 }
 
-/** The copies' layout version: a change to how they're made or shown leaves the old ones unread (1: built
- * apart, signed out; 2: saved at any opening, with its content). */
+// 版式版本：快照製作或呈現方式改變時遞增，舊版自然失效並於載入時清除。
 const VERSION = 3
+const KEY_PREFIX = 'westplay.launchCopy.'
+const CURRENT_PREFIX = `${KEY_PREFIX}v${VERSION}.`
 
-// The copies of an older layout, gone (they'd only take room).
+// 載入時清走舊版快照，免得白佔儲存空間；儲存被封鎖則無事可清，吞掉例外。
 try {
   for (const key of Object.keys(localStorage)) {
-    if (key.startsWith('westplay.launchCopy.') && !key.startsWith(`westplay.launchCopy.v${VERSION}.`)) {
+    if (key.startsWith(KEY_PREFIX) && !key.startsWith(CURRENT_PREFIX)) {
       localStorage.removeItem(key)
     }
   }
 } catch {
-  // Storage blocked: nothing kept to clear.
+  // 儲存不可用：照常開啟，只是沒有快照。
 }
 
-/** The appearance the screen shows now, as the shell wears it. */
-function appearanceNow(): string {
+// 目前外觀：外殼帶淺色標記為 light，否則 dark。
+function appearanceSuffix(): 'light' | 'dark' {
   return document.querySelector('.shell')?.classList.contains('appearance-light') ? 'light' : 'dark'
 }
 
-/** Where `app`'s copy for `language` and the appearance now is kept. */
+// 快照鍵名格式固定，改名會令既有快照失效，勿動。
 export function copyKey(app: AppId, language: Language): string {
-  return `westplay.launchCopy.v${VERSION}.${app}.${language}.${appearanceNow()}`
+  return `${CURRENT_PREFIX}${app}.${language}.${appearanceSuffix()}`
 }
 
-/** `app`'s saved copy (its window's markup) for `language` and the appearance now, if there is one. */
+// 讀取已存快照（視窗標記）；無存檔或儲存被封鎖回傳 null，改為直接開啟。
 export function savedCopy(app: AppId, language: Language): string | null {
   try {
     return localStorage.getItem(copyKey(app, language))
   } catch {
-    // Storage blocked: opened without a copy, as before.
     return null
   }
 }
 
-/** The apps opened since the page loaded: opened again, straight away, without their copy. */
-const opened = new Set<AppId>()
+// 本頁載入後已開啟過的應用：再開啟屬熱啟動，不經快照。
+const openedApps = new Set<AppId>()
 
-/** Whether `app` has been opened since the page loaded. */
 export function openedBefore(app: AppId): boolean {
-  return opened.has(app)
+  return openedApps.has(app)
 }
 
-/** Notes `app` as opened since the page loaded. */
 export function noteOpened(app: AppId): void {
-  opened.add(app)
+  openedApps.add(app)
 }
 
-/** Saves `app`'s copy for `language` and the appearance now. */
+// 存下首幀標記作下次快照；儲存滿或被封鎖時吞掉例外，不影響本次開啟。
 export function saveCopy(app: AppId, language: Language, markup: string): void {
   try {
     localStorage.setItem(copyKey(app, language), markup)
   } catch {
-    // Storage full or blocked: opened without a copy, as before.
+    // 存不下就算，下次首次開啟直接建置。
   }
 }

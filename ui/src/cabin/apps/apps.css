@@ -1,9 +1,11 @@
-/* An app's window: the whole CarPlay area, opaque (the sidebar floats over it). */
+/* 應用視窗共用幾何：各應用自家樣式另行定義，此處只管視窗與內容區位置。 */
+
+/* 視窗：佔滿車機區、不透明底，桌布只屬主畫面與儀表板，側欄浮於其上。 */
 .screen.app-window {
   background: var(--app-background);
 }
 
-/* The app's content fills the space right of the sidebar. */
+/* 內容區：側欄右側至邊距之間，四邊以 --edge 留白。 */
 .app-panel {
   position: absolute;
   left: var(--content-left, 170px);
@@ -12,6 +14,7 @@
   bottom: var(--edge);
 }
 
+/* 地圖：內容以 flex 填滿面板。 */
 .maps-app {
   display: flex;
 }
