@@ -1,0 +1,288 @@
+/* YestPlay 導覽 Tour（companion 重寫第六頁，第 2 批第二頁）：
+   與 companion 深 petrol 主題同一套——深青卡片、冰青邊框、
+   大圓角＋右下小角。美感前五項在此頁的落地：
+   1. 雙色分工：冰青只表示可按（下一步／完成／完成設定按鈕、
+      聚焦框），琥珀只表示目前狀態（導覽卡的目前分區點與左條、
+      結尾三步的步驟編號），不混用、不做裝飾。
+   2. 字體三級兩字重：結尾標題 32px、卡題與步驟題 15.5–16px、
+      說明文字 13.5px 退灰；字重只用 650 與 500。
+   3. 按下反饋：按鈕 :active 160ms 縮放，只用 transform，
+      不等完成設定結果回來；觸發時機與原頁相同。
+   4. 轉場：卡片入場 200ms 淡入加輕移，只用 transform/opacity；
+      不用 layout 動畫、不用 backdrop-filter 常駐模糊，
+      也不再借用 room 的 900ms ob-in 模糊入場。
+   5. 卡片統一：同一圓角與間距、去硬邊框、靠間距分組。
+   class 一律加 .cp-tourcard／.cp-tourlaunch 前綴且為本頁獨有，
+   不掛 .cp-tour、.cp-sheet 或 room 的 .ob-*，
+   不受 CSS 載入次序影響（LanguageSheet 教訓）。
+   位置：導覽卡在左欄下方（寬 200px 與左欄一致）；結尾頁
+   平板放大（scale 0.74，Yu 實機覺得 0.56 太小、畫面割裂），
+   面板加寬至 760px 並改頂部錨定緊貼平板下方，上下留白收緊、
+   標題與平板不重疊，整體一個畫面。只樣式化本頁，
+   不動其他頁面、不改開啟邏輯。 */
+
+/* ---------- 導覽卡：左欄下方，目前分區的說明 ---------- */
+
+.cp-tourcard {
+  position: absolute;
+  bottom: 22px;
+  left: 16px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 200px;
+  padding: 14px 14px 12px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 16px 16px 16px 5px;
+  background:
+    radial-gradient(300px 180px at 92% -20%, rgb(18 181 203 / 0.14), transparent 64%),
+    linear-gradient(160deg, rgb(6 45 59 / 0.96), rgb(3 25 35 / 0.96));
+  box-shadow:
+    inset 3px 0 0 #ffb703,
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 18px 40px rgb(0 0 0 / 0.45);
+  color: var(--text);
+  animation: cp-tour-in 200ms ease both;
+}
+
+@keyframes cp-tour-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.cp-tourcard .cp-tourcard-title {
+  display: block;
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  color: #fff;
+  overflow-wrap: break-word;
+}
+
+/* 目前分區的狀態點用琥珀（目前狀態），不是可按的冰青。 */
+.cp-tourcard .cp-tourcard-dot {
+  display: inline-block;
+  margin-right: 8px;
+  vertical-align: middle;
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: #ffb703;
+  box-shadow: 0 0 10px rgb(255 183 3 / 0.55);
+}
+
+.cp-tourcard .cp-tourcard-text {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.cp-tourcard .cp-tourcard-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 2px;
+}
+
+/* ---------- 按鈕：下一步／完成／完成設定，冰青實心 ---------- */
+
+.cp-tourcard .cp-tourcard-next,
+.cp-tourlaunch .cp-tourlaunch-done {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 99px;
+  background: linear-gradient(160deg, #8fe7f5, #38c6dd);
+  color: #03222e;
+  font: inherit;
+  font-weight: 650;
+  flex: none;
+  width: auto;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgb(56 198 221 / 0.25);
+  transition: transform 160ms ease;
+}
+
+.cp-tourcard .cp-tourcard-next {
+  min-height: 36px;
+  padding: 0 18px;
+  font-size: 14px;
+}
+
+.cp-tourlaunch .cp-tourlaunch-done {
+  min-height: 42px;
+  padding: 0 26px;
+  font-size: 15px;
+}
+
+.cp-tourcard .cp-tourcard-next:active,
+.cp-tourlaunch .cp-tourlaunch-done:active {
+  transform: scale(0.96);
+}
+
+.cp-tourcard .cp-tourcard-next:focus-visible,
+.cp-tourlaunch .cp-tourlaunch-done:focus-visible {
+  outline: 2px solid #8fe7f5;
+  outline-offset: 3px;
+}
+
+/* ---------- 教學結尾：螢幕下方置中，三步上路 ---------- */
+
+/* Launch only: the tablet bigger and lower than the old final pose
+   (scale 0.56 read as a small screen floating over a separate panel
+   on Yu's machine). At 900x600: 474x272, top ~65, bottom ~337.
+   The panel is top-anchored just under it, so the gap stays ~13px
+   whatever the step text length; the bezel float only moves up.
+   Specificity beats room.css pose rule regardless of load order. */
+.cp[data-phase='launch'] .ts[data-pose='final'] {
+  transform: translate3d(0, -16.5svh, 0) scale(0.74);
+}
+
+.cp-tourlaunch {
+  position: absolute;
+  top: calc(50svh + 50px);
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 760px;
+  margin-left: -380px;
+  text-align: center;
+  color: var(--text);
+  transition:
+    opacity 200ms ease,
+    transform 200ms ease;
+}
+
+.cp-tourlaunch[data-leaving] {
+  opacity: 0;
+  transform: translateY(-6px);
+}
+
+.cp-tourlaunch .cp-tourlaunch-title {
+  width: 100%;
+  margin: 0;
+  font-size: 32px;
+  font-weight: 650;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  color: #fff;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  animation: cp-tour-in 200ms ease both;
+}
+
+.cp-tourlaunch .cp-tourlaunch-steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  width: 100%;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+
+.cp-tourlaunch .cp-tourlaunch-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 13px 14px 11px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 16px 16px 16px 5px;
+  background:
+    radial-gradient(300px 180px at 92% -20%, rgb(18 181 203 / 0.14), transparent 64%),
+    linear-gradient(160deg, rgb(6 45 59 / 0.92), rgb(3 25 35 / 0.92));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  animation: cp-tour-in 200ms ease both;
+}
+
+.cp-tourlaunch .cp-tourlaunch-step b {
+  display: block;
+  font-size: 15.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: #fff;
+  overflow-wrap: break-word;
+}
+
+/* 步驟編號是目前進度狀態，用琥珀；按鈕才用冰青。 */
+.cp-tourlaunch .cp-tourlaunch-step b i {
+  display: inline-block;
+  margin-right: 8px;
+  vertical-align: middle;
+  width: 22px;
+  height: 22px;
+  line-height: 22px;
+  text-align: center;
+  border-radius: 99px;
+  background: rgb(255 183 3 / 0.16);
+  box-shadow: inset 0 0 0 1px rgb(255 183 3 / 0.45);
+  color: #ffcf4d;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 650;
+}
+
+.cp-tourlaunch .cp-tourlaunch-step .cp-tourlaunch-step-text {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+/* 完成設定失敗的錯誤原文：紅點提示，可再按完成設定重試。 */
+.cp-tourlaunch .cp-tourlaunch-error {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 100%;
+  margin: 16px 0 0;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--text-dim);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.cp-tourlaunch .cp-tourlaunch-error i {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--red, #ff453a);
+  box-shadow: 0 0 8px var(--red, #ff453a);
+  transform: translateY(-1px);
+}
+
+.cp-tourlaunch .cp-tourlaunch-actions {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-tourcard,
+  .cp-tourlaunch,
+  .cp-tourlaunch .cp-tourlaunch-title,
+  .cp-tourlaunch .cp-tourlaunch-step,
+  .cp-tourcard .cp-tourcard-next,
+  .cp-tourlaunch .cp-tourlaunch-done {
+    animation: none;
+    transition: none;
+  }
+
+  .cp-tourcard .cp-tourcard-next:active,
+  .cp-tourlaunch .cp-tourlaunch-done:active {
+    transform: none;
+  }
+}

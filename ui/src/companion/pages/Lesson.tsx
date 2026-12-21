@@ -5,6 +5,7 @@ import { GLOW, useScreen } from '../room/screen'
 import { useKeyName } from '../keys'
 import type { KeyCode } from '../useSettings'
 import type { CompanionWords } from './words'
+import './Lesson.css'
 
 type Step = 'hold' | 'open' | 'home' | 'dashboard' | 'letGo' | 'done'
 
@@ -65,10 +66,20 @@ export function Lesson({
   const bannerKey = `${fill(shown.title)}|${shown.text}`
   useEffect(() => {
     screen.banner({ title: fill(shown.title), detail: shown.text })
+    // Icons on the glass slide down to clear the banner (demo.css
+    // `data-yield`); re-sent each step so a late-ready demo still
+    // yields, without toggling off between steps.
+    screen.send({ type: 'yield', on: true })
     return () => screen.banner(null)
     // Keyed by its words.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bannerKey])
+  useEffect(
+    () => () => screen.send({ type: 'yield', on: false }),
+    // Leaving the lesson: icons glide back. Once, as it leaves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
 
   const lesson = t[step]
   return (

@@ -26,6 +26,7 @@ export type DemoCommand =
   | { type: 'press'; x: number; y: number }
   | { type: 'map'; base: string | null; built: number | null }
   | { type: 'away'; away: boolean }
+  | { type: 'yield'; on: boolean }
   | { type: 'language'; code: string }
   | {
       type: 'looks'
@@ -92,6 +93,10 @@ function handle(command: DemoCommand): void {
       break
     case 'away':
       document.documentElement.toggleAttribute('data-away', command.away)
+      break
+    case 'yield':
+      // Lesson banner up: Home icons slide down to clear it (demo.css).
+      document.documentElement.toggleAttribute('data-yield', command.on)
       break
     case 'language':
       useLive.setState({ gameLanguage: command.code })

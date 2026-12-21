@@ -1,0 +1,53 @@
+/* Lesson phase only: the guidance banner at the original board size
+   (600x96, icon 60, title 25, sub 21) for at-a-glance reading, while the app
+   icons on the glass slide down out of its way (cabin/demo.css,
+   `data-yield`, sent by Lesson.tsx) and glide back when it goes.
+   The tablet stays lifted/shrunk so the words below never overlap
+   its lower edge, and the words reserve the final step's height
+   (title + sub + the Next button) on every step, so their top edge
+   sits the same distance under the tablet throughout — the spacing
+   Yu approved on the final step — instead of sinking to the bottom
+   on the buttonless steps. Deep petrol, matching the rewritten companion
+   pages. Specificity beats companion.css safe-mode rules regardless
+   of load order. */
+
+.cp[data-phase='lesson'] .ts[data-pose='full'] {
+  transform: translate3d(0, -12svh, 0) scale(1.08);
+}
+
+.cp[data-phase='lesson'] .ts-banner {
+  top: 16px;
+  width: 600px;
+  min-height: 96px;
+  margin-left: -300px;
+  padding: 18px 22px;
+  gap: 16px;
+  border: 1px solid rgb(125 211 252 / 0.4);
+  border-radius: 28px;
+  background: rgb(4 38 50 / 0.82);
+  box-shadow: 0 10px 32px rgb(0 0 0 / 0.38);
+}
+
+.cp[data-phase='lesson'] .ts-banner img {
+  width: 60px;
+  height: 60px;
+  border-radius: 15px;
+}
+
+.cp[data-phase='lesson'] .ts-banner b {
+  font-size: 25px;
+}
+
+.cp[data-phase='lesson'] .ts-banner span {
+  font-size: 21px;
+}
+
+.cp[data-phase='lesson'] .ob-words[data-place='below'] {
+  bottom: 14px;
+  /* Final-step height: 27 title + 6 + 20 sub + 12 + 44 button.
+     Reserving it on every step aligns each step's title with the
+     final step's; longer copy grows upward from the same bottom,
+     still clear of the tablet (bottom edge about y=427 at 900x600,
+     words top about y=477, a 50px gap on every step). */
+  min-height: 109px;
+}
