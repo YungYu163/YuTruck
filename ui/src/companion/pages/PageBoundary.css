@@ -1,0 +1,118 @@
+/* YestPlay 錯誤邊界後備卡片（companion 第 2 批第四頁）：
+   深 petrol 卡片、冰青邊框、大圓角＋右下小角，
+   與熱身批及 Accounts／Tour 同一設計語言。
+   美感前五項落地：
+   1. 雙色分工：琥珀只表示異常狀態（左條與徽章），
+      冰青只表示可按（重試按鈕與聚焦框）。
+   2. 字體三級兩字重：Panel 標題與說明沿用頁面層級，
+      錯誤訊息退一級但保持可讀、可選取複製。
+   3. 按下反饋：重試按鈕 :active 160ms 縮放，只用 transform。
+   4. 轉場：卡片入場 200ms 淡入加輕移，只用 transform/opacity。
+   5. 卡片統一：同一圓角與間距、去硬邊框。
+   class 一律 .cp-pageboundary 前綴且本頁獨有，
+   不受 CSS 載入次序影響。 */
+
+.cp-pageboundary {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 18px 18px 18px 6px;
+  background:
+    radial-gradient(320px 200px at 92% -20%, rgb(255 183 3 / 0.1), transparent 64%),
+    linear-gradient(160deg, rgb(6 45 59 / 0.94), rgb(3 25 35 / 0.94));
+  box-shadow:
+    inset 3px 0 0 #ffb703,
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+  color: var(--text);
+  animation: cp-pageboundary-in 200ms ease both;
+}
+
+@keyframes cp-pageboundary-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.cp-pageboundary .cp-pageboundary-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+  min-width: 0;
+}
+
+.cp-pageboundary .cp-pageboundary-badge {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid rgb(255 209 102 / 0.35);
+  border-radius: 14px 14px 14px 5px;
+  background: linear-gradient(150deg, rgb(146 98 4 / 0.55), rgb(74 48 2 / 0.55));
+  box-shadow:
+    0 8px 24px rgb(255 183 3 / 0.18),
+    inset 0 1px 0 rgb(255 255 255 / 0.14);
+  color: #ffd166;
+}
+
+.cp-pageboundary .cp-pageboundary-badge svg {
+  width: 23px;
+  height: 23px;
+}
+
+.cp-pageboundary .cp-pageboundary-message {
+  flex: 1;
+  min-width: 0;
+  max-height: 190px;
+  margin: 2px 0 0;
+  overflow: auto;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.55;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+  user-select: text;
+  scrollbar-width: thin;
+}
+
+.cp-pageboundary .cp-pageboundary-retry {
+  align-self: flex-end;
+  min-width: 118px;
+  min-height: 44px;
+  padding: 0 24px;
+  border: 0;
+  border-radius: 99px;
+  background: linear-gradient(160deg, #8fe7f5, #38c6dd);
+  box-shadow: 0 8px 24px rgb(56 198 221 / 0.25);
+  color: #03222e;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition: transform 160ms ease;
+}
+
+.cp-pageboundary .cp-pageboundary-retry:active {
+  transform: scale(0.96);
+}
+
+.cp-pageboundary .cp-pageboundary-retry:focus-visible {
+  outline: 2px solid #8fe7f5;
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-pageboundary,
+  .cp-pageboundary .cp-pageboundary-retry {
+    animation: none;
+    transition: none;
+  }
+
+  .cp-pageboundary .cp-pageboundary-retry:active {
+    transform: none;
+  }
+}

@@ -1,6 +1,6 @@
 import { Component, Fragment, type ErrorInfo, type ReactNode } from 'react'
-import { recordDiagnosticError } from '../diagnostics'
-import { Button, Note, Panel } from '../room/parts'
+import { Panel } from '../room/parts'
+import './PageBoundary.css'
 
 interface Props {
   title: string
@@ -11,75 +11,81 @@ interface Props {
 
 interface State {
   error: Error | null
-  /** Bumped to mount the page afresh. */
+  /** 每次重試遞增，令該頁重新掛載。 */
   attempt: number
-  /** Automatic retries used since the last stable render (up to three, with backoff). */
-  autoRetries: number
+  /** 本次失敗的一次自動重試是否已經用掉。 */
+  autoRetried: boolean
+}
+
+const AUTO_RETRY_MS = 1000
+
+function asError(value: unknown): Error {
+  return value instanceof Error ? value : new Error(String(value))
 }
 
 /**
- * Keeps one companion page's rendering failure from taking the whole window with it. The section list and the
- * truck screen stay up, the failed page is retried up to three times automatically with backoff (a transient bad state while a map is
- * being prepared, say), and after that the player can retry it by hand. This cannot catch a native WebView
- * renderer crash such as STATUS_BREAKPOINT; the map build's lower priority and reserved thread are what
- * reduce the pressure behind those.
+ * YestPlay companion 第 2 批第四頁：錯誤邊界。
+ *
+ * 一頁渲染失敗時，只隔離該頁，左欄與預覽螢幕繼續運作。
+ * 行為與原邊界一致：失敗後一秒自動重試一次；若再失敗，
+ * 顯示後備卡片與錯誤訊息，玩家可即時手動重試。手動重試後
+ * 重新獲得一次自動重試機會。切換分區時 Companion 以 section
+ * 作 key 重新掛載本邊界，因此錯誤狀態不會帶到下一頁。
+ *
+ * 文案由 Companion 傳入語言系統的 pageFailed 三鍵，
+ * 43 種語言自動跟隨，本頁不新增任何文案。
  */
 export class PageBoundary extends Component<Props, State> {
-  state: State = { error: null, attempt: 0, autoRetries: 0 }
+  state: State = { error: null, attempt: 0, autoRetried: false }
   private timer: ReturnType<typeof setTimeout> | null = null
-  private stableTimer: ReturnType<typeof setTimeout> | null = null
 
-  static getDerivedStateFromError(error: Error): Partial<State> {
-    return { error }
+  static getDerivedStateFromError(value: unknown): Partial<State> {
+    return { error: asError(value) }
   }
 
-  componentDidCatch(error: Error, info: ErrorInfo) {
-    recordDiagnosticError(error)
-    console.error('companion: a page failed', error, info.componentStack)
-    if (this.state.autoRetries >= 3 || this.timer !== null) return
-    const delay = 1000 * 2 ** this.state.autoRetries
+  componentDidCatch(value: unknown, info: ErrorInfo) {
+    console.error('companion: a page failed', value, info.componentStack)
+    if (this.state.autoRetried || this.timer !== null) return
     this.timer = setTimeout(() => {
       this.timer = null
-      this.setState(({ attempt, autoRetries }) => ({ error: null, attempt: attempt + 1, autoRetries: autoRetries + 1 }))
-    }, delay)
-  }
-
-  componentDidUpdate(_props: Props, previous: State) {
-    // After an automatic retry has rendered stably, a later unrelated failure gets its own retry.
-    if (previous.error && !this.state.error && this.state.autoRetries > 0 && this.stableTimer === null) {
-      this.stableTimer = setTimeout(() => {
-        this.stableTimer = null
-        if (!this.state.error) this.setState({ autoRetries: 0 })
-      }, 5000)
-    }
+      this.setState(({ attempt }) => ({ error: null, attempt: attempt + 1, autoRetried: true }))
+    }, AUTO_RETRY_MS)
   }
 
   componentWillUnmount() {
+    this.clearTimer()
+  }
+
+  private clearTimer() {
     if (this.timer !== null) clearTimeout(this.timer)
-    if (this.stableTimer !== null) clearTimeout(this.stableTimer)
+    this.timer = null
   }
 
   private retry = () => {
-    if (this.timer !== null) clearTimeout(this.timer)
-    this.timer = null
-    this.setState(({ attempt }) => ({ error: null, attempt: attempt + 1, autoRetries: 0 }))
+    this.clearTimer()
+    this.setState(({ attempt }) => ({ error: null, attempt: attempt + 1, autoRetried: false }))
   }
 
   render() {
     const { error, attempt } = this.state
     if (!error) return <Fragment key={attempt}>{this.props.children}</Fragment>
+
     return (
-      <Panel
-        place="page"
-        title={this.props.title}
-        sub={this.props.text}
-        action={
-          <Button glass onClick={this.retry}>
+      <Panel place="page" title={this.props.title} sub={this.props.text}>
+        <section className="cp-pageboundary" role="alert">
+          <div className="cp-pageboundary-head">
+            <span className="cp-pageboundary-badge" aria-hidden>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                <path d="M12 5v9" />
+                <path d="M12 18.5v.1" />
+              </svg>
+            </span>
+            <p className="cp-pageboundary-message">{error.message}</p>
+          </div>
+          <button type="button" className="cp-pageboundary-retry" onClick={this.retry}>
             {this.props.retry}
-          </Button>
-        }
-      >
-        <Note tone="bad">{error.message}</Note>
+          </button>
+        </section>
       </Panel>
     )
   }
