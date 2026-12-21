@@ -1,5 +1,5 @@
-//! Road lines for the map seen from far, where a road is narrower than a pixel and its surface can't show: each road's
-//! carriageways, and through a prefab the way its lanes go. And tunnels: which stretches of a road run in a tube.
+//! 遠看時的道路線：縮到道路比一個像素還窄、路面顯示不出來時，畫的是每條路的行車道，
+//! 以及穿過 prefab 時車道怎樣走。還有隧道：一段路的哪些部分走在管子裏。
 
 use std::collections::HashMap;
 
@@ -8,35 +8,33 @@ use crate::geometry::{self, Point};
 use crate::tiles::{Feature, Geometry, Value};
 use crate::world::RoadClass;
 
-/// The first zoom a junction's lines show from: too small to see further out, and there are many of them.
-const JUNCTION_ZOOM: u8 = 11;
-/// The last zoom roads are drawn generalised: by class alone, at their class's typical width, junction pieces joined in
-/// with the roads so motorways run on through interchanges, small gaps bridged.
-const GENERAL_ROADS_ZOOM: u8 = 11;
-/// The gap a generalised road is joined across, metres: a seventh of a pixel at the last general zoom.
-const GENERAL_ROADS_SNAP: f32 = 5.0;
-/// Up close, only ends that meet: a centimetre.
-const DETAILED_ROADS_SNAP: f32 = 0.01;
+/// 路口的線由哪個 zoom 起顯示：再遠便小得看不見，而且路口線數量很多。
+const JUNCTION_MIN_ZOOM: u8 = 11;
+/// 道路以概括形式畫的最後一個 zoom：只按級別、用該級別的典型寬度，路口段併入道路
+/// 令高速公路穿過交流道不斷開，小缺口也接上。
+const GENERALISED_LAST_ZOOM: u8 = 11;
+/// 概括道路接合時跨過的缺口（米）：概括最後一個 zoom 下七分之一個像素。
+const GENERALISED_JOIN_GAP: f32 = 5.0;
+/// 近看時只接真正相接的端點：一厘米。
+const DETAILED_JOIN_GAP: f32 = 0.01;
 
-/// How far a tube's line may lie from a road's beyond the road's half width and still be its tunnel, metres: the tube
-/// runs along the road's middle, its lights along its walls.
-const TUBE_REACH: f32 = 4.0;
-/// How much higher or lower than a road a tube may lie and still be its tunnel, metres: its lights under its roof. A road
-/// over the tunnel lies far higher, or crosses it.
-const TUBE_HEIGHT: f32 = 8.0;
-/// How nearly along a road a tube must run to be its tunnel: the cosine of the angle between them (a road crossing over a
-/// tunnel's mouth runs across it).
-const TUBE_ALONG: f32 = 0.9;
-/// The shortest stretch in a tunnel or out of one within a road (a gap between a tube's pieces, a road brushing a tube's
-/// end), metres: shorter, it's taken as the stretches either side.
-const TUBE_GAP: f32 = 20.0;
-/// How far past a tube segment's end a road's step may lie and still be beside it, metres (where its pieces meet at an
-/// angle).
-const TUBE_END: f32 = 0.5;
-/// The grid the tubes are found in, metres a cell: wider than any road's reach to its tube.
-const TUBE_CELL: f32 = 64.0;
+/// 管子的線離道路線多遠（超出道路半寬的部分）仍算它的隧道（米）：管子沿路中心走，
+/// 它的燈沿管壁走。
+const TUBE_SIDE_REACH: f32 = 4.0;
+/// 管子比道路高或低多少仍算它的隧道（米）：它的燈在管頂之下。隧道上方的路要麼高很多，
+/// 要麼橫過它。
+const TUBE_HEIGHT_TOLERANCE: f32 = 8.0;
+/// 管子要與道路多接近平行才算它的隧道：兩者夾角的餘弦（橫過隧道口上方的路是橫著走的）。
+const TUBE_PARALLEL_COSINE: f32 = 0.9;
+/// 一條路裏在隧道內或外的最短一段（管子段與段之間的缺口、路擦過管子末端），米：
+/// 比這短的，併入前後兩段。
+const TUBE_SHORT_RUN: f32 = 20.0;
+/// 路的一步超出管子段末端多遠仍算在它旁邊（米，管子段以角度相接的地方）。
+const TUBE_END_SLACK: f32 = 0.5;
+/// 找管子用的格網（每格米數）：比任何路到它管子的距離都寬。
+const TUBE_CELL_SIZE: f32 = 64.0;
 
-/// The first zoom a class of road shows from.
+/// 一個級別的道路由哪個 zoom 起顯示。
 pub fn road_zoom(class: RoadClass) -> u8 {
     match class {
         RoadClass::Motorway => 6,
@@ -47,7 +45,7 @@ pub fn road_zoom(class: RoadClass) -> u8 {
     }
 }
 
-/// A road's line, or a line through a junction, before they're joined into longer lines.
+/// 一條路的線，或者穿過路口的一條線，尚未接成長線。
 pub struct RoadLine {
     pub points: Vec<Point>,
     pub class: RoadClass,
@@ -57,173 +55,216 @@ pub struct RoadLine {
 }
 
 impl RoadLine {
-    /// A junction's way through.
+    /// 穿過路口的一段路。
     pub fn junction(points: Vec<Point>, class: RoadClass) -> Self {
-        let minzoom = road_zoom(class).max(JUNCTION_ZOOM);
+        let minzoom = road_zoom(class).max(JUNCTION_MIN_ZOOM);
         Self { points, class, width: class.typical_width(), minzoom, tunnel: false }
     }
 }
 
-fn direction(a: Point, b: Point) -> Option<Point> {
-    let (x, z) = (b[0] - a[0], b[1] - a[1]);
-    let long = x.hypot(z);
-    (long > 0.0).then(|| [x / long, z / long])
+/// 由 `from` 指向 `to` 的單位方向；兩點重合（或距離不是正數）便沒有方向。
+fn unit_direction(from: Point, to: Point) -> Option<Point> {
+    let (dx, dz) = (to[0] - from[0], to[1] - from[1]);
+    let length = dx.hypot(dz);
+    (length > 0.0).then(|| [dx / length, dz / length])
 }
 
-/// A segment of a tube: its ends, and how high each is.
-type TubeSegment = (Point, Point, f32, f32);
+/// 一段管子：兩端，以及兩端各有多高。
+type StoredTubeSegment = (Point, Point, f32, f32);
 
-/// Tunnels' tubes as their curve items lay them, or what the game lays along their insides (lights, kerbs).
+/// 隧道管子，照它們的曲線項目所鋪，或者遊戲沿管內鋪的東西（燈、路緣）。
 #[derive(Default)]
 pub struct Tubes {
-    grid: HashMap<(i32, i32), Vec<TubeSegment>>,
+    segments_by_cell: HashMap<(i32, i32), Vec<StoredTubeSegment>>,
 }
 
-fn cell(p: Point) -> (i32, i32) {
-    ((p[0] / TUBE_CELL).floor() as i32, (p[1] / TUBE_CELL).floor() as i32)
+fn tube_cell_of(point: Point) -> (i32, i32) {
+    ((point[0] / TUBE_CELL_SIZE).floor() as i32, (point[1] / TUBE_CELL_SIZE).floor() as i32)
+}
+
+/// 一段管子是否罩著路的一步：方向夠平行、步在段的兩端之間（容許少許超出）、
+/// 橫向距離與高度差都在容許範圍內。
+fn segment_covers_step(segment: StoredTubeSegment, at: Point, height: f32, way: Point, width: f32) -> bool {
+    let (start, end, start_height, end_height) = segment;
+    let Some(along) = unit_direction(start, end) else { return false };
+    if (along[0] * way[0] + along[1] * way[1]).abs() < TUBE_PARALLEL_COSINE {
+        return false;
+    }
+    // 要在段的旁邊，不是超出它的兩端（管子停的地方，隧道也停）。
+    let length = (end[0] - start[0]).hypot(end[1] - start[1]);
+    let projected = (at[0] - start[0]) * along[0] + (at[1] - start[1]) * along[1];
+    if projected < -TUBE_END_SLACK || projected > length + TUBE_END_SLACK {
+        return false;
+    }
+    let share = (projected / length).clamp(0.0, 1.0);
+    let nearest = [start[0] + (end[0] - start[0]) * share, start[1] + (end[1] - start[1]) * share];
+    let side_distance = (at[0] - nearest[0]).hypot(at[1] - nearest[1]);
+    let tube_height = start_height + (end_height - start_height) * share;
+    side_distance <= width / 2.0 + TUBE_SIDE_REACH && (height - tube_height).abs() <= TUBE_HEIGHT_TOLERANCE
 }
 
 impl Tubes {
     pub fn add(&mut self, points: &[Point], heights: &[f32]) {
-        for (i, pair) in points.windows(2).enumerate() {
-            let (a, b) = (pair[0], pair[1]);
-            let (Some(&ha), Some(&hb)) = (heights.get(i), heights.get(i + 1)) else { continue };
-            let ((x0, z0), (x1, z1)) = (cell([a[0].min(b[0]), a[1].min(b[1])]), cell([a[0].max(b[0]), a[1].max(b[1])]));
-            for x in x0..=x1 {
-                for z in z0..=z1 {
-                    self.grid.entry((x, z)).or_default().push((a, b, ha, hb));
+        for (index, pair) in points.windows(2).enumerate() {
+            let (start, end) = (pair[0], pair[1]);
+            let (Some(&start_height), Some(&end_height)) = (heights.get(index), heights.get(index + 1)) else {
+                continue;
+            };
+            let low_cell = tube_cell_of([start[0].min(end[0]), start[1].min(end[1])]);
+            let high_cell = tube_cell_of([start[0].max(end[0]), start[1].max(end[1])]);
+            for cell_x in low_cell.0..=high_cell.0 {
+                for cell_z in low_cell.1..=high_cell.1 {
+                    self.segments_by_cell
+                        .entry((cell_x, cell_z))
+                        .or_default()
+                        .push((start, end, start_height, end_height));
                 }
             }
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.grid.is_empty()
+        self.segments_by_cell.is_empty()
     }
 
-    fn holds(&self, at: Point, height: f32, way: Point, width: f32) -> bool {
-        let (x, z) = cell(at);
-        (x - 1..=x + 1).flat_map(|x| (z - 1..=z + 1).map(move |z| (x, z))).any(|key| {
-            self.grid.get(&key).into_iter().flatten().any(|&(a, b, ha, hb)| {
-                let Some(along) = direction(a, b) else { return false };
-                if (along[0] * way[0] + along[1] * way[1]).abs() < TUBE_ALONG {
-                    return false;
-                }
-                // Beside the segment, not past its ends (where the tube stops, the tunnel does).
-                let long = (b[0] - a[0]).hypot(b[1] - a[1]);
-                let onto = (at[0] - a[0]) * along[0] + (at[1] - a[1]) * along[1];
-                if onto < -TUBE_END || onto > long + TUBE_END {
-                    return false;
-                }
-                let t = (onto / long).clamp(0.0, 1.0);
-                let on = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-                (at[0] - on[0]).hypot(at[1] - on[1]) <= width / 2.0 + TUBE_REACH
-                    && (height - (ha + (hb - ha) * t)).abs() <= TUBE_HEIGHT
-            })
+    /// 路的一步（中點 `at`、高度 `height`、方向 `way`、路寬 `width`）是否在某段管子裏。
+    fn covers_step(&self, at: Point, height: f32, way: Point, width: f32) -> bool {
+        let (cell_x, cell_z) = tube_cell_of(at);
+        let mut neighbourhood = (cell_x - 1..=cell_x + 1).flat_map(|x| (cell_z - 1..=cell_z + 1).map(move |z| (x, z)));
+        neighbourhood.any(|key| {
+            self.segments_by_cell
+                .get(&key)
+                .into_iter()
+                .flatten()
+                .any(|&segment| segment_covers_step(segment, at, height, way, width))
         })
     }
 
-    /// Which steps of a road's line (x, y, z points) run in a tube.
+    /// 一條路的線（x, y, z 點）裏，哪些步走在管子裏。
     pub fn steps_inside(&self, line: &[[f64; 3]], width: f32) -> Vec<bool> {
         let mut inside: Vec<bool> = line
             .windows(2)
             .map(|pair| {
-                let (a, b) = ([pair[0][0] as f32, pair[0][2] as f32], [pair[1][0] as f32, pair[1][2] as f32]);
-                let middle = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+                let (start, end) =
+                    ([pair[0][0] as f32, pair[0][2] as f32], [pair[1][0] as f32, pair[1][2] as f32]);
+                let middle = [(start[0] + end[0]) / 2.0, (start[1] + end[1]) / 2.0];
                 let height = ((pair[0][1] + pair[1][1]) / 2.0) as f32;
-                direction(a, b).is_some_and(|way| self.holds(middle, height, way, width))
+                unit_direction(start, end).is_some_and(|way| self.covers_step(middle, height, way, width))
             })
             .collect();
         if !inside.contains(&true) {
             return inside;
         }
-        // Short stretches within the road, in or out, taken as those either side (not at its ends: the road before or
-        // after it goes on in or out).
-        let along: Vec<f32> = std::iter::once(0.0)
-            .chain(line.windows(2).scan(0.0f32, |sum, pair| {
-                *sum += (pair[1][0] - pair[0][0]).hypot(pair[1][2] - pair[0][2]) as f32;
-                Some(*sum)
-            }))
-            .collect();
-        smooth_runs(&mut inside, &along);
+        // 路中間的短段，無論在內在外，都併入前後（兩端不算：這條路之前或之後的路
+        // 會延續在內或在外）。
+        let mut cumulative: Vec<f32> = vec![0.0];
+        let mut travelled = 0.0f32;
+        for pair in line.windows(2) {
+            travelled += (pair[1][0] - pair[0][0]).hypot(pair[1][2] - pair[0][2]) as f32;
+            cumulative.push(travelled);
+        }
+        settle_short_runs(&mut inside, &cumulative);
         inside
     }
 }
 
-/// Short stretches within a road's steps (`inside`, `along` each step's start and end, metres), in or out, taken as
-/// those either side: the shortest first, each then one with its neighbours, until none within is shorter than
-/// [`TUBE_GAP`] (not at the ends: the road before or after it goes on in or out). Gone through once, the stretches as
-/// they first were, a short one after another took the other's side as it had become, moving the change rather than
-/// joining them (in, out, in, out, the middle two short: in to the last; the review of 2026-11-11, minor 14).
-fn smooth_runs(inside: &mut [bool], along: &[f32]) {
-    loop {
-        let mut runs: Vec<(usize, usize)> = Vec::new();
-        for step in 0..inside.len() {
-            match runs.last_mut() {
-                Some((_, end)) if inside[*end - 1] == inside[step] => *end = step + 1,
-                _ => runs.push((step, step + 1)),
-            }
+/// 把連續同值的步切成段，回傳每段的（起點，終點後一格）。
+fn run_spans(inside: &[bool]) -> Vec<(usize, usize)> {
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    for step in 0..inside.len() {
+        match spans.last_mut() {
+            Some((_, end)) if inside[*end - 1] == inside[step] => *end = step + 1,
+            _ => spans.push((step, step + 1)),
         }
-        let shortest = runs
-            .iter()
-            .skip(1)
-            .take(runs.len().saturating_sub(2))
-            .map(|&(start, end)| (along[end] - along[start], start, end))
-            .filter(|&(length, ..)| length < TUBE_GAP)
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        let Some((_, start, end)) = shortest else { return };
+    }
+    spans
+}
+
+/// 路中間最短的一段（`along` 是每步起訖的累積米數），短於 [`TUBE_SHORT_RUN`] 才算；
+/// 兩端段不考慮。長度打平時 `min_by` 取最後出現的那段，這個取捨要保留。
+fn shortest_interior_run(spans: &[(usize, usize)], along: &[f32]) -> Option<(usize, usize)> {
+    spans
+        .iter()
+        .skip(1)
+        .take(spans.len().saturating_sub(2))
+        .map(|&(start, end)| (along[end] - along[start], start, end))
+        .filter(|&(length, ..)| length < TUBE_SHORT_RUN)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, start, end)| (start, end))
+}
+
+/// 路的步裏中間的短段（`inside`，`along` 是每步起訖的累積米數），無論在內在外，
+/// 都併入前後：最短的先併，每併一次便與鄰段合體，直到中間沒有一段短於
+/// [`TUBE_SHORT_RUN`]（兩端不算：這條路之前或之後的路會延續在內或在外）。
+/// 只走一遍按最初的段劃分的話，一段短段在另一段之後會取對方已變成的那邊，
+/// 只是把轉換點搬走而非接合（內、外、內、外，中間兩段都短：變成內到最後；
+/// 2026-11-11 檢視，minor 14）。
+fn settle_short_runs(inside: &mut [bool], along: &[f32]) {
+    loop {
+        let spans = run_spans(inside);
+        let Some((start, end)) = shortest_interior_run(&spans, along) else { return };
         let flipped = !inside[start];
-        inside[start..end].iter_mut().for_each(|step| *step = flipped);
+        for step in &mut inside[start..end] {
+            *step = flipped;
+        }
     }
 }
 
-/// The roads as tile features: their pieces joined into lines ([`geometry::join_lines`]), once for further out and once,
-/// generalised, for further out still (a joined line appears from its earliest piece's zoom). Groups keep the order they
-/// first appear in, so the export is reproducible.
+/// 按 `key` 把道路分組：組的次序是首次出現的次序，組內保持原來次序，
+/// 匯出才可重現。`key` 回傳 `None` 的路不入任何組。
+fn group_road_indices<K: Copy + Eq + std::hash::Hash>(
+    roads: &[RoadLine],
+    key: impl Fn(&RoadLine) -> Option<K>,
+) -> Vec<(K, Vec<usize>)> {
+    let mut group_of: HashMap<K, usize> = HashMap::new();
+    let mut groups: Vec<(K, Vec<usize>)> = Vec::new();
+    for (index, road) in roads.iter().enumerate() {
+        let Some(group_key) = key(road) else { continue };
+        let group = *group_of.entry(group_key).or_insert_with(|| {
+            groups.push((group_key, Vec::new()));
+            groups.len() - 1
+        });
+        groups[group].1.push(index);
+    }
+    groups
+}
+
+/// 一組道路接成的線，每條連同它最早出現那段的 zoom。
+fn join_group(roads: &[RoadLine], members: &[usize], snap: f32) -> Vec<(Vec<Point>, u8)> {
+    let lines: Vec<Vec<Point>> = members.iter().map(|&index| roads[index].points.clone()).collect();
+    let earliest_zoom = |pieces: &[usize]| pieces.iter().map(|&piece| roads[members[piece]].minzoom).min();
+    geometry::join_lines(&lines, snap)
+        .into_iter()
+        .map(|line| (line.points, earliest_zoom(&line.pieces).unwrap_or(u8::MAX)))
+        .collect()
+}
+
+/// 道路作為圖磚 feature：段接成線（[`geometry::join_lines`]），近看一份，
+/// 再概括一份給更遠看（接成的線由它最早那段的 zoom 起出現）。
+/// 組保持首次出現的次序，匯出才可重現。
 pub fn road_features(roads: Vec<RoadLine>) -> Vec<Feature> {
-    fn grouped<K: Copy + Eq + std::hash::Hash>(
-        roads: &[RoadLine],
-        key: impl Fn(&RoadLine) -> Option<K>,
-    ) -> Vec<(K, Vec<usize>)> {
-        let mut index: HashMap<K, usize> = HashMap::new();
-        let mut groups: Vec<(K, Vec<usize>)> = Vec::new();
-        for (at, road) in roads.iter().enumerate() {
-            let Some(k) = key(road) else { continue };
-            let group = *index.entry(k).or_insert_with(|| {
-                groups.push((k, Vec::new()));
-                groups.len() - 1
-            });
-            groups[group].1.push(at);
-        }
-        groups
-    }
-    // A group's lines, each with the zoom its earliest piece appears at.
-    fn joined(roads: &[RoadLine], members: &[usize], snap: f32) -> Vec<(Vec<Point>, u8)> {
-        let lines: Vec<Vec<Point>> = members.iter().map(|&at| roads[at].points.clone()).collect();
-        let minzoom = |pieces: &[usize]| pieces.iter().map(|&piece| roads[members[piece]].minzoom).min();
-        geometry::join_lines(&lines, snap)
-            .into_iter()
-            .map(|line| (line.points, minzoom(&line.pieces).unwrap_or(u8::MAX)))
-            .collect()
-    }
     let mut features = Vec::new();
-    let detailed = |road: &RoadLine| Some((road.class, road.width.to_bits(), road.tunnel));
-    for ((class, width, tunnel), members) in grouped(&roads, detailed) {
-        for (line, minzoom) in joined(&roads, &members, DETAILED_ROADS_SNAP) {
-            let minzoom = minzoom.max(GENERAL_ROADS_ZOOM + 1);
-            features.push(road_feature(&line, class, f32::from_bits(width), minzoom, u8::MAX, tunnel));
+    // 近看：級別、實際寬度、是否隧道都相同的才接在一起。
+    let detailed_key = |road: &RoadLine| Some((road.class, road.width.to_bits(), road.tunnel));
+    for ((class, width_bits, tunnel), members) in group_road_indices(&roads, detailed_key) {
+        for (line, earliest) in join_group(&roads, &members, DETAILED_JOIN_GAP) {
+            let minzoom = earliest.max(GENERALISED_LAST_ZOOM + 1);
+            features.push(make_road_feature(&line, class, f32::from_bits(width_bits), minzoom, u8::MAX, tunnel));
         }
     }
-    let general = |road: &RoadLine| (road.minzoom <= GENERAL_ROADS_ZOOM).then_some((road.class, road.tunnel));
-    for ((class, tunnel), members) in grouped(&roads, general) {
-        for (line, minzoom) in joined(&roads, &members, GENERAL_ROADS_SNAP) {
-            features.push(road_feature(&line, class, class.typical_width(), minzoom, GENERAL_ROADS_ZOOM, tunnel));
+    // 遠看：只按級別與是否隧道分組，用典型寬度；太遲才出現的路不入概括版。
+    let generalised_key =
+        |road: &RoadLine| (road.minzoom <= GENERALISED_LAST_ZOOM).then_some((road.class, road.tunnel));
+    for ((class, tunnel), members) in group_road_indices(&roads, generalised_key) {
+        for (line, earliest) in join_group(&roads, &members, GENERALISED_JOIN_GAP) {
+            let feature = make_road_feature(&line, class, class.typical_width(), earliest, GENERALISED_LAST_ZOOM, tunnel);
+            features.push(feature);
         }
     }
     features
 }
 
-fn road_feature(line: &[Point], class: RoadClass, width: f32, minzoom: u8, maxzoom: u8, tunnel: bool) -> Feature {
+fn make_road_feature(line: &[Point], class: RoadClass, width: f32, minzoom: u8, maxzoom: u8, tunnel: bool) -> Feature {
     let mut props = vec![("class", Value::Str(class.name().into())), ("width", Value::Num(f64::from(width)))];
     if tunnel {
         props.push(("tunnel", Value::Bool(true)));
@@ -233,7 +274,7 @@ fn road_feature(line: &[Point], class: RoadClass, width: f32, minzoom: u8, maxzo
         minzoom,
         maxzoom,
         props,
-        geometry: Geometry::Lines(vec![line.iter().map(|&p| to_mercator(p)).collect()]),
+        geometry: Geometry::Lines(vec![line.iter().map(|&point| to_mercator(point)).collect()]),
     }
 }
 
@@ -241,10 +282,10 @@ fn road_feature(line: &[Point], class: RoadClass, width: f32, minzoom: u8, maxzo
 mod tests {
     use super::*;
 
-    /// Short stretches join those round them, the shortest first; long ones and the ends stay.
+    /// 短段併入它周圍的段，最短的先併；長段與兩端段保留。
     #[test]
     fn short_stretches_join_those_round_them() {
-        // Steps of 1 m, by how long each stretch in or out is.
+        // 每步 1 米，按每段在內或在外的長度給出。
         let steps = |stretches: &[(bool, usize)]| -> (Vec<bool>, Vec<f32>) {
             let inside: Vec<bool> = stretches.iter().flat_map(|&(inside, n)| std::iter::repeat_n(inside, n)).collect();
             let along = (0..=inside.len()).map(|i| i as f32).collect();
@@ -252,14 +293,14 @@ mod tests {
         };
         let smoothed = |stretches: &[(bool, usize)]| {
             let (mut inside, along) = steps(stretches);
-            smooth_runs(&mut inside, &along);
+            settle_short_runs(&mut inside, &along);
             inside
         };
-        // In, out (10 m), in (15 m), out: one stretch in, then out.
+        // 內、外（10 米）、內（15 米）、外：先一段內，然後外。
         assert_eq!(smoothed(&[(true, 50), (false, 10), (true, 15), (false, 50)]), steps(&[(true, 75), (false, 50)]).0);
-        // A short stretch out between two long ones in: in all along.
+        // 兩段長的內之間一段短的外：全程在內。
         assert_eq!(smoothed(&[(true, 50), (false, 5), (true, 50)]), steps(&[(true, 105)]).0);
-        // A long stretch out stays; short ends stay.
+        // 長的外段保留；短的兩端段保留。
         let kept = [(false, 5), (true, 50), (false, 30), (true, 50), (false, 3)];
         assert_eq!(smoothed(&kept), steps(&kept).0);
     }
@@ -277,7 +318,7 @@ mod tests {
     #[test]
     fn marks_the_stretch_of_a_road_in_a_tube() {
         let inside = tube().steps_inside(&road(1.0, 0.0, false), 8.0);
-        // From x -30 by 8: out to 0, in along the tube's 100 m, out again.
+        // 由 x -30 起每步 8 米：到 0 為止在外，沿管子 100 米在內，之後再在外。
         assert!(!inside[0] && inside[10] && !inside[20]);
     }
 
@@ -285,5 +326,70 @@ mod tests {
     fn a_road_over_a_tunnel_or_across_it_is_not_in_it() {
         assert!(!tube().steps_inside(&road(1.0, 30.0, false), 8.0).contains(&true));
         assert!(!tube().steps_inside(&road(0.0, 0.0, true), 8.0).contains(&true));
+    }
+
+    #[test]
+    fn road_zoom_and_junction_floor() {
+        assert_eq!(road_zoom(RoadClass::Motorway), 6);
+        assert_eq!(road_zoom(RoadClass::Trunk), 8);
+        assert_eq!(road_zoom(RoadClass::Local), 11);
+        assert_eq!(road_zoom(RoadClass::Rail), 12);
+        assert_eq!(road_zoom(RoadClass::Minor), 13);
+        // 路口線有 zoom 下限：高速公路的路口段也要等到 11，次要道路本來更遲便照舊。
+        assert_eq!(RoadLine::junction(Vec::new(), RoadClass::Motorway).minzoom, 11);
+        assert_eq!(RoadLine::junction(Vec::new(), RoadClass::Minor).minzoom, 13);
+        assert!(!RoadLine::junction(Vec::new(), RoadClass::Local).tunnel);
+    }
+
+    #[test]
+    fn equal_short_runs_flip_the_later_one_first() {
+        // 內 50、外 10、內 10、外 50：中間兩段同樣短，min_by 取後者先翻，
+        // 結果是內 50、外 60；若先翻前者便會變成內 70、外 50。
+        let mut inside: Vec<bool> = [(true, 50), (false, 10), (true, 10), (false, 50)]
+            .iter()
+            .flat_map(|&(value, n)| std::iter::repeat_n(value, n))
+            .collect();
+        let along: Vec<f32> = (0..=inside.len()).map(|i| i as f32).collect();
+        settle_short_runs(&mut inside, &along);
+        let expected: Vec<bool> = [(true, 50), (false, 60)]
+            .iter()
+            .flat_map(|&(value, n)| std::iter::repeat_n(value, n))
+            .collect();
+        assert_eq!(inside, expected);
+    }
+
+    #[test]
+    fn settling_empty_or_single_run_changes_nothing() {
+        let mut empty: Vec<bool> = Vec::new();
+        settle_short_runs(&mut empty, &[0.0]);
+        assert!(empty.is_empty());
+        let mut single = vec![true, true];
+        settle_short_runs(&mut single, &[0.0, 1.0, 2.0]);
+        assert_eq!(single, [true, true]);
+    }
+
+    #[test]
+    fn segment_cover_boundaries_are_inclusive() {
+        let segment: StoredTubeSegment = ([0.0, 0.0], [100.0, 0.0], 0.0, 0.0);
+        // 路寬 8：半寬加側向容許剛好 8 米，高度差剛好 8 米，都算在內。
+        assert!(segment_covers_step(segment, [50.0, 8.0], 8.0, [1.0, 0.0], 8.0));
+        assert!(!segment_covers_step(segment, [50.0, 8.1], 0.0, [1.0, 0.0], 8.0));
+        assert!(!segment_covers_step(segment, [50.0, 0.0], 8.1, [1.0, 0.0], 8.0));
+        // 超出末端剛好容許的 0.5 米算在旁邊，再多便不算。
+        assert!(segment_covers_step(segment, [100.5, 0.0], 0.0, [1.0, 0.0], 8.0));
+        assert!(!segment_covers_step(segment, [100.6, 0.0], 0.0, [1.0, 0.0], 8.0));
+        // 逆向走同樣算平行；橫向走不算。
+        assert!(segment_covers_step(segment, [50.0, 0.0], 0.0, [-1.0, 0.0], 8.0));
+        assert!(!segment_covers_step(segment, [50.0, 0.0], 0.0, [0.0, 1.0], 8.0));
+    }
+
+    #[test]
+    fn empty_tubes_and_degenerate_lines() {
+        let tubes = Tubes::default();
+        assert!(tubes.is_empty());
+        assert!(tubes.steps_inside(&[], 8.0).is_empty());
+        assert!(tubes.steps_inside(&[[0.0, 0.0, 0.0]], 8.0).is_empty());
+        assert_eq!(unit_direction([1.0, 1.0], [1.0, 1.0]), None);
+        assert_eq!(unit_direction([0.0, 0.0], [3.0, 4.0]), Some([0.6, 0.8]));
     }
 }
