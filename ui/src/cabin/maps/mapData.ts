@@ -4,257 +4,294 @@ import { isInHost } from '../../shared/host'
 import { loadSeaTiles, seaTilesUrl } from './seaTiles'
 
 /**
- * The map the Maps app draws, built from the player's own game files (crates/mapdata, built by the app for the
- * profile they play: crates/host maps.rs): vector tiles, and a small manifest with their zooms and bounds,
- * where the map starts, and the place names.
+ * 地圖資料的入口：主機依玩家目前檔案建好的向量磚塊與清單（map.json），
+ * 內含縮放範圍、邊界、起始中心與地名標籤，全部來自玩家自己的遊戲檔案。
  *
- * In WestPlay the host names the map's folder (`map` messages), served at `https://westplay.maps/`; it names
- * another when the player plays another profile (another map, other map mods), and none until a map is built.
- * A plain browser (development) has the map exported into public/dev-map/ (git-ignored, never shipped).
+ * 主機以訊息告知地圖資料夾名稱，檔案經 https://westplay.maps/ 提供；
+ * 換檔案（換地圖或地圖模組）便換資料夾，未建好地圖前則不告知。
+ * 一般瀏覽器開發環境改讀 public/dev-map/ 的匯出副本（不隨產品出貨）。
  */
 const DEV_MAP = '/dev-map'
 const MAPS = 'https://westplay.maps'
 
 export interface MapLabel {
-  /** The place's own name, in its own language and script. */
+  /** 地點本身的名稱，用當地語言與文字。 */
   name: string
-  /** Its name in the player's language (the game's), when that's different. */
+  /** 玩家語言（遊戲語言）的名稱，與原名不同時才有。 */
   localized?: string
   kind: string
-  /** lng, lat */
+  /** 經度、緯度 */
   at: [number, number]
-  /** How many people live there: bigger places' names win when they'd overlap (0: none given). */
+  /** 人口：標籤重疊時大地方優先（0 代表未提供）。 */
   population: number
 }
 
 export interface MapData {
-  /** The tiles' address, with {z}/{x}/{y}. */
+  /** 磚塊位址，含 {z}/{x}/{y} 佔位符。 */
   tiles: string
-  /** The surfaces' tiles' address, with {z}/{x}/{y}: the roads and what's beside them from close by (crates/mapdata
-   * surface); `null` on a map built before them. */
+  /** 地面層磚塊位址（含 {z}/{x}/{y}）：近距離看到的道路與路旁地物；
+   * 較舊的地圖未建此層，為 `null`。 */
   surfaces: string | null
-  /** The folder of the roads at their real heights (raisedRoads.ts): `null` on a map built before them. */
+  /** 依真實高度呈現的道路資料夾；較舊的地圖為 `null`。 */
   raised: string | null
-  /** The folder of the buildings in their real shapes (buildingMeshes.ts): `null` on a map built before them. */
+  /** 依真實形狀呈現的建築資料夾；較舊的地圖為 `null`。 */
   meshes: string | null
-  /** The road number signs' sprite sheet (its address without `.png`/`.json`), `null` without one. */
+  /** 道路編號牌的圖集位址（不含 `.png`／`.json`），沒有時為 `null`。 */
   signs: string | null
   minzoom: number
   maxzoom: number
-  /** west, south, east, north */
+  /** 西、南、東、北 */
   bounds: [number, number, number, number]
-  /** The game's own picture of its world (ATS's North America; crates/mapdata world_picture.rs): a GeoJSON file's
-   * address (its sea), where it lies, and where its land is cut off (each west, south, east, north; a side `null`
-   * where it isn't: the sea runs on); `null`: the sea all round the map (ETS2's world lies in the sea). */
+  /** 遊戲自帶的世界圖：GeoJSON 檔案位址（其海洋）、所在範圍，
+   * 以及陸地被截斷的位置（各為西、南、東、北；該邊未截斷為 `null`，
+   * 海洋延續下去）；`null` 代表地圖四周皆是海洋。 */
   world: {
     url: string
     bounds: [number, number, number, number]
     cut: [number | null, number | null, number | null, number | null]
   } | null
-  /** Where the map starts (lng, lat), for when there is no truck to follow. */
+  /** 無貨車可跟隨時地圖的起始位置（經度、緯度）。 */
   centre: [number, number]
   labels: MapLabel[]
-  /** Where the player can be routed (places.ts): the file's address, `null` without one. */
+  /** 可導航前往的地點檔案位址，沒有時為 `null`。 */
   places: string | null
-  /** Which country each part of the map is in, and their time zones (state/timeZone.ts): the file's address,
-   * `null` without one (a map built before WestPlay read them). */
+  /** 各地區所屬國家與時區的檔案位址，沒有時為 `null`（舊地圖未讀取）。 */
   countries: string | null
-  /** The game's map scale between cities (its world this much smaller than the distances its GPS gives): the
-   * map's own (ETS2's 19, ATS's 20), ETS2's for a map built before WestPlay read it. */
+  /** 城市之間的地圖比例（遊戲世界比 GPS 距離小多少倍）：用地圖自帶的值，
+   * 舊地圖未讀取時用 ETS2 的值。 */
   scale: number
 }
 
-/** How far past the map's edges the camera may go, degrees (about 111 km each, a screen and a half from the widest
- * zoom): the open sea goes on past the map, but not for ever. */
+/** 鏡頭可越出地圖邊界的度數（每度約 111 公里，約最寬縮放的一屏半）：
+ * 外海可以延續，但不能無限延伸。 */
 const SEA_REACH = 1
 
 /**
- * Where the camera may go (west, south, east, north): `SEA_REACH` past the map's edges, and never past where the game's
- * picture of its world has its land cut off (ATS's: Canada's north, Mexico's south, the east; crates/mapdata
- * world_picture.rs `cut`), as nothing is known beyond it (owner 2026-11-04: what was drawn there ran out as land for
- * ever).
+ * 鏡頭可到達的範圍（西、南、東、北）：地圖邊界外加 `SEA_REACH`，
+ * 但不越過遊戲世界圖截斷陸地的位置——截斷以外一無所知，
+ * 畫下去只會變成無邊際的陸地。
  */
 export function cameraBounds(data: Pick<MapData, 'bounds' | 'world'>): [[number, number], [number, number]] {
   const [west, south, east, north] = data.bounds
-  const [cutWest, cutSouth, cutEast, cutNorth] = data.world?.cut ?? [null, null, null, null]
+  const cut = data.world?.cut
+  const clampLow = (edge: number, limit: number | null | undefined) => Math.max(edge - SEA_REACH, limit ?? -Infinity)
+  const clampHigh = (edge: number, limit: number | null | undefined) => Math.min(edge + SEA_REACH, limit ?? Infinity)
   return [
-    [Math.max(west - SEA_REACH, cutWest ?? -Infinity), Math.max(south - SEA_REACH, cutSouth ?? -Infinity)],
-    [Math.min(east + SEA_REACH, cutEast ?? Infinity), Math.min(north + SEA_REACH, cutNorth ?? Infinity)],
+    [clampLow(west, cut?.[0]), clampLow(south, cut?.[1])],
+    [clampHigh(east, cut?.[2]), clampHigh(north, cut?.[3])],
   ]
 }
 
-/** ETS2's map scale between cities: a map's before WestPlay read its own. */
+/** ETS2 城市之間的地圖比例：地圖未自帶比例時的預設。 */
 const ETS2_SCALE = 19
 
-/** Where the map is: its folder's address (absolute: MapLibre fetches tiles from its worker), and which
- * build of it (a map built again keeps its folder); `null`: no map, `undefined`: not known yet (the host
- * hasn't said). */
-const useMapFolder = create<{ base: string | null | undefined; built: number | null }>()(() => ({
-  base: firstBase(),
-  built: null,
-}))
+interface MapFolderState {
+  /** 地圖資料夾的絕對位址（磚塊由 MapLibre 的 worker 抓取）；
+   * `null` 為沒有地圖，`undefined` 為主機尚未告知。 */
+  base: string | null | undefined
+  /** 該地圖的建置編號（重建後資料夾不變，靠此分辨新舊）。 */
+  built: number | null
+}
 
-/** In WestPlay, not known until the host says; in a browser, the development map; elsewhere (tests), none. */
-function firstBase(): string | null | undefined {
+/** 起始狀態：在主機內等主機告知；瀏覽器用開發地圖；其餘環境（測試）沒有地圖。 */
+function initialBase(): string | null | undefined {
   if (typeof window === 'undefined') return null
   return isInHost() ? undefined : `${location.origin}${DEV_MAP}`
 }
 
-/** The host names the map's folder in its maps, and when it was built (`null`: none). */
+const useMapFolder = create<MapFolderState>()(() => ({
+  base: initialBase(),
+  built: null,
+}))
+
+/** 主機告知地圖資料夾名稱與建置編號（`null` 為沒有地圖）。 */
 export function receiveMapFolder(folder: string | null, built: number | null): void {
-  useMapFolder.setState({ base: folder ? `${MAPS}/${encodeURIComponent(folder)}` : null, built })
+  useMapFolder.setState({
+    base: folder ? `${MAPS}/${encodeURIComponent(folder)}` : null,
+    built,
+  })
 }
 
-/** The onboarding's demo names the map's address itself (served by the companion, not the host). */
+/** 新手引導的示範直接指定地圖位址（由 companion 提供，不經主機）。 */
 export function showMapAt(base: string | null, built: number | null): void {
   useMapFolder.setState({ base, built })
 }
 
+// 每個建置版本只載入一次，key 為位址加建置編號。
 const loading = new Map<string, Promise<MapData | null>>()
 
-const finitePair = (value: unknown): value is [number, number] =>
-  Array.isArray(value) && value.length === 2 && value.every((each) => Number.isFinite(each))
-const finiteQuad = (value: unknown): value is [number, number, number, number] =>
-  Array.isArray(value) && value.length === 4 && value.every((each) => Number.isFinite(each))
+const isFiniteList = (value: unknown, length: number): boolean =>
+  Array.isArray(value) && value.length === length && value.every((each) => Number.isFinite(each))
+const finitePair = (value: unknown): value is [number, number] => isFiniteList(value, 2)
+const finiteQuad = (value: unknown): value is [number, number, number, number] => isFiniteList(value, 4)
 
-/** A manifest with the fields the map cannot draw without; anything else is a failed load, not a crash.
- * Optional fields, when present, must be of the shape the map code reads them as: a half-written
- * manifest (the builder still writing it) must fail the load and be retried, not crash a screen
- * that trusts `labels` to be a list or `scale` to divide by. */
+/** 選填的檔案名稱：缺席或 `null` 可以，有值就必須是非空字串。 */
+const optionalName = (value: unknown): boolean =>
+  value === undefined || value === null || (typeof value === 'string' && value !== '')
+
+/** 世界圖欄位：缺席或 `null` 可以；有值時檔案名、範圍與截斷邊都要合形。 */
+function worldShapeOk(world: unknown): boolean {
+  if (world === undefined || world === null) return true
+  if (typeof world !== 'object') return false
+  const { file, bounds, cut } = world as {
+    file?: unknown
+    bounds?: unknown
+    cut?: unknown
+  }
+  if (typeof file !== 'string' || !finiteQuad(bounds)) return false
+  return (
+    cut === undefined ||
+    (Array.isArray(cut) && cut.length === 4 && cut.every((side: unknown) => side === null || Number.isFinite(side)))
+  )
+}
+
+/**
+ * 清單是否齊備到地圖畫得出來；不齊就當載入失敗，不讓畫面崩潰。
+ * 選填欄位若有值，形狀必須符合讀取端的預期：寫到一半的清單
+ * （建置程式還在寫）要判定失敗並重試，不能讓信任 `labels` 是清單、
+ * `scale` 可作除數的畫面直接出錯。
+ */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function validManifest(manifest: any): boolean {
   if (manifest === null || typeof manifest !== 'object') return false
-  const name = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value !== '')
-  const world = manifest.world
-  return (
+
+  const zoomOk =
     Number.isFinite(manifest.minzoom) &&
     Number.isFinite(manifest.maxzoom) &&
     manifest.minzoom >= 0 &&
     manifest.maxzoom >= manifest.minzoom &&
-    manifest.maxzoom <= 30 &&
+    manifest.maxzoom <= 30
+
+  const boundsOk =
     finiteQuad(manifest.bounds) &&
     manifest.bounds[0] < manifest.bounds[2] &&
     manifest.bounds[1] < manifest.bounds[3] &&
     Math.abs(manifest.bounds[0]) <= 180 &&
     Math.abs(manifest.bounds[2]) <= 180 &&
     Math.abs(manifest.bounds[1]) <= 90 &&
-    Math.abs(manifest.bounds[3]) <= 90 &&
-    finitePair(manifest.centre) &&
-    Math.abs(manifest.centre[0]) <= 180 &&
-    Math.abs(manifest.centre[1]) <= 90 &&
+    Math.abs(manifest.bounds[3]) <= 90
+
+  const centreOk =
+    finitePair(manifest.centre) && Math.abs(manifest.centre[0]) <= 180 && Math.abs(manifest.centre[1]) <= 90
+
+  const optionalOk =
     (manifest.labels === undefined || Array.isArray(manifest.labels)) &&
-    (manifest.scale === undefined || (Number.isFinite(manifest.scale) && manifest.scale > 0)) &&
-    name(manifest.tiles) &&
-    name(manifest.surfaces) &&
-    name(manifest.meshes) &&
-    name(manifest.signs) &&
-    name(manifest.places) &&
-    name(manifest.countries) &&
-    name(manifest.seaTiles) &&
-    (world === undefined ||
-      world === null ||
-      (typeof world === 'object' &&
-        typeof world.file === 'string' &&
-        finiteQuad(world.bounds) &&
-        (world.cut === undefined ||
-          (Array.isArray(world.cut) &&
-            world.cut.length === 4 &&
-            world.cut.every((side: unknown) => side === null || Number.isFinite(side))))))
+    (manifest.scale === undefined || (Number.isFinite(manifest.scale) && manifest.scale > 0))
+
+  const namesOk = ['tiles', 'surfaces', 'meshes', 'signs', 'places', 'countries', 'seaTiles'].every((field) =>
+    optionalName(manifest[field]),
   )
+
+  return zoomOk && boundsOk && centreOk && optionalOk && namesOk && worldShapeOk(manifest.world)
 }
 
-/** The map at `base`, each build of it loaded once. */
+/** 把清單欄位換算成畫面要用的完整位址。 */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function toMapData(base: string, manifest: any, folder: string, sea: boolean): MapData {
+  const under = (name: string | null | undefined) => (name ? `${base}/${name}` : null)
+  return {
+    tiles: sea ? seaTilesUrl(folder) : `${folder}/{z}/{x}/{y}.pbf`,
+    surfaces: manifest.surfaces ? `${base}/${manifest.surfaces}/{z}/{x}/{y}.pbf` : null,
+    raised: manifest.surfaces ? `${base}/${manifest.surfaces}/raised` : null,
+    meshes: under(manifest.meshes),
+    signs: manifest.signs ? `${base}/${manifest.tiles}/${manifest.signs}` : null,
+    minzoom: manifest.minzoom,
+    maxzoom: manifest.maxzoom,
+    bounds: manifest.bounds,
+    world: manifest.world?.file
+      ? {
+          url: `${base}/${manifest.world.file}`,
+          bounds: manifest.world.bounds,
+          cut: manifest.world.cut ?? [null, null, null, null],
+        }
+      : null,
+    centre: manifest.centre,
+    labels: (manifest.labels ?? []).filter(
+      (label: MapLabel) =>
+        label && typeof label.name === 'string' && typeof label.kind === 'string' && finitePair(label.at),
+    ),
+    places: under(manifest.places),
+    countries: under(manifest.countries),
+    scale: manifest.scale ?? ETS2_SCALE,
+  }
+}
+
+/** 實際抓取並解析一個建置版本的地圖；任何失敗都回 `null`。 */
+async function fetchMap(base: string): Promise<MapData | null> {
+  try {
+    const response = await fetch(`${base}/map.json`, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+    })
+    const manifest = response.ok ? await response.json() : null
+    if (!validManifest(manifest)) return null
+
+    // 匯出自帶的磚塊資料夾（每次匯出換新名）；舊版未命名時用 `tiles`。
+    const folder = `${base}/${manifest.tiles ?? 'tiles'}`
+
+    // 純外海磚塊只列名單、不實際寫檔，要在地圖索取磚塊前先知道。
+    // 名單讀不到也不打緊：退回一般磚塊，缺失的外海磚塊視為空白，
+    // 不值得為此整張地圖都畫不出來。
+    let sea = false
+    if (manifest.seaTiles) {
+      try {
+        await loadSeaTiles(folder, `${base}/${manifest.seaTiles}`)
+        sea = true
+      } catch {
+        sea = false
+      }
+    }
+    return toMapData(base, manifest, folder, sea)
+  } catch {
+    return null
+  }
+}
+
+/** 位址 `base` 的地圖，每個建置版本只載入一次。 */
 function load(base: string, built: number | null): Promise<MapData | null> {
   const key = `${base}#${built ?? ''}`
-  let map = loading.get(key)
-  if (!map) {
-    map = fetch(`${base}/map.json`, { cache: 'no-store', signal: AbortSignal.timeout(10_000) })
-      .then((response) => (response.ok ? response.json() : null))
-      .then(async (manifest) => {
-        if (!validManifest(manifest)) return null
-        // The export's own folder (each export writes a new one), or `tiles` from before it named one.
-        const folder = `${base}/${manifest.tiles ?? 'tiles'}`
-        // Its tiles of open sea alone, listed and not written (seaTiles.ts): known before the map asks for any.
-        // If that list cannot be read, the map still draws from its plain tiles (missing sea tiles
-        // read as empty); losing the whole map over the sea list would be worse.
-        let sea = false
-        if (manifest.seaTiles) {
-          try {
-            await loadSeaTiles(folder, `${base}/${manifest.seaTiles}`)
-            sea = true
-          } catch {
-            sea = false
-          }
-        }
-        return { manifest, folder, sea }
-      })
-      .then((read) => {
-        if (!read) return null
-        const { manifest, folder, sea } = read
-        return {
-          tiles: sea ? seaTilesUrl(folder) : `${folder}/{z}/{x}/{y}.pbf`,
-          surfaces: manifest.surfaces ? `${base}/${manifest.surfaces}/{z}/{x}/{y}.pbf` : null,
-          raised: manifest.surfaces ? `${base}/${manifest.surfaces}/raised` : null,
-          meshes: manifest.meshes ? `${base}/${manifest.meshes}` : null,
-          signs: manifest.signs ? `${base}/${manifest.tiles}/${manifest.signs}` : null,
-          minzoom: manifest.minzoom,
-          maxzoom: manifest.maxzoom,
-          bounds: manifest.bounds,
-          world: manifest.world?.file
-            ? {
-                url: `${base}/${manifest.world.file}`,
-                bounds: manifest.world.bounds,
-                cut: manifest.world.cut ?? [null, null, null, null],
-              }
-            : null,
-          centre: manifest.centre,
-          labels: (manifest.labels ?? []).filter(
-            (label: MapLabel) =>
-              label && typeof label.name === 'string' && typeof label.kind === 'string' && finitePair(label.at),
-          ),
-          places: manifest.places ? `${base}/${manifest.places}` : null,
-          countries: manifest.countries ? `${base}/${manifest.countries}` : null,
-          scale: manifest.scale ?? ETS2_SCALE,
-        }
-      })
-      .catch(() => null)
-    // A failed load is not cached for ever: the next mount or host word retries (the map may have
-    // finished building, or the host's file service may have recovered).
-    void map.then((data) => {
-      if (data === null && loading.get(key) === map) loading.delete(key)
-    })
-    loading.set(key, map)
-  }
-  return map
+  const cached = loading.get(key)
+  if (cached) return cached
+  const pending = fetchMap(base)
+  loading.set(key, pending)
+  // 失敗不永久快取：下次掛載或主機再告知時重試（地圖可能剛建好，
+  // 或主機的檔案服務已恢復）。
+  void pending.then((data) => {
+    if (data === null && loading.get(key) === pending) loading.delete(key)
+  })
+  return pending
 }
 
-/** The map shown now: `null` if there is none, `undefined` until it's known. */
+/** 目前顯示的地圖：`null` 為沒有，`undefined` 為尚未知道。 */
 export function loadMapData(): Promise<MapData | null | undefined> {
   const { base, built } = useMapFolder.getState()
   return base === null || base === undefined ? Promise.resolve(base) : load(base, built)
 }
 
-/** Calls `listener` whenever the map shown changes (another map, another build of it, or the host first
- * saying which). Returns the function that stops it. */
+/** 目前顯示的地圖有變（換地圖、換建置版本、主機首次告知）便呼叫 `listener`；
+ * 回傳停止監聽的函式。 */
 export function onMapChange(listener: () => void): () => void {
   return useMapFolder.subscribe(listener)
 }
 
-// Fetched as soon as the page knows the map, so it's ready by the time a screen shows it.
+// 一知道是哪張地圖便先抓，畫面要顯示時已備好。
 useMapFolder.subscribe((state) => {
   if (state.base) load(state.base, state.built)
 })
 void loadMapData()
 
-/** The map, `null` if there is none, `undefined` while it loads (or until the host says which). Another
- * map (another profile played) comes as it loads. */
+/** 目前的地圖：`null` 為沒有，`undefined` 為載入中（或主機尚未告知）。
+ * 換了地圖（玩另一個檔案）會在載入完成後換上。 */
 export function useMapData(): MapData | null | undefined {
   const base = useMapFolder((state) => state.base)
   const built = useMapFolder((state) => state.built)
   const key = `${base}#${built ?? ''}`
-  const [loaded, setLoaded] = useState<{ key: string; data: MapData | null } | null>(null)
-  // Bumped when the host names the map again after a failed load, so the retry the cache allows
-  // actually reaches this hook instead of leaving it showing no map until a remount.
+  const [loaded, setLoaded] = useState<{
+    key: string
+    data: MapData | null
+  } | null>(null)
+  // 載入失敗後主機再告知同一張地圖時遞增，令快取允許的重試真的傳到
+  // 這個 hook，不必等重新掛載才不再顯示「沒有地圖」。
   const [attempt, setAttempt] = useState(0)
   useEffect(
     () =>
@@ -275,8 +312,8 @@ export function useMapData(): MapData | null | undefined {
   return loaded?.key === key ? loaded.data : undefined
 }
 
-/** The map shown's scale between cities ([`MapData.scale`]; ETS2's while none is shown yet), for distances and times
- * in the units the game's GPS gives (shared/format.ts). */
+/** 目前地圖城市之間的比例（見 `MapData.scale`；未有地圖時用 ETS2 的），
+ * 供距離與時間換算成遊戲 GPS 的單位。 */
 export function useMapScale(): number {
   return useMapData()?.scale ?? ETS2_SCALE
 }

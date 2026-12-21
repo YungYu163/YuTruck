@@ -1,29 +1,31 @@
+// 地圖每個格子屬於哪個國家，以及各國的時區。資料來自地圖匯出時
+// 一併寫出的 countries.json（與圖磚放在一起），供駕駛室時鐘換算
+// 當地時間使用。
+
 /**
- * Which country each square of the map is in, and their time zones, as the map export writes them
- * (crates/mapdata countries.rs, `countries.json` beside the tiles): for the cab's clock (state/timeZone.ts).
+ * 中歐時區（分鐘）：ETS2 的 SDK 遊戲時間所屬時區。舊地圖匯出時
+ * 未有寫明所屬遊戲的基準時區，便以此為準。
  */
+const CENTRAL_EUROPE_MINUTES = 120
 
-/** Central Europe's time zone, minutes: the one ETS2's SDK game time is in (a map's before WestPlay wrote its game's). */
-const ETS2_ZONE = 120
-
-/** The map's countries on a grid (`countries.json`), and their time zones. */
+/** 地圖的國家格網（countries.json 讀入後的形態）連同各國時區。 */
 export interface CountryGrid {
   cell: number
   x: number
   z: number
   width: number
   height: number
-  /** Each square's country id, row by row from the north west; 0 for none near. */
+  /** 每格的國家編號，由西北角起逐行排列；0 表示附近沒有國家。 */
   cells: Uint8Array
-  /** Each country's time zone, minutes, by id. */
+  /** 各國的時區（分鐘），以國家編號為鍵。 */
   zones: Map<number, number>
-  /** Parts of countries in another time zone than the rest of theirs (ATS's Navajo Nation, El Paso). */
+  /** 國內時區與全國不同的地區（例如 ATS 的納瓦霍保留地、埃爾帕索）。 */
   areas: ZoneArea[]
-  /** The zone the SDK's game time is in, minutes: the game's (ETS2's 120, ATS's -360). */
+  /** SDK 遊戲時間所屬時區（分鐘）：ETS2 為 120，ATS 為 -360。 */
   base: number
 }
 
-/** A part of a country in another time zone: its rectangle (west and east x, north and south z, metres). */
+/** 國內一處時區不同的地區：其矩形範圍（東西兩邊的 x、南北兩邊的 z，米）。 */
 export interface ZoneArea {
   country: number
   x: [number, number]
@@ -31,19 +33,30 @@ export interface ZoneArea {
   zone: number
 }
 
-/** The grid as the map export writes it, `null` if it isn't one. */
+/** 判斷未知資料是否為有限數字的配對（地區矩形的一邊）。 */
+function isFinitePair(value: unknown): value is [number, number] {
+  return Array.isArray(value) && value.length === 2 && value.every(Number.isFinite)
+}
+
+/** 判斷未知資料是否為完整的時區地區記錄；不完整的直接棄用。 */
+function isZoneArea(value: unknown): value is ZoneArea {
+  const candidate = (value ?? {}) as Partial<ZoneArea>
+  return (
+    Number.isFinite(candidate.country) &&
+    isFinitePair(candidate.x) &&
+    isFinitePair(candidate.z) &&
+    Number.isFinite(candidate.zone)
+  )
+}
+
+/**
+ * 讀入地圖匯出的格網資料；格式不符（缺欄位或格子數目對不上）時回傳 null。
+ * 格子以十六進位字串儲存，每格兩位數字；讀不懂的格子當作 0。
+ * 舊地圖沒有時區地區與基準時區欄位，分別以空清單與中歐時區代替。
+ */
 export function parseGrid(json: unknown): CountryGrid | null {
-  const { cell, x, z, width, height, cells, zones, areas, base } = (json ?? {}) as {
-    cell?: unknown
-    x?: unknown
-    z?: unknown
-    width?: unknown
-    height?: unknown
-    cells?: unknown
-    zones?: Record<string, unknown>
-    areas?: unknown
-    base?: unknown
-  }
+  const raw = (json ?? {}) as Record<string, unknown>
+  const { cell, x, z, width, height, cells, zones, areas, base } = raw
   if (
     typeof cell !== 'number' ||
     typeof x !== 'number' ||
@@ -55,49 +68,53 @@ export function parseGrid(json: unknown): CountryGrid | null {
   ) {
     return null
   }
-  const bytes = new Uint8Array(width * height)
-  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(cells.slice(i * 2, i * 2 + 2), 16) || 0
-  const zoneMap = new Map(Object.entries(zones ?? {}).map(([id, minutes]) => [Number(id), Number(minutes)]))
-  // Each area that is one; none from a map built before WestPlay read them.
-  const isArea = (area: unknown): area is ZoneArea => {
-    const { country, x, z, zone } = (area ?? {}) as Partial<ZoneArea>
-    const pair = (value: unknown) => Array.isArray(value) && value.length === 2 && value.every(Number.isFinite)
-    return Number.isFinite(country) && pair(x) && pair(z) && Number.isFinite(zone)
+
+  const decoded = new Uint8Array(width * height)
+  for (let i = 0; i < decoded.length; i++) {
+    decoded[i] = parseInt(cells.slice(i * 2, i * 2 + 2), 16) || 0
   }
+  const zoneEntries = Object.entries((zones ?? {}) as Record<string, unknown>)
   return {
     cell,
     x,
     z,
     width,
     height,
-    cells: bytes,
-    zones: zoneMap,
-    areas: Array.isArray(areas) ? areas.filter(isArea) : [],
-    base: typeof base === 'number' ? base : ETS2_ZONE,
+    cells: decoded,
+    zones: new Map(zoneEntries.map(([id, minutes]) => [Number(id), Number(minutes)])),
+    areas: Array.isArray(areas) ? areas.filter(isZoneArea) : [],
+    base: typeof base === 'number' ? base : CENTRAL_EUROPE_MINUTES,
   }
 }
 
-/** The country at `x`, `z` (metres): its square's (the map export gives a square without a country's road the
- * nearest's); 0 off the grid or with none near. */
+/**
+ * 座標 x、z（米）所屬的國家編號，即該格記錄的國家（匯出時，沒有
+ * 國家道路經過的格子會填上最接近的國家）。格網之外或附近沒有
+ * 國家時回傳 0。
+ */
 export function countryAt(grid: CountryGrid, x: number, z: number): number {
   const column = Math.floor((x - grid.x) / grid.cell)
   const row = Math.floor((z - grid.z) / grid.cell)
-  if (column < 0 || row < 0 || column >= grid.width || row >= grid.height) return 0
-  return grid.cells[row * grid.width + column]
+  const inside = column >= 0 && row >= 0 && column < grid.width && row < grid.height
+  return inside ? grid.cells[row * grid.width + column] : 0
 }
 
-/** The time zone at `x`, `z` (minutes): of the part of its country there in another zone, else of its country;
- * `undefined` where neither is known (as the map export's `Countries::zone_at`). */
+/**
+ * 座標 x、z 的時區（分鐘）：若該處屬於國內時區不同的地區，用該地區的；
+ * 否則用所屬國家的。兩者都無從得知時回傳 undefined。
+ */
 export function zoneAt(grid: CountryGrid, x: number, z: number): number | undefined {
   const country = countryAt(grid, x, z)
-  const area = grid.areas.find(
-    (each) => each.country === country && x >= each.x[0] && x <= each.x[1] && z >= each.z[0] && z <= each.z[1],
+  const special = grid.areas.find(
+    (area) => area.country === country && x >= area.x[0] && x <= area.x[1] && z >= area.z[0] && z <= area.z[1],
   )
-  return area ? area.zone : grid.zones.get(country)
+  return special ? special.zone : grid.zones.get(country)
 }
 
-/** How far the clock at `x`, `z` runs from the game's time, minutes: 0 where the country or its zone isn't
- * known. */
+/**
+ * 座標 x、z 的時鐘與遊戲時間相差多少分鐘。國家或其時區不明時，
+ * 不作調整，回傳 0。
+ */
 export function clockShiftAt(grid: CountryGrid, x: number, z: number): number {
   const zone = zoneAt(grid, x, z)
   return zone === undefined ? 0 : zone - grid.base

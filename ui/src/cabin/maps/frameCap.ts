@@ -1,55 +1,61 @@
-/**
- * How often the map is drawn: on every display frame, or every 2nd, 3rd... on a fast display, evenly, and never
- * fewer than [`LEAST_PACE`] a second. The host hands the game at most 60 of the page's frames a second, the newest
- * at each 60th of a second on its own clock (crates/host capture.rs `MAX_FPS`): only a map drawn evenly and more
- * often than that has a new frame in every one it hands over. Capped at 60 itself (a frame a 60th of a second on
- * from the last, 4 of 5 at 75 Hz), the map's frames and the host's fell on different display frames, and the game
- * got as few as 45 new map frames a second at 75 Hz, 36 at 144 Hz, held up to 40 ms (owner 2026-11-12: "moving like
- * steps", even on an RTX 4080; the map drew each in 1-2 ms). Measured by simulating the two clocks: drawn evenly at
- * 70 a second or more, 60 new frames reach the game at every display rate, its frames' timing wavering by 2 ms;
- * drawn evenly at exactly 60 (every 2nd at 120 Hz), as few as 47.
- */
+// 地圖重繪節奏的控制。
+//
+// 主機每秒最多把 60 幀畫面交給遊戲，取的是其時鐘每 1/60 秒當刻最新的一幀。
+// 若地圖也剛好每秒畫 60 幀，兩邊相位錯開時遊戲會拿到重複的舊幀，
+// 移動看起來便一頓一頓。因此地圖要均勻地畫得比 60 更密：
+// 在高速螢幕上每隔固定幀數畫一次，但速率不低於下限，
+// 確保主機每次取幀都有新畫面。
 
-/** The fewest the map is drawn a second when it isn't drawn on every display frame. */
+/** 地圖每秒最少重繪的次數（不逐幀畫時）。 */
 export const LEAST_PACE = 70
-/** How many display frames' lengths the display's is measured over (the mean of their middle half: a frame the page
- * was late for doesn't move it, nor frames whose timing wavers either way). */
-const MEASURED = 32
 
-/** The display frames from one the map is drawn on to the next, at a display frame of `frameMs`. */
+/** 量度螢幕幀長時保留最近多少個間隔。 */
+const SAMPLE_WINDOW = 32
+
+/** 相鄰兩次地圖重繪之間相隔多少個螢幕幀；幀長以毫秒計。 */
 export function framesApart(frameMs: number): number {
-  return Math.max(1, Math.floor(1000 / frameMs / LEAST_PACE))
+  const displayRate = 1000 / frameMs
+  return Math.max(1, Math.floor(displayRate / LEAST_PACE))
 }
 
-/** The display's frame length, ms, from the times between the last display frames (`gaps`, newest last); a 60th
- * of a second until there are any. */
+/**
+ * 由最近的幀間隔估算螢幕幀長（毫秒，最新在陣列尾）。
+ * 取排序後中間一半的平均，藉此忽略偶爾遲到或抖動的幀；
+ * 尚無資料時先假設 60 Hz。
+ */
 export function displayFrameMs(gaps: readonly number[]): number {
   if (gaps.length === 0) return 1000 / 60
-  const sorted = [...gaps].sort((a, b) => a - b)
-  const middle = sorted.slice(Math.floor(sorted.length / 4), Math.max(Math.ceil((sorted.length * 3) / 4), 1))
-  return middle.reduce((sum, gap) => sum + gap, 0) / middle.length
+  const ordered = [...gaps].sort((a, b) => a - b)
+  const from = Math.floor(ordered.length / 4)
+  const to = Math.max(Math.ceil((ordered.length * 3) / 4), 1)
+  const middle = ordered.slice(from, to)
+  return middle.reduce((total, gap) => total + gap, 0) / middle.length
 }
 
-/** Whether the display frame at `now` is one the map is drawn on, the map last drawn at `last` (ms): when
- * [`framesApart`] frames have gone by since (half a frame early is in time: a frame's timing wavers). After a pause,
- * at once. */
+/**
+ * 現在這一幀是否輪到重繪地圖：距上次重繪已隔足夠幀數便畫。
+ * 容許提早半幀，因為幀的到達時間本來就有抖動；長時間停頓後自然立即重繪。
+ */
 export function mapFrameDue(now: number, last: number, frameMs: number): boolean {
-  return now - last >= (framesApart(frameMs) - 0.5) * frameMs
+  const waitMs = (framesApart(frameMs) - 0.5) * frameMs
+  return now - last >= waitMs
 }
 
-/** The display's frames as they come: their lengths, kept for [`displayFrameMs`]. */
+/**
+ * 追蹤螢幕幀的到達時間：每次 tick 傳入當前時刻，
+ * 回傳量度所得的螢幕幀長。
+ */
 export function displayClock(): { tick(now: number): number } {
-  const gaps: number[] = []
-  let previous: number | null = null
+  const recentGaps: number[] = []
+  let lastTick: number | null = null
   return {
-    /** The display frame at `now`: the display's frame length, measured with it. */
     tick(now: number) {
-      if (previous !== null && now > previous) {
-        gaps.push(now - previous)
-        if (gaps.length > MEASURED) gaps.shift()
+      if (lastTick !== null && now > lastTick) {
+        recentGaps.push(now - lastTick)
+        if (recentGaps.length > SAMPLE_WINDOW) recentGaps.shift()
       }
-      previous = now
-      return displayFrameMs(gaps)
+      lastTick = now
+      return displayFrameMs(recentGaps)
     },
   }
 }

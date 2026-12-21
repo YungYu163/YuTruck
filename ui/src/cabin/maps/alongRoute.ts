@@ -2,86 +2,110 @@ import type { Destination, DestinationKind } from './places'
 import { fromLngLat } from './projection'
 import type { Point, Progress, Spans } from './route'
 
-/**
- * Stops along the route ahead (PLAN.md: Navigation plan, A): on a route, Maps offers only places beside the
- * rest of it, never behind the truck, nearest along the route first. A place counts when it's within its
- * kind's reach of the route still to drive: filling stations and rest areas are beside the road, companies
- * and dealers in the towns it passes.
- */
+// 路線前方停靠點的篩選：行駛途中，地圖只推介餘下路線旁邊的地點，
+// 絕不推介已經駛過的，並按沿路線的距離由近至遠排列。地點是否算數，
+// 取決於它與未行路線的距離是否在該類別的容許範圍內——油站、休息區
+// 就在路旁，貨場、經銷商則在路線經過的市鎮裏，範圍自然較寬。
 
-/** How far off the route a place of each kind may be (metres of the game's ground). */
-export const REACH: Record<DestinationKind, number> = {
-  fuel: 1000,
-  service: 1000,
-  parking: 1000,
-  hotel: 1000,
-  weigh: 1000,
-  recruitment: 2000,
-  garage: 3000,
-  dealer: 3000,
-  company: 3000,
-  ferry: 3000,
-  train: 3000,
-  city: 5000,
-}
+/** 各類別地點與路線之間容許的最大距離（遊戲地面米數），按貼近道路的程度分組。 */
+const REACH_GROUPS: ReadonlyArray<readonly [number, readonly DestinationKind[]]> = [
+  // 就在路旁的設施。
+  [1000, ['fuel', 'service', 'parking', 'hotel', 'weigh']],
+  [2000, ['recruitment']],
+  // 在路線經過的市鎮裏。
+  [3000, ['garage', 'dealer', 'company', 'ferry', 'train']],
+  [5000, ['city']],
+]
 
-/** A place along the route: how far along it from the truck, and how far off it (metres). */
+export const REACH: Record<DestinationKind, number> = Object.fromEntries(
+  REACH_GROUPS.flatMap(([metres, kinds]) => kinds.map((kind): [DestinationKind, number] => [kind, metres])),
+) as Record<DestinationKind, number>
+
+/** 路線前方的一個地點：沿路線距貨車多遠、偏離路線多遠，單位同為米。 */
 export interface Ahead {
   place: Destination
   along: number
   off: number
 }
 
-/** The route still to drive, from the truck: its points, and how far along each one is. */
-interface Rest {
+/** 尚未行駛的路線：折線點、每點沿路線的累計距離，以及路段的格網索引。 */
+interface RemainingRoute {
   points: Point[]
+  /** 與 points 一一對應：由貨車位置起沿路線量度的距離。 */
   along: number[]
-  /** The segments by the grid cell their middle is in. */
+  /** 路段編號按其中點所在的格網格子分組，查詢時只看附近格子。 */
   cells: Map<string, number[]>
 }
 
-/** The side of a grid cell (metres): a segment is looked for in the cells within a place's reach. */
-const CELL = 1000
+/** 格網格子的邊長（米）。找某地點附近的路段時，只需查看其容許範圍內的格子。 */
+const CELL_SIZE = 1000
 
-/** The route from where the truck is on it (`progress`) to its end. */
-function restOf(spans: Spans, progress: Progress): Rest {
+function cellKey(x: number, z: number): string {
+  return `${Math.floor(x / CELL_SIZE)},${Math.floor(z / CELL_SIZE)}`
+}
+
+/**
+ * 由貨車目前在路線上的位置（progress）起，截取餘下路線：
+ * 先接上所在路段餘下的點，再逐段接上之後的路段（每段的首點與
+ * 前段末點重合，故跳過），同時累計距離並建立格網索引。
+ */
+function remainingRoute(spans: Spans, progress: Progress): RemainingRoute {
   const points: Point[] = [progress.at]
-  const first = spans[progress.span] ?? []
-  points.push(...first.slice(progress.index + 1))
-  for (const span of spans.slice(progress.span + 1)) points.push(...span.slice(1))
-  const along = [0]
+  const currentSpan = spans[progress.span] ?? []
+  points.push(...currentSpan.slice(progress.index + 1))
+  for (const span of spans.slice(progress.span + 1)) {
+    points.push(...span.slice(1))
+  }
+
+  const along: number[] = [0]
   const cells = new Map<string, number[]>()
   for (let i = 1; i < points.length; i++) {
-    const [a, b] = [points[i - 1], points[i]]
-    along.push(along[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]))
-    const key = cellOf([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2])
-    const list = cells.get(key)
-    if (list) list.push(i - 1)
+    const [ax, az] = points[i - 1]
+    const [bx, bz] = points[i]
+    along.push(along[i - 1] + Math.hypot(bx - ax, bz - az))
+    const key = cellKey((ax + bx) / 2, (az + bz) / 2)
+    const bucket = cells.get(key)
+    if (bucket) bucket.push(i - 1)
     else cells.set(key, [i - 1])
   }
   return { points, along, cells }
 }
 
-function cellOf([x, z]: Point): string {
-  return `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`
+/**
+ * 點 point 在單一路段 a→b 上的最近位置：回傳沿路線的距離與偏離距離。
+ * 把 point 投影到路段方向上，投影比例夾在路段兩端之間。
+ */
+function nearestOnSegment(route: RemainingRoute, segment: number, point: Point): { along: number; off: number } {
+  const [ax, az] = route.points[segment]
+  const [bx, bz] = route.points[segment + 1]
+  const dx = bx - ax
+  const dz = bz - az
+  const lengthSquared = dx * dx + dz * dz
+  const projected = lengthSquared > 0 ? ((point[0] - ax) * dx + (point[1] - az) * dz) / lengthSquared : 0
+  const t = Math.min(1, Math.max(0, projected))
+  return {
+    along: route.along[segment] + Math.sqrt(lengthSquared) * t,
+    off: Math.hypot(ax + dx * t - point[0], az + dz * t - point[1]),
+  }
 }
 
-/** Where `point` is nearest the rest of the route, within `reach`: how far along, how far off. */
-function nearest(rest: Rest, point: Point, reach: number): { along: number; off: number } | null {
-  // Segments are short (a few metres), so one in reach has its middle within a cell more than `reach`.
-  const span = Math.ceil(reach / CELL) + 1
-  const [cx, cz] = [Math.floor(point[0] / CELL), Math.floor(point[1] / CELL)]
+/**
+ * 在餘下路線中找最接近 point 的位置；偏離超過 reach 時視為不在路線旁，
+ * 回傳 null。路段本身很短（數米），所以容許範圍內的路段，其中點必定
+ * 落在 point 周圍 reach 再加一格的範圍內，只查這些格子便足夠。
+ */
+function nearestOnRoute(route: RemainingRoute, point: Point, reach: number): { along: number; off: number } | null {
+  const ring = Math.ceil(reach / CELL_SIZE) + 1
+  const centerCellX = Math.floor(point[0] / CELL_SIZE)
+  const centerCellZ = Math.floor(point[1] / CELL_SIZE)
   let best: { along: number; off: number } | null = null
-  for (let dx = -span; dx <= span; dx++) {
-    for (let dz = -span; dz <= span; dz++) {
-      for (const i of rest.cells.get(`${cx + dx},${cz + dz}`) ?? []) {
-        const [a, b] = [rest.points[i], rest.points[i + 1]]
-        const [ex, ez] = [b[0] - a[0], b[1] - a[1]]
-        const length = ex * ex + ez * ez
-        const t = length > 0 ? Math.max(0, Math.min(1, ((point[0] - a[0]) * ex + (point[1] - a[1]) * ez) / length)) : 0
-        const off = Math.hypot(a[0] + ex * t - point[0], a[1] + ez * t - point[1])
-        if (off <= reach && (!best || off < best.off)) {
-          best = { along: rest.along[i] + Math.sqrt(length) * t, off }
+  for (let dx = -ring; dx <= ring; dx++) {
+    for (let dz = -ring; dz <= ring; dz++) {
+      const bucket = route.cells.get(`${centerCellX + dx},${centerCellZ + dz}`) ?? []
+      for (const segment of bucket) {
+        const candidate = nearestOnSegment(route, segment, point)
+        if (candidate.off <= reach && (best === null || candidate.off < best.off)) {
+          best = candidate
         }
       }
     }
@@ -90,24 +114,35 @@ function nearest(rest: Rest, point: Point, reach: number): { along: number; off:
 }
 
 /**
- * Of `places`, those along the route ahead of the truck (`spans`, the truck at `progress`), each within
- * its kind's reach, nearest along the route first. A place the route has reached already (right at the
- * truck) isn't one to stop at.
+ * 由 places 中挑出位於貨車前方、且在各自類別容許範圍內的停靠點，
+ * 按沿路線距離由近至遠排列。貨車已經到達的地點（就在車旁）不算停靠點。
  */
 export function placesAhead(places: readonly Destination[], spans: Spans, progress: Progress): Ahead[] {
-  const rest = restOf(spans, progress)
-  const far = Math.max(...Object.values(REACH))
-  // (A loop: a long route has too many points to spread into Math.min.)
-  let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity]
-  for (const [x, z] of rest.points) {
-    ;[x0, x1, z0, z1] = [Math.min(x0, x - far), Math.max(x1, x + far), Math.min(z0, z - far), Math.max(z1, z + far)]
+  const route = remainingRoute(spans, progress)
+
+  // 先以路線的外接範圍（向外擴最大容許距離）粗篩，範圍外的地點不必細查。
+  // 路線點數可能很多，逐點掃描而非展開傳入 Math.min／max。
+  const widestReach = Math.max(...Object.values(REACH))
+  let minX = Infinity
+  let maxX = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
+  for (const [x, z] of route.points) {
+    minX = Math.min(minX, x - widestReach)
+    maxX = Math.max(maxX, x + widestReach)
+    minZ = Math.min(minZ, z - widestReach)
+    maxZ = Math.max(maxZ, z + widestReach)
   }
+
   const found: Ahead[] = []
   for (const place of places) {
     const point = fromLngLat(...place.at)
-    if (point[0] < x0 || point[0] > x1 || point[1] < z0 || point[1] > z1) continue
-    const at = nearest(rest, point, REACH[place.kind])
-    if (at && at.along > 1) found.push({ place, ...at })
+    if (point[0] < minX || point[0] > maxX || point[1] < minZ || point[1] > maxZ) continue
+    const nearest = nearestOnRoute(route, point, REACH[place.kind])
+    if (nearest !== null && nearest.along > 1) {
+      found.push({ place, along: nearest.along, off: nearest.off })
+    }
   }
-  return found.sort((a, b) => a.along - b.along)
+  found.sort((a, b) => a.along - b.along)
+  return found
 }

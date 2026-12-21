@@ -2,118 +2,110 @@ import type { Point } from './route'
 import type { Area, OtherPlayer } from './truckersmpFeed'
 
 /**
- * Traffic along a route, from TruckersMP's other players (truckersmp.ts; owner 2026-10-21, as YMN One shows
- * it): the stretches where trucks heading the route's way are bunched up and crawl turn yellow (slow) or red
- * (jammed). The route is cut into short stretches; each truck on the route's road, heading its way, counts
- * for the stretch it's on; a stretch with enough of them is slow or jammed by how fast they go, the middle of
- * their speeds (a parked truck or two among moving ones change nothing). A first guess, to tune on the road.
+ * 路線沿途的交通狀況，來自 TruckersMP 的其他玩家：與路線同向的貨車
+ * 擠在一起緩行的一段，畫成黃色（緩慢）或紅色（擠塞）。做法是把路線
+ * 切成短段，每輛在路線上、同向行駛的貨車計入所在段；段內貨車夠多時，
+ * 以速度中位數判定緩慢或擠塞（夾雜一兩輛停著的車不影響判定）。
  */
 
 export type Jam = 'slow' | 'jammed'
 
-/** A stretch of the route with traffic: its line and how bad it is. */
+/** 一段有交通狀況的路線：其折線與嚴重程度。 */
 export interface TrafficStretch {
   line: Point[]
   level: Jam
 }
 
-/** How long (m) each stretch of the route is. */
+/** 每段路線的長度（米）。 */
 export const STRETCH = 200
-/** How far (m) from the route's line a truck can be and still be on its road (its lanes either way). */
+/** 貨車離路線多遠（米）仍算在同一條路上（兩邊車道都計）。 */
 export const ON_ROAD = 12
-/** Trucks heading within this angle of the route's way (cos) are going its way. */
+/** 與路線方向夾角在此範圍內（餘弦值）算同向。 */
 const SAME_WAY = Math.cos(Math.PI / 3)
-/** Trucks a stretch needs before its traffic counts. */
+/** 一段要有多少輛貨車，交通判定才成立。 */
 export const ENOUGH_TRUCKS = 3
-/** The middle speed (m/s) below which a stretch is slow (50 km/h), and jammed (20 km/h): a little readier than
- * the first guess (45 and 15), red seen only once on the road (owner 2026-10-21). */
+/** 中位速度（米／秒）低於此為緩慢（50 km/h），再低為擠塞（20 km/h）。 */
 export const SLOW_BELOW = 50 / 3.6
 export const JAMMED_BELOW = 20 / 3.6
 
-/** The corridor of a route's line ([x, z] m): its extent, with room for its road either side (`null`: no line).
- * Its traffic is read from the trucks in it. */
+/** 路線折線（[x, z]，米）的涵蓋範圍，兩邊預留路面寬度；沒有折線為 `null`。
+ * 交通資料只讀這個範圍內的貨車。 */
 export function corridorOf(line: readonly Point[]): Area | null {
   if (line.length < 2) return null
-  let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity]
-  for (const [x, z] of line) [x0, x1, z0, z1] = [Math.min(x0, x), Math.max(x1, x), Math.min(z0, z), Math.max(z1, z)]
-  return [x0 - ON_ROAD, z0 - ON_ROAD, x1 + ON_ROAD, z1 + ON_ROAD]
+  let minX = Infinity
+  let maxX = -Infinity
+  let minZ = Infinity
+  let maxZ = -Infinity
+  for (const [x, z] of line) {
+    minX = Math.min(minX, x)
+    maxX = Math.max(maxX, x)
+    minZ = Math.min(minZ, z)
+    maxZ = Math.max(maxZ, z)
+  }
+  return [minX - ON_ROAD, minZ - ON_ROAD, maxX + ON_ROAD, maxZ + ON_ROAD]
 }
 
-/** The way a truck with the feed's heading (radians, the game's: 0 north, which is −z, turning west, −x)
- * faces, as a unit [x, z]. */
-function facing(heading: number): Point {
+/** 貨車朝向的單位向量 [x, z]：資料來源的 heading 以弧度計，
+ * 0 為北（−z），向西（−x）轉。 */
+function facingOf(heading: number): Point {
   return [-Math.sin(heading), -Math.cos(heading)]
 }
 
-/** The stretches of `line` ([x, z] m) with traffic, from `players` (those with a speed). */
-export function trafficAlong(line: readonly Point[], players: readonly OtherPlayer[]): TrafficStretch[] {
-  if (line.length < 2) return []
-  // How far along the line each of its points is.
+/** 折線每個頂點沿線的累計距離（米），與頂點一一對應。 */
+function cumulativeDistances(line: readonly Point[]): number[] {
   const along = [0]
   for (let i = 1; i < line.length; i++) {
-    along.push(along[i - 1] + Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]))
+    const step = Math.hypot(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1])
+    along.push(along[i - 1] + step)
   }
-  const length = along[along.length - 1]
-  const stretches = Math.max(1, Math.ceil(length / STRETCH))
-  const speeds: number[][] = Array.from({ length: stretches }, () => [])
-
-  // Trucks well away from the whole route are left out at once.
-  let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity]
-  for (const [x, z] of line) [x0, x1, z0, z1] = [Math.min(x0, x), Math.max(x1, x), Math.min(z0, z), Math.max(z1, z)]
-  for (const player of players) {
-    if (player.speed === null) continue
-    if (player.x < x0 - ON_ROAD || player.x > x1 + ON_ROAD || player.z < z0 - ON_ROAD || player.z > z1 + ON_ROAD)
-      continue
-    const at = onRoute(line, along, player)
-    if (at !== null) speeds[Math.min(stretches - 1, Math.floor(at / STRETCH))].push(player.speed)
-  }
-
-  const levels = speeds.map((stretch): Jam | null => {
-    if (stretch.length < ENOUGH_TRUCKS) return null
-    const middle = median(stretch)
-    return middle < JAMMED_BELOW ? 'jammed' : middle < SLOW_BELOW ? 'slow' : null
-  })
-  // Neighbouring stretches alike, one line.
-  const found: TrafficStretch[] = []
-  for (let i = 0; i < stretches; i++) {
-    const level = levels[i]
-    if (!level) continue
-    let end = i
-    while (end + 1 < stretches && levels[end + 1] === level) end++
-    found.push({ line: cut(line, along, i * STRETCH, Math.min(length, (end + 1) * STRETCH)), level })
-    i = end
-  }
-  return found
+  return along
 }
 
-/** How far along the line `player` is, if on its road and heading its way; `null` if not. */
-function onRoute(line: readonly Point[], along: readonly number[], player: OtherPlayer): number | null {
-  const [fx, fz] = facing(player.heading)
-  let best: number | null = null
-  let bestDistance = ON_ROAD
+/**
+ * 貨車在路線上的沿線位置（米）：取離它最近、且與它同向的線段投影；
+ * 不在路面上或不同向為 `null`。距離相同時以較後的線段為準。
+ */
+function positionOnRoute(line: readonly Point[], along: readonly number[], player: OtherPlayer): number | null {
+  const [fx, fz] = facingOf(player.heading)
+  let chosen: { distance: number; at: number } | null = null
+
   for (let i = 1; i < line.length; i++) {
     const [ax, az] = line[i - 1]
-    const [dx, dz] = [line[i][0] - ax, line[i][1] - az]
-    const segment = Math.hypot(dx, dz)
-    if (segment === 0) continue
-    const t = Math.max(0, Math.min(1, ((player.x - ax) * dx + (player.z - az) * dz) / (segment * segment)))
+    const dx = line[i][0] - ax
+    const dz = line[i][1] - az
+    const segmentLength = Math.hypot(dx, dz)
+    if (segmentLength === 0) continue
+
+    // 投影比例夾在線段兩端之間。
+    const t = Math.max(0, Math.min(1, ((player.x - ax) * dx + (player.z - az) * dz) / (segmentLength * segmentLength)))
     const distance = Math.hypot(player.x - (ax + dx * t), player.z - (az + dz * t))
-    if (distance > bestDistance) continue
-    if ((fx * dx + fz * dz) / segment < SAME_WAY) continue
-    best = along[i - 1] + segment * t
-    bestDistance = distance
+    if (distance > ON_ROAD) continue
+    if ((fx * dx + fz * dz) / segmentLength < SAME_WAY) continue
+
+    if (chosen === null || distance <= chosen.distance) {
+      chosen = { distance, at: along[i - 1] + segmentLength * t }
+    }
   }
-  return best
+  return chosen?.at ?? null
 }
 
-function median(values: number[]): number {
+/** 一組速度的中位數。 */
+function medianOf(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b)
   const middle = sorted.length >> 1
   return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2
 }
 
-/** The part of the line from `from` to `to` (m along it). */
-function cut(line: readonly Point[], along: readonly number[], from: number, to: number): Point[] {
+/** 一段的速度判定：貨車不足或行車暢順為 `null`。 */
+function levelOf(speeds: number[]): Jam | null {
+  if (speeds.length < ENOUGH_TRUCKS) return null
+  const middle = medianOf(speeds)
+  if (middle < JAMMED_BELOW) return 'jammed'
+  return middle < SLOW_BELOW ? 'slow' : null
+}
+
+/** 折線沿線 `from` 至 `to`（米）之間的部分，端點內插、途經頂點保留。 */
+function sliceLine(line: readonly Point[], along: readonly number[], from: number, to: number): Point[] {
   const pointAt = (distance: number): Point => {
     let i = 1
     while (i < line.length - 1 && along[i] < distance) i++
@@ -122,7 +114,49 @@ function cut(line: readonly Point[], along: readonly number[], from: number, to:
     return [line[i - 1][0] + (line[i][0] - line[i - 1][0]) * t, line[i - 1][1] + (line[i][1] - line[i - 1][1]) * t]
   }
   const points: Point[] = [pointAt(from)]
-  for (let i = 0; i < line.length; i++) if (along[i] > from && along[i] < to) points.push(line[i])
+  for (let i = 0; i < line.length; i++) {
+    if (along[i] > from && along[i] < to) points.push(line[i])
+  }
   points.push(pointAt(to))
   return points
+}
+
+/** 折線 `line`（[x, z]，米）上有交通狀況的各段，依 `players`（有速度者）判定。 */
+export function trafficAlong(line: readonly Point[], players: readonly OtherPlayer[]): TrafficStretch[] {
+  if (line.length < 2) return []
+
+  const along = cumulativeDistances(line)
+  const length = along[along.length - 1]
+  const stretchCount = Math.max(1, Math.ceil(length / STRETCH))
+  const speedsByStretch: number[][] = Array.from({ length: stretchCount }, () => [])
+
+  // 遠離整條路線的貨車先排除，不必逐段投影。
+  const [minX, minZ, maxX, maxZ] = corridorOf(line) as Area
+  for (const player of players) {
+    if (player.speed === null) continue
+    if (player.x < minX || player.x > maxX || player.z < minZ || player.z > maxZ) continue
+    const at = positionOnRoute(line, along, player)
+    if (at !== null) speedsByStretch[Math.min(stretchCount - 1, Math.floor(at / STRETCH))].push(player.speed)
+  }
+
+  const levels = speedsByStretch.map(levelOf)
+
+  // 相鄰同級的段併成一條折線。
+  const found: TrafficStretch[] = []
+  let i = 0
+  while (i < stretchCount) {
+    const level = levels[i]
+    if (!level) {
+      i++
+      continue
+    }
+    let end = i
+    while (end + 1 < stretchCount && levels[end + 1] === level) end++
+    found.push({
+      line: sliceLine(line, along, i * STRETCH, Math.min(length, (end + 1) * STRETCH)),
+      level,
+    })
+    i = end + 1
+  }
+  return found
 }

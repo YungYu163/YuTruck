@@ -2,47 +2,58 @@ import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import type { Destination } from './places'
 
-/** How many places Destinations remembers. */
-const RECENTS = 6
+// 最近到訪地點的記錄：只留最新數個，並持久化在本機。
 
-interface Recents {
-  /** The places last gone to or added as a stop, newest first. */
+/** 最多記住多少個地點。 */
+const RECENT_LIMIT = 6
+
+interface RecentsState {
+  /** 最近選過的地點，最新排最前。 */
   places: Destination[]
   remember(place: Destination): void
 }
 
-/** The places the player last chose in Destinations (kept on this PC, like the rest of the cabin's state). */
-export const useRecents = create<Recents>()(
+/** 檢查一筆還原的資料是否仍像一個地點，藉此擋下舊版本或被改過的內容。 */
+function looksLikeDestination(value: unknown): value is Destination {
+  if (typeof value !== 'object' || value === null) return false
+  const candidate = value as Record<string, unknown>
+  return (
+    typeof candidate.kind === 'string' &&
+    typeof candidate.node === 'string' &&
+    Array.isArray(candidate.at) &&
+    candidate.at.length === 2
+  )
+}
+
+/** 從持久化資料中挑出有效的地點，並截到上限之內。 */
+function restorePlaces(stored: unknown): Destination[] {
+  if (!Array.isArray(stored)) return []
+  return stored.filter(looksLikeDestination).slice(0, RECENT_LIMIT)
+}
+
+/**
+ * 玩家最近在目的地清單中選過的地點。
+ * 再次選同一個地點會把它移到最前，不會重複出現。
+ */
+export const useRecents = create<RecentsState>()(
   persist(
     (set) => ({
       places: [],
       remember: (place) =>
-        set((state) => ({
-          places: [place, ...state.places.filter((other) => other.node !== place.node)].slice(0, RECENTS),
-        })),
+        set((state) => {
+          const others = state.places.filter((existing) => existing.node !== place.node)
+          return { places: [place, ...others].slice(0, RECENT_LIMIT) }
+        }),
     }),
     {
       name: 'westplay.recents',
       version: 1,
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({ places: state.places }),
-      // Stored by an earlier WestPlay (or edited): keep only what reads as a place.
-      merge: (stored, current) => ({ ...current, places: validPlaces((stored as { places?: unknown })?.places) }),
+      merge: (stored, current) => ({
+        ...current,
+        places: restorePlaces((stored as { places?: unknown } | null)?.places),
+      }),
     },
   ),
 )
-
-function validPlaces(places: unknown): Destination[] {
-  if (!Array.isArray(places)) return []
-  return places
-    .filter(
-      (place): place is Destination =>
-        typeof place === 'object' &&
-        place !== null &&
-        typeof place.kind === 'string' &&
-        typeof place.node === 'string' &&
-        Array.isArray(place.at) &&
-        place.at.length === 2,
-    )
-    .slice(0, RECENTS)
-}

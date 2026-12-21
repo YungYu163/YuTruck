@@ -2,19 +2,21 @@ import { postToHost } from '../../shared/host'
 import { useLive } from '../state/store'
 import { guidanceLine } from './guidance'
 
-/** How often the cab's guidance is written to the host's log while there's a route (as the host's own route line). */
-const SAY_EVERY_MS = 30_000
+// 定期把駕駛室當前的導航指引寫進主機日誌，方便事後追查顯示問題。
 
-/**
- * Every 30 s while there's a route, the cab's guidance ([`guidanceLine`]) for the host's log (app.log). A player's
- * every turn showed "now" in their Convoy (2026-11-10): the log had the distances but not the turn they were taken
- * from. Returns its stop.
- */
+/** 有路線時，每隔多久記錄一次導航指引。 */
+const LOG_INTERVAL_MS = 30_000
+
+/** 取當前導航指引一行並送交主機；沒有路線或無指引時不送。 */
+function sendGuidanceLine(): void {
+  const { route, routeNext, telemetry } = useLive.getState()
+  if (!route) return
+  const line = guidanceLine(route, routeNext, telemetry?.navigationDistance ?? 0)
+  if (line) postToHost({ type: 'guidance', line })
+}
+
+/** 啟動定期記錄，回傳停止函式。 */
 export function logGuidance(): () => void {
-  const timer = window.setInterval(() => {
-    const { route, routeNext, telemetry } = useLive.getState()
-    const line = route && guidanceLine(route, routeNext, telemetry?.navigationDistance ?? 0)
-    if (line) postToHost({ type: 'guidance', line })
-  }, SAY_EVERY_MS)
+  const timer = window.setInterval(sendGuidanceLine, LOG_INTERVAL_MS)
   return () => window.clearInterval(timer)
 }
