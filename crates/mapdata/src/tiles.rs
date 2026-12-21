@@ -1,19 +1,24 @@
-//! Vector tiles: the map cut into squares per zoom level (Web Mercator, the Mapbox Vector Tile format), so
-//! the Maps app loads only what's on screen, at the detail its zoom needs.
+//! 向量圖磚的產生：把地圖要素按縮放級別切成方格，以 Mapbox Vector Tile
+//! 格式寫出，令駕駛室地圖只載入畫面範圍內的資料。
 //!
-//! Tiles are made top down, like geojson-vt: each tile's shapes are clipped from its parent's, so even the
-//! sea's huge outlines are cut cheaply. A feature appears from its `minzoom` on, simplified to half a
-//! pixel at each zoom; the last zoom's tiles are finer still, since the map zooms in past them.
+//! 產生方式由上而下：父圖磚的形狀裁剪出子圖磚，避免每一級都重新處理
+//! 整幅地圖。要素自其最低縮放級別起出現，並按該級別的像素大小簡化；
+//! 最後一級用更細的座標單位，因為地圖會再放大超過該級別顯示。
+//!
+//! 上層圖磚先順序產生，到指定級別後把各棵子樹分給多條執行緒並行處理，
+//! 較大的子樹先開始，以免最後只剩一棵長尾。純海面圖磚不逐塊寫檔，
+//! 改為登記清單並為每個級別保留一塊代表圖磚，讀取時再還原。
 
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// A point in Web Mercator world units: 0..1 from west to east and from north to south.
+/// Web Mercator 世界座標：x、y 均為 0 至 1，西至東、北至南。
 pub type Mercator = [f64; 2];
 
 #[derive(Clone, Debug, PartialEq)]
+/// 要素屬性的值。
 pub enum Value {
     Str(String),
     Num(f64),
@@ -21,18 +26,17 @@ pub enum Value {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// 要素的形狀：地點、線條組，或多邊形（外框加孔洞）。
 pub enum Geometry {
-    /// A place (drawn as an icon).
     Point(Mercator),
     Lines(Vec<Vec<Mercator>>),
-    /// One polygon: its outline, then its holes.
     Polygon(Vec<Vec<Mercator>>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
+/// 一個待切入圖磚的地圖要素，連同其出現的縮放範圍與屬性。
 pub struct Feature {
     pub layer: &'static str,
-    /// The first zoom it appears at, and the last (`u8::MAX`: every zoom from the first).
     pub minzoom: u8,
     pub maxzoom: u8,
     pub props: Vec<(&'static str, Value)>,
@@ -40,18 +44,13 @@ pub struct Feature {
 }
 
 #[derive(Clone, Copy, Debug)]
+/// 圖磚產生的選項：縮放範圍、座標單位、邊界緩衝與追加模式。
 pub struct TileOptions {
     pub min_zoom: u8,
     pub max_zoom: u8,
-    /// Tile units across, below the last zoom and at it (finer, as the map zooms in past it).
     pub extent: u32,
     pub max_extent: u32,
-    /// How far shapes reach past a tile's edge, as a share of the tile (so lines and outlines don't show
-    /// seams where tiles meet).
     pub buffer: f64,
-    /// Adds each tile's layers to the tile already there, if there is one (a tile is a list of layers: two
-    /// written one after the other read as one), rather than writing it anew: the buildings, written in a
-    /// pass of their own (export.rs).
     pub append: bool,
 }
 
@@ -61,10 +60,8 @@ impl Default for TileOptions {
     }
 }
 
-/// Writes tile (z, x, y)'s bytes in `dir`: anew, or after what's there (`append`); with `sea`, a tile of open sea
-/// alone isn't written but listed in it, and one added to after (`append`) is written with its sea under it. Whether
-/// a file was written.
-fn put_tile(
+/// 把一塊圖磚寫入目錄；純海面者改為登記，追加模式則接在既有內容之後。
+fn store_tile_bytes(
     dir: &Path,
     (z, x, y): (u8, u32, u32),
     bytes: &[u8],
@@ -75,13 +72,13 @@ fn put_tile(
         && !append
         && is_sea_only(bytes, buffer)
     {
-        sea.leave(z, x, y, bytes);
+        sea.withhold(z, x, y, bytes);
         return Ok(false);
     }
     let folder = dir.join(z.to_string()).join(x.to_string());
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(format!("{y}.pbf"));
-    if let Some(under) = sea.filter(|_| append).and_then(|sea| sea.take(z, x, y)) {
+    if let Some(under) = sea.filter(|_| append).and_then(|sea| sea.release(z, x, y)) {
         std::fs::write(path, [under.as_slice(), bytes].concat())?;
     } else if append {
         use std::io::Write;
@@ -91,86 +88,68 @@ fn put_tile(
     }
     Ok(true)
 }
-/// The layer the open sea is drawn in: a square over the whole map, the land over it (area.rs).
+/// 開闊海面所屬的圖層名稱。
 pub const SEA_LAYER: &str = "sea";
-/// The list of the tiles left unwritten as open sea alone, beside the tiles ([`SeaTiles`]), and the folder of each
-/// zoom's sea tile.
+/// 純海面圖磚清單的檔案名稱。
 pub const SEA_INDEX: &str = "sea.json";
-const SEA_FOLDER: &str = "sea";
+const SEA_DIR_NAME: &str = "sea";
 
-/// The tiles that are open sea alone ([`is_sea_only`]), left unwritten: each zoom's, and the bytes of one of them (the
-/// least of those met: the same whichever thread met which first), which the cab is given in their place
-/// (ui/src/cabin/maps/seaTiles.ts). A map whose roads lie far apart is mostly sea between them, and its tiles cover
-/// all of it: hundreds of thousands of files of the same few bytes (a player's map of 380 map mods, 1,906 x 1,389 km,
-/// 2026-11-12; owner: "let's do it", the map looking the same).
 #[derive(Default)]
+/// 純海面而保留未寫的圖磚登記表，可供多條執行緒共用。
 pub struct SeaTiles {
-    inner: Mutex<SeaInner>,
+    inner: Mutex<SeaRegistry>,
 }
 
 #[derive(Default)]
-struct SeaInner {
-    tiles: std::collections::BTreeSet<(u8, u32, u32)>,
-    bytes: std::collections::BTreeMap<u8, Vec<u8>>,
+struct SeaRegistry {
+    withheld: std::collections::BTreeSet<(u8, u32, u32)>,
+    representative: std::collections::BTreeMap<u8, Vec<u8>>,
 }
 
 impl SeaTiles {
-    fn lock(&self) -> std::sync::MutexGuard<'_, SeaInner> {
+    fn guard(&self) -> std::sync::MutexGuard<'_, SeaRegistry> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Tile (z, x, y), `bytes`, is sea alone: left unwritten.
-    fn leave(&self, z: u8, x: u32, y: u32, bytes: &[u8]) {
-        let mut inner = self.lock();
-        inner.tiles.insert((z, x, y));
-        let kept = inner.bytes.entry(z).or_insert_with(|| bytes.to_vec());
+    fn withhold(&self, z: u8, x: u32, y: u32, bytes: &[u8]) {
+        let mut inner = self.guard();
+        inner.withheld.insert((z, x, y));
+        let kept = inner.representative.entry(z).or_insert_with(|| bytes.to_vec());
         if bytes < kept.as_slice() {
             *kept = bytes.to_vec();
         }
     }
 
-    /// The sea under tile (z, x, y), if it was left unwritten: off the list, as the tile is written now (a pass after
-    /// adds to it: the buildings, one over the water).
-    fn take(&self, z: u8, x: u32, y: u32) -> Option<Vec<u8>> {
-        let mut inner = self.lock();
-        if !inner.tiles.remove(&(z, x, y)) {
+    fn release(&self, z: u8, x: u32, y: u32) -> Option<Vec<u8>> {
+        let mut inner = self.guard();
+        if !inner.withheld.remove(&(z, x, y)) {
             return None;
         }
-        inner.bytes.get(&z).cloned()
+        inner.representative.get(&z).cloned()
     }
 
-    /// How many tiles were left unwritten.
+    /// 已登記保留的圖磚數量。
     pub fn len(&self) -> usize {
-        self.lock().tiles.len()
+        self.guard().withheld.len()
     }
 
+    /// 是否沒有任何保留圖磚。
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// Writes the list into `dir` ([`SEA_INDEX`]: by zoom, its sea tile's file and its rows' runs of tiles, each the
-    /// row and its first and last column) and each zoom's sea tile; `false`, and nothing written, with none left.
+    /// 寫出清單與各級別的代表海面圖磚；沒有保留圖磚時不寫任何檔案。
     pub fn write(&self, dir: &Path) -> std::io::Result<bool> {
-        let inner = self.lock();
-        if inner.tiles.is_empty() {
+        let inner = self.guard();
+        if inner.withheld.is_empty() {
             return Ok(false);
         }
-        let mut runs: std::collections::BTreeMap<u8, Vec<[u32; 3]>> = std::collections::BTreeMap::new();
-        // By zoom, then row, then column: each row's tiles side by side as one run.
-        let mut by_row: Vec<(u8, u32, u32)> = inner.tiles.iter().map(|&(z, x, y)| (z, y, x)).collect();
-        by_row.sort_unstable();
-        for (z, y, x) in by_row {
-            let zoom = runs.entry(z).or_default();
-            match zoom.last_mut() {
-                Some(run) if run[0] == y && run[2] + 1 == x => run[2] = x,
-                _ => zoom.push([y, x, x]),
-            }
-        }
-        std::fs::create_dir_all(dir.join(SEA_FOLDER))?;
+        let runs = grouped_sea_runs(&inner.withheld);
+        std::fs::create_dir_all(dir.join(SEA_DIR_NAME))?;
         let mut zooms = serde_json::Map::new();
         for (z, rows) in runs {
-            let file = format!("{SEA_FOLDER}/{z}.pbf");
-            std::fs::write(dir.join(&file), &inner.bytes[&z])?;
+            let file = format!("{SEA_DIR_NAME}/{z}.pbf");
+            std::fs::write(dir.join(&file), &inner.representative[&z])?;
             zooms.insert(z.to_string(), serde_json::json!({ "tile": file, "rows": rows }));
         }
         std::fs::write(dir.join(SEA_INDEX), serde_json::json!({ "zooms": zooms }).to_string())?;
@@ -178,21 +157,19 @@ impl SeaTiles {
     }
 }
 
-/// Whether a tile's bytes are open sea alone: one layer, the sea's, of one shape with nothing said of it, a square
-/// round the whole tile and as far past it as its shapes reach (`buffer`, a share of the tile: the map's sea cut to a
-/// tile where nothing else lies). Anything else isn't: a shore through it, an island's hole in it, a road, a field the
-/// reader doesn't know; nor the sea ending at the tile's edge (the map's last edge, drawn softened there).
+/// 判斷圖磚內容是否只有覆蓋全塊並越過邊界緩衝的海面方形。
 pub fn is_sea_only(tile: &[u8], buffer: f64) -> bool {
-    sea_square(tile, buffer).unwrap_or(false)
+    check_sea_square(tile, buffer).unwrap_or(false)
 }
 
-/// A protocol buffer's field: its number, and a whole number or bytes.
-enum Field<'a> {
-    Varint(u64),
-    Bytes(&'a [u8]),
+/// Protocol Buffers 欄位的兩種形態：整數或位元組串。
+enum WireField<'a> {
+    Whole(u64),
+    Octets(&'a [u8]),
 }
 
-fn read_varint(at: &mut &[u8]) -> Option<u64> {
+/// 解碼一個 varint 並推進讀取位置。
+fn decode_varint(at: &mut &[u8]) -> Option<u64> {
     let mut value = 0u64;
     for shift in (0..64).step_by(7) {
         let (&byte, rest) = at.split_first()?;
@@ -205,18 +182,18 @@ fn read_varint(at: &mut &[u8]) -> Option<u64> {
     None
 }
 
-/// The fields of a message, in order; `None` if it doesn't read (or has a field of a kind a tile's sea hasn't).
-fn fields(mut at: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
+/// 解析一則訊息的全部欄位；格式不合時回傳 `None`。
+fn parse_wire_fields(mut at: &[u8]) -> Option<Vec<(u64, WireField<'_>)>> {
     let mut out = Vec::new();
     while !at.is_empty() {
-        let key = read_varint(&mut at)?;
+        let key = decode_varint(&mut at)?;
         let field = match key & 7 {
-            0 => Field::Varint(read_varint(&mut at)?),
+            0 => WireField::Whole(decode_varint(&mut at)?),
             2 => {
-                let length = usize::try_from(read_varint(&mut at)?).ok()?;
+                let length = usize::try_from(decode_varint(&mut at)?).ok()?;
                 let (bytes, rest) = (at.get(..length)?, at.get(length..)?);
                 at = rest;
-                Field::Bytes(bytes)
+                WireField::Octets(bytes)
             }
             _ => return None,
         };
@@ -225,17 +202,17 @@ fn fields(mut at: &[u8]) -> Option<Vec<(u64, Field<'_>)>> {
     Some(out)
 }
 
-fn sea_square(tile: &[u8], buffer: f64) -> Option<bool> {
-    let tile_fields = fields(tile)?;
-    let [(3, Field::Bytes(layer))] = tile_fields[..] else { return Some(false) };
+/// 逐欄核對圖磚是否為單一海面方形的嚴格形態。
+fn check_sea_square(tile: &[u8], buffer: f64) -> Option<bool> {
+    let tile_fields = parse_wire_fields(tile)?;
+    let [(3, WireField::Octets(layer))] = tile_fields[..] else { return Some(false) };
     let (mut name, mut features, mut extent) = (None, Vec::new(), 4096u64);
-    for (number, field) in fields(layer)? {
+    for (number, field) in parse_wire_fields(layer)? {
         match (number, field) {
-            (15, Field::Varint(_)) => {}
-            (1, Field::Bytes(text)) => name = Some(text),
-            (2, Field::Bytes(feature)) => features.push(feature),
-            (5, Field::Varint(units)) => extent = units,
-            // Keys or values: something said of a shape.
+            (15, WireField::Whole(_)) => {}
+            (1, WireField::Octets(text)) => name = Some(text),
+            (2, WireField::Octets(feature)) => features.push(feature),
+            (5, WireField::Whole(units)) => extent = units,
             _ => return Some(false),
         }
     }
@@ -244,19 +221,18 @@ fn sea_square(tile: &[u8], buffer: f64) -> Option<bool> {
         return Some(false);
     }
     let (mut kind, mut geometry) = (None, None);
-    for (number, field) in fields(feature)? {
+    for (number, field) in parse_wire_fields(feature)? {
         match (number, field) {
-            (3, Field::Varint(value)) => kind = Some(value),
-            (4, Field::Bytes(commands)) => geometry = Some(commands),
+            (3, WireField::Whole(value)) => kind = Some(value),
+            (4, WireField::Octets(commands)) => geometry = Some(commands),
             _ => return Some(false),
         }
     }
     let (Some(3), Some(mut commands)) = (kind, geometry) else { return Some(false) };
     let mut words = Vec::new();
     while !commands.is_empty() {
-        words.push(read_varint(&mut commands)?);
+        words.push(decode_varint(&mut commands)?);
     }
-    // One ring: a move to its first point, lines to the rest, closed.
     let [move_to, first @ .., close] = &words[..] else { return Some(false) };
     let (Some(&line_to), true) = (first.get(2), *move_to == (1 << 3) | 1 && *close == (1 << 3) | 7) else {
         return Some(false);
@@ -265,19 +241,16 @@ fn sea_square(tile: &[u8], buffer: f64) -> Option<bool> {
     if line_to & 7 != 2 || first.len() != 3 + 2 * count {
         return Some(false);
     }
-    let zigzag = |word: u64| ((word >> 1) as i64) ^ -((word & 1) as i64);
     let mut point = [0i64; 2];
     let mut points = Vec::with_capacity(count + 1);
     for pair in [&first[..2], &first[3..]].concat().chunks(2) {
-        point = [point[0] + zigzag(pair[0]), point[1] + zigzag(pair[1])];
+        point = [point[0] + unzigzag(pair[0]), point[1] + unzigzag(pair[1])];
         points.push(point);
     }
     let low = [points.iter().map(|p| p[0]).min()?, points.iter().map(|p| p[1]).min()?];
     let high = [points.iter().map(|p| p[0]).max()?, points.iter().map(|p| p[1]).max()?];
     let extent = i64::try_from(extent).ok()?;
     let past = (extent as f64 * buffer).round() as i64;
-    // Round the whole tile and past it, each point a corner, each side along an edge (no corner skipped: not a bow
-    // tie).
     let covers = low[0] <= -past && low[1] <= -past && high[0] >= extent + past && high[1] >= extent + past;
     let corners = points.iter().all(|p| (p[0] == low[0] || p[0] == high[0]) && (p[1] == low[1] || p[1] == high[1]));
     let mut distinct = points.clone();
@@ -290,242 +263,138 @@ fn sea_square(tile: &[u8], buffer: f64) -> Option<bool> {
     Some(covers && corners && distinct.len() == 4 && sides)
 }
 
-/// A feature and its bounding box (min x, min y, max x, max y).
-/// A feature in a tile being made: what it is, shared by every tile it's in; its shape there, shared with the tile
-/// above where it lies wholly inside that one and copied only where it's cut (every level of the first zooms copied
-/// every feature whole, all of a map's features again at each: the review of 2026-11-11, M10); its box.
-struct Item {
-    about: Arc<About>,
-    geometry: Arc<Geometry>,
-    bbox: [f64; 4],
+/// 把保留未寫的海面圖磚按縮放級別與行列分組，同行相鄰者合併成一段。
+fn grouped_sea_runs(
+    withheld: &std::collections::BTreeSet<(u8, u32, u32)>,
+) -> std::collections::BTreeMap<u8, Vec<[u32; 3]>> {
+    let mut runs: std::collections::BTreeMap<u8, Vec<[u32; 3]>> = std::collections::BTreeMap::new();
+    let mut by_row: Vec<(u8, u32, u32)> = withheld.iter().map(|&(z, x, y)| (z, y, x)).collect();
+    by_row.sort_unstable();
+    for (z, y, x) in by_row {
+        let zoom = runs.entry(z).or_default();
+        match zoom.last_mut() {
+            Some(run) if run[0] == y && run[2] + 1 == x => run[2] = x,
+            _ => zoom.push([y, x, x]),
+        }
+    }
+    runs
 }
 
-/// What a feature is, but its shape ([`Feature`]).
-struct About {
+/// 還原 zigzag 編碼的有號整數。
+fn unzigzag(word: u64) -> i64 {
+    ((word >> 1) as i64) ^ -((word & 1) as i64)
+}
+
+/// 圖磚下一級的四個子圖磚座標，次序固定。
+fn child_tiles(x: u32, y: u32) -> [(u32, u32); 4] {
+    [(2 * x, 2 * y), (2 * x + 1, 2 * y), (2 * x, 2 * y + 1), (2 * x + 1, 2 * y + 1)]
+}
+
+/// 兩個邊界盒是否相交（邊界相觸亦算）。
+fn boxes_overlap(a: [f64; 4], bounds: [f64; 4]) -> bool {
+    a[0] <= bounds[2] && a[2] >= bounds[0] && a[1] <= bounds[3] && a[3] >= bounds[1]
+}
+
+/// 邊界盒是否完全落在範圍之內。
+fn box_within(a: [f64; 4], bounds: [f64; 4]) -> bool {
+    a[0] >= bounds[0] && a[2] <= bounds[2] && a[1] >= bounds[1] && a[3] <= bounds[3]
+}
+
+/// 把一串 u32 以 varint 連續打包。
+fn packed_u32s(values: &[u32]) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for value in values {
+        varint(&mut bytes, *value as u64);
+    }
+    bytes
+}
+
+/// 把浮點座標四捨五入成圖磚單位，並去掉相鄰重複點。
+fn quantize_points(points: &[[f64; 2]]) -> Vec<[i64; 2]> {
+    let mut out: Vec<[i64; 2]> = Vec::with_capacity(points.len());
+    for p in points {
+        let q = [p[0].round() as i64, p[1].round() as i64];
+        if out.last() != Some(&q) {
+            out.push(q);
+        }
+    }
+    out
+}
+
+/// 正在切分的要素：共用的屬性、形狀與邊界盒。
+struct TileItem {
+    meta: Arc<FeatureMeta>,
+    shape: Arc<Geometry>,
+    extent_box: [f64; 4],
+}
+
+struct FeatureMeta {
     layer: &'static str,
     minzoom: u8,
     maxzoom: u8,
     props: Vec<(&'static str, Value)>,
 }
 
-impl Item {
-    /// A feature as an item, if it has a shape.
-    fn of(feature: Feature) -> Option<Self> {
+impl TileItem {
+    fn from_feature(feature: Feature) -> Option<Self> {
         let Feature { layer, minzoom, maxzoom, props, geometry } = feature;
-        let bbox = bbox(&geometry)?;
-        Some(Self { about: Arc::new(About { layer, minzoom, maxzoom, props }), geometry: Arc::new(geometry), bbox })
+        let extent_box = geometry_box(&geometry)?;
+        Some(Self { meta: Arc::new(FeatureMeta { layer, minzoom, maxzoom, props }), shape: Arc::new(geometry), extent_box })
     }
 }
 
-/// Writes the tiles of `features` into `dir` as `{z}/{x}/{y}.pbf` (only tiles with something in them; with `sea`, not
-/// those of open sea alone: listed in it). Returns how many it wrote. `progress` is told how far it is, 0 to 1: the
-/// first zooms a tenth, then the threads' trees as they finish.
-pub fn write_tiles(
-    features: Vec<Feature>,
-    options: TileOptions,
-    dir: &Path,
-    sea: Option<&SeaTiles>,
-    progress: &mut dyn FnMut(f32),
-) -> std::io::Result<usize> {
-    progress(0.0);
-    let items: Vec<Item> = features.into_iter().filter_map(Item::of).collect();
-    let Some(all) = items.iter().map(|item| item.bbox).reduce(union) else { return Ok(0) };
-
-    // The first zooms in turn (a whole game map fits in a handful of their tiles), down to the zoom where
-    // the work splits into many trees, shared out between threads.
-    let z = options.min_zoom;
-    let scale = (1u64 << z) as f64;
-    let range =
-        |lo: f64, hi: f64| ((lo * scale).floor().max(0.0) as u32)..=((hi * scale).floor().min(scale - 1.0) as u32);
-    let split = options.max_zoom.min(SPLIT_ZOOM).max(z);
-    let mut tasks = Vec::new();
-    let mut written = 0;
-    for x in range(all[0], all[2]) {
-        for y in range(all[1], all[3]) {
-            let tile_items = clip_items(&items, z, tile_bounds(z, x, y, options.buffer));
-            if !tile_items.is_empty() {
-                written += descend(z, x, y, tile_items, split, options, dir, sea, &mut tasks)?;
-            }
-        }
-    }
-    drop(items);
-    progress(0.1);
-    // The trees with the most in them first (taken from the end), so none of the longest is left to run alone at the
-    // end (the review of 2026-11-11, minor 3).
-    tasks.sort_by_key(|(_, _, items)| items.len());
-    let total = tasks.len().max(1);
-    let finished = AtomicUsize::new(0);
-    let tasks = Mutex::new(tasks);
-    let written = Mutex::new(written);
-    let failure = Mutex::new(None);
-    let threads = crate::threads::for_a_build();
-    // Threads still working: each counts itself out when it ends, however it ends (a panic too).
-    let working = AtomicUsize::new(threads);
-    std::thread::scope(|scope| {
-        for _ in 0..threads {
-            scope.spawn(|| {
-                let _leaving = crate::threads::Leaving(&working);
-                // Until one can't be written: then the first error is the answer, and the rest aren't made (the review
-                // of 2026-11-11, minor 2: a full disk had every tile made before its error came back).
-                while failure.lock().unwrap().is_none()
-                    && let Some((x, y, tile_items)) = tasks.lock().unwrap().pop()
-                {
-                    match make_tile(split, x, y, tile_items, options, dir, sea) {
-                        Ok(count) => *written.lock().unwrap() += count,
-                        Err(error) => {
-                            failure.lock().unwrap().get_or_insert(error);
-                        }
-                    }
-                    finished.fetch_add(1, Ordering::Relaxed);
-                }
-            });
-        }
-        // Meanwhile, this thread tells how far the trees are, until every thread has ended.
-        while crate::threads::any_working(&working) {
-            progress(0.1 + 0.9 * finished.load(Ordering::Relaxed) as f32 / total as f32);
-            std::thread::sleep(std::time::Duration::from_millis(250));
-        }
-    });
-    progress(1.0);
-    match failure.into_inner().unwrap() {
-        Some(error) => Err(error),
-        None => Ok(written.into_inner().unwrap()),
-    }
-}
-
-/// The zoom from which tiles are made in parallel, one tree per tile (about 40 km across).
-const SPLIT_ZOOM: u8 = 10;
-
-/// A tile above the split zoom: writes it, and goes on down to its descendants there, which it leaves in
-/// `tasks` for the threads.
-#[allow(clippy::too_many_arguments)]
-fn descend(
-    z: u8,
-    x: u32,
-    y: u32,
-    items: Vec<Item>,
-    split: u8,
-    options: TileOptions,
-    dir: &Path,
-    sea: Option<&SeaTiles>,
-    tasks: &mut Vec<(u32, u32, Vec<Item>)>,
-) -> std::io::Result<usize> {
-    if z == split {
-        tasks.push((x, y, items));
-        return Ok(0);
-    }
-    let mut written = 0;
-    if let Some(bytes) = encode_tile(&items, z, x, y, options.extent, options) {
-        written += usize::from(put_tile(dir, (z, x, y), &bytes, options, sea)?);
-    }
-    for (cx, cy) in [(2 * x, 2 * y), (2 * x + 1, 2 * y), (2 * x, 2 * y + 1), (2 * x + 1, 2 * y + 1)] {
-        let child = clip_items(&items, z + 1, tile_bounds(z + 1, cx, cy, options.buffer));
-        if !child.is_empty() {
-            written += descend(z + 1, cx, cy, child, split, options, dir, sea, tasks)?;
-        }
-    }
-    Ok(written)
-}
-
-/// Writes tile (z, x, y) from `items` (already clipped to it), then its children's.
-fn make_tile(
-    z: u8,
-    x: u32,
-    y: u32,
-    items: Vec<Item>,
-    options: TileOptions,
-    dir: &Path,
-    sea: Option<&SeaTiles>,
-) -> std::io::Result<usize> {
-    let mut written = 0;
-    let last = z == options.max_zoom;
-    let extent = if last { options.max_extent } else { options.extent };
-    let bytes = encode_tile(&items, z, x, y, extent, options);
-    if let Some(bytes) = bytes {
-        written += usize::from(put_tile(dir, (z, x, y), &bytes, options, sea)?);
-    }
-    if !last {
-        for (cx, cy) in [(2 * x, 2 * y), (2 * x + 1, 2 * y), (2 * x, 2 * y + 1), (2 * x + 1, 2 * y + 1)] {
-            let child = clip_items(&items, z + 1, tile_bounds(z + 1, cx, cy, options.buffer));
-            if !child.is_empty() {
-                written += make_tile(z + 1, cx, cy, child, options, dir, sea)?;
-            }
-        }
-    }
-    Ok(written)
-}
-
-/// A tile's square in world units, grown by `buffer` (a share of the tile) on each side.
-fn tile_bounds(z: u8, x: u32, y: u32, buffer: f64) -> [f64; 4] {
-    let size = 1.0 / (1u64 << z) as f64;
-    let pad = size * buffer;
-    [x as f64 * size - pad, y as f64 * size - pad, (x + 1) as f64 * size + pad, (y + 1) as f64 * size + pad]
-}
-
-fn union(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
+fn merge_boxes(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
     [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
-fn bbox(geometry: &Geometry) -> Option<[f64; 4]> {
+fn geometry_box(geometry: &Geometry) -> Option<[f64; 4]> {
     let parts = match geometry {
         Geometry::Point(p) => return Some([p[0], p[1], p[0], p[1]]),
         Geometry::Lines(lines) => lines,
         Geometry::Polygon(rings) => rings,
     };
-    parts.iter().flatten().map(|p| [p[0], p[1], p[0], p[1]]).reduce(union)
+    parts.iter().flatten().map(|p| [p[0], p[1], p[0], p[1]]).reduce(merge_boxes)
 }
 
-/// The items of a tile at zoom `z` within `bounds`, cut to them (none past their last zoom: they're gone
-/// from the tile's descendants too).
-fn clip_items(items: &[Item], z: u8, bounds: [f64; 4]) -> Vec<Item> {
+/// 取出在某圖磚範圍內的要素，超出部分裁剪掉。
+fn items_for_tile(items: &[TileItem], z: u8, bounds: [f64; 4]) -> Vec<TileItem> {
     items
         .iter()
-        .filter(|item| {
-            item.about.maxzoom >= z
-                && item.bbox[0] <= bounds[2]
-                && item.bbox[2] >= bounds[0]
-                && item.bbox[1] <= bounds[3]
-                && item.bbox[3] >= bounds[1]
-        })
+        .filter(|item| item.meta.maxzoom >= z && boxes_overlap(item.extent_box, bounds))
         .filter_map(|item| {
-            // Wholly inside: no clipping needed.
-            let inside = item.bbox[0] >= bounds[0]
-                && item.bbox[2] <= bounds[2]
-                && item.bbox[1] >= bounds[1]
-                && item.bbox[3] <= bounds[3];
-            let geometry = if inside { item.geometry.clone() } else { Arc::new(clip(&item.geometry, bounds)?) };
-            let bbox = bbox(&geometry)?;
-            Some(Item { about: item.about.clone(), geometry, bbox })
+            let inside = box_within(item.extent_box, bounds);
+            let geometry = if inside { item.shape.clone() } else { Arc::new(clip_geometry(&item.shape, bounds)?) };
+            let extent_box = geometry_box(&geometry)?;
+            Some(TileItem { meta: item.meta.clone(), shape: geometry, extent_box })
         })
         .collect()
 }
 
-/// Cuts a geometry to a rectangle: lines into the pieces inside it, polygon rings along its edges.
-fn clip(geometry: &Geometry, bounds: [f64; 4]) -> Option<Geometry> {
+/// 把形狀裁剪到矩形範圍之內。
+fn clip_geometry(geometry: &Geometry, bounds: [f64; 4]) -> Option<Geometry> {
     match geometry {
         Geometry::Point(p) => (bounds[0] <= p[0] && p[0] <= bounds[2] && bounds[1] <= p[1] && p[1] <= bounds[3])
             .then_some(geometry.clone()),
         Geometry::Lines(lines) => {
-            let pieces: Vec<Vec<Mercator>> = lines.iter().flat_map(|line| clip_line(line, bounds)).collect();
+            let pieces: Vec<Vec<Mercator>> = lines.iter().flat_map(|line| clip_polyline(line, bounds)).collect();
             (!pieces.is_empty()).then_some(Geometry::Lines(pieces))
         }
         Geometry::Polygon(rings) => {
-            let outline = clip_ring(&rings[0], bounds);
+            let outline = clip_polygon_ring(&rings[0], bounds);
             if outline.len() < 3 {
                 return None;
             }
             let mut clipped = vec![outline];
-            clipped.extend(rings[1..].iter().map(|hole| clip_ring(hole, bounds)).filter(|hole| hole.len() >= 3));
+            clipped.extend(rings[1..].iter().map(|hole| clip_polygon_ring(hole, bounds)).filter(|hole| hole.len() >= 3));
             Some(Geometry::Polygon(clipped))
         }
     }
 }
 
-/// The pieces of a line inside a rectangle (Liang-Barsky on each segment).
-fn clip_line(line: &[Mercator], [x0, y0, x1, y1]: [f64; 4]) -> Vec<Vec<Mercator>> {
+/// 把折線裁剪到矩形之內，回傳保留下來的各段。
+fn clip_polyline(line: &[Mercator], [x0, y0, x1, y1]: [f64; 4]) -> Vec<Vec<Mercator>> {
     let mut pieces = Vec::new();
     let mut current: Vec<Mercator> = Vec::new();
-    // The last segment reached its end inside: the next one, starting there, carries on the same piece.
     let mut open = false;
     for pair in line.windows(2) {
         let (a, b) = (pair[0], pair[1]);
@@ -554,7 +423,6 @@ fn clip_line(line: &[Mercator], [x0, y0, x1, y1]: [f64; 4]) -> Vec<Vec<Mercator>
             open = false;
             continue;
         }
-        // The segment's own ends where it isn't cut (no rounding drift).
         let start = if t0 <= 0.0 { a } else { [a[0] + t0 * dx, a[1] + t0 * dy] };
         let end = if t1 >= 1.0 { b } else { [a[0] + t1 * dx, a[1] + t1 * dy] };
         if !(open && t0 <= 0.0) {
@@ -575,8 +443,8 @@ fn clip_line(line: &[Mercator], [x0, y0, x1, y1]: [f64; 4]) -> Vec<Vec<Mercator>
     pieces
 }
 
-/// A ring cut to a rectangle (Sutherland-Hodgman, edge by edge).
-fn clip_ring(ring: &[Mercator], [x0, y0, x1, y1]: [f64; 4]) -> Vec<Mercator> {
+/// 把多邊形環逐邊裁剪到矩形之內。
+fn clip_polygon_ring(ring: &[Mercator], [x0, y0, x1, y1]: [f64; 4]) -> Vec<Mercator> {
     let mut points = ring.to_vec();
     let edges: [(usize, f64, bool); 4] = [(0, x0, true), (0, x1, false), (1, y0, true), (1, y1, false)];
     for (axis, limit, keep_above) in edges {
@@ -601,8 +469,8 @@ fn clip_ring(ring: &[Mercator], [x0, y0, x1, y1]: [f64; 4]) -> Vec<Mercator> {
     points
 }
 
-/// Drops points within `tolerance` of the line through their neighbours (Douglas-Peucker), keeping ends.
-fn simplify(line: &[[f64; 2]], tolerance: f64) -> Vec<[f64; 2]> {
+/// 以 Douglas-Peucker 方法去掉偏離鄰點連線不足容差的點。
+fn thin_polyline(line: &[[f64; 2]], tolerance: f64) -> Vec<[f64; 2]> {
     if line.len() < 3 {
         return line.to_vec();
     }
@@ -613,7 +481,7 @@ fn simplify(line: &[[f64; 2]], tolerance: f64) -> Vec<[f64; 2]> {
     while let Some((a, b)) = stack.pop() {
         let (mut worst, mut index) = (0.0, 0);
         for i in a + 1..b {
-            let d = segment_distance(line[i], line[a], line[b]);
+            let d = point_segment_gap(line[i], line[a], line[b]);
             if d > worst {
                 (worst, index) = (d, i);
             }
@@ -627,15 +495,15 @@ fn simplify(line: &[[f64; 2]], tolerance: f64) -> Vec<[f64; 2]> {
     line.iter().zip(keep).filter(|(_, k)| *k).map(|(p, _)| *p).collect()
 }
 
-fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+fn point_segment_gap(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let length2 = dx * dx + dy * dy;
     let t = if length2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2).clamp(0.0, 1.0) } else { 0.0 };
     ((p[0] - a[0] - t * dx).powi(2) + (p[1] - a[1] - t * dy).powi(2)).sqrt()
 }
 
-/// Twice a ring's signed area, in tile coordinates (y down: positive turns clockwise on screen).
-fn signed_area(ring: &[[i64; 2]]) -> i64 {
+/// 環的有號面積兩倍；y 向下時正值代表畫面上順時針。
+fn ring_twice_area(ring: &[[i64; 2]]) -> i64 {
     (0..ring.len())
         .map(|i| {
             let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
@@ -644,30 +512,28 @@ fn signed_area(ring: &[[i64; 2]]) -> i64 {
         .sum()
 }
 
-/// One layer of a tile being built: its features, and the keys and values they share.
 #[derive(Default)]
-struct LayerBuilder {
-    features: Vec<Vec<u8>>,
+/// 一個圖層的累積器：已編碼要素與共用的鍵、值表。
+struct LayerAccumulator {
+    encoded_features: Vec<Vec<u8>>,
     keys: Vec<&'static str>,
     values: Vec<Value>,
-    /// Where each key and value is in its list (a list was searched from its start for each: thousands of a dense
-    /// tile's heights, the review of 2026-11-11, minor 4).
-    key_at: HashMap<&'static str, u32>,
-    value_at: HashMap<ValueKey, u32>,
+    key_index: HashMap<&'static str, u32>,
+    value_index: HashMap<DedupKey, u32>,
 }
 
-impl LayerBuilder {
-    fn key(&mut self, key: &'static str) -> u32 {
-        *self.key_at.entry(key).or_insert_with(|| {
+impl LayerAccumulator {
+    fn intern_key(&mut self, key: &'static str) -> u32 {
+        *self.key_index.entry(key).or_insert_with(|| {
             self.keys.push(key);
             (self.keys.len() - 1) as u32
         })
     }
 
-    fn value(&mut self, value: &Value) -> u32 {
+    fn intern_value(&mut self, value: &Value) -> u32 {
         let next = self.values.len() as u32;
-        let at = match ValueKey::of(value) {
-            Some(key) => *self.value_at.entry(key).or_insert(next),
+        let at = match DedupKey::for_value(value) {
+            Some(key) => *self.value_index.entry(key).or_insert(next),
             None => next,
         };
         if at == next {
@@ -677,17 +543,16 @@ impl LayerBuilder {
     }
 }
 
-/// A value as the index of a tile's values finds it: as values are equal (a number by its bits, but 0 and -0 the same);
-/// a number that isn't one (NaN) equals nothing, so it's never found.
 #[derive(Clone, PartialEq, Eq, Hash)]
-enum ValueKey {
+/// 屬性值的去重鍵；NaN 不等於任何值，故不產生鍵。
+enum DedupKey {
     Str(String),
     Num(u64),
     Bool(bool),
 }
 
-impl ValueKey {
-    fn of(value: &Value) -> Option<Self> {
+impl DedupKey {
+    fn for_value(value: &Value) -> Option<Self> {
         Some(match value {
             Value::Str(text) => Self::Str(text.clone()),
             Value::Num(number) if number.is_nan() => return None,
@@ -697,49 +562,41 @@ impl ValueKey {
     }
 }
 
-/// The tile's bytes, or `None` if nothing in it shows at this zoom.
-fn encode_tile(items: &[Item], z: u8, x: u32, y: u32, extent: u32, options: TileOptions) -> Option<Vec<u8>> {
+/// 把圖磚內的要素編碼成向量圖磚位元組；無可顯示內容時回傳 `None`。
+fn build_tile_bytes(items: &[TileItem], z: u8, x: u32, y: u32, extent: u32, options: TileOptions) -> Option<Vec<u8>> {
     let scale = (1u64 << z) as f64;
     let units = extent as f64;
     let to_tile = |p: &Mercator| [(p[0] * scale - x as f64) * units, (p[1] * scale - y as f64) * units];
-    // Half a pixel of a 512-pixel tile, at the zoom the tile is shown at most (further for the last zoom).
     let pixels = if z == options.max_zoom { 512.0 * (options.max_extent / options.extent) as f64 } else { 512.0 };
     let tolerance = units / pixels * 0.5;
 
-    let mut layers: Vec<(&'static str, LayerBuilder)> = Vec::new();
-    for item in items.iter().filter(|item| (item.about.minzoom..=item.about.maxzoom).contains(&z)) {
-        let Some(geometry) = encode_geometry(&item.geometry, &to_tile, tolerance) else { continue };
-        let layer = match layers.iter().position(|(name, _)| *name == item.about.layer) {
+    let mut layers: Vec<(&'static str, LayerAccumulator)> = Vec::new();
+    for item in items.iter().filter(|item| (item.meta.minzoom..=item.meta.maxzoom).contains(&z)) {
+        let Some(geometry) = build_geometry_commands(&item.shape, &to_tile, tolerance) else { continue };
+        let layer = match layers.iter().position(|(name, _)| *name == item.meta.layer) {
             Some(index) => &mut layers[index].1,
             None => {
-                layers.push((item.about.layer, LayerBuilder::default()));
+                layers.push((item.meta.layer, LayerAccumulator::default()));
                 &mut layers.last_mut().unwrap().1
             }
         };
         let mut tags = Vec::new();
-        for (key, value) in &item.about.props {
-            tags.push(layer.key(key));
-            tags.push(layer.value(value));
+        for (key, value) in &item.meta.props {
+            tags.push(layer.intern_key(key));
+            tags.push(layer.intern_value(value));
         }
         let mut feature = Vec::new();
-        let packed = |values: &[u32]| {
-            let mut bytes = Vec::new();
-            for value in values {
-                varint(&mut bytes, *value as u64);
-            }
-            bytes
-        };
         if !tags.is_empty() {
-            bytes_field(&mut feature, 2, &packed(&tags));
+            bytes_field(&mut feature, 2, &packed_u32s(&tags));
         }
-        let kind = match *item.geometry {
+        let kind = match *item.shape {
             Geometry::Point(_) => 1,
             Geometry::Lines(_) => 2,
             Geometry::Polygon(_) => 3,
         };
         varint_field(&mut feature, 3, kind);
-        bytes_field(&mut feature, 4, &packed(&geometry));
-        layer.features.push(feature);
+        bytes_field(&mut feature, 4, &packed_u32s(&geometry));
+        layer.encoded_features.push(feature);
     }
     if layers.is_empty() {
         return None;
@@ -747,9 +604,9 @@ fn encode_tile(items: &[Item], z: u8, x: u32, y: u32, extent: u32, options: Tile
     let mut tile = Vec::new();
     for (name, layer) in layers {
         let mut bytes = Vec::new();
-        varint_field(&mut bytes, 15, 2); // version
+        varint_field(&mut bytes, 15, 2);
         bytes_field(&mut bytes, 1, name.as_bytes());
-        for feature in &layer.features {
+        for feature in &layer.encoded_features {
             bytes_field(&mut bytes, 2, feature);
         }
         for key in &layer.keys {
@@ -773,18 +630,8 @@ fn encode_tile(items: &[Item], z: u8, x: u32, y: u32, extent: u32, options: Tile
     Some(tile)
 }
 
-/// A geometry's drawing commands in tile units, or `None` if nothing of it is left at this size.
-fn encode_geometry(geometry: &Geometry, to_tile: &impl Fn(&Mercator) -> [f64; 2], tolerance: f64) -> Option<Vec<u32>> {
-    let quantize = |points: &[[f64; 2]]| -> Vec<[i64; 2]> {
-        let mut out: Vec<[i64; 2]> = Vec::with_capacity(points.len());
-        for p in points {
-            let q = [p[0].round() as i64, p[1].round() as i64];
-            if out.last() != Some(&q) {
-                out.push(q);
-            }
-        }
-        out
-    };
+/// 把形狀編碼成繪圖指令；簡化後消失的形狀回傳 `None`。
+fn build_geometry_commands(geometry: &Geometry, to_tile: &impl Fn(&Mercator) -> [f64; 2], tolerance: f64) -> Option<Vec<u32>> {
     let mut commands = Vec::new();
     let mut cursor = [0i64; 2];
     let mut draw = |commands: &mut Vec<u32>, points: &[[i64; 2]], close: bool| {
@@ -807,8 +654,7 @@ fn encode_geometry(geometry: &Geometry, to_tile: &impl Fn(&Mercator) -> [f64; 2]
         Geometry::Lines(lines) => {
             for line in lines {
                 let points: Vec<[f64; 2]> = line.iter().map(to_tile).collect();
-                let points = quantize(&simplify(&points, tolerance));
-                // Shorter than a pixel (twice the tolerance): nothing anyone would see at this zoom.
+                let points = quantize_points(&thin_polyline(&points, tolerance));
                 let length: f64 =
                     points.windows(2).map(|w| ((w[1][0] - w[0][0]) as f64).hypot((w[1][1] - w[0][1]) as f64)).sum();
                 if points.len() >= 2 && length >= tolerance * 2.0 {
@@ -818,7 +664,6 @@ fn encode_geometry(geometry: &Geometry, to_tile: &impl Fn(&Mercator) -> [f64; 2]
         }
         Geometry::Polygon(rings) => {
             for (index, ring) in rings.iter().enumerate() {
-                // A ring with no points (the review of 2026-11-11, minor 1: it panicked, closing it on its first).
                 let Some(first) = ring.first() else {
                     if index == 0 {
                         return None;
@@ -827,7 +672,7 @@ fn encode_geometry(geometry: &Geometry, to_tile: &impl Fn(&Mercator) -> [f64; 2]
                 };
                 let mut points: Vec<[f64; 2]> = ring.iter().map(to_tile).collect();
                 points.push(to_tile(first));
-                let mut points = quantize(&simplify(&points, tolerance));
+                let mut points = quantize_points(&thin_polyline(&points, tolerance));
                 if points.len() > 1 && points.first() == points.last() {
                     points.pop();
                 }
@@ -837,8 +682,7 @@ fn encode_geometry(geometry: &Geometry, to_tile: &impl Fn(&Mercator) -> [f64; 2]
                     }
                     continue;
                 }
-                // Outlines turn clockwise on screen (positive area), holes the other way.
-                let area = signed_area(&points);
+                let area = ring_twice_area(&points);
                 if area == 0 {
                     if index == 0 {
                         return None;
@@ -885,7 +729,141 @@ pub(crate) fn bytes_field(bytes: &mut Vec<u8>, field: u32, value: &[u8]) {
     bytes.extend(value);
 }
 
-/// Tiles written so far per zoom, for a summary.
+/// 把全部要素切成圖磚寫入目錄，回傳實際寫出的檔案數，並報告進度。
+pub fn write_tiles(
+    features: Vec<Feature>,
+    options: TileOptions,
+    dir: &Path,
+    sea: Option<&SeaTiles>,
+    progress: &mut dyn FnMut(f32),
+) -> std::io::Result<usize> {
+    progress(0.0);
+    let items: Vec<TileItem> = features.into_iter().filter_map(TileItem::from_feature).collect();
+    let Some(all) = items.iter().map(|item| item.extent_box).reduce(merge_boxes) else { return Ok(0) };
+
+    let z = options.min_zoom;
+    let scale = (1u64 << z) as f64;
+    let range =
+        |lo: f64, hi: f64| ((lo * scale).floor().max(0.0) as u32)..=((hi * scale).floor().min(scale - 1.0) as u32);
+    let split = options.max_zoom.min(PARALLEL_ZOOM).max(z);
+    let mut tasks = Vec::new();
+    let mut written = 0;
+    for x in range(all[0], all[2]) {
+        for y in range(all[1], all[3]) {
+            let tile_items = items_for_tile(&items, z, padded_tile_rect(z, x, y, options.buffer));
+            if !tile_items.is_empty() {
+                written += walk_upper_levels(z, x, y, tile_items, split, options, dir, sea, &mut tasks)?;
+            }
+        }
+    }
+    drop(items);
+    progress(0.1);
+    tasks.sort_by_key(|(_, _, items)| items.len());
+    let total = tasks.len().max(1);
+    let finished = AtomicUsize::new(0);
+    let tasks = Mutex::new(tasks);
+    let written = Mutex::new(written);
+    let failure = Mutex::new(None);
+    let threads = crate::threads::for_a_build();
+    let working = AtomicUsize::new(threads);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                let _leaving = crate::threads::Leaving(&working);
+                while failure.lock().unwrap().is_none()
+                    && let Some((x, y, tile_items)) = tasks.lock().unwrap().pop()
+                {
+                    match emit_tile_tree(split, x, y, tile_items, options, dir, sea) {
+                        Ok(count) => *written.lock().unwrap() += count,
+                        Err(error) => {
+                            failure.lock().unwrap().get_or_insert(error);
+                        }
+                    }
+                    finished.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+        }
+        while crate::threads::any_working(&working) {
+            progress(0.1 + 0.9 * finished.load(Ordering::Relaxed) as f32 / total as f32);
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        }
+    });
+    progress(1.0);
+    match failure.into_inner().unwrap() {
+        Some(error) => Err(error),
+        None => Ok(written.into_inner().unwrap()),
+    }
+}
+
+/// 自此縮放級別起改為多執行緒並行產生。
+const PARALLEL_ZOOM: u8 = 10;
+
+#[allow(clippy::too_many_arguments)]
+/// 順序產生上層圖磚，並把到達並行級別的子樹排入工作清單。
+fn walk_upper_levels(
+    z: u8,
+    x: u32,
+    y: u32,
+    items: Vec<TileItem>,
+    split: u8,
+    options: TileOptions,
+    dir: &Path,
+    sea: Option<&SeaTiles>,
+    tasks: &mut Vec<(u32, u32, Vec<TileItem>)>,
+) -> std::io::Result<usize> {
+    if z == split {
+        tasks.push((x, y, items));
+        return Ok(0);
+    }
+    let mut written = 0;
+    if let Some(bytes) = build_tile_bytes(&items, z, x, y, options.extent, options) {
+        written += usize::from(store_tile_bytes(dir, (z, x, y), &bytes, options, sea)?);
+    }
+    for (cx, cy) in child_tiles(x, y) {
+        let child = items_for_tile(&items, z + 1, padded_tile_rect(z + 1, cx, cy, options.buffer));
+        if !child.is_empty() {
+            written += walk_upper_levels(z + 1, cx, cy, child, split, options, dir, sea, tasks)?;
+        }
+    }
+    Ok(written)
+}
+
+/// 產生一塊圖磚及其全部後代。
+fn emit_tile_tree(
+    z: u8,
+    x: u32,
+    y: u32,
+    items: Vec<TileItem>,
+    options: TileOptions,
+    dir: &Path,
+    sea: Option<&SeaTiles>,
+) -> std::io::Result<usize> {
+    let mut written = 0;
+    let last = z == options.max_zoom;
+    let extent = if last { options.max_extent } else { options.extent };
+    let bytes = build_tile_bytes(&items, z, x, y, extent, options);
+    if let Some(bytes) = bytes {
+        written += usize::from(store_tile_bytes(dir, (z, x, y), &bytes, options, sea)?);
+    }
+    if !last {
+        for (cx, cy) in child_tiles(x, y) {
+            let child = items_for_tile(&items, z + 1, padded_tile_rect(z + 1, cx, cy, options.buffer));
+            if !child.is_empty() {
+                written += emit_tile_tree(z + 1, cx, cy, child, options, dir, sea)?;
+            }
+        }
+    }
+    Ok(written)
+}
+
+/// 圖磚在世界座標中的範圍，四邊各按緩衝比例外擴。
+fn padded_tile_rect(z: u8, x: u32, y: u32, buffer: f64) -> [f64; 4] {
+    let size = 1.0 / (1u64 << z) as f64;
+    let pad = size * buffer;
+    [x as f64 * size - pad, y as f64 * size - pad, (x + 1) as f64 * size + pad, (y + 1) as f64 * size + pad]
+}
+
+/// 統計目錄中各縮放級別已寫出的圖磚數。
 pub fn count_tiles(dir: &Path) -> HashMap<u8, usize> {
     let mut counts = HashMap::new();
     for z in 0..=24u8 {
@@ -904,23 +882,20 @@ pub fn count_tiles(dir: &Path) -> HashMap<u8, usize> {
 mod tests {
     use super::*;
 
-    /// A polygon with an empty ring: an empty hole is passed over, an empty outline is nothing; no panic.
     #[test]
     fn an_empty_ring_is_passed_over() {
         let to_tile = |p: &Mercator| [p[0] * 4096.0, p[1] * 4096.0];
-        let square = vec![[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]];
-        let with_hole = Geometry::Polygon(vec![square.clone(), Vec::new()]);
-        let alone = Geometry::Polygon(vec![square]);
-        assert_eq!(encode_geometry(&with_hole, &to_tile, 0.5), encode_geometry(&alone, &to_tile, 0.5));
-        assert_eq!(encode_geometry(&Geometry::Polygon(vec![Vec::new()]), &to_tile, 0.5), None);
+        let square_feature = vec![[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]];
+        let with_hole = Geometry::Polygon(vec![square_feature.clone(), Vec::new()]);
+        let alone = Geometry::Polygon(vec![square_feature]);
+        assert_eq!(build_geometry_commands(&with_hole, &to_tile, 0.5), build_geometry_commands(&alone, &to_tile, 0.5));
+        assert_eq!(build_geometry_commands(&Geometry::Polygon(vec![Vec::new()]), &to_tile, 0.5), None);
     }
 
-    /// A tile's keys and values are each listed once, in the order first met, as equal values are (0 and -0 one
-    /// value; a NaN never equal, so listed each time).
     #[test]
     fn keys_and_values_are_listed_once_as_equal_values_are() {
-        let mut layer = LayerBuilder::default();
-        assert_eq!((layer.key("kind"), layer.key("height"), layer.key("kind")), (0, 1, 0));
+        let mut layer = LayerAccumulator::default();
+        assert_eq!((layer.intern_key("kind"), layer.intern_key("height"), layer.intern_key("kind")), (0, 1, 0));
         let values = [
             Value::Str("road".into()),
             Value::Num(0.0),
@@ -932,7 +907,7 @@ mod tests {
             Value::Num(12.5),
             Value::Num(12.5),
         ];
-        let at: Vec<u32> = values.iter().map(|value| layer.value(value)).collect();
+        let at: Vec<u32> = values.iter().map(|value| layer.intern_value(value)).collect();
         assert_eq!(at, [0, 1, 1, 0, 2, 3, 4, 5, 5]);
         assert_eq!(layer.values.len(), 6);
     }
@@ -940,7 +915,7 @@ mod tests {
     #[test]
     fn clips_lines_into_the_pieces_inside() {
         let line = vec![[-1.0, 0.5], [0.5, 0.5], [0.5, 2.0], [0.7, 0.2], [0.8, 0.2]];
-        let pieces = clip_line(&line, [0.0, 0.0, 1.0, 1.0]);
+        let pieces = clip_polyline(&line, [0.0, 0.0, 1.0, 1.0]);
         assert_eq!(pieces.len(), 2);
         assert_eq!(pieces[0], vec![[0.0, 0.5], [0.5, 0.5], [0.5, 1.0]]);
         assert_eq!(pieces[1].last(), Some(&[0.8, 0.2]));
@@ -949,22 +924,20 @@ mod tests {
     #[test]
     fn clips_rings_along_the_edges() {
         let ring = vec![[-1.0, -1.0], [2.0, -1.0], [2.0, 2.0], [-1.0, 2.0]];
-        let clipped = clip_ring(&ring, [0.0, 0.0, 1.0, 1.0]);
+        let clipped = clip_polygon_ring(&ring, [0.0, 0.0, 1.0, 1.0]);
         assert_eq!(clipped.len(), 4);
         assert!(clipped.iter().all(|p| (0.0..=1.0).contains(&p[0]) && (0.0..=1.0).contains(&p[1])));
     }
 
     #[test]
     fn encodes_commands_with_zigzag_deltas_and_outlines_clockwise() {
-        // A square drawn anticlockwise on screen (y down) comes out clockwise.
         let to_tile = |p: &Mercator| [p[0], p[1]];
-        let square = Geometry::Polygon(vec![vec![[0.0, 0.0], [0.0, 10.0], [10.0, 10.0], [10.0, 0.0]]]);
-        let commands = encode_geometry(&square, &to_tile, 0.0).unwrap();
-        // Reversed: it starts from (10, 0), then runs down the right side first. zigzag(10) = 20.
+        let square_feature = Geometry::Polygon(vec![vec![[0.0, 0.0], [0.0, 10.0], [10.0, 10.0], [10.0, 0.0]]]);
+        let commands = build_geometry_commands(&square_feature, &to_tile, 0.0).unwrap();
         assert_eq!(commands[0], command(1, 1));
-        assert_eq!(&commands[1..3], &[20, 0]); // MoveTo(10, 0)
+        assert_eq!(&commands[1..3], &[20, 0]);
         assert_eq!(commands[3], command(2, 3));
-        assert_eq!(&commands[4..6], &[0, 20]); // LineTo(10, 10)
+        assert_eq!(&commands[4..6], &[0, 20]);
         assert_eq!(*commands.last().unwrap(), command(7, 1));
     }
 
@@ -972,10 +945,9 @@ mod tests {
     fn encodes_a_place_as_one_point_and_clips_it_by_position() {
         let to_tile = |p: &Mercator| [p[0], p[1]];
         let place = Geometry::Point([3.4, 7.6]);
-        // MoveTo(3, 8): zigzag 6 and 16.
-        assert_eq!(encode_geometry(&place, &to_tile, 0.5).unwrap(), [command(1, 1), 6, 16]);
-        assert_eq!(clip(&place, [0.0, 0.0, 5.0, 10.0]), Some(place.clone()));
-        assert_eq!(clip(&place, [4.0, 0.0, 5.0, 10.0]), None);
+        assert_eq!(build_geometry_commands(&place, &to_tile, 0.5).unwrap(), [command(1, 1), 6, 16]);
+        assert_eq!(clip_geometry(&place, [0.0, 0.0, 5.0, 10.0]), Some(place.clone()));
+        assert_eq!(clip_geometry(&place, [4.0, 0.0, 5.0, 10.0]), None);
     }
 
     #[test]
@@ -996,7 +968,6 @@ mod tests {
         };
         let options = TileOptions { min_zoom: 4, max_zoom: 4, ..TileOptions::default() };
         let other = TileOptions { min_zoom: 4, max_zoom: 4, append: true, ..TileOptions::default() };
-        // Roads in one tile; then buildings in it and in another.
         write_tiles(vec![feature("road", 0.5)], options, &dir, None, &mut |_| {}).unwrap();
         let tile = |x: u32, y: u32| dir.join("4").join(x.to_string()).join(format!("{y}.pbf"));
         let roads = std::fs::read(tile(8, 8)).unwrap();
@@ -1004,10 +975,9 @@ mod tests {
         let both = std::fs::read(tile(8, 8)).unwrap();
         let alone = std::fs::read(tile(1, 1)).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        // The tile already there: its roads as they were, the buildings' layer after them.
         assert!(both.len() > roads.len() && both[..roads.len()] == roads[..]);
-        let added = encode_tile(
-            &[Item::of(feature("building", 0.5)).unwrap()],
+        let added = build_tile_bytes(
+            &[TileItem::from_feature(feature("building", 0.5)).unwrap()],
             4,
             8,
             8,
@@ -1016,19 +986,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(both[roads.len()..], added[..]);
-        // A tile with buildings alone: written anew.
         assert!(!alone.is_empty());
     }
 
-    /// How far the tiles' shapes reach past them, as written.
-    const BUFFER: f64 = 1.0 / 64.0;
+    const SEA_BUFFER: f64 = 1.0 / 64.0;
 
-    fn hex(text: &str) -> Vec<u8> {
+    fn decode_hex(text: &str) -> Vec<u8> {
         (0..text.len()).step_by(2).map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap()).collect()
     }
 
-    /// A square of `layer` from `low` to `high` (world units) over every zoom from 1; with `hole`, an island in it.
-    fn square(layer: &'static str, low: f64, high: f64, hole: Option<[f64; 2]>) -> Feature {
+    fn square_feature(layer: &'static str, low: f64, high: f64, hole: Option<[f64; 2]>) -> Feature {
         let ring = |a: f64, b: f64| vec![[a, a], [b, a], [b, b], [a, b]];
         let mut rings = vec![ring(low, high)];
         rings.extend(hole.map(|[a, b]| ring(a, b)));
@@ -1037,64 +1004,54 @@ mod tests {
 
     #[test]
     fn a_tile_of_open_sea_alone_is_told_from_any_other() {
-        // The base map's own (2026-11-10): open sea at zoom 14, its square started at two corners; at zoom 12.
         for alone in [
             "1a2578020a0373656112181803221409808402ff031a00808802ff87020000ff87020f28808001",
             "1a2578020a0373656112181803221409ff038084021a00ff870280880200008088020f28808001",
             "1a1f78020a0373656112131803220f0980417f1a008042ff410000ff410f288020",
         ] {
-            assert!(is_sea_only(&hex(alone), BUFFER), "{alone}");
+            assert!(is_sea_only(&decode_hex(alone), SEA_BUFFER), "{alone}");
         }
-        // A shore through it (the base map's: the sea over part of the tile).
         let shore = "1a2278020a0373656112151803221109ef03ff031a008088020f0000ff87020f28808001";
-        assert!(!is_sea_only(&hex(shore), BUFFER));
-        // The same square in another layer; cut short; nothing.
+        assert!(!is_sea_only(&decode_hex(shore), SEA_BUFFER));
         let land = "1a2578020a036c616e12181803221409808402ff031a00808802ff87020000ff87020f28808001";
-        assert!(!is_sea_only(&hex(land), BUFFER));
-        assert!(!is_sea_only(&hex("1a2578020a0373656112181803221409808402ff031a00808802ff87"), BUFFER));
-        assert!(!is_sea_only(&[], BUFFER));
-        // As the writer makes them: the sea alone over a tile; with an island in it; with a road over it.
+        assert!(!is_sea_only(&decode_hex(land), SEA_BUFFER));
+        assert!(!is_sea_only(&decode_hex("1a2578020a0373656112181803221409808402ff031a00808802ff87"), SEA_BUFFER));
+        assert!(!is_sea_only(&[], SEA_BUFFER));
         let options = TileOptions::default();
         let tile = |features: Vec<Feature>| {
-            let items: Vec<Item> = features.into_iter().filter_map(Item::of).collect();
-            let clipped = clip_items(&items, 4, tile_bounds(4, 8, 8, options.buffer));
-            encode_tile(&clipped, 4, 8, 8, options.extent, options).unwrap()
+            let items: Vec<TileItem> = features.into_iter().filter_map(TileItem::from_feature).collect();
+            let clipped = items_for_tile(&items, 4, padded_tile_rect(4, 8, 8, options.buffer));
+            build_tile_bytes(&clipped, 4, 8, 8, options.extent, options).unwrap()
         };
-        assert!(is_sea_only(&tile(vec![square(SEA_LAYER, 0.25, 0.75, None)]), BUFFER));
-        assert!(!is_sea_only(&tile(vec![square(SEA_LAYER, 0.25, 0.75, Some([0.51, 0.52]))]), BUFFER));
-        let road = square("road", 0.51, 0.52, None);
-        assert!(!is_sea_only(&tile(vec![square(SEA_LAYER, 0.25, 0.75, None), road]), BUFFER));
-        // The sea ending at the tile's edge (the map's last), not past it: drawn softened there, so written.
-        assert!(!is_sea_only(&tile(vec![square(SEA_LAYER, 0.5, 0.75, None)]), BUFFER));
+        assert!(is_sea_only(&tile(vec![square_feature(SEA_LAYER, 0.25, 0.75, None)]), SEA_BUFFER));
+        assert!(!is_sea_only(&tile(vec![square_feature(SEA_LAYER, 0.25, 0.75, Some([0.51, 0.52]))]), SEA_BUFFER));
+        let road = square_feature("road", 0.51, 0.52, None);
+        assert!(!is_sea_only(&tile(vec![square_feature(SEA_LAYER, 0.25, 0.75, None), road]), SEA_BUFFER));
+        assert!(!is_sea_only(&tile(vec![square_feature(SEA_LAYER, 0.5, 0.75, None)]), SEA_BUFFER));
     }
 
     #[test]
     fn tiles_of_open_sea_alone_are_listed_not_written_and_given_back_under_what_comes_after() {
         let dir = crate::test_dir::TempDir::new();
         let options = TileOptions { min_zoom: 1, max_zoom: 4, ..TileOptions::default() };
-        // The sea over about a quarter of the world (its shore through the tiles at its edge), and an island in it.
-        let island = square("land", 0.4, 0.41, None);
+        let island = square_feature("land", 0.4, 0.41, None);
         let sea = SeaTiles::default();
         let written =
-            write_tiles(vec![square(SEA_LAYER, 0.26, 0.74, None), island], options, &dir.path, Some(&sea), &mut |_| {})
+            write_tiles(vec![square_feature(SEA_LAYER, 0.26, 0.74, None), island], options, &dir.path, Some(&sea), &mut |_| {})
                 .unwrap();
         let file = |z: u8, x: u32, y: u32| dir.path.join(z.to_string()).join(x.to_string()).join(format!("{y}.pbf"));
-        let listed: Vec<(u8, u32, u32)> = sea.lock().tiles.iter().copied().collect();
-        // At zoom 4 a tile is a sixteenth of the world: the sea's, but the island's and the shore's.
+        let listed: Vec<(u8, u32, u32)> = sea.guard().withheld.iter().copied().collect();
         assert!(listed.contains(&(4, 10, 10)) && !listed.contains(&(4, 6, 6)));
         assert!(listed.iter().all(|&(z, x, y)| !file(z, x, y).exists()), "listed, not written");
         assert!(file(4, 6, 6).exists() && file(4, 4, 4).exists(), "the island's and the shore's are written");
         assert_eq!(written, count_tiles(&dir.path).values().sum::<usize>());
-        // Each zoom's sea tile: the least of those met, open sea alone.
-        let kept = sea.lock().bytes.clone();
-        assert!(kept.values().all(|bytes| is_sea_only(bytes, BUFFER)));
-        // Buildings after, one of them over the open sea: its tile written, the sea under it, off the list.
+        let kept = sea.guard().representative.clone();
+        assert!(kept.values().all(|bytes| is_sea_only(bytes, SEA_BUFFER)));
         let append = TileOptions { append: true, ..options };
-        write_tiles(vec![square("building", 0.6, 0.601, None)], append, &dir.path, Some(&sea), &mut |_| {}).unwrap();
+        write_tiles(vec![square_feature("building", 0.6, 0.601, None)], append, &dir.path, Some(&sea), &mut |_| {}).unwrap();
         let over = std::fs::read(file(4, 9, 9)).unwrap();
         assert_eq!(over[..kept[&4].len()], kept[&4][..]);
-        assert!(!sea.lock().tiles.contains(&(4, 9, 9)) && sea.lock().tiles.contains(&(4, 10, 10)));
-        // The list: by zoom, its sea tile and its rows' runs.
+        assert!(!sea.guard().withheld.contains(&(4, 9, 9)) && sea.guard().withheld.contains(&(4, 10, 10)));
         assert!(sea.write(&dir.path).unwrap());
         let index: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(dir.path.join(SEA_INDEX)).unwrap()).unwrap();
@@ -1107,28 +1064,26 @@ mod tests {
                 again.extend((first..=last).map(|x| (z.parse::<u8>().unwrap(), x, y)));
             }
         }
-        assert_eq!(again, sea.lock().tiles.clone());
-        // Nothing listed: nothing written.
+        assert_eq!(again, sea.guard().withheld.clone());
         assert!(!SeaTiles::default().write(&dir.path.join("none")).unwrap());
     }
 
     #[test]
     fn each_zooms_sea_tile_is_the_least_met_whatever_the_order() {
         let (one, other) = (SeaTiles::default(), SeaTiles::default());
-        one.leave(14, 1, 1, b"b");
-        one.leave(14, 2, 1, b"a");
-        other.leave(14, 2, 1, b"a");
-        other.leave(14, 1, 1, b"b");
-        assert_eq!(one.lock().bytes, other.lock().bytes);
-        assert_eq!(one.take(14, 1, 1), Some(b"a".to_vec()));
-        assert_eq!(one.take(14, 1, 1), None);
+        one.withhold(14, 1, 1, b"b");
+        one.withhold(14, 2, 1, b"a");
+        other.withhold(14, 2, 1, b"a");
+        other.withhold(14, 1, 1, b"b");
+        assert_eq!(one.guard().representative, other.guard().representative);
+        assert_eq!(one.release(14, 1, 1), Some(b"a".to_vec()));
+        assert_eq!(one.release(14, 1, 1), None);
     }
 
     #[test]
     fn writes_only_tiles_with_something_shown() {
         let dir = std::env::temp_dir().join(format!("westplay-tiles-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        // A short road near the middle of the world, shown from zoom 2.
         let road = |minzoom, maxzoom| Feature {
             layer: "road",
             minzoom,
@@ -1144,17 +1099,26 @@ mod tests {
         assert!(counts[&2] >= 1 && counts[&4] >= 1);
         assert_eq!(written, counts.values().sum::<usize>());
 
-        // Shown up to zoom 3 only: no tiles past it.
         write_tiles(vec![road(2, 3)], options, &dir, None, &mut |_| {}).unwrap();
         let counts = count_tiles(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(counts[&3] >= 1 && !counts.contains_key(&4));
 
-        // Shorter than a pixel at zoom 2 (a 512-pixel tile is a quarter of the world across), but not at 3.
         let short = Feature { geometry: Geometry::Lines(vec![vec![[0.5, 0.5], [0.5003, 0.5]]]), ..road(2, u8::MAX) };
         write_tiles(vec![short], options, &dir, None, &mut |_| {}).unwrap();
         let counts = count_tiles(&dir);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!counts.contains_key(&2) && counts[&3] >= 1);
+    }
+    #[test]
+    fn empty_feature_list_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("yestplay-tiles-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut seen = Vec::new();
+        let written = write_tiles(Vec::new(), TileOptions::default(), &dir, None, &mut |p| seen.push(p)).unwrap();
+        assert_eq!(written, 0);
+        assert_eq!(seen.first(), Some(&0.0));
+        assert!(!is_sea_only(b"not a tile", SEA_BUFFER));
+        assert_eq!(child_tiles(3, 5), [(6, 10), (7, 10), (6, 11), (7, 11)]);
     }
 }

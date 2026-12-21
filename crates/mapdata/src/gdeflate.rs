@@ -1,133 +1,165 @@
-//! GDeflate: the compression the game's archives use for textures (HashFS v2). It is DEFLATE (RFC 1951,
-//! with the DEFLATE64 long lengths and distances) with its codes spread over 32 interleaved bit streams,
-//! so a GPU can decode them in parallel, in 64 KiB tiles. Written from its specification
-//! (draft-uralsky-gdeflate) and the order its reference decoder reads in (NVIDIA's libdeflate fork, for
-//! DirectStorage; Apache-2.0, see THIRD_PARTY_NOTICES.md):
+//! GDeflate 解壓：遊戲封存檔存放紋理時採用的壓縮方式（HashFS v2）。
+//! 本質上是 DEFLATE（RFC 1951，另加 DEFLATE64 的長長度與長距離），
+//! 但編碼被拆散到 32 條交錯的位元串流之中，讓 GPU 能平行解碼；
+//! 資料以 64 KiB 為一塊（tile）切分。本實作依其規格草案
+//! （draft-uralsky-gdeflate）及參考解碼器的讀取次序撰寫
+//! （NVIDIA 為 DirectStorage 提供的 libdeflate 分支，Apache-2.0，
+//! 見 THIRD_PARTY_NOTICES.md）。
 //!
-//! - A tile stream: codec id 4 and its complement (u8 each), tile count (u16), then a u32 of which bits 2..20
-//!   are the last tile's size (0: a whole tile); a u32 per tile (the first: the last tile's packed size;
-//!   the others: where each tile starts, from the end of this table); then the tiles.
-//! - In a tile, each of the 32 streams starts with one 32-bit word, in order. Codes are read from one
-//!   stream at a time, going round them; right after reading from a stream, if it holds fewer than 32
-//!   bits it takes the next word of the tile (so the words come in the order they're needed).
-//! - Block headers come from stream 0; the code length codes, the code lengths and the block's symbols
-//!   one per stream, round the streams. A copy's length takes its stream's turn and its distance the
-//!   same stream's next turn (the copy is made then, into room kept for it). After the end-of-block
-//!   symbol, one more round makes the copies still waiting. A stored block's length is 16 bits from
-//!   stream 0 (no complement, no alignment), its bytes one per stream.
+//! 串流格式要點：
+//! - 檔頭依序為編解碼器編號 4 與其補數（各 u8）、tile 數目（u16），
+//!   接著一個 u32，其第 2..20 位元是最後一塊的未壓縮大小
+//!   （0 代表整塊 64 KiB）；其後每塊一個 u32（第一個是最後一塊的
+//!   壓縮後大小，其餘是各塊在表格之後的起始偏移），最後才是各塊本體。
+//! - 每塊之內，32 條串流各先讀入一個 32 位元字，次序固定。
+//!   之後輪流從各串流讀編碼；某串流被讀過後若剩不足 32 位元，
+//!   立即從塊中補入下一個字，所以字的出現次序正好是被需要的次序。
+//! - 區塊檔頭來自串流 0；碼長編碼、碼長本身與區塊符號則逐條串流
+//!   輪流讀取。複製指令的長度佔用其串流的一輪，距離在同一串流的
+//!   下一輪才讀，屆時才真正複製（空間事先已預留）。
+//!   區塊結束符號之後再多走一整輪，把仍在等待距離的複製做完。
+//!   儲存型區塊的長度是串流 0 上的 16 位元（無補數、無對齊），
+//!   其位元組逐條串流輪流讀取。
 
-const STREAMS: usize = 32;
-/// How far past a tile's end its streams may read before it's taken to be damaged, bytes: a few words each
-/// (a sound tile's last round of turns tops each stream up once).
-const PAST_END: usize = STREAMS * 4 * 4;
-const TILE_SIZE: usize = 65536;
-const CODEC_ID: u8 = 4;
+/// 交錯的位元串流數目。
+const LANES: usize = 32;
+/// 串流讀越過塊尾多少位元組仍未結束，便視為損壞：每條串流幾個字的
+/// 餘量（完好的塊在最後一輪最多各補一次字）。
+const OVERRUN_LIMIT: usize = LANES * 4 * 4;
+/// 一塊解壓後的大小。
+const TILE_BYTES: usize = 65536;
+/// 檔頭的編解碼器編號。
+const CODEC_TAG: u8 = 4;
 
-/// Unpacks a tile stream that should come to `size` bytes; `None` if it isn't one, or doesn't unpack.
+/// 解開一條 tile 串流，預期得到 `size` 個位元組；
+/// 若輸入不是這種串流、或解不開，回傳 `None`。
 pub fn decompress(data: &[u8], size: usize) -> Option<Vec<u8>> {
-    let header = data.get(..8)?;
-    if header[0] != CODEC_ID || header[1] != CODEC_ID ^ 0xff {
+    let head = data.get(..8)?;
+    if head[0] != CODEC_TAG || head[1] != CODEC_TAG ^ 0xff {
         return None;
     }
-    let tiles = u16::from_le_bytes([header[2], header[3]]) as usize;
-    let last_size = (u32::from_le_bytes(header[4..8].try_into().unwrap()) >> 2) & 0x3ffff;
-    let table = data.get(8..8 + tiles * 4)?;
-    let word = |i: usize| u32::from_le_bytes(table[i * 4..i * 4 + 4].try_into().unwrap()) as usize;
-    let body = &data[8 + tiles * 4..];
-    // Its tiles can come to no more, nor can any entry (the size is the archive's word, not to be trusted with memory:
-    // the room grows with the tiles really unpacked, as `archive::starting_room`).
-    if size > tiles * TILE_SIZE || size > crate::archive::MOST_ENTRY {
+    let tile_count = usize::from(u16::from_le_bytes([head[2], head[3]]));
+    let tail_word = u32::from_le_bytes(head[4..8].try_into().unwrap());
+    let last_len = ((tail_word >> 2) & 0x3ffff) as usize;
+    let table = data.get(8..8 + tile_count * 4)?;
+    let table_word = |i: usize| {
+        u32::from_le_bytes(table[i * 4..i * 4 + 4].try_into().unwrap()) as usize
+    };
+    let body = &data[8 + tile_count * 4..];
+    // 各塊合計不可能超過宣稱的大小，單一封存項目亦有上限。大小來自
+    // 封存檔、不可盡信：預留的空間只隨真正解出的塊數增長，
+    // 與 archive::starting_room 的做法一致。
+    if size > tile_count * TILE_BYTES || size > crate::archive::MOST_ENTRY {
         return None;
     }
     let mut out = Vec::with_capacity(crate::archive::starting_room(data.len(), size));
-    for tile in 0..tiles {
-        let start = if tile == 0 { 0 } else { word(tile) };
-        let end = if tile + 1 < tiles { word(tile + 1) } else { start + word(0) };
-        let expected = if tile + 1 == tiles && last_size != 0 { last_size as usize } else { TILE_SIZE };
-        let unpacked = Tile::new(body.get(start..end)?).decode(expected)?;
-        out.extend(unpacked);
+    for index in 0..tile_count {
+        let begin = if index == 0 { 0 } else { table_word(index) };
+        let finish = if index + 1 < tile_count {
+            table_word(index + 1)
+        } else {
+            begin + table_word(0)
+        };
+        let expect = if index + 1 == tile_count && last_len != 0 {
+            last_len
+        } else {
+            TILE_BYTES
+        };
+        let chunk = TileDecoder::new(body.get(begin..finish)?).run(expect)?;
+        out.extend(chunk);
     }
     (out.len() == size).then_some(out)
 }
 
-/// The decoder of one tile: its 32 bit streams, the stream whose turn it is, and the copies waiting for
-/// their distance (by stream: where they go and how long they are).
-struct Tile<'a> {
-    input: &'a [u8],
-    at: usize,
-    bits: [u64; STREAMS],
-    count: [u32; STREAMS],
-    /// Of each stream's bits, how many (at the top) are filler from past the tile's end.
-    filler: [u32; STREAMS],
-    /// Whether filler was taken as data: the tile is cut short (a sound one's codes all lie within it).
-    past_end: bool,
-    turn: usize,
-    waiting: [Option<(usize, usize)>; STREAMS],
+/// 一塊的解碼器狀態：32 條位元串流、目前輪到哪一條，
+/// 以及等待距離的複製指令（按串流記下目的地與長度）。
+struct TileDecoder<'a> {
+    /// 本塊的壓縮位元組。
+    bytes: &'a [u8],
+    /// 下一個待讀字在 `bytes` 中的位置。
+    cursor: usize,
+    /// 每條串流已緩衝的位元，低位先讀。
+    accum: [u64; LANES],
+    /// 每條串流緩衝中有效的位元數。
+    held: [u32; LANES],
+    /// 每條串流緩衝頂端有多少位元是塊尾之後補入的填充零。
+    padding: [u32; LANES],
+    /// 是否曾把填充位元當成資料讀走：代表塊被截短
+    /// （完好的塊，其編碼全在塊內）。
+    used_padding: bool,
+    /// 目前輪到的串流編號。
+    lane: usize,
+    /// 各串流等待距離的複製：（目的地偏移，長度）。
+    pending: [Option<(usize, usize)>; LANES],
 }
 
-impl<'a> Tile<'a> {
-    fn new(input: &'a [u8]) -> Self {
-        let mut tile = Tile {
-            input,
-            at: 0,
-            bits: [0; STREAMS],
-            count: [0; STREAMS],
-            filler: [0; STREAMS],
-            past_end: false,
-            turn: 0,
-            waiting: [None; STREAMS],
+impl<'a> TileDecoder<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        let mut decoder = TileDecoder {
+            bytes,
+            cursor: 0,
+            accum: [0; LANES],
+            held: [0; LANES],
+            padding: [0; LANES],
+            used_padding: false,
+            lane: 0,
+            pending: [None; LANES],
         };
-        for _ in 0..STREAMS {
-            tile.next_turn();
+        // 每條串流先各讀入一個字：逐輪推進正好做到這件事。
+        for _ in 0..LANES {
+            decoder.advance();
         }
-        tile
+        decoder
     }
 
-    /// Tops the current stream up to at least 32 bits (past the tile's end, with zeros).
-    fn refill(&mut self) {
-        let s = self.turn;
-        if self.count[s] < 32 {
-            let mut word = [0u8; 4];
-            let rest = self.input.get(self.at..).unwrap_or_default();
-            let available = rest.len().min(4);
-            word[..available].copy_from_slice(&rest[..available]);
-            self.filler[s] += (4 - available as u32) * 8;
-            self.at += 4;
-            self.bits[s] |= u64::from(u32::from_le_bytes(word)) << self.count[s];
-            self.count[s] += 32;
+    /// 把目前串流補到至少 32 位元；越過塊尾的部分以零填充。
+    fn top_up(&mut self) {
+        let lane = self.lane;
+        if self.held[lane] >= 32 {
+            return;
         }
+        let rest = self.bytes.get(self.cursor..).unwrap_or_default();
+        let present = rest.len().min(4);
+        let mut word = [0u8; 4];
+        word[..present].copy_from_slice(&rest[..present]);
+        self.padding[lane] += (4 - present as u32) * 8;
+        self.cursor += 4;
+        self.accum[lane] |= u64::from(u32::from_le_bytes(word)) << self.held[lane];
+        self.held[lane] += 32;
     }
 
-    fn next_turn(&mut self) {
-        self.refill();
-        self.turn = (self.turn + 1) % STREAMS;
+    /// 補好目前串流，然後輪到下一條。
+    fn advance(&mut self) {
+        self.top_up();
+        self.lane = (self.lane + 1) % LANES;
     }
 
-    fn take(&mut self, n: u32) -> Option<u32> {
-        let s = self.turn;
-        if n > self.count[s] {
+    /// 從目前串流取走低端的 `n` 個位元。
+    fn read_bits(&mut self, n: u32) -> Option<u32> {
+        let lane = self.lane;
+        if n > self.held[lane] {
             return None;
         }
-        let value = (self.bits[s] & ((1u64 << n) - 1)) as u32;
-        self.bits[s] >>= n;
-        // Bits go from the bottom: past the real ones, into the filler.
-        let real = self.count[s] - self.filler[s];
+        let value = (self.accum[lane] & ((1u64 << n) - 1)) as u32;
+        self.accum[lane] >>= n;
+        // 位元自低端消耗：先耗真實位元，耗盡後便進入填充區。
+        let real = self.held[lane] - self.padding[lane];
         if n > real {
-            self.past_end = true;
-            self.filler[s] -= n - real;
+            self.used_padding = true;
+            self.padding[lane] -= n - real;
         }
-        self.count[s] -= n;
+        self.held[lane] -= n;
         Some(value)
     }
 
-    /// The next symbol of `code` from the current stream: the code's bits come first-bit-first.
-    fn symbol(&mut self, code: &Huffman) -> Option<u16> {
+    /// 從目前串流讀下一個符號；編碼的位元逐個先到先讀。
+    fn read_symbol(&mut self, code: &CanonCode) -> Option<u16> {
         let (mut value, mut first, mut index) = (0i32, 0i32, 0i32);
         for length in 1..=15 {
-            value |= self.take(1)? as i32;
-            let count = i32::from(code.counts[length]);
+            value |= self.read_bits(1)? as i32;
+            let count = i32::from(code.per_length[length]);
             if value - first < count {
-                return code.symbols.get((index + value - first) as usize).copied();
+                return code.ordered.get((index + value - first) as usize).copied();
             }
             index += count;
             first = (first + count) << 1;
@@ -136,176 +168,201 @@ impl<'a> Tile<'a> {
         None
     }
 
-    /// Whether the streams have run well past the tile's end: a tile that hasn't ended by then never will
-    /// (past the end, its streams read as zeros, which decode as empty blocks for ever).
-    fn exhausted(&self) -> bool {
-        self.past_end || self.at > self.input.len() + PAST_END
+    /// 串流是否已遠遠讀越塊尾：到此仍未結束的塊永遠不會結束
+    /// （塊尾之後讀到的全是零，會無止境解出空區塊）。
+    fn overrun(&self) -> bool {
+        self.used_padding || self.cursor > self.bytes.len() + OVERRUN_LIMIT
     }
 
-    fn decode(mut self, size: usize) -> Option<Vec<u8>> {
+    /// 解開整塊，預期得到 `size` 個位元組。
+    fn run(mut self, size: usize) -> Option<Vec<u8>> {
         let mut out = Vec::with_capacity(size);
         loop {
-            if self.exhausted() {
+            if self.overrun() {
                 return None;
             }
-            self.turn = 0;
-            let last = self.take(1)? == 1;
-            let kind = self.take(2)?;
-            self.refill();
+            self.lane = 0;
+            let is_final = self.read_bits(1)? == 1;
+            let kind = self.read_bits(2)?;
+            self.top_up();
             match kind {
-                0 => {
-                    let length = self.take(16)?;
-                    if out.len() + length as usize > size {
-                        return None;
-                    }
-                    for _ in 0..length {
-                        out.push(self.take(8)? as u8);
-                        self.next_turn();
-                    }
-                    // A block's end takes a round of turns (making waiting copies; none here).
-                    for _ in 0..STREAMS {
-                        self.next_turn();
-                    }
-                }
-                1 | 2 => {
-                    let (literals, distances) = if kind == 2 { self.dynamic_codes()? } else { static_codes() };
-                    self.turn = 0;
-                    loop {
-                        if self.waiting[self.turn].is_some() {
-                            self.copy(&mut out, &distances)?;
-                        } else {
-                            if out.len() > size || self.exhausted() {
-                                return None;
-                            }
-                            let symbol = self.symbol(&literals)?;
-                            if symbol < 256 {
-                                out.push(symbol as u8);
-                            } else if symbol == 256 {
-                                break;
-                            } else {
-                                let slot = usize::from(symbol - 257);
-                                let (base, extra) = *LENGTHS.get(slot)?;
-                                let length = base as usize + self.take(extra)? as usize;
-                                self.waiting[self.turn] = Some((out.len(), length));
-                                out.resize(out.len() + length, 0);
-                            }
-                        }
-                        self.next_turn();
-                    }
-                    // The copies still waiting for their distance, from this stream round.
-                    for _ in 0..STREAMS {
-                        if self.waiting[self.turn].is_some() {
-                            self.copy(&mut out, &distances)?;
-                        }
-                        self.next_turn();
-                    }
-                }
+                0 => self.run_stored(&mut out, size)?,
+                1 | 2 => self.run_compressed(&mut out, size, kind == 2)?,
                 _ => return None,
             }
             if out.len() > size {
                 return None;
             }
-            if last {
-                return (out.len() == size && !self.past_end).then_some(out);
+            if is_final {
+                return (out.len() == size && !self.used_padding).then_some(out);
             }
         }
     }
 
-    /// Makes the current stream's waiting copy, its distance read now.
-    fn copy(&mut self, out: &mut [u8], distances: &Huffman) -> Option<()> {
-        let (to, length) = self.waiting[self.turn].take()?;
-        let (base, extra) = *DISTANCES.get(usize::from(self.symbol(distances)?))?;
-        let distance = base as usize + self.take(extra)? as usize;
-        let from = to.checked_sub(distance)?;
-        for i in 0..length {
-            out[to + i] = out[from + i];
+    /// 儲存型區塊：16 位元長度在串流 0，位元組逐條串流輪流讀。
+    fn run_stored(&mut self, out: &mut Vec<u8>, size: usize) -> Option<()> {
+        let length = self.read_bits(16)?;
+        if out.len() + length as usize > size {
+            return None;
+        }
+        for _ in 0..length {
+            out.push(self.read_bits(8)? as u8);
+            self.advance();
+        }
+        // 區塊結尾要走滿一輪（處理等待中的複製；此處沒有）。
+        for _ in 0..LANES {
+            self.advance();
         }
         Some(())
     }
 
-    /// A dynamic block's codes: its header and code length codes from stream 0 and round the streams, then
-    /// the code lengths round the streams.
-    fn dynamic_codes(&mut self) -> Option<(Huffman, Huffman)> {
-        const ORDER: [usize; 19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
-        let literals = self.take(5)? as usize + 257;
-        let distances = self.take(5)? as usize + 1;
-        let code_lengths = self.take(4)? as usize + 4;
-        self.refill();
-        let mut lengths = [0u8; 19];
-        for &symbol in &ORDER[..code_lengths] {
-            lengths[symbol] = self.take(3)? as u8;
-            self.next_turn();
-        }
-        let precode = Huffman::new(&lengths)?;
-        self.turn = 0;
-        let mut lens = Vec::with_capacity(literals + distances);
-        while lens.len() < literals + distances {
-            match self.symbol(&precode)? {
-                length @ 0..=15 => lens.push(length as u8),
-                16 => {
-                    let previous = *lens.last()?;
-                    let repeat = 3 + self.take(2)? as usize;
-                    lens.extend(std::iter::repeat_n(previous, repeat));
+    /// 壓縮型區塊：固定編碼或動態編碼，符號逐條串流輪流讀。
+    fn run_compressed(&mut self, out: &mut Vec<u8>, size: usize, dynamic: bool) -> Option<()> {
+        let (literals, distances) = if dynamic {
+            self.read_dynamic_tables()?
+        } else {
+            fixed_tables()
+        };
+        self.lane = 0;
+        loop {
+            if self.pending[self.lane].is_some() {
+                self.finish_copy(out, &distances)?;
+            } else {
+                if out.len() > size || self.overrun() {
+                    return None;
                 }
-                17 => {
-                    let repeat = 3 + self.take(3)? as usize;
-                    lens.extend(std::iter::repeat_n(0, repeat));
-                }
-                _ => {
-                    let repeat = 11 + self.take(7)? as usize;
-                    lens.extend(std::iter::repeat_n(0, repeat));
+                match self.read_symbol(&literals)? {
+                    symbol @ 0..=255 => out.push(symbol as u8),
+                    256 => break,
+                    symbol => {
+                        let slot = usize::from(symbol - 257);
+                        let (base, extra) = *LENGTH_TABLE.get(slot)?;
+                        let length = base as usize + self.read_bits(extra)? as usize;
+                        // 先預留空間並記下待辦，距離留待本串流下一輪。
+                        self.pending[self.lane] = Some((out.len(), length));
+                        out.resize(out.len() + length, 0);
+                    }
                 }
             }
-            self.next_turn();
+            self.advance();
         }
-        if lens.len() > literals + distances {
+        // 區塊結束後再走一輪，把仍等待距離的複製逐一完成。
+        for _ in 0..LANES {
+            if self.pending[self.lane].is_some() {
+                self.finish_copy(out, &distances)?;
+            }
+            self.advance();
+        }
+        Some(())
+    }
+
+    /// 完成目前串流等待中的複製：此刻才讀它的距離編碼。
+    fn finish_copy(&mut self, out: &mut [u8], distances: &CanonCode) -> Option<()> {
+        let (dest, length) = self.pending[self.lane].take()?;
+        let (base, extra) = *DISTANCE_TABLE.get(usize::from(self.read_symbol(distances)?))?;
+        let distance = base as usize + self.read_bits(extra)? as usize;
+        let source = dest.checked_sub(distance)?;
+        for i in 0..length {
+            out[dest + i] = out[source + i];
+        }
+        Some(())
+    }
+
+    /// 動態區塊的編碼表：檔頭與碼長編碼先讀（串流 0 起、逐條輪流），
+    /// 其後碼長本身亦逐條串流輪流讀。
+    fn read_dynamic_tables(&mut self) -> Option<(CanonCode, CanonCode)> {
+        // 碼長編碼的傳送次序（RFC 1951 3.2.7）。
+        const CLEN_ORDER: [usize; 19] =
+            [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+        let literal_count = self.read_bits(5)? as usize + 257;
+        let distance_count = self.read_bits(5)? as usize + 1;
+        let clen_count = self.read_bits(4)? as usize + 4;
+        self.top_up();
+        let mut clen_lengths = [0u8; 19];
+        for &symbol in &CLEN_ORDER[..clen_count] {
+            clen_lengths[symbol] = self.read_bits(3)? as u8;
+            self.advance();
+        }
+        let precode = CanonCode::from_lengths(&clen_lengths)?;
+        self.lane = 0;
+        let total = literal_count + distance_count;
+        let mut lengths = Vec::with_capacity(total);
+        while lengths.len() < total {
+            match self.read_symbol(&precode)? {
+                length @ 0..=15 => lengths.push(length as u8),
+                16 => {
+                    let previous = *lengths.last()?;
+                    let repeat = 3 + self.read_bits(2)? as usize;
+                    lengths.extend(std::iter::repeat_n(previous, repeat));
+                }
+                17 => {
+                    let repeat = 3 + self.read_bits(3)? as usize;
+                    lengths.extend(std::iter::repeat_n(0, repeat));
+                }
+                _ => {
+                    let repeat = 11 + self.read_bits(7)? as usize;
+                    lengths.extend(std::iter::repeat_n(0, repeat));
+                }
+            }
+            self.advance();
+        }
+        if lengths.len() > total {
             return None;
         }
-        Some((Huffman::new(&lens[..literals])?, Huffman::new(&lens[literals..])?))
+        Some((
+            CanonCode::from_lengths(&lengths[..literal_count])?,
+            CanonCode::from_lengths(&lengths[literal_count..])?,
+        ))
     }
 }
 
-/// A canonical Huffman code: how many codes of each length, and the symbols by code.
-struct Huffman {
-    counts: [u16; 16],
-    symbols: Vec<u16>,
+/// 正規 Huffman 編碼：各長度有多少個編碼，及符號按編碼次序的排列。
+struct CanonCode {
+    per_length: [u16; 16],
+    ordered: Vec<u16>,
 }
 
-impl Huffman {
-    fn new(lengths: &[u8]) -> Option<Self> {
-        let mut counts = [0u16; 16];
+impl CanonCode {
+    /// 由每個符號的碼長建立編碼表；碼長超出 15 視為損壞。
+    fn from_lengths(lengths: &[u8]) -> Option<Self> {
+        let mut per_length = [0u16; 16];
         for &length in lengths {
-            *counts.get_mut(usize::from(length))? += 1;
+            *per_length.get_mut(usize::from(length))? += 1;
         }
-        counts[0] = 0;
+        per_length[0] = 0;
+        // 每種長度的符號在 ordered 中的起始位置。
         let mut offsets = [0u16; 16];
         for length in 1..15 {
-            offsets[length + 1] = offsets[length] + counts[length];
+            offsets[length + 1] = offsets[length] + per_length[length];
         }
-        let mut symbols = vec![0u16; lengths.iter().filter(|&&length| length > 0).count()];
+        let used = lengths.iter().filter(|&&length| length > 0).count();
+        let mut ordered = vec![0u16; used];
         for (symbol, &length) in lengths.iter().enumerate() {
             if length > 0 {
                 let slot = &mut offsets[usize::from(length)];
-                symbols[usize::from(*slot)] = symbol as u16;
+                ordered[usize::from(*slot)] = symbol as u16;
                 *slot += 1;
             }
         }
-        Some(Huffman { counts, symbols })
+        Some(CanonCode { per_length, ordered })
     }
 }
 
-/// The fixed codes of a static block (RFC 1951 3.2.6).
-fn static_codes() -> (Huffman, Huffman) {
+/// 固定編碼區塊的編碼表（RFC 1951 3.2.6）。
+fn fixed_tables() -> (CanonCode, CanonCode) {
     let mut lengths = [0u8; 288];
     lengths[..144].fill(8);
     lengths[144..256].fill(9);
     lengths[256..280].fill(7);
     lengths[280..].fill(8);
-    (Huffman::new(&lengths).unwrap(), Huffman::new(&[5; 32]).unwrap())
+    (
+        CanonCode::from_lengths(&lengths).unwrap(),
+        CanonCode::from_lengths(&[5; 32]).unwrap(),
+    )
 }
 
-/// Length codes 257 to 285: base and extra bits (285 is DEFLATE64's: 3 plus 16 bits).
-const LENGTHS: [(u32, u32); 29] = [
+/// 長度編碼 257 至 285：基數與額外位元數（285 是 DEFLATE64 的：基數 3 加 16 位元）。
+const LENGTH_TABLE: [(u32, u32); 29] = [
     (3, 0),
     (4, 0),
     (5, 0),
@@ -337,8 +394,8 @@ const LENGTHS: [(u32, u32); 29] = [
     (3, 16),
 ];
 
-/// Distance codes 0 to 31: base and extra bits (30 and 31 are DEFLATE64's).
-const DISTANCES: [(u32, u32); 32] = [
+/// 距離編碼 0 至 31：基數與額外位元數（30 與 31 是 DEFLATE64 的）。
+const DISTANCE_TABLE: [(u32, u32); 32] = [
     (1, 0),
     (2, 0),
     (3, 0),
@@ -377,19 +434,19 @@ const DISTANCES: [(u32, u32); 32] = [
 mod tests {
     use super::*;
 
-    /// A tile holding one stored block of `bytes`: each stream's bits packed into words, laid out in the
-    /// order the decoder reads them (its schedule of turns replayed).
-    fn stored_tile(bytes: &[u8], last: bool) -> Vec<u8> {
-        // Each stream's bits, in the order the decoder takes them, and the decoder's schedule of turns.
-        let mut streams: Vec<Vec<(u32, u32)>> = vec![Vec::new(); STREAMS];
-        streams[0].push((u32::from(last), 3)); // BFINAL, then BTYPE 00: stored
+    /// 製造一塊只含一個儲存型區塊的 tile：把每條串流的位元打包成字，
+    /// 再按解碼器實際讀取的次序（重演其輪次安排）排列這些字。
+    fn make_stored_tile(bytes: &[u8], is_final: bool) -> Vec<u8> {
+        // 每條串流將被取走的位元（值、位元數），及解碼器的輪次安排。
+        let mut streams: Vec<Vec<(u32, u32)>> = vec![Vec::new(); LANES];
+        streams[0].push((u32::from(is_final), 3)); // BFINAL 加 BTYPE 00：儲存型
         streams[0].push((bytes.len() as u32, 16));
-        let mut turns = Vec::new(); // (stream, bits it takes this turn), refill checked after each
+        let mut turns = Vec::new();
         for (i, &byte) in bytes.iter().enumerate() {
-            streams[i % STREAMS].push((u32::from(byte), 8));
-            turns.push(i % STREAMS);
+            streams[i % LANES].push((u32::from(byte), 8));
+            turns.push(i % LANES);
         }
-        // Lay the words out by replaying the decoder's reads: initial words, then refills.
+        // 把每條串流的位元打包成字；反轉後可由尾端逐個取用。
         let mut packed: Vec<Vec<u32>> = streams
             .iter()
             .map(|codes| {
@@ -405,97 +462,109 @@ mod tests {
                     }
                 }
                 words.push(acc as u32);
-                words.reverse(); // popped from the back
+                words.reverse();
                 words
             })
             .collect();
-        let mut left = [0u32; STREAMS];
+        // 重演解碼器的讀取：先是各串流的起始字，其後每次補字。
+        let mut left = [0u32; LANES];
         let mut out = Vec::new();
-        let mut read = |stream: usize, left: &mut [u32; STREAMS], out: &mut Vec<u8>| {
+        let mut read_word = |stream: usize, left: &mut [u32; LANES], out: &mut Vec<u8>| {
             if left[stream] < 32 {
                 out.extend(packed[stream].pop().unwrap_or(0).to_le_bytes());
                 left[stream] += 32;
             }
         };
-        for stream in 0..STREAMS {
-            read(stream, &mut left, &mut out);
+        for stream in 0..LANES {
+            read_word(stream, &mut left, &mut out);
         }
-        // Header (stream 0): 3 bits, refill check, then 16 bits read in the same turn.
+        // 檔頭在串流 0：先取 3 位元、檢查補字，再在同一輪取 16 位元長度。
         left[0] -= 3;
-        read(0, &mut left, &mut out);
+        read_word(0, &mut left, &mut out);
         left[0] -= 16;
         for &stream in &turns {
             left[stream] -= 8;
-            read(stream, &mut left, &mut out);
+            read_word(stream, &mut left, &mut out);
         }
-        // The round after the block (no copies waiting), from stream 0 on.
-        let next = turns.len() % STREAMS;
-        for k in 0..STREAMS {
-            read((next + k) % STREAMS, &mut left, &mut out);
+        // 區塊之後的一整輪（沒有等待中的複製），由下一條串流起。
+        let next = turns.len() % LANES;
+        for k in 0..LANES {
+            read_word((next + k) % LANES, &mut left, &mut out);
         }
         out
     }
 
-    fn tile_stream(tile: &[u8], size: usize) -> Vec<u8> {
-        let mut data = vec![CODEC_ID, CODEC_ID ^ 0xff, 1, 0];
-        data.extend((((size % TILE_SIZE) as u32) << 2 | 1).to_le_bytes());
+    /// 把一塊 tile 包成完整的 tile 串流。
+    fn wrap_tile_stream(tile: &[u8], size: usize) -> Vec<u8> {
+        let mut data = vec![CODEC_TAG, CODEC_TAG ^ 0xff, 1, 0];
+        data.extend((((size % TILE_BYTES) as u32) << 2 | 1).to_le_bytes());
         data.extend((tile.len() as u32).to_le_bytes());
         data.extend(tile);
         data
     }
 
     #[test]
-    fn unpacks_a_stored_block_spread_over_the_streams() {
+    fn stored_block_spread_over_the_lanes_unpacks() {
         let bytes: Vec<u8> = (0..100u32).map(|i| (i * 7 + 3) as u8).collect();
-        let data = tile_stream(&stored_tile(&bytes, true), bytes.len());
+        let data = wrap_tile_stream(&make_stored_tile(&bytes, true), bytes.len());
         assert_eq!(decompress(&data, bytes.len()), Some(bytes));
     }
 
     #[test]
-    fn refuses_what_isnt_a_tile_stream_or_the_wrong_size() {
+    fn non_stream_input_and_wrong_size_are_refused() {
         let bytes = [1u8, 2, 3];
-        let data = tile_stream(&stored_tile(&bytes, true), bytes.len());
+        let data = wrap_tile_stream(&make_stored_tile(&bytes, true), bytes.len());
         assert_eq!(decompress(&data, 4), None);
         let mut wrong = data.clone();
         wrong[1] = 0;
         assert_eq!(decompress(&wrong, 3), None);
     }
 
-    /// Decompresses on a thread of its own, so a decoder that never finishes fails the test instead of
-    /// hanging it.
+    /// 在獨立執行緒解壓，令永不結束的解碼器令測試失敗而非掛起。
     fn decompress_within_a_second(data: Vec<u8>, size: usize) -> Option<Vec<u8>> {
         let (done, result) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let _ = done.send(decompress(&data, size));
         });
-        result.recv_timeout(std::time::Duration::from_secs(1)).expect("the decoder didn't finish (or panicked)")
+        result
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .expect("the decoder didn't finish (or panicked)")
     }
 
     #[test]
-    fn a_damaged_tile_is_refused_not_a_panic_or_a_hang() {
+    fn damaged_tiles_are_refused_without_panic_or_hang() {
         let bytes: Vec<u8> = (0..100u32).map(|i| i as u8).collect();
-        let tile = stored_tile(&bytes, true);
-        // Cut short (an archive damaged, or read while being written), into its data. (Its last words are the
-        // final round's top-ups, which no code uses: cut there, it still unpacks whole and right.)
+        let tile = make_stored_tile(&bytes, true);
+        // 截短到資料之中（封存損壞、或寫入途中被讀取）。
+        // 最後幾個字只是結尾一輪的補字、無編碼使用：截在那裏仍能完整解出。
         for keep in [0, 3, 17, tile.len() / 2] {
-            assert_eq!(decompress_within_a_second(tile_stream(&tile[..keep], bytes.len()), bytes.len()), None);
+            assert_eq!(
+                decompress_within_a_second(wrap_tile_stream(&tile[..keep], bytes.len()), bytes.len()),
+                None
+            );
         }
-        assert_eq!(decompress_within_a_second(tile_stream(&tile[..tile.len() - 1], 100), 100), Some(bytes.clone()));
-        // Zeros past the end, and a tile of zeros: an endless run of empty blocks, never the last.
-        assert_eq!(decompress_within_a_second(tile_stream(&[0; 64], 100), 100), None);
-        assert_eq!(decompress_within_a_second(tile_stream(&[0; 4096], TILE_SIZE), TILE_SIZE), None);
+        assert_eq!(
+            decompress_within_a_second(wrap_tile_stream(&tile[..tile.len() - 1], 100), 100),
+            Some(bytes.clone())
+        );
+        // 塊尾之後的零、以及全零的塊：無止境的空區塊，永遠不是最後一個。
+        assert_eq!(decompress_within_a_second(wrap_tile_stream(&[0; 64], 100), 100), None);
+        assert_eq!(
+            decompress_within_a_second(wrap_tile_stream(&[0; 4096], TILE_BYTES), TILE_BYTES),
+            None
+        );
     }
 
     #[test]
-    fn a_size_claimed_beyond_the_tiles_is_refused_without_reserving_it() {
+    fn claimed_size_beyond_the_tiles_is_refused_without_reserving_it() {
         let bytes = [1u8, 2, 3];
-        let data = tile_stream(&stored_tile(&bytes, true), bytes.len());
-        // One tile can't come to a terabyte: refused (and no terabyte reserved for it first).
+        let data = wrap_tile_stream(&make_stored_tile(&bytes, true), bytes.len());
+        // 一塊不可能解出一太位元組：拒絕，且不先預留那個空間。
         assert_eq!(decompress_within_a_second(data, 1 << 40), None);
-        // Nor can any entry come to more than MOST_ENTRY, whatever its tiles could (65,535 tiles: 4 GiB; the table of
-        // a few hundred kilobytes is all it takes to claim it: the review of 2026-11-11, C4a).
+        // 任何項目亦不可能超過 MOST_ENTRY，不論其塊數宣稱多大
+        // （65,535 塊即 4 GiB；只需幾百 KiB 的表格便能如此宣稱）。
         let tiles = 65_535usize;
-        let mut many = vec![CODEC_ID, CODEC_ID ^ 0xff];
+        let mut many = vec![CODEC_TAG, CODEC_TAG ^ 0xff];
         many.extend((tiles as u16).to_le_bytes());
         many.extend(0u32.to_le_bytes());
         many.extend(std::iter::repeat_n(0u8, tiles * 4));
@@ -503,10 +572,25 @@ mod tests {
     }
 
     #[test]
-    fn decodes_canonical_huffman_codes() {
-        // RFC 1951's example: lengths (3, 3, 3, 3, 3, 2, 4, 4) give F = 00, A = 010, ... H = 1111.
-        let code = Huffman::new(&[3, 3, 3, 3, 3, 2, 4, 4]).unwrap();
-        assert_eq!(code.counts[2..5], [1, 5, 2]);
-        assert_eq!(code.symbols, [5, 0, 1, 2, 3, 4, 6, 7]);
+    fn canonical_code_tables_are_built_in_code_order() {
+        // RFC 1951 的例子：碼長 (3, 3, 3, 3, 3, 2, 4, 4) 給出 F = 00、A = 010、…、H = 1111。
+        let code = CanonCode::from_lengths(&[3, 3, 3, 3, 3, 2, 4, 4]).unwrap();
+        assert_eq!(code.per_length[2..5], [1, 5, 2]);
+        assert_eq!(code.ordered, [5, 0, 1, 2, 3, 4, 6, 7]);
+    }
+
+    #[test]
+    fn boundary_inputs_are_handled() {
+        // 空輸入與截短的檔頭。
+        assert_eq!(decompress(&[], 0), None);
+        assert_eq!(decompress(&[CODEC_TAG, CODEC_TAG ^ 0xff, 1], 0), None);
+        // 零塊、零大小：空串流解出空結果。
+        let mut empty = vec![CODEC_TAG, CODEC_TAG ^ 0xff, 0, 0];
+        empty.extend(0u32.to_le_bytes());
+        assert_eq!(decompress(&empty, 0), Some(Vec::new()));
+        assert_eq!(decompress(&empty, 1), None);
+        // 碼長超出上限的編碼表視為損壞。
+        assert!(CanonCode::from_lengths(&[16]).is_none());
+        assert!(CanonCode::from_lengths(&[0, 0]).is_some());
     }
 }
