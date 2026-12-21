@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react'
 import { BUILT_IN_WALLPAPERS, customWallpaper, type Wallpaper } from '../../cabin/wallpapers'
 import type { IconSet, IconStyle } from '../../shared/customize'
-import { type AppIconRole, appIcon } from '../../shared/icons'
+import { appIcon, type AppIconRole } from '../../shared/icons'
 import {
-  type Added,
   addIconSet,
   addWallpapers,
   customFile,
@@ -11,297 +10,389 @@ import {
   onAdding,
   removeIconSet,
   removeWallpaper,
+  type Added,
 } from '../customize'
-import { Checking, Group, Note, Panel, Row, Tick } from '../room/parts'
 import { list } from '../onboarding/words'
+import { Panel } from '../room/parts'
 import { useWords } from '../room/room'
 import { GLOW, useScreenAt } from '../room/screen'
 import type { Settings } from '../useSettings'
 import type { PageProps } from './page'
-import type { CompanionWords } from './words'
-
-const STYLES: IconStyle[] = ['auto', 'light', 'dark']
-
-/** What's being added: wallpapers (pictures or a folder of them), or an icon set (a folder or a .zip). */
-type Adding = 'wallpapers' | 'wallpaperFolder' | 'folder' | 'zip'
-
-/** The apps an icon set has icons for, in the order Home shows them, by their files' names. */
-const ICON_FILES: [AppIconRole, string][] = [
-  ['maps', 'maps'],
-  ['music', 'music'],
-  ['spotify', 'spotify'],
-  ['podcasts', 'podcasts'],
-  ['messages', 'messages'],
-  ['phone', 'phone'],
-  ['calendar', 'calendar'],
-  ['settings', 'settings'],
-  ['weather', 'weather'],
-  ['youtube', 'youtube'],
-  ['youtubeMusic', 'youtube-music'],
-  ['player', 'player'],
-  ['safari', 'safari'],
-]
+import type { ResolvedCompanionWords } from './words'
+import './Customize.css'
 
 /**
- * Customize: the player's own wallpapers and app icons. Wallpapers in a grid (WestPlay's, then theirs, and
- * one to add more), app icons as sets (WestPlay's own, then theirs, each showing its icons, and two ways to
- * add one). Choosing one shows it on the room's screen as on the truck's: the companion tells its screen
- * (Companion.tsx), the app tells the truck's (`look` settings). On the room's screen, Home.
+ * YestPlay companion 重寫（第 2 批最後一頁）：自訂外觀。
+ *
+ * 兩張卡：桌布與 App 圖示。行為與原頁逐項一致：
+ * - 桌布網格先內置、後玩家自加，最後一格加入圖片；
+ *   另有從資料夾加入。選中即寫入 look.wallpaper 設定保存，
+ *   預覽螢幕與駕駛室即時跟隨（Companion 與 look 設定負責）。
+ * - 圖示集先 YestPlay 內置、後玩家自加，每集顯示圖示條；
+ *   缺少的圖示沿用內置並淡化。從資料夾或 .zip 加入。
+ * - 圖示外觀自動／淺色／深色分段選擇，寫入 look.iconStyle；
+ *   預覽螢幕偏深，自動在此顯示深色圖示（原頁判定保留）。
+ * - 加入期間：選擇器開啟時鎖住加入格，檔案複製檢查開始後
+ *   （onAdding 事件）對應入口顯示轉圈；完成後在該分區下方
+ *   顯示加入報告（成功名單與逐檔失敗原因），並重新列出自訂內容。
+ * - 移除只出現在玩家自加的桌布與圖示集，hover／聚焦才顯示，
+ *   按下即移除、清掉舊報告並重新列出；不加確認步驟。
+ * - 文案全用語言系統既有鍵 cw.customize，43 種語言自動跟隨，
+ *   本頁不新增任何文案。customize.ts 邏輯不動。
  */
+
+const STYLE_CHOICES: IconStyle[] = ['auto', 'light', 'dark']
+
+/** 加入入口的四種來源，決定報告顯示在哪個分區下方。 */
+type AddSource = 'wallpaperFiles' | 'wallpaperFolder' | 'iconFolder' | 'iconZip'
+
+/** 圖示集預覽條的 App 次序（與主畫面相同），連同檔案命名用的名稱。 */
+const ICON_SLOTS: { role: AppIconRole; file: string }[] = [
+  { role: 'maps', file: 'maps' },
+  { role: 'music', file: 'music' },
+  { role: 'spotify', file: 'spotify' },
+  { role: 'podcasts', file: 'podcasts' },
+  { role: 'messages', file: 'messages' },
+  { role: 'phone', file: 'phone' },
+  { role: 'calendar', file: 'calendar' },
+  { role: 'settings', file: 'settings' },
+  { role: 'weather', file: 'weather' },
+  { role: 'reefer', file: 'reefer' },
+  { role: 'youtube', file: 'youtube' },
+  { role: 'youtubeMusic', file: 'youtube-music' },
+  { role: 'player', file: 'player' },
+  { role: 'safari', file: 'safari' },
+]
+
 export function Customize({ cw, settings, custom, refreshCustom }: PageProps) {
   const w = cw.customize
   const words = useWords()
-  // What the last add did, shown under the section it added to.
-  const [report, setReport] = useState<{ section: 'wallpapers' | 'icons'; added: Added } | null>(null)
-  // What's being added: its picker open, then (`adding`) its files being copied and checked, a spinner on it.
-  const [working, setWorking] = useState<Adding | null>(null)
-  const [adding, setAdding] = useState(false)
-  useEffect(() => onAdding(() => setAdding(true)), [])
+  const [report, setReport] = useState<{ section: 'wallpapers' | 'icons'; result: Added } | null>(null)
+  const [busySource, setBusySource] = useState<AddSource | null>(null)
+  const [copying, setCopying] = useState(false)
+
+  useEffect(() => onAdding(() => setCopying(true)), [])
   useScreenAt('home', GLOW.home, null)
+
   const look = settings.settings?.look
-  const choose = (change: Partial<Settings['look']>) => {
+  const saveLook = (change: Partial<Settings['look']>) => {
     const current = settings.settings
     if (current) void settings.update({ ...current, look: { ...current.look, ...change } })
   }
 
-  const add = async (what: Adding, adding: () => Promise<Added | null>) => {
-    if (working) return
-    setWorking(what)
-    setAdding(false)
+  const runAdd = async (source: AddSource, action: () => Promise<Added | null>) => {
+    if (busySource) return
+    setBusySource(source)
+    setCopying(false)
     try {
-      const added = await adding()
-      if (added) {
-        setReport({ section: what === 'wallpapers' || what === 'wallpaperFolder' ? 'wallpapers' : 'icons', added })
+      const result = await action()
+      if (result) {
+        setReport({
+          section: source === 'wallpaperFiles' || source === 'wallpaperFolder' ? 'wallpapers' : 'icons',
+          result,
+        })
         refreshCustom()
       }
     } catch (error) {
       console.error('Adding failed', error)
     } finally {
-      setWorking(null)
-      setAdding(false)
+      setBusySource(null)
+      setCopying(false)
     }
   }
-  const spinning = (what: Adding) => working === what && adding
-  const remove = async (removing: Promise<void>) => {
+  const spinning = (source: AddSource) => busySource === source && copying
+
+  const runRemove = async (action: Promise<void>) => {
     setReport(null)
-    await removing.catch((error: unknown) => console.error('Removing failed', error))
+    await action.catch((error: unknown) => console.error('Removing failed', error))
     refreshCustom()
   }
 
-  // The look the icons show in: the room's screen is dark, so Auto shows them dark here.
-  const shown = look?.iconStyle === 'light' ? 'light' : 'dark'
-  const wallpapers = [...BUILT_IN_WALLPAPERS, ...(custom?.wallpapers ?? []).map((x) => customWallpaper(x, FILES_BASE))]
-  const chosenWallpaper = look?.wallpaper ?? wallpapers[0]?.id
-  const names = list(
+  const shownLook: 'light' | 'dark' = look?.iconStyle === 'light' ? 'light' : 'dark'
+  const wallpapers = [
+    ...BUILT_IN_WALLPAPERS,
+    ...(custom?.wallpapers ?? []).map((entry) => customWallpaper(entry, FILES_BASE)),
+  ]
+  const activeWallpaper = look?.wallpaper ?? wallpapers[0]?.id
+  const fileNames = list(
     words,
-    ICON_FILES.map(([, file]) => file),
+    ICON_SLOTS.map((slot) => slot.file),
   )
 
   return (
     <Panel place="page" title={w.title} sub={w.sub}>
-      <Group title={w.wallpapers} place={4}>
-        <div className="cz-wallpapers">
-          {wallpapers.map((wallpaper) => (
-            <WallpaperTile
-              key={wallpaper.id}
-              wallpaper={wallpaper}
-              chosen={wallpaper.id === chosenWallpaper}
-              pair={Boolean(
-                wallpaper.variants.dark &&
-                wallpaper.variants.light &&
-                wallpaper.variants.dark !== wallpaper.variants.light,
-              )}
-              cw={cw}
-              choose={() => choose({ wallpaper: wallpaper.id })}
-              remove={wallpaper.id.startsWith('custom:') ? () => void remove(removeWallpaper(wallpaper.id)) : undefined}
-            />
-          ))}
-          <button
-            type="button"
-            className="cz-add"
-            disabled={working !== null}
-            aria-busy={spinning('wallpapers')}
-            onClick={() => void add('wallpapers', () => addWallpapers(false, w.pickWallpapers, w.images))}
-          >
-            {spinning('wallpapers') ? <span className="ob-spinner ob-row-spinner" /> : <span aria-hidden>+</span>}
-            {w.add}
-          </button>
-        </div>
-        <Row
-          title={w.addFolder}
-          link
-          accessory={spinning('wallpaperFolder') ? <Checking /> : undefined}
-          onClick={() => void add('wallpaperFolder', () => addWallpapers(true, w.pickWallpaperFolder, w.images))}
-        />
-      </Group>
-      {report?.section === 'wallpapers' && <AddReport report={report.added} cw={cw} />}
-      <p className="cz-note ob-in">{w.wallpapersNote}</p>
-      <Group title={w.icons} place={5}>
-        <IconSetRow
-          name={w.westplay}
-          icons={null}
-          chosen={!look?.iconSet}
-          shown={shown}
-          cw={cw}
-          choose={() => choose({ iconSet: null })}
-        />
-        {(custom?.iconSets ?? []).map((set) => (
-          <IconSetRow
-            key={set.name}
-            name={set.name}
-            icons={set}
-            chosen={look?.iconSet === set.name}
-            shown={shown}
-            cw={cw}
-            choose={() => choose({ iconSet: set.name })}
-            remove={() => void remove(removeIconSet(set.name))}
-          />
-        ))}
-        <Row
-          title={w.addFolder}
-          link
-          accessory={spinning('folder') ? <Checking /> : undefined}
-          onClick={() => void add('folder', () => addIconSet(false, w.pickFolder, w.zips))}
-        />
-        <Row
-          title={w.addZip}
-          link
-          accessory={spinning('zip') ? <Checking /> : undefined}
-          onClick={() => void add('zip', () => addIconSet(true, w.pickZip, w.zips))}
-        />
-      </Group>
-      {report?.section === 'icons' && <AddReport report={report.added} cw={cw} />}
-      <div className="cz-style ob-in" role="radiogroup" aria-label={w.style.title}>
-        <span>{w.style.title}</span>
-        <span className="cz-segments">
-          {STYLES.map((style) => (
+      <div className="cp-customize">
+        <section className="cp-customize-card" aria-label={w.wallpapers}>
+          <h2 className="cp-customize-heading">{w.wallpapers}</h2>
+          <div className="cp-customize-grid">
+            {wallpapers.map((wallpaper) => (
+              <WallpaperChoice
+                key={wallpaper.id}
+                wallpaper={wallpaper}
+                active={wallpaper.id === activeWallpaper}
+                cw={cw}
+                pick={() => saveLook({ wallpaper: wallpaper.id })}
+                remove={
+                  wallpaper.id.startsWith('custom:') ? () => void runRemove(removeWallpaper(wallpaper.id)) : undefined
+                }
+              />
+            ))}
             <button
-              key={style}
               type="button"
-              role="radio"
-              aria-checked={(look?.iconStyle ?? 'auto') === style}
-              onClick={() => choose({ iconStyle: style })}
+              className="cp-customize-add-tile"
+              disabled={busySource !== null}
+              aria-busy={spinning('wallpaperFiles')}
+              onClick={() => void runAdd('wallpaperFiles', () => addWallpapers(false, w.pickWallpapers, w.images))}
             >
-              {w.style[style]}
+              {spinning('wallpaperFiles') ? (
+                <span className="cp-customize-spinner" aria-hidden="true" />
+              ) : (
+                <span className="cp-customize-plus" aria-hidden="true">
+                  +
+                </span>
+              )}
+              <span>{w.add}</span>
             </button>
-          ))}
-        </span>
+          </div>
+          <ActionRow
+            label={w.addFolder}
+            busy={spinning('wallpaperFolder')}
+            act={() => void runAdd('wallpaperFolder', () => addWallpapers(true, w.pickWallpaperFolder, w.images))}
+          />
+        </section>
+        {report?.section === 'wallpapers' && <ReportCard result={report.result} cw={cw} />}
+        <p className="cp-customize-note">{w.wallpapersNote}</p>
+
+        <section className="cp-customize-card" aria-label={w.icons}>
+          <h2 className="cp-customize-heading">{w.icons}</h2>
+          <div className="cp-customize-sets">
+            <IconSetChoice
+              name={w.westplay}
+              set={null}
+              active={!look?.iconSet}
+              shownLook={shownLook}
+              cw={cw}
+              pick={() => saveLook({ iconSet: null })}
+            />
+            {(custom?.iconSets ?? []).map((set) => (
+              <IconSetChoice
+                key={set.name}
+                name={set.name}
+                set={set}
+                active={look?.iconSet === set.name}
+                shownLook={shownLook}
+                cw={cw}
+                pick={() => saveLook({ iconSet: set.name })}
+                remove={() => void runRemove(removeIconSet(set.name))}
+              />
+            ))}
+          </div>
+          <ActionRow
+            label={w.addFolder}
+            busy={spinning('iconFolder')}
+            act={() => void runAdd('iconFolder', () => addIconSet(false, w.pickFolder, w.zips))}
+          />
+          <ActionRow
+            label={w.addZip}
+            busy={spinning('iconZip')}
+            act={() => void runAdd('iconZip', () => addIconSet(true, w.pickZip, w.zips))}
+          />
+        </section>
+        {report?.section === 'icons' && <ReportCard result={report.result} cw={cw} />}
+
+        <div className="cp-customize-style" role="radiogroup" aria-label={w.style.title}>
+          <span className="cp-customize-style-title">{w.style.title}</span>
+          <span className="cp-customize-segments">
+            {STYLE_CHOICES.map((style) => (
+              <button
+                key={style}
+                type="button"
+                role="radio"
+                aria-checked={(look?.iconStyle ?? 'auto') === style}
+                onClick={() => saveLook({ iconStyle: style })}
+              >
+                {w.style[style]}
+              </button>
+            ))}
+          </span>
+        </div>
+        <p className="cp-customize-note">
+          {w.iconsNote.replace('{names}', fileNames)} {w.looksNote}
+        </p>
       </div>
-      <p className="cz-note ob-in">
-        {w.iconsNote.replace('{names}', names)} {w.looksNote}
-      </p>
     </Panel>
   )
 }
 
-function WallpaperTile({
+/** 一張桌布格：縮圖、名稱、淺深配對標記；自加的可移除。 */
+function WallpaperChoice({
   wallpaper,
-  chosen,
-  pair,
+  active,
   cw,
-  choose,
+  pick,
   remove,
 }: {
   wallpaper: Wallpaper
-  chosen: boolean
-  pair: boolean
-  cw: CompanionWords
-  choose(): void
+  active: boolean
+  cw: ResolvedCompanionWords
+  pick(): void
   remove?: () => void
 }) {
-  const src = wallpaper.variants.dark ?? wallpaper.variants.light
+  const paired = Boolean(
+    wallpaper.variants.dark && wallpaper.variants.light && wallpaper.variants.dark !== wallpaper.variants.light,
+  )
   return (
-    <div className="cz-wallpaper" data-chosen={chosen || undefined}>
-      <button type="button" className="cz-wallpaper-choose" aria-pressed={chosen} onClick={choose}>
-        <img src={src} alt="" loading="lazy" />
-        <span className="cz-wallpaper-name">{wallpaper.name}</span>
-        {pair && <span className="cz-wallpaper-pair">{cw.customize.pair}</span>}
+    <div className="cp-customize-tile" data-active={active || undefined}>
+      <button type="button" className="cp-customize-tile-pick" aria-pressed={active} onClick={pick}>
+        <span className="cp-customize-thumb">
+          <img src={wallpaper.variants.dark ?? wallpaper.variants.light} alt="" loading="lazy" />
+          {active && (
+            <span className="cp-customize-check" aria-hidden="true">
+              <CheckGlyph />
+            </span>
+          )}
+        </span>
+        <span className="cp-customize-tile-name" title={wallpaper.name}>
+          {wallpaper.name}
+        </span>
+        {paired && <span className="cp-customize-tile-pair">{cw.customize.pair}</span>}
       </button>
       {remove && (
         <button
           type="button"
-          className="cz-remove"
+          className="cp-customize-remove"
           aria-label={`${cw.customize.remove} ${wallpaper.name}`}
           onClick={remove}
         >
-          <RemoveGlyph />
+          <CrossGlyph />
         </button>
       )}
     </div>
   )
 }
 
-/** An icon set: its name, how many apps it has icons for, its icons in the look shown (WestPlay's where it
- * has none), and a tick when it's the one shown. */
-function IconSetRow({
+/** 一套圖示：名稱、已加入數目、圖示條（缺少的沿用內置並淡化）、選中勾；自加的可移除。 */
+function IconSetChoice({
   name,
-  icons,
-  chosen,
-  shown,
+  set,
+  active,
+  shownLook,
   cw,
-  choose,
+  pick,
   remove,
 }: {
   name: string
-  /** `null`: WestPlay's own. */
-  icons: IconSet | null
-  chosen: boolean
-  shown: 'light' | 'dark'
-  cw: CompanionWords
-  choose(): void
+  set: IconSet | null
+  active: boolean
+  shownLook: 'light' | 'dark'
+  cw: ResolvedCompanionWords
+  pick(): void
   remove?: () => void
 }) {
-  const own = icons ? Object.keys(icons.icons).length : ICON_FILES.length
   return (
-    <div className="ob-row cz-set" data-chosen={chosen || undefined}>
-      <button type="button" className="cz-set-choose" aria-pressed={chosen} onClick={choose}>
-        <span className="cz-set-text">
-          <span className="cz-set-head">
+    <div className="cp-customize-set" data-active={active || undefined}>
+      <button type="button" className="cp-customize-set-pick" aria-pressed={active} onClick={pick}>
+        <span className="cp-customize-set-text">
+          <span className="cp-customize-set-head">
             <b title={name}>{name}</b>
-            {icons && <span>{cw.customize.iconCount.replace('{n}', String(own))}</span>}
+            {set && <span>{cw.customize.iconCount.replace('{n}', String(Object.keys(set.icons).length))}</span>}
           </span>
-          <span className="cz-strip" aria-hidden>
-            {ICON_FILES.map(([role]) => {
-              const path = icons?.icons[role]?.[shown]
-              return (
+          <span className="cp-customize-strip" aria-hidden="true">
+            {ICON_SLOTS.map((slot) => {
+              const own = set?.icons[slot.role]?.[shownLook]
+              // The calendar's dark card is blank until the cab stamps the
+              // date on it, so in this strip it reads as a black tile; show
+              // its light card instead. A set's own calendar icon is shown
+              // as supplied.
+              const builtIn = appIcon(slot.role, slot.role === 'calendar' ? 'light' : shownLook)
+              const img = (
                 <img
-                  key={role}
-                  src={path ? customFile(path) : appIcon(role, shown)}
+                  src={own ? customFile(own) : builtIn}
                   alt=""
-                  data-own={!path || undefined}
+                  data-fallback={set && !own ? true : undefined}
                 />
+              )
+              // Stamp today's date on the built-in calendar card, as the
+              // cab does, so the tile is recognisable at strip size.
+              return slot.role === 'calendar' && !own ? (
+                <span key={slot.role} className="cp-customize-strip-cal">
+                  {img}
+                  <span>{new Date().getDate()}</span>
+                </span>
+              ) : (
+                <span key={slot.role} className="cp-customize-strip-slot">
+                  {img}
+                </span>
               )
             })}
           </span>
         </span>
-        <span className="cz-set-tick">{chosen && <Tick done />}</span>
+        <span className="cp-customize-set-check" aria-hidden="true">
+          {active && <CheckGlyph />}
+        </span>
       </button>
       {remove && (
-        <button type="button" className="cz-remove" aria-label={`${cw.customize.remove} ${name}`} onClick={remove}>
-          <RemoveGlyph />
+        <button
+          type="button"
+          className="cp-customize-remove cp-customize-remove-set"
+          aria-label={`${cw.customize.remove} ${name}`}
+          onClick={remove}
+        >
+          <CrossGlyph />
         </button>
       )}
     </div>
   )
 }
 
-/** What adding did: what was added, and each file left out, with why. */
-function AddReport({ report, cw }: { report: Added; cw: CompanionWords }) {
-  const w = cw.customize
-  const words = useWords()
+/** 卡片底部的加入入口行：文字加箭頭，複製檢查期間換轉圈。 */
+function ActionRow({ label, busy, act }: { label: string; busy: boolean; act(): void }) {
   return (
-    <Note tone={report.added.length ? 'calm' : 'bad'}>
-      <b>{report.added.length ? w.added.replace('{names}', list(words, report.added)) : w.nothingAdded}</b>
-      {report.problems.map((problem) => (
-        <span key={problem.file} className="cz-problem">
-          {problem.file}: {w.problems[problem.reason]}
+    <button type="button" className="cp-customize-action" aria-busy={busy} onClick={act}>
+      <span>{label}</span>
+      {busy ? (
+        <span className="cp-customize-spinner cp-customize-spinner-small" aria-hidden="true" />
+      ) : (
+        <span className="cp-customize-chevron" aria-hidden="true">
+          ›
         </span>
-      ))}
-    </Note>
+      )}
+    </button>
   )
 }
 
-function RemoveGlyph() {
+/** 加入報告：成功加入的名單，或未有加入；逐檔列出被略過的檔案與原因。 */
+function ReportCard({ result, cw }: { result: Added; cw: ResolvedCompanionWords }) {
+  const words = useWords()
+  const w = cw.customize
+  return (
+    <div className="cp-customize-report" data-tone={result.added.length ? 'calm' : 'bad'} aria-live="polite">
+      <b>{result.added.length ? w.added.replace('{names}', list(words, result.added)) : w.nothingAdded}</b>
+      {result.problems.map((problem) => (
+        <span key={problem.file} className="cp-customize-problem">
+          {problem.file}: {w.problems[problem.reason]}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+function CheckGlyph() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M5 12.5l4.5 4.5L19 7.5" />
+    </svg>
+  )
+}
+
+function CrossGlyph() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
       <path d="M8 8l8 8M16 8l-8 8" />

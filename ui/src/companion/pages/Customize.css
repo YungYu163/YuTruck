@@ -1,0 +1,561 @@
+/* YestPlay 自訂外觀頁（companion 重寫，第 2 批最後一頁）：
+   深 petrol 卡片、冰青邊框、大圓角＋右下小角，與熱身批及
+   Accounts／Tour 同一設計語言。美感前五項落地：
+   1. 雙色分工：琥珀只表示目前選用（桌布環與勾、圖示集左條與勾），
+      冰青只表示可按（加入格、入口行、分段選中、聚焦框），不混用。
+   2. 字體三級兩字重：分區標題 15px/650、名稱與入口 14px 左右、
+      說明與配對標記退灰小字。
+   3. 按下反饋：所有按鈕 :active 160ms 縮放，只用 transform。
+   4. 轉場：卡片入場 200ms 淡入加輕移，只用 transform/opacity；
+      不用 layout 動畫、不用 backdrop-filter 常駐模糊。
+   5. 卡片統一：同一圓角與間距、去硬邊框、靠間距分組。
+   class 一律 .cp-customize 前綴且本頁獨有，不掛 .cz-*／.ob-*，
+   不受 CSS 載入次序影響（LanguageSheet 教訓）。
+   舊 .cz-* 樣式留待樣式收尾批清理，本包不動 companion.css。 */
+
+.cp-customize {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cp-customize .cp-customize-card {
+  padding: 16px 18px 10px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 16px 16px 16px 5px;
+  background:
+    radial-gradient(360px 200px at 92% -20%, rgb(18 181 203 / 0.14), transparent 64%),
+    linear-gradient(160deg, rgb(6 45 59 / 0.92), rgb(3 25 35 / 0.92));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  color: var(--text);
+  animation: cp-customize-in 200ms ease both;
+}
+
+.cp-customize .cp-customize-card:nth-of-type(2) {
+  animation-delay: 45ms;
+}
+
+@keyframes cp-customize-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.cp-customize .cp-customize-heading {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: #fff;
+}
+
+/* ---------- 桌布網格 ---------- */
+
+.cp-customize .cp-customize-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 10px;
+}
+
+.cp-customize .cp-customize-tile {
+  position: relative;
+  min-width: 0;
+}
+
+.cp-customize .cp-customize-tile-pick,
+.cp-customize .cp-customize-add-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 160ms ease;
+}
+
+.cp-customize .cp-customize-tile-pick:active,
+.cp-customize .cp-customize-add-tile:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.cp-customize .cp-customize-tile-pick:focus-visible,
+.cp-customize .cp-customize-add-tile:focus-visible,
+.cp-customize .cp-customize-set-pick:focus-visible,
+.cp-customize .cp-customize-action:focus-visible,
+.cp-customize .cp-customize-segments button:focus-visible {
+  outline: 2px solid #8fe7f5;
+  outline-offset: 3px;
+  border-radius: 12px;
+}
+
+.cp-customize .cp-customize-thumb {
+  position: relative;
+  display: block;
+}
+
+.cp-customize .cp-customize-thumb img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 12px 12px 12px 4px;
+  background: rgb(8 56 72 / 0.55);
+  box-shadow: inset 0 0 0 1px rgb(125 225 242 / 0.18);
+  transition: box-shadow 200ms ease;
+}
+
+/* 目前選用＝琥珀環（目前狀態），不與可按的冰青混用。 */
+.cp-customize .cp-customize-tile[data-active] .cp-customize-thumb img {
+  box-shadow:
+    0 0 0 2px rgb(3 25 35),
+    0 0 0 4px #ffb703;
+}
+
+.cp-customize .cp-customize-check {
+  position: absolute;
+  right: 7px;
+  bottom: 7px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 99px;
+  background: #ffb703;
+  color: #2a1c00;
+  box-shadow: 0 4px 14px rgb(255 183 3 / 0.4);
+}
+
+.cp-customize .cp-customize-check svg,
+.cp-customize .cp-customize-set-check svg {
+  width: 14px;
+  height: 14px;
+}
+
+.cp-customize .cp-customize-tile-name {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cp-customize .cp-customize-tile-pair {
+  margin-top: -3px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-dim);
+}
+
+.cp-customize .cp-customize-add-tile {
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 16 / 9;
+  border: 1.5px dashed rgb(125 225 242 / 0.4);
+  border-radius: 12px 12px 12px 4px;
+  background: rgb(8 56 72 / 0.35);
+  font-size: 13px;
+  font-weight: 550;
+  color: #a5ecf7;
+}
+
+.cp-customize .cp-customize-add-tile:hover:not(:disabled) {
+  background: rgb(14 92 112 / 0.4);
+}
+
+.cp-customize .cp-customize-add-tile:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.cp-customize .cp-customize-plus {
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+/* ---------- 移除鈕（自加項目，hover／聚焦才顯示） ---------- */
+
+.cp-customize .cp-customize-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: rgb(10 60 78);
+  color: #c9f3fb;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.45);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 160ms ease,
+    transform 160ms ease,
+    background 160ms ease;
+}
+
+.cp-customize .cp-customize-remove svg {
+  width: 13px;
+  height: 13px;
+}
+
+.cp-customize .cp-customize-remove:hover {
+  background: #b3261e;
+  color: #fff;
+}
+
+.cp-customize .cp-customize-remove:active {
+  transform: scale(0.92);
+}
+
+.cp-customize .cp-customize-tile:hover .cp-customize-remove,
+.cp-customize .cp-customize-set:hover .cp-customize-remove,
+.cp-customize .cp-customize-remove:focus-visible {
+  opacity: 1;
+}
+
+/* 圖示集的移除鈕在行內右側，hover 時勾讓位。 */
+.cp-customize .cp-customize-remove-set {
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  box-shadow: none;
+}
+
+.cp-customize .cp-customize-remove-set:active {
+  transform: translateY(-50%) scale(0.92);
+}
+
+.cp-customize .cp-customize-set:has(.cp-customize-remove):hover .cp-customize-set-check {
+  opacity: 0;
+}
+
+/* ---------- 圖示集 ---------- */
+
+.cp-customize .cp-customize-sets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cp-customize .cp-customize-set {
+  position: relative;
+  border: 1px solid rgb(125 225 242 / 0.12);
+  border-radius: 14px 14px 14px 5px;
+  background: rgb(8 56 72 / 0.35);
+  transition: transform 180ms ease;
+}
+
+.cp-customize .cp-customize-set:hover {
+  transform: translateY(-1px);
+}
+
+/* 目前選用＝琥珀左條（目前狀態）。 */
+.cp-customize .cp-customize-set[data-active] {
+  box-shadow: inset 3px 0 0 #ffb703;
+}
+
+.cp-customize .cp-customize-set-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 11px 14px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 160ms ease;
+}
+
+.cp-customize .cp-customize-set-pick:active {
+  transform: scale(0.985);
+}
+
+.cp-customize .cp-customize-set-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.cp-customize .cp-customize-set-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.cp-customize .cp-customize-set-head b {
+  overflow: hidden;
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  color: #fff;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cp-customize .cp-customize-set-head span {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.cp-customize .cp-customize-strip {
+  display: flex;
+  gap: 3px;
+  overflow: hidden;
+}
+
+.cp-customize .cp-customize-strip img {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 18px;
+  aspect-ratio: 1;
+  border-radius: 5px;
+  object-fit: cover;
+}
+
+/* 集內缺少、沿用內置的圖示淡化，一眼分清自有與沿用。 */
+/* 每枚圖示一個槽，日曆槽疊今日日期。 */
+.cp-customize .cp-customize-strip-slot,
+.cp-customize .cp-customize-strip-cal {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 18px;
+  aspect-ratio: 1;
+}
+
+.cp-customize .cp-customize-strip-slot img,
+.cp-customize .cp-customize-strip-cal img {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+
+.cp-customize .cp-customize-strip-cal > span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #c0392b;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.cp-customize .cp-customize-strip img[data-fallback] {
+  opacity: 0.35;
+}
+
+.cp-customize .cp-customize-set-check {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  color: #ffb703;
+  transition: opacity 160ms ease;
+}
+
+.cp-customize .cp-customize-set-check svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* ---------- 加入入口行 ---------- */
+
+.cp-customize .cp-customize-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 11px 2px 9px;
+  border: 0;
+  border-top: 1px solid rgb(125 225 242 / 0.12);
+  background: none;
+  color: #a5ecf7;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 160ms ease;
+}
+
+.cp-customize .cp-customize-action:active {
+  transform: scale(0.985);
+}
+
+.cp-customize .cp-customize-chevron {
+  font-size: 18px;
+  line-height: 1;
+  color: rgb(165 236 247 / 0.65);
+}
+
+/* ---------- 報告與說明 ---------- */
+
+.cp-customize .cp-customize-report {
+  padding: 12px 16px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 14px 14px 14px 5px;
+  background: linear-gradient(160deg, rgb(6 45 59 / 0.92), rgb(3 25 35 / 0.92));
+  box-shadow: inset 3px 0 0 #ffb703;
+  font-size: 13.5px;
+  line-height: 1.5;
+  animation: cp-customize-in 200ms ease both;
+}
+
+.cp-customize .cp-customize-report[data-tone='bad'] {
+  box-shadow: inset 3px 0 0 #e5736b;
+}
+
+.cp-customize .cp-customize-report b {
+  display: block;
+  font-weight: 650;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+
+.cp-customize .cp-customize-problem {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.cp-customize .cp-customize-note {
+  margin: 0 4px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 圖示外觀分段 ---------- */
+
+.cp-customize .cp-customize-style {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 4px 0;
+}
+
+.cp-customize .cp-customize-style-title {
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text);
+}
+
+.cp-customize .cp-customize-segments {
+  display: flex;
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 3px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 99px;
+  background: rgb(8 56 72 / 0.5);
+}
+
+.cp-customize .cp-customize-segments button {
+  min-width: 56px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 99px;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 200ms ease,
+    color 200ms ease;
+}
+
+.cp-customize .cp-customize-segments button:active {
+  transform: scale(0.95);
+}
+
+/* 分段選中是可互動的選中狀態，用冰青（與琥珀的目前選用分工）。 */
+.cp-customize .cp-customize-segments button[aria-checked='true'] {
+  background: linear-gradient(160deg, #8fe7f5, #38c6dd);
+  color: #03222e;
+  font-weight: 650;
+  box-shadow: 0 6px 18px rgb(56 198 221 / 0.25);
+}
+
+/* ---------- 轉圈 ---------- */
+
+.cp-customize .cp-customize-spinner {
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: 99px;
+  border: 2.5px solid rgb(125 225 242 / 0.25);
+  border-top-color: #8fe7f5;
+  animation: cp-customize-spin 800ms linear infinite;
+}
+
+.cp-customize .cp-customize-spinner-small {
+  width: 16px;
+  height: 16px;
+  border-width: 2px;
+}
+
+@keyframes cp-customize-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cp-customize .cp-customize-card,
+  .cp-customize .cp-customize-report,
+  .cp-customize .cp-customize-tile-pick,
+  .cp-customize .cp-customize-add-tile,
+  .cp-customize .cp-customize-set,
+  .cp-customize .cp-customize-set-pick,
+  .cp-customize .cp-customize-action,
+  .cp-customize .cp-customize-segments button,
+  .cp-customize .cp-customize-remove {
+    animation: none;
+    transition: none;
+  }
+
+  .cp-customize .cp-customize-set:hover,
+  .cp-customize .cp-customize-tile-pick:active,
+  .cp-customize .cp-customize-add-tile:active:not(:disabled),
+  .cp-customize .cp-customize-set-pick:active,
+  .cp-customize .cp-customize-action:active,
+  .cp-customize .cp-customize-segments button:active {
+    transform: none;
+  }
+
+  .cp-customize .cp-customize-remove-set:active {
+    transform: translateY(-50%);
+  }
+}
