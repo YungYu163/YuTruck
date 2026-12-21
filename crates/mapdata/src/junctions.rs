@@ -1,15 +1,14 @@
-//! The ways a GPS route takes through junctions. The game's route is a chain of map nodes; between two
-//! that are ends of the same prefab (a junction, a roundabout, a lane-closing stretch), the way is the
-//! prefab's own lanes (its navigation curves, [`Prefab::path`]): round a roundabout the way traffic goes,
-//! through a junction along its turning lane. Only the sectors the route crosses are read, so a new route
-//! is resolved in a moment.
+//! 路線穿過路口的方式。遊戲的路線是一串地圖節點；相鄰兩節點若同屬一個
+//! prefab（路口、圓環、車道收窄段），中間走的是 prefab 自身的導航車道：
+//! 繞圓環順車流方向、過路口沿轉向車道。只讀路線經過的 sector，新路線可
+//! 即時解析。
 //!
-//! Each junction where the route has a choice also gets its turn ([`Maneuver`]), in the terms the game's
-//! own voice navigation uses: turn, keep or exit left or right, U-turn, a roundabout's exit.
+//! 每個有選擇的路口另給轉向指示（[`Maneuver`]），用詞跟隨遊戲語音導航：
+//! 轉彎、靠左／靠右、出口、掉頭、圓環第 N 出口。
 //!
-//! The game's route runs on its roads' lines, which on a road drawn as two carriageways (a motorway) is its
-//! central reservation: each node gets how far to move it across, onto the side it drives ([`on_the_road`]),
-//! and the ways through junctions end there.
+//! 遊戲路線沿道路中心線走，雙 carriageway 道路（高速公路）上即中央分隔帶；
+//! 因此每節點另計橫向偏移，把路線移到實際行駛的一側，路口車道兩端亦接
+//! 到偏移後的位置。
 
 use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
@@ -26,15 +25,15 @@ use crate::surface::{
 };
 use crate::world::{self, Definitions, MapError, Prefabs};
 
-/// A map node of a route: its uid and where it is.
 #[derive(Clone, Copy, Debug)]
+/// 路線上的地圖節點：uid 與位置。
 pub struct RouteNode {
     pub uid: u64,
     pub position: Point,
 }
 
-/// A way the route turns at a junction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 路線在路口的轉向種類。
 pub enum Turn {
     SlightLeft,
     Left,
@@ -43,18 +42,15 @@ pub enum Turn {
     Right,
     SharpRight,
     UTurn,
-    /// Where the road forks: the side of it to keep to.
     KeepLeft,
     KeepRight,
-    /// Off a bigger road, onto a lesser one leaving it (a motorway's exit).
     ExitLeft,
     ExitRight,
-    /// Round a roundabout, out at its `n`th exit (counted from the way in, the way traffic goes).
     Roundabout(u8),
 }
 
 impl Turn {
-    /// Its name, as the page knows it (`"keep-left"`, `"roundabout"`…).
+    /// 頁面認識的名稱字串。
     pub fn name(self) -> &'static str {
         match self {
             Self::SlightLeft => "slight-left",
@@ -73,64 +69,156 @@ impl Turn {
     }
 }
 
-/// The route's turn at a junction: which, and how far it turns (degrees from the way in to the way out,
-/// right positive: for drawing a roundabout's exit where it is).
 #[derive(Clone, Copy, Debug, PartialEq)]
+/// 路口轉向：種類與轉角（度，右正），供繪製圓環出口位置。
 pub struct Maneuver {
     pub turn: Turn,
     pub angle: f32,
 }
 
-/// The way the route takes through one junction: from the node at index `span` of the route to the next,
-/// its points (metres, x z, starting and ending right on the two nodes), and its turn there if it has a
-/// choice.
 #[derive(Clone, Debug, PartialEq)]
+/// 路線穿過一個路口的方式：起點在路線中的索引、車道點列、轉向指示。
 pub struct Junction {
     pub span: usize,
     pub path: Vec<Point>,
     pub maneuver: Option<Maneuver>,
 }
 
-/// What the route takes from the game's files: the way through each junction it crosses, and where it runs
-/// across its roads.
 #[derive(Clone, Debug, Default, PartialEq)]
+/// 由遊戲檔案解析出的路線資料：各路口走法、橫向偏移、道路走向。
 pub struct Ways {
     pub junctions: Vec<Junction>,
-    /// For each node of the route on a road (its index), how far to the right of the way the route goes the
-    /// route runs there, metres (only those off the road's line).
     pub shifts: Vec<(usize, f32)>,
-    /// The way of each node's roads, either way along them: what a route planned here has no word of, and the game's
-    /// route has.
     pub forward: Vec<Point>,
 }
 
-/// The game's files (with the map mods the player plays), the map they're read for, and the definitions the
-/// junctions need, read once.
+/// 轉向判定門檻（度）：直行、匝道分岔、微轉、一般轉彎、急轉。
+/// SHARP（165 度）同時是圓環原路折返判定為掉頭的門檻，語意不可更動。
+const STRAIGHT_LIMIT: f32 = 20.0;
+const FORK_OTHER_LIMIT: f32 = 25.0;
+const FORK_TAKEN_LIMIT: f32 = 50.0;
+const SLIGHT_LIMIT: f32 = 45.0;
+const PLAIN_TURN_LIMIT: f32 = 135.0;
+const SHARP: f32 = 165.0;
+
+/// 路線在 prefab 內由 `from` 入、`to` 出的轉向指示；無選擇或直行時為 `None`。
+///
+/// 圓環須同時滿足 prefab 有環且路線車道鏈實際行經環上（`chain_rounds_ring`），
+/// 其他位置的迴圈不算；經圓環原路折返（轉角達 SHARP）報掉頭，不報出口編號。
+/// 其餘情況按轉角分級；另有直行去路時屬分岔，再以車道數分出口／靠邊／無指示。
+pub fn maneuver(prefab: &Prefab, from: usize, to: usize) -> Option<Maneuver> {
+    let (chain, taken) = prefab.lanes(from, to)?;
+    let ways: Vec<(usize, f32)> = (0..prefab.nodes.len())
+        .filter(|&end| end != from && end != to)
+        .filter_map(|end| prefab.lanes(from, end).map(|(_, length)| (end, length)))
+        .collect();
+    if ways.is_empty() {
+        return None;
+    }
+    let way_in = prefab.nodes[from].direction;
+    let turn_to = |end: usize| turn_degrees(way_in, prefab.nodes[end].direction.map(|d| -d));
+    let angle = turn_to(to);
+    if prefab.has_ring() && chain_rounds_ring(prefab, &chain) {
+        if angle.abs() >= SHARP {
+            return Some(Maneuver { turn: Turn::UTurn, angle });
+        }
+        let nearer = ways.iter().filter(|&&(_, length)| length < taken).count();
+        return Some(Maneuver { turn: Turn::Roundabout((nearer + 1).min(u8::MAX as usize) as u8), angle });
+    }
+    let other = ways
+        .iter()
+        .map(|&(end, _)| (end, turn_to(end)))
+        .filter(|&(_, other)| other.abs() < FORK_OTHER_LIMIT)
+        .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
+    let turn = match (angle.abs(), other) {
+        (taken_angle, Some((other, _))) if taken_angle < FORK_TAKEN_LIMIT => {
+            let ends = (prefab.nodes[to].position, prefab.nodes[other].position);
+            let across = (ends.0[0] - ends.1[0]) * -way_in[1] + (ends.0[1] - ends.1[1]) * way_in[0];
+            let right = if across.abs() > 0.5 { across > 0.0 } else { angle > turn_to(other) };
+            let lanes = |end: usize| prefab.nodes[end].curves_out.len();
+            match (lanes(to).cmp(&lanes(other)), right) {
+                (Ordering::Less, true) => Turn::ExitRight,
+                (Ordering::Less, false) => Turn::ExitLeft,
+                (Ordering::Greater, _) => return None,
+                (Ordering::Equal, true) => Turn::KeepRight,
+                (Ordering::Equal, false) => Turn::KeepLeft,
+            }
+        }
+        (a, _) if a < STRAIGHT_LIMIT => return None,
+        (a, _) if a < SLIGHT_LIMIT => {
+            if angle > 0.0 {
+                Turn::SlightRight
+            } else {
+                Turn::SlightLeft
+            }
+        }
+        (a, _) if a < PLAIN_TURN_LIMIT => {
+            if angle > 0.0 {
+                Turn::Right
+            } else {
+                Turn::Left
+            }
+        }
+        (a, _) if a < SHARP => {
+            if angle > 0.0 {
+                Turn::SharpRight
+            } else {
+                Turn::SharpLeft
+            }
+        }
+        _ => Turn::UTurn,
+    };
+    Some(Maneuver { turn, angle })
+}
+
+/// 路線車道鏈是否實際行經環：鏈上任一車道能沿 `next` 回到自身。
+fn chain_rounds_ring(prefab: &Prefab, chain: &[usize]) -> bool {
+    chain.iter().any(|&start| {
+        let mut seen = vec![false; prefab.curves.len()];
+        let mut stack: Vec<usize> = prefab.curves.get(start).map(|c| c.next.clone()).unwrap_or_default();
+        while let Some(curve) = stack.pop() {
+            if curve == start {
+                return true;
+            }
+            if seen.get(curve).copied().unwrap_or(true) {
+                continue;
+            }
+            seen[curve] = true;
+            if let Some(next) = prefab.curves.get(curve) {
+                stack.extend(next.next.iter().copied());
+            }
+        }
+        false
+    })
+}
+
+/// 由一個方向轉到另一方向的帶號角度（度，右正；x 東、z 南）。
+fn turn_degrees(from: Point, to: Point) -> f32 {
+    let cross = from[0] * to[1] - from[1] * to[0];
+    let dot = from[0] * to[0] + from[1] * to[1];
+    cross.atan2(dot).to_degrees()
+}
+
+/// 遊戲檔案、地圖名與解析路口所需的定義，開啟時一次讀好。
 pub struct Junctions {
-    files: GameFiles,
-    map: String,
-    definitions: Definitions,
-    looks: Looks,
+    game_files: GameFiles,
+    map_name: String,
+    defs: Definitions,
+    road_looks: Looks,
 }
 
 impl Junctions {
-    /// Opens the game installed in `dir` (the folder with `base.scs`), for its base map `map` (`europe`, `usa`).
     pub fn open(dir: &Path, map: &str) -> Result<Self, FileError> {
         Self::new(GameFiles::open(dir)?, map)
     }
 
-    /// The map `map` (`europe`, or a standalone map mod's) as `files` have it: the game with the map mods the
-    /// player plays mounted over it, as the map the cab shows was built from, so their junctions are found.
     pub fn new(files: GameFiles, map: &str) -> Result<Self, FileError> {
         let definitions = world::load_definitions(&files)?;
         let looks = surface::road_looks(&files);
-        Ok(Self { files, map: map.to_owned(), definitions, looks })
+        Ok(Self { game_files: files, map_name: map.to_owned(), defs: definitions, road_looks: looks })
     }
 
-    /// The way through each prefab the route `nodes` crosses (each pair of consecutive nodes that are ends
-    /// of one prefab), and its turn there; and where the route runs across its roads.
     pub fn junctions(&self, nodes: &[RouteNode]) -> Result<Ways, MapError> {
-        // Every sector a node is in, and those around it (a prefab and its nodes may lie in different ones).
         let sectors: BTreeSet<(i32, i32)> = nodes
             .iter()
             .flat_map(|node| {
@@ -138,7 +226,7 @@ impl Junctions {
                 (x - 1..=x + 1).flat_map(move |x| (z - 1..=z + 1).map(move |z| (x, z)))
             })
             .collect();
-        let map = world::load_sectors(&self.files, &self.map, &sectors)?;
+        let map = world::load_sectors(&self.game_files, &self.map_name, &sectors)?;
         let mut prefabs_at: HashMap<u64, Vec<usize>> = HashMap::new();
         for (index, item) in map.items.iter().enumerate() {
             if let ItemData::Prefab { nodes, .. } = &item.data {
@@ -147,12 +235,9 @@ impl Junctions {
                 }
             }
         }
-        let mut prefabs = Prefabs::new(&self.files, &self.definitions);
-        let shifted = shifted_nodes(&map, &self.definitions, &self.looks, &mut prefabs, &prefabs_at, nodes);
+        let mut prefabs = Prefabs::new(&self.game_files, &self.defs);
+        let shifted = resolve_offsets(&map, &self.defs, &self.road_looks, &mut prefabs, &prefabs_at, nodes);
         let mut junctions = Vec::new();
-        // The junctions whose way is its lanes, never the road's line, and where along the way (a share of its length,
-        // first and last) the line is exactly on them: where it passes a barrier (a toll booth, a border gate: the one it
-        // drives through), there; where trucks are kept to lanes of their own with no barrier on them, the middle.
         let mut on_lanes: HashMap<usize, [f32; 2]> = HashMap::new();
         for (span, pair) in nodes.windows(2).enumerate() {
             let (from, to) = (pair[0], pair[1]);
@@ -177,7 +262,7 @@ impl Junctions {
                 let placed: Vec<Point> = path.iter().map(|&p| placement.place(p)).collect();
                 let barriers = prefab
                     .lanes(own(a), own(b))
-                    .and_then(|(chain, _)| barriers_along(prefab, &chain, &path, &self.definitions.barriers));
+                    .and_then(|(chain, _)| barrier_span(prefab, &chain, &path, &self.defs.barriers));
                 if let Some(along) = barriers {
                     on_lanes.insert(span, along);
                 } else if prefab.trucks_kept_apart(own(a), own(b)) {
@@ -187,8 +272,6 @@ impl Junctions {
                 break;
             }
         }
-        // Each way through a junction ends where the route runs on the roads there; between two junctions,
-        // on the way in's end (the lanes of the one meet the other's).
         let ends: HashMap<usize, Point> =
             junctions.iter().map(|junction| (junction.span + 1, junction.path[junction.path.len() - 1])).collect();
         let starts: HashMap<usize, Point> =
@@ -202,19 +285,13 @@ impl Junctions {
         };
         for junction in &mut junctions {
             let (start, end) = (shifted[junction.span], shifted[junction.span + 1]);
-            // Through a toll plaza or a border, turning or not: on its lanes at the booth or gate it drives through
-            // (owner 2026-11-11: the game's route went to a gate on the right, ours straight through between the booths,
-            // at Edirne, then south of Innsbruck, where no booth is the trucks' own: the barrier on the way tells it).
             if let Some(&along) = on_lanes.get(&junction.span) {
-                junction.path = onto_ends_from_lanes(&junction.path, at(junction.span), at(junction.span + 1), along);
+                junction.path = blend_from_lane_span(&junction.path, at(junction.span), at(junction.span + 1), along);
                 continue;
             }
             junction.path = match (junction.maneuver, start, end) {
-                // Straight on (no turn to make: on along a motorway past its exit, through a lane closing),
-                // between roads: on along them, as the road would run, not along whichever lane the
-                // junction's way takes (a lane leaning towards the exit and back).
-                (None, Some((from, _, leaving)), Some((to, _, arriving))) => hermite(from, leaving, to, arriving),
-                _ => onto_ends(&junction.path, at(junction.span), at(junction.span + 1)),
+                (None, Some((from, _, leaving)), Some((to, _, arriving))) => straight_curve(from, leaving, to, arriving),
+                _ => blend_to_endpoints(&junction.path, at(junction.span), at(junction.span + 1)),
             };
         }
         let shifts = shifted
@@ -230,53 +307,48 @@ impl Junctions {
     }
 }
 
-/// Less than this between a road's two surfaces is them meeting, metres: one asphalt (the gaps the game's looks have are none
-/// or from 0.3 m).
-const ONE_ASPHALT: f64 = 0.05;
+/// 道路兩幅路面間距小於此值（米）視為同一幅瀝青。
+const MERGED_GAP: f64 = 0.05;
 
-/// A road a route is on: its surface, its two directions' lanes ([`lanes::directions_of`]), and whether the route goes along
-/// it.
 #[derive(Clone, Copy)]
-struct OnRoad<'a> {
-    section: &'a Section,
-    ways: Option<Carriageways>,
-    along: bool,
+/// 路線所在的一段道路：橫切面、兩方向車道、路線是否順其走向。
+struct RoadAtNode<'a> {
+    cross_section: &'a Section,
+    directions: Option<Carriageways>,
+    with_flow: bool,
 }
 
-/// How far out of a road's line the middles of its two `ways` lie, its right's and its left's; `None` for a road one way. On
-/// two surfaces with a gap between (separate asphalt), each one's middle, not the lanes leading on, which lean left past an
-/// exit, where trucks never drive (owner 2026-10-31). On one surface, each way's lanes: a truck drives on its side of the
-/// road, not down its middle (owner 2026-11-01), and a route down its middle jogs to them at every junction.
-fn ways_apart(section: &Section, ways: Option<Carriageways>) -> Option<[f32; 2]> {
-    let ways = ways?;
-    let gap = section.inner.filter(|inner| inner[0] + inner[1] >= ONE_ASPHALT);
-    Some(gap.map_or([ways.right, -ways.left], |inner| {
-        [((inner[0] + section.outer[0]) / 2.0) as f32, ((inner[1] + section.outer[1]) / 2.0) as f32]
+/// 兩方向車道中線離道路中心線的橫向距離；單向道路為 `None`。
+/// 兩幅路面有間隔時取各幅中線，同一幅時取各方向車道中線。
+fn carriageway_offsets(cross: &Section, dirs: Option<Carriageways>) -> Option<[f32; 2]> {
+    let dirs = dirs?;
+    let gap = cross.inner.filter(|inner| inner[0] + inner[1] >= MERGED_GAP);
+    Some(gap.map_or([dirs.right, -dirs.left], |inner| {
+        [((inner[0] + cross.outer[0]) / 2.0) as f32, ((inner[1] + cross.outer[1]) / 2.0) as f32]
     }))
 }
 
-/// How far right of the way it goes a route on a road runs: on its own way ([`ways_apart`]), and on a road one way, on the
-/// middle of its surface as the map draws it. Going `along` the road or against it; `keeps_right`: the side traffic keeps
-/// to, which says which of its two ways it drives.
-fn on_the_road(section: &Section, ways: Option<Carriageways>, along: bool, keeps_right: bool) -> f32 {
-    match (ways_apart(section, ways), keeps_right, along) {
+/// 路線在道路上離中心線多遠（向行駛方向右方為正）：
+/// 雙向分幅取自己一側，單向取路面中線。
+fn lateral_offset(cross: &Section, dirs: Option<Carriageways>, with_flow: bool, keeps_right: bool) -> f32 {
+    match (carriageway_offsets(cross, dirs), keeps_right, with_flow) {
         (Some([right, _]), true, true) => right,
         (Some([_, left]), true, false) => left,
         (Some([_, left]), false, true) => -left,
         (Some([right, _]), false, false) => -right,
         (None, ..) => {
-            let middle = ((section.outer[0] - section.outer[1]) / 2.0) as f32;
-            if along { middle } else { -middle }
+            let middle = ((cross.outer[0] - cross.outer[1]) / 2.0) as f32;
+            if with_flow { middle } else { -middle }
         }
     }
 }
 
-/// Where the route runs at each of its nodes, how far that is to the right of the way it goes, and that
-/// way: on a road, as [`on_the_road`] says; at a node with no road (between two junctions), as on a
-/// road: on the lanes it drives, taken from the junctions' own lanes: those both leading on where it goes,
-/// into the junction ahead, and having come from where it came, out of the junction behind; or those of
-/// either, if they have none in common; with none driven, the middle of the road's. `None` where nothing says.
-fn shifted_nodes(
+/// 路段兩端橫向位置差在此內（米）視為同一條車道。
+const LANE_MATCH_TOL: f32 = 1.0;
+
+/// 逐節點解析路線實際位置、右偏距離與行駛方向：
+/// 在道路上按路面規則，夾在兩路口之間則按兩端車道推算。
+fn resolve_offsets(
     map: &world::Map,
     definitions: &Definitions,
     looks: &Looks,
@@ -284,9 +356,6 @@ fn shifted_nodes(
     prefabs_at: &HashMap<u64, Vec<usize>>,
     nodes: &[RouteNode],
 ) -> Vec<Option<(Point, f32, Point)>> {
-    // The lanes a way through a junction drives at its end `at` (a node of the route), to or from the
-    // route's node `other`, in the world; and the road's lanes there if it's one road both ways (traffic
-    // each way, no central reservation between: lanes::carriageways_at).
     let mut driven = |at: usize, other: usize, entering: bool| -> (Vec<Point>, Vec<Point>) {
         let (Some(here), Some(there)) = (nodes.get(at).map(|n| n.uid), nodes.get(other).map(|n| n.uid)) else {
             return Default::default();
@@ -322,15 +391,13 @@ fn shifted_nodes(
             _ => None,
         })
         .collect();
-    // The road between two consecutive nodes.
-    let road = |from: usize, to: usize| -> Option<OnRoad> {
+    let road = |from: usize, to: usize| -> Option<RoadAtNode> {
         let (a, b) = (nodes.get(from)?.uid, nodes.get(to)?.uid);
         let (index, along) =
             roads.get(&(a, b)).map(|&road| (road, true)).or_else(|| roads.get(&(b, a)).map(|&road| (road, false)))?;
         let ItemData::Road { look, .. } = &map.items[index].data else { return None };
-        Some(OnRoad { section: sections.get(&index)?, ways: looks.get(*look).and_then(|look| look.ways), along })
+        Some(RoadAtNode { cross_section: sections.get(&index)?, directions: looks.get(*look).and_then(|look| look.ways), with_flow: along })
     };
-    // The way the route goes at a node: the node's (its roads') way, or against it.
     let way_at = |index: usize, along: Option<bool>| -> Option<Point> {
         let forward = geometry::node_forward(map.nodes.get(&nodes[index].uid)?);
         let along = along.unwrap_or_else(|| {
@@ -340,23 +407,20 @@ fn shifted_nodes(
         });
         Some(if along { forward } else { [-forward[0], -forward[1]] })
     };
-    // How far right of a node's line, facing the way the route goes there, lanes lie.
     let across = |index: usize, way: Point, lanes: &[Point]| -> Vec<f32> {
         let line = nodes[index].position;
         lanes.iter().map(|lane| lanes::right_of(way, [lane[0] - line[0], lane[1] - line[1]])).collect()
     };
-    // Each node's way, its road, the middle of the lanes driven there, and of one road both ways there.
     let found: Vec<_> = (0..nodes.len())
         .map(|index| {
             let on_road = road(index, index + 1).map(|road| (road, index, index + 1)).or_else(|| {
                 index.checked_sub(1).and_then(|before| road(before, index).map(|road| (road, before, index)))
             });
-            // The stretch the node is on: a road from `first` to `last`, or the node alone.
             let (on, first, last) = match on_road {
                 Some((on, first, last)) => (Some(on), first, last),
                 None => (None, index, index),
             };
-            let along = on.map(|on| on.along);
+            let along = on.map(|on| on.with_flow);
             let way = way_at(index, along)?;
             let (ahead_way, behind_way) = (way_at(last, along)?, way_at(first, along)?);
             let (ahead, ahead_road) = driven(last, last + 1, true);
@@ -365,19 +429,17 @@ fn shifted_nodes(
             let (ahead, behind) = (across(last, ahead_way, &ahead), across(first, behind_way, &behind));
             let road_both_ways = [across(last, ahead_way, &ahead_road), across(first, behind_way, &behind_road)];
             let both: Vec<f32> =
-                ahead.iter().copied().filter(|a| behind.iter().any(|b| (a - b).abs() < SAME_LANE)).collect();
+                ahead.iter().copied().filter(|a| behind.iter().any(|b| (a - b).abs() < LANE_MATCH_TOL)).collect();
             let middle = |lanes: &[f32]| (!lanes.is_empty()).then(|| lanes.iter().sum::<f32>() / lanes.len() as f32);
             let driven = middle(&both).or_else(|| middle(&ahead)).or_else(|| middle(&behind));
             Some((way, on, driven, road_both_ways.iter().find_map(|lanes| middle(lanes))))
         })
         .collect();
-    // The side traffic keeps to at each node of a road whose ways run apart, by the side the lanes driven lie on (the UK's
-    // and Ireland's roads are the same looks); where no junction near says, as at the nearest node that does.
     let says: Vec<Option<bool>> = found
         .iter()
         .map(|node| {
             let (_, on, lanes, _) = node.as_ref()?;
-            on.filter(|on| ways_apart(on.section, on.ways).is_some())?;
+            on.filter(|on| carriageway_offsets(on.cross_section, on.directions).is_some())?;
             lanes.map(|lanes| lanes >= 0.0)
         })
         .collect();
@@ -391,12 +453,11 @@ fn shifted_nodes(
         .map(|(index, node)| {
             let (_, on, lanes, both_ways) = node.as_ref()?;
             match on {
-                Some(on) => Some(on_the_road(on.section, on.ways, on.along, keeps_right(index))),
+                Some(on) => Some(lateral_offset(on.cross_section, on.directions, on.with_flow, keeps_right(index))),
                 None => lanes.or(*both_ways),
             }
         })
         .collect();
-    // How far off its lanes a route runs on a road, where a junction's lanes meet them.
     let off_lanes: Vec<Option<f32>> = found
         .iter()
         .zip(&shifts)
@@ -406,9 +467,6 @@ fn shifted_nodes(
             Some((*shift)? - (*lanes)?)
         })
         .collect();
-    // A node between two junctions, on a carriageway: as far off the lanes as the roads either side of the junctions run,
-    // going over from one to the other along the way, so the line doesn't step across in a short piece (ProMods joins its
-    // roads by 6.6 m pieces).
     let between_junctions = |node: usize| matches!(found[node], Some((_, None, _, None)));
     let off_between = |index: usize| -> f32 {
         let before = (0..index).rev().find(|&node| !between_junctions(node));
@@ -432,145 +490,15 @@ fn shifted_nodes(
         .collect()
 }
 
-/// Lanes this close across their road (metres) at its two ends are the same lane (a lane is 4.5 m).
-const SAME_LANE: f32 = 1.0;
-
-/// The game's road curve from `from` (leaving along `leaving`) to `to` (arriving along `arriving`): a cubic
-/// Hermite curve with tangents as long as the distance between them (geometry::road_curve), a point about
-/// every 8 m.
-fn hermite(from: Point, leaving: Point, to: Point, arriving: Point) -> Vec<Point> {
+/// 直行穿過路口時的 Hermite 曲線：切線長等於兩端距離，約每 8 米一點。
+fn straight_curve(from: Point, leaving: Point, to: Point, arriving: Point) -> Vec<Point> {
     let length = distance(from, to);
     let segments = (length / 8.0).ceil().clamp(1.0, 64.0) as usize;
     (0..=segments).map(|i| geometry::hermite(from, leaving, to, arriving, length, i as f32 / segments as f32)).collect()
 }
 
-/// Below this (degrees, either way), a way out of a junction goes on straight.
-const STRAIGHT: f32 = 20.0;
-/// A fork: the way the route doesn't take goes on within this of straight, and the route's within
-/// `FORK_TAKEN` (a slip road leaves its motorway at an angle).
-const FORK_OTHER: f32 = 25.0;
-const FORK_TAKEN: f32 = 50.0;
-const SLIGHT: f32 = 45.0;
-const TURN: f32 = 135.0;
-const SHARP: f32 = 165.0;
-
-/// The route's turn through `prefab`, in at its node `from` and out at `to`; `None` where there's nothing
-/// to do: no choice there (a bend, a lane closing, a one-way piece: only the one way on from where it
-/// comes in), or the road simply goes on (straight through a crossing, on along a motorway past an exit).
-///
-/// - A roundabout (lanes running in a loop, and the route actually rounds it): out at the exit it
-///   reaches in turn, the exits nearer along the ring counted first; back out the way it came
-///   (angle at least `SHARP`) is a U-turn, not a roundabout exit.
-/// - Otherwise by how far the way out turns from the way in. Where another way goes on straight too, it's
-///   a fork: an exit where the way taken has fewer lanes than the one going on (a motorway's slip road),
-///   nothing where it has more (the motorway, past its exit), else kept to on its side (the side of its
-///   end across the way in). Otherwise a slight, plain or sharp turn, or back the way it came; straight on
-///   is nothing to do.
-pub fn maneuver(prefab: &Prefab, from: usize, to: usize) -> Option<Maneuver> {
-    let (chain, taken) = prefab.lanes(from, to)?;
-    let ways: Vec<(usize, f32)> = (0..prefab.nodes.len())
-        .filter(|&end| end != from && end != to)
-        .filter_map(|end| prefab.lanes(from, end).map(|(_, length)| (end, length)))
-        .collect();
-    if ways.is_empty() {
-        return None;
-    }
-    // A prefab node's direction points into the prefab: the way in at the node the route comes in at, and
-    // back against the way out at the others.
-    let way_in = prefab.nodes[from].direction;
-    let turn_to = |end: usize| signed_angle(way_in, prefab.nodes[end].direction.map(|d| -d));
-    let angle = turn_to(to);
-    // 圓環判定須同時滿足：prefab 有環、且路線實際行經環上車道（其他位置的
-    // 迴圈——停車場、貨場掉頭圈——不算圓環）。經圓環原路折返（出口方向與
-    // 來路相差達 SHARP）司機要做的是掉頭，報 UTurn 不報「圓環第 N 出口」。
-    if prefab.has_ring() && chain_rounds_ring(prefab, &chain) {
-        if angle.abs() >= SHARP {
-            return Some(Maneuver { turn: Turn::UTurn, angle });
-        }
-        let nearer = ways.iter().filter(|&&(_, length)| length < taken).count();
-        return Some(Maneuver { turn: Turn::Roundabout((nearer + 1).min(u8::MAX as usize) as u8), angle });
-    }
-    let other = ways
-        .iter()
-        .map(|&(end, _)| (end, turn_to(end)))
-        .filter(|&(_, other)| other.abs() < FORK_OTHER)
-        .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()));
-    let turn = match (angle.abs(), other) {
-        (taken_angle, Some((other, _))) if taken_angle < FORK_TAKEN => {
-            // Which side of the other way the route's end lies, across the way in.
-            let ends = (prefab.nodes[to].position, prefab.nodes[other].position);
-            let across = (ends.0[0] - ends.1[0]) * -way_in[1] + (ends.0[1] - ends.1[1]) * way_in[0];
-            let right = if across.abs() > 0.5 { across > 0.0 } else { angle > turn_to(other) };
-            let lanes = |end: usize| prefab.nodes[end].curves_out.len();
-            match (lanes(to).cmp(&lanes(other)), right) {
-                (Ordering::Less, true) => Turn::ExitRight,
-                (Ordering::Less, false) => Turn::ExitLeft,
-                (Ordering::Greater, _) => return None,
-                (Ordering::Equal, true) => Turn::KeepRight,
-                (Ordering::Equal, false) => Turn::KeepLeft,
-            }
-        }
-        (a, _) if a < STRAIGHT => return None,
-        (a, _) if a < SLIGHT => {
-            if angle > 0.0 {
-                Turn::SlightRight
-            } else {
-                Turn::SlightLeft
-            }
-        }
-        (a, _) if a < TURN => {
-            if angle > 0.0 {
-                Turn::Right
-            } else {
-                Turn::Left
-            }
-        }
-        (a, _) if a < SHARP => {
-            if angle > 0.0 {
-                Turn::SharpRight
-            } else {
-                Turn::SharpLeft
-            }
-        }
-        _ => Turn::UTurn,
-    };
-    Some(Maneuver { turn, angle })
-}
-
-/// 路線車道鏈是否實際行經環：鏈上任一車道能沿 `next` 回到自身（在 directed
-/// cycle 上）。prefab 其他位置有迴圈但路線沒走，不算圓環。
-fn chain_rounds_ring(prefab: &Prefab, chain: &[usize]) -> bool {
-    chain.iter().any(|&start| {
-        let mut seen = vec![false; prefab.curves.len()];
-        let mut stack: Vec<usize> = prefab.curves.get(start).map(|c| c.next.clone()).unwrap_or_default();
-        while let Some(curve) = stack.pop() {
-            if curve == start {
-                return true;
-            }
-            if seen.get(curve).copied().unwrap_or(true) {
-                continue;
-            }
-            seen[curve] = true;
-            if let Some(next) = prefab.curves.get(curve) {
-                stack.extend(next.next.iter().copied());
-            }
-        }
-        false
-    })
-}
-
-/// The turn from the way `from` to the way `to` (unit directions on the ground, x east and z south),
-/// degrees, right positive.
-fn signed_angle(from: Point, to: Point) -> f32 {
-    let cross = from[0] * to[1] - from[1] * to[0];
-    let dot = from[0] * to[0] + from[1] * to[1];
-    cross.atan2(dot).to_degrees()
-}
-
-/// `path` moved to start at `start` and end at `end`: shifted by the gap at each end, easing from the
-/// one to the other along it. A prefab's lanes start beside its nodes (in their lane), and the route
-/// runs on along the roads' middles.
-fn onto_ends(path: &[Point], start: Point, end: Point) -> Vec<Point> {
+/// 把車道點列平移到起訖點上，兩端偏移沿長度線性過渡。
+fn blend_to_endpoints(path: &[Point], start: Point, end: Point) -> Vec<Point> {
     let (Some(&first), Some(&last)) = (path.first(), path.last()) else { return Vec::new() };
     let (from, to) = ([start[0] - first[0], start[1] - first[1]], [end[0] - last[0], end[1] - last[1]]);
     let mut along = vec![0.0];
@@ -587,13 +515,11 @@ fn onto_ends(path: &[Point], start: Point, end: Point) -> Vec<Point> {
         .collect()
 }
 
-/// `path` moved to start at `start` and end at `end` as [`onto_ends`], each end's gap easing out on the way to
-/// `on[0]` of its length and in from `on[1]` (shares of it, 0 to 1): on its own lanes from the one to the other (a toll
-/// booth or a border gate it drives through, a toll plaza's truck lanes in its middle).
-fn onto_ends_from_lanes(path: &[Point], start: Point, end: Point, on: [f32; 2]) -> Vec<Point> {
+/// 同上，但中段 `[on[0], on[1]]` 完全貼著車道（收費亭、邊境閘口）。
+fn blend_from_lane_span(path: &[Point], start: Point, end: Point, on: [f32; 2]) -> Vec<Point> {
     let (Some(&first), Some(&last)) = (path.first(), path.last()) else { return Vec::new() };
     let (from, to) = ([start[0] - first[0], start[1] - first[1]], [end[0] - last[0], end[1] - last[1]]);
-    let shares = shares_along(path);
+    let shares = length_shares(path);
     let [on_from, on_to] = [on[0].clamp(0.0, 1.0), on[1].clamp(0.0, 1.0)];
     path.iter()
         .zip(&shares)
@@ -605,8 +531,8 @@ fn onto_ends_from_lanes(path: &[Point], start: Point, end: Point, on: [f32; 2]) 
         .collect()
 }
 
-/// How far along `path` each of its points is, as a share of its length (0 at the first, 1 at the last).
-fn shares_along(path: &[Point]) -> Vec<f32> {
+/// 每點沿路徑長度的比例（首點 0、末點 1）。
+fn length_shares(path: &[Point]) -> Vec<f32> {
     let mut along = vec![0.0];
     for pair in path.windows(2) {
         along.push(along.last().unwrap() + distance(pair[0], pair[1]));
@@ -615,16 +541,14 @@ fn shares_along(path: &[Point]) -> Vec<f32> {
     along.iter().map(|at| at / total).collect()
 }
 
-/// Where along the way of `chain` (its points `path`, in the prefab's own space) it passes barriers ([`Prefab::
-/// passes_barrier`]), first and last, as shares of its length: each barrier's lane at its middle, at the point of the
-/// way nearest it. `None` where it passes none.
-fn barriers_along(
+/// 車道鏈經過閘門（收費亭／邊境）的位置比例範圍；無閘門為 `None`。
+fn barrier_span(
     prefab: &Prefab,
     chain: &[usize],
     path: &[Point],
     barriers: &std::collections::HashSet<u64>,
 ) -> Option<[f32; 2]> {
-    let shares = shares_along(path);
+    let shares = length_shares(path);
     let mut found: Option<[f32; 2]> = None;
     for curve in chain.iter().filter_map(|&curve| prefab.curves.get(curve)) {
         if !curve.semaphore.is_some_and(|profile| barriers.contains(&profile)) {
@@ -648,82 +572,69 @@ mod tests {
         Section { outer, inner, strips: Vec::new(), ground_from: outer }
     }
 
-    /// Lanes lying apart, each way's middle this far out.
     fn apart(out: f32) -> Option<Carriageways> {
         Some(Carriageways { left: -out, left_lanes: 2, right: out, right_lanes: 2 })
     }
 
     #[test]
-    fn a_route_runs_on_the_middle_of_the_surface_of_its_own_carriageway() {
-        // Two lanes and a shoulder each way, 4.25 m out from the road's line to 17.25 m.
+    fn split_carriageway_runs_on_own_surface_middle() {
         let motorway = section([17.25, 17.25], Some([4.25, 4.25]));
-        assert_eq!(on_the_road(&motorway, apart(6.5), true, true), 10.75);
-        assert_eq!(on_the_road(&motorway, apart(6.5), false, true), 10.75);
-        // Keeping left, as in the UK: left of the way it goes.
-        assert_eq!(on_the_road(&motorway, apart(6.5), true, false), -10.75);
-        assert_eq!(on_the_road(&motorway, apart(6.5), false, false), -10.75);
-        // Wider on one side: each way on its own.
+        assert_eq!(lateral_offset(&motorway, apart(6.5), true, true), 10.75);
+        assert_eq!(lateral_offset(&motorway, apart(6.5), false, true), 10.75);
+        assert_eq!(lateral_offset(&motorway, apart(6.5), true, false), -10.75);
+        assert_eq!(lateral_offset(&motorway, apart(6.5), false, false), -10.75);
         let uneven = section([14.0, 18.0], Some([4.0, 4.0]));
         assert_eq!(
-            (on_the_road(&uneven, apart(6.5), true, true), on_the_road(&uneven, apart(6.5), false, true)),
+            (lateral_offset(&uneven, apart(6.5), true, true), lateral_offset(&uneven, apart(6.5), false, true)),
             (9.0, 11.0)
         );
-        // Lanes 4 m apart, surfaces 2 m (ATS's `us_tmpl14`, 3+3: read as one road the route ran down the gap).
-        assert_eq!(on_the_road(&section([19.0, 19.0], Some([1.0, 1.0])), apart(8.75), true, true), 10.0);
+        assert_eq!(lateral_offset(&section([19.0, 19.0], Some([1.0, 1.0])), apart(8.75), true, true), 10.0);
     }
 
     #[test]
-    fn on_one_surface_a_route_runs_on_its_lanes_if_they_lie_apart() {
-        // A 2-1-2 road: 6.75 m out each way, the turning lane between them paved.
+    fn single_surface_runs_on_own_lanes() {
         let road = section([12.45, 12.45], None);
         assert_eq!(
-            (on_the_road(&road, apart(6.75), true, true), on_the_road(&road, apart(6.75), false, true)),
+            (lateral_offset(&road, apart(6.75), true, true), lateral_offset(&road, apart(6.75), false, true)),
             (6.75, 6.75)
         );
         assert_eq!(
-            (on_the_road(&road, apart(6.75), true, false), on_the_road(&road, apart(6.75), false, false)),
+            (lateral_offset(&road, apart(6.75), true, false), lateral_offset(&road, apart(6.75), false, false)),
             (-6.75, -6.75)
         );
     }
 
     #[test]
-    fn on_a_road_both_ways_a_route_runs_on_its_own_side() {
-        // One lane each way, nothing between them.
+    fn two_way_road_runs_on_own_side() {
         let road = section([3.75, 3.75], None);
         assert_eq!(
-            (on_the_road(&road, apart(2.25), true, true), on_the_road(&road, apart(2.25), false, true)),
+            (lateral_offset(&road, apart(2.25), true, true), lateral_offset(&road, apart(2.25), false, true)),
             (2.25, 2.25)
         );
-        assert_eq!(on_the_road(&road, apart(2.25), true, false), -2.25);
-        // Two surfaces meeting, a painted middle.
-        assert_eq!(on_the_road(&section([9.5, 9.5], Some([0.0, 0.0])), apart(4.75), true, true), 4.75);
-        // Finland's `balt23`, two lanes each way, a 2 m reservation: on the surface of its own side, not on the reservation.
+        assert_eq!(lateral_offset(&road, apart(2.25), true, false), -2.25);
+        assert_eq!(lateral_offset(&section([9.5, 9.5], Some([0.0, 0.0])), apart(4.75), true, true), 4.75);
         let split = section([11.0, 11.0], Some([1.0, 1.0]));
         assert_eq!(
-            (on_the_road(&split, apart(5.5), true, true), on_the_road(&split, apart(5.5), false, true)),
+            (lateral_offset(&split, apart(5.5), true, true), lateral_offset(&split, apart(5.5), false, true)),
             (6.0, 6.0)
         );
     }
 
     #[test]
-    fn on_a_road_one_way_a_route_runs_on_its_middle() {
-        assert_eq!(on_the_road(&section([9.0, 9.0], None), None, true, true), 0.0);
-        // A road whose surface lies off its line, seen from either way along it.
+    fn one_way_road_runs_on_surface_middle() {
+        assert_eq!(lateral_offset(&section([9.0, 9.0], None), None, true, true), 0.0);
         let aside = section([0.0, 4.5], None);
-        assert_eq!((on_the_road(&aside, None, true, true), on_the_road(&aside, None, false, true)), (-2.25, 2.25));
+        assert_eq!((lateral_offset(&aside, None, true, true), lateral_offset(&aside, None, false, true)), (-2.25, 2.25));
     }
 
     #[test]
-    fn straight_on_runs_along_the_road_between_the_carriageway_ends() {
-        // Heading east on the carriageway 6.5 m right of a motorway's line: on it the whole way.
-        let curve = hermite([0.0, 6.5], [1.0, 0.0], [100.0, 6.5], [1.0, 0.0]);
+    fn straight_curve_keeps_carriageway_offset() {
+        let curve = straight_curve([0.0, 6.5], [1.0, 0.0], [100.0, 6.5], [1.0, 0.0]);
         assert_eq!((curve[0], curve[curve.len() - 1]), ([0.0, 6.5], [100.0, 6.5]));
         assert!(curve.iter().all(|p| (p[1] - 6.5).abs() < 1e-4));
         assert_eq!(curve.len(), 14);
     }
 
-    /// A prefab from its ends (where, and the way into the prefab there) and its lanes (from, to, and the
-    /// lanes they lead on to), each lane straight.
     fn prefab(ends: &[(Point, Point)], lanes: &[(Point, Point, Vec<usize>)]) -> Prefab {
         let near = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.1;
         let nodes = ends
@@ -766,8 +677,7 @@ mod tests {
     }
 
     #[test]
-    fn turns_at_a_crossing_by_how_far_the_way_out_turns() {
-        // In from the south (heading north, -z); out east, north or west. x east, z south.
+    fn crossing_turns_by_exit_angle() {
         let (south, east, north, west) = ([0.0, 20.0], [20.0, 0.0], [0.0, -20.0], [-20.0, 0.0]);
         let crossing = prefab(
             &[(south, [0.0, -1.0]), (east, [-1.0, 0.0]), (north, [0.0, 1.0]), (west, [1.0, 0.0])],
@@ -775,16 +685,13 @@ mod tests {
         );
         assert_eq!(turn(&crossing, 0, 1), Some(Turn::Right));
         assert_eq!(turn(&crossing, 0, 3), Some(Turn::Left));
-        // Straight on is nothing to do.
         assert_eq!(turn(&crossing, 0, 2), None);
-        // Where there's no other way, there's no turn to make.
         let bend = prefab(&[(south, [0.0, -1.0]), (east, [-1.0, 0.0])], &[(south, east, vec![])]);
         assert_eq!(turn(&bend, 0, 1), None);
     }
 
     #[test]
-    fn a_slip_road_is_an_exit_and_the_motorway_past_it_nothing() {
-        // A three-lane motorway heading north: two lanes go on, one leaves to the right.
+    fn slip_road_exit_and_mainline_silence() {
         let (start, on, off) = ([0.0, 0.0], [-2.0, -40.0], [15.0, -38.0]);
         let exit = prefab(
             &[(start, [0.0, -1.0]), (on, [0.0, 1.0]), (off, [-0.3, 0.95])],
@@ -792,7 +699,6 @@ mod tests {
         );
         assert_eq!(turn(&exit, 0, 2), Some(Turn::ExitRight));
         assert_eq!(turn(&exit, 0, 1), None);
-        // As many lanes each way: a fork, kept to on its side.
         let fork = prefab(
             &[(start, [0.0, -1.0]), (on, [0.0, 1.0]), (off, [-0.3, 0.95])],
             &[(start, on, vec![]), (start, off, vec![])],
@@ -802,9 +708,7 @@ mod tests {
     }
 
     #[test]
-    fn a_roundabouts_exits_count_the_way_traffic_goes() {
-        // Driving on the right: round anticlockwise as seen from above (x east, z south: south, east, north,
-        // west). In from the south; its exits east (1st), north (2nd), west (3rd).
+    fn roundabout_exits_counted_with_traffic() {
         let ring = [[0.0, 10.0], [10.0, 0.0], [0.0, -10.0], [-10.0, 0.0]];
         let (south, east, north, west) = ([0.0, 30.0], [30.0, 0.0], [0.0, -30.0], [-30.0, 0.0]);
         let roundabout = prefab(
@@ -827,10 +731,7 @@ mod tests {
     }
 
     #[test]
-    fn back_out_of_a_roundabout_the_way_it_came_is_a_u_turn_not_an_exit() {
-        // Same ring, plus a way back south (the entry road's other carriageway):
-        // in from the south, right round the ring and back the way it came.
-        // The driver is making a U-turn, not taking a numbered exit.
+    fn roundabout_full_circle_back_is_uturn() {
         let ring = [[0.0, 10.0], [10.0, 0.0], [0.0, -10.0], [-10.0, 0.0]];
         let (south, east, north, west, back) =
             ([0.0, 30.0], [30.0, 0.0], [0.0, -30.0], [-30.0, 0.0], [6.0, 30.0]);
@@ -856,16 +757,12 @@ mod tests {
         );
         assert!(roundabout.has_ring());
         assert_eq!(turn(&roundabout, 0, 4), Some(Turn::UTurn));
-        // Ordinary exits still count as roundabout exits.
         assert_eq!(turn(&roundabout, 0, 1), Some(Turn::Roundabout(1)));
         assert_eq!(turn(&roundabout, 0, 2), Some(Turn::Roundabout(2)));
     }
 
     #[test]
-    fn a_loop_elsewhere_in_the_prefab_does_not_make_a_crossing_a_roundabout() {
-        // A crossing whose prefab also holds a turning loop the route never
-        // drives (a yard loop beside it): has_ring is true, but the turn
-        // through the crossing is still just a right turn.
+    fn unrelated_loop_is_not_a_roundabout() {
         let (south, east, north, west) = ([0.0, 20.0], [20.0, 0.0], [0.0, -20.0], [-20.0, 0.0]);
         let (a, b, c, d) = ([60.0, 60.0], [70.0, 60.0], [70.0, 70.0], [60.0, 70.0]);
         let crossing = prefab(
@@ -886,32 +783,71 @@ mod tests {
     }
 
     #[test]
-    fn a_path_through_a_prefab_meets_the_route_on_its_nodes() {
-        // A lane 2 m to the side of the road's middle, from one node to the next.
+    fn lane_path_blended_onto_route_nodes() {
         let lane = [[0.0, 2.0], [10.0, 2.0], [20.0, 2.0]];
-        let path = onto_ends(&lane, [0.0, 0.0], [20.0, 0.0]);
+        let path = blend_to_endpoints(&lane, [0.0, 0.0], [20.0, 0.0]);
         assert_eq!(path.first(), Some(&[0.0, 0.0]));
         assert_eq!(path.last(), Some(&[20.0, 0.0]));
         assert!((path[1][1]).abs() < 1e-6);
-        // Each end its own gap: halfway, half of each.
-        let path = onto_ends(&lane, [0.0, 0.0], [20.0, 4.0]);
+        let path = blend_to_endpoints(&lane, [0.0, 0.0], [20.0, 4.0]);
         assert!((path[1][1] - 2.0).abs() < 1e-6 && (path[1][0] - 10.0).abs() < 1e-6);
     }
 
     #[test]
-    fn through_a_toll_plaza_the_route_runs_on_the_trucks_booth() {
-        // The truck's booth 12 m right of the road's middle, its lanes there from 10 m to 30 m; the road's middle at
-        // either end, the lanes in and out 2 m beside it.
+    fn toll_plaza_path_stays_on_truck_booth_lane() {
         let lanes = [[0.0, 2.0], [10.0, 12.0], [20.0, 12.0], [30.0, 12.0], [40.0, 2.0]];
-        let path = onto_ends_from_lanes(&lanes, [0.0, 0.0], [40.0, 0.0], [0.5, 0.5]);
+        let path = blend_from_lane_span(&lanes, [0.0, 0.0], [40.0, 0.0], [0.5, 0.5]);
         assert_eq!((path[0], path[4]), ([0.0, 0.0], [40.0, 0.0]));
-        // At the booth (the middle), on the truck's lane; on the way to it, the gap easing out.
         assert_eq!(path[2], [20.0, 12.0]);
         assert!(path[1][1] > 10.0 && path[1][1] < 12.0 && path[3][1] > 10.0 && path[3][1] < 12.0);
-        // A booth off the middle (a quarter along: its lane from 10 m on): on the lane there, and on it till the
-        // gate three quarters along, the gaps easing in and out before and after.
-        let path = onto_ends_from_lanes(&lanes, [0.0, 0.0], [40.0, 0.0], [0.25, 0.75]);
+        let path = blend_from_lane_span(&lanes, [0.0, 0.0], [40.0, 0.0], [0.25, 0.75]);
         assert_eq!((path[1], path[2], path[3]), ([10.0, 12.0], [20.0, 12.0], [30.0, 12.0]));
         assert_eq!((path[0], path[4]), ([0.0, 0.0], [40.0, 0.0]));
+    }
+
+    #[test]
+    fn turn_names_cover_every_variant() {
+        let names = [
+            Turn::SlightLeft.name(),
+            Turn::Left.name(),
+            Turn::SharpLeft.name(),
+            Turn::SlightRight.name(),
+            Turn::Right.name(),
+            Turn::SharpRight.name(),
+            Turn::UTurn.name(),
+            Turn::KeepLeft.name(),
+            Turn::KeepRight.name(),
+            Turn::ExitLeft.name(),
+            Turn::ExitRight.name(),
+            Turn::Roundabout(2).name(),
+        ];
+        assert_eq!(
+            names,
+            [
+                "slight-left", "left", "sharp-left", "slight-right", "right", "sharp-right", "u-turn",
+                "keep-left", "keep-right", "exit-left", "exit-right", "roundabout",
+            ]
+        );
+    }
+
+    #[test]
+    fn turn_degrees_sign_and_wrap_boundaries() {
+        // x 向東、z 向南：向北（-z）右轉指向東為 +90，左轉指向西為 -90。
+        assert!((turn_degrees([0.0, -1.0], [1.0, 0.0]) - 90.0).abs() < 1e-4);
+        assert!((turn_degrees([0.0, -1.0], [-1.0, 0.0]) + 90.0).abs() < 1e-4);
+        assert!(turn_degrees([0.0, -1.0], [0.0, -1.0]).abs() < 1e-4);
+        // 完全反向的絕對值是 180，必然達到 SHARP（165）掉頭門檻。
+        assert!((turn_degrees([0.0, -1.0], [0.0, 1.0]).abs() - 180.0).abs() < 1e-4);
+        assert!(SHARP < 180.0 && SHARP > PLAIN_TURN_LIMIT);
+    }
+
+    #[test]
+    fn blending_empty_and_single_point_paths() {
+        assert!(blend_to_endpoints(&[], [0.0, 0.0], [1.0, 1.0]).is_empty());
+        assert!(blend_from_lane_span(&[], [0.0, 0.0], [1.0, 1.0], [0.5, 0.5]).is_empty());
+        // 單點路徑長度為零：比例以 EPSILON 兜底，結果仍落在起點偏移處。
+        let single = blend_to_endpoints(&[[5.0, 5.0]], [0.0, 0.0], [9.0, 9.0]);
+        assert_eq!(single, [[0.0, 0.0]]);
+        assert_eq!(length_shares(&[[0.0, 0.0], [3.0, 4.0]]), [0.0, 1.0]);
     }
 }

@@ -1,16 +1,17 @@
-//! Where roads' lanes really are. The game places roads and prefabs on node lines, and its drawn road
-//! graphs follow those lines; but a node line isn't always the middle of the road. Some road looks lay
-//! their lanes off their line (a motorway's three-lane stretch, where an exit lane opens beside its two
-//! lanes, has its line between the exit lane and the others), and a prefab's drawn graph runs from line to
-//! line, so it shows jogs the road doesn't make (where a motorway splits into its two carriageways the drawn
-//! graph is a V, while the lanes run straight on). The game's own map draws its roads thick enough to hide
-//! that; WestPlay's thinner roads show it.
+//! 道路車道實際所在的位置。
 //!
-//! Prefabs' navigation curves are their lanes, exactly where the game drives them: at each prefab node,
-//! the curves starting or ending there are the lanes of the road joining there. This module reads where
-//! lanes are from them: at a prefab's node ([`lanes_at`], [`lanes_between`]), and for each road look, how
-//! far its lanes' middle lies from its line, measured wherever roads of that look meet prefabs
-//! ([`road_offsets`]).
+//! 遊戲把道路與預製件放在節點線上，繪製的道路圖亦沿這些線走；但節點線
+//! 不一定是道路的正中：有些道路外觀把車道偏置在線的一側（例如高速公路
+//! 三車道段，出口車道在兩條主線車道旁張開，節點線落在出口車道與主線
+//! 之間），預製件的繪製圖又由線連到線，於是出現道路本身沒有的折角
+//! （高速公路分岔成兩條車行道處，繪製圖是 V 形，車道卻直行）。遊戲的
+//! 地圖把道路畫得夠粗，足以遮住這些偏差；本地圖的道路較細，便會露出來。
+//!
+//! 預製件的導航曲線正是車輛行駛的車道，位置準確：在每個預製件節點，
+//! 於該處起始或結束的曲線就是接駁道路的車道。本模組據此讀出車道位置：
+//! 節點處的車道（[`lanes_at`]、[`lanes_between`]、[`lanes_driven`]），
+//! 以及每種道路外觀的車道中線偏離其節點線多少——在該外觀的道路與
+//! 預製件相接的每一處量度（[`road_offsets`]）。
 
 use std::collections::HashMap;
 
@@ -20,23 +21,134 @@ use crate::sector::ItemData;
 use crate::sii;
 use crate::world::{Map, Prefabs};
 
-/// A lane's width in the game, metres (its lanes lie 4.5 m apart).
-pub const GAME_LANE: f32 = 4.5;
-/// How much further from its node than its own lanes' half width a road's lanes may lie, in lanes: a
-/// central reservation, or a road whose line is beside its lanes.
-const NODE_SLACK: f32 = 2.0;
+// ---------------------------------------------------------------------------
+// 常數與量度結果的型別
+// ---------------------------------------------------------------------------
 
-/// Where the lanes at a prefab's node `node` are, in the prefab's space: the curves starting there (into
-/// the prefab) at their start, and those ending there (out of it) at their end. Nothing where any lies
-/// further from the node than one road's lanes could: some prefabs' nodes list lanes that aren't the
-/// road's (a border gate's node naming its booth lanes, fanning out across the gate up to 35 m from the one
-/// road joining there), and the node's own line is the better guess there.
+/// 遊戲中一條車道的寬度（米）：相鄰車道中心相隔 4.5 米。
+pub const GAME_LANE: f32 = 4.5;
+/// 車道可比「自身半寬」再遠離節點多少（以車道數計）：中央分隔帶，
+/// 或節點線本來就在車道旁邊的道路。
+const NODE_REACH_SLACK: f32 = 2.0;
+
+/// 中央分隔帶至少這麼寬（米，量度兩方向內側車道的邊緣之間）才把兩方向
+/// 當作兩條分開繪製的車行道（高速公路約 4 米）；較窄者仍是一條路
+/// （漆線間隔、路緣：不少道路是 2 米，以此為門檻曾因捨入隨機拆路）。
+pub const RESERVATION: f32 = 3.0;
+
+/// 量度值與某外觀偏移相距小於此距離（米）即視為與之吻合。
+pub const AGREEMENT: f32 = 0.3;
+
+/// 外觀的量度偏移要被採信所需的吻合比例與最少次數
+/// （一個異常的預製件不應移動該外觀的每一條路）。
+pub const TRUSTED_SHARE: f32 = 0.9;
+pub const TRUSTED_COUNT: usize = 3;
+
+/// 道路兩方向在中央分隔帶分開時的佈局：各自車道中線離節點線多遠
+/// （向右為正，左邊一條為負，米）與各自的車道數。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Carriageways {
+    pub left: f32,
+    pub left_lanes: u32,
+    pub right: f32,
+    pub right_lanes: u32,
+}
+
+/// 一種道路外觀的量度偏移：其車道中線在節點線右邊多遠（面向道路
+/// 行進方向，米），取全部量度的中位數並捨入至四分之一米；附量度次數
+/// 與其中吻合的次數。另附其兩條車行道（如兩方向分開）：取量度到
+/// 車行道者的中位數，及其中吻合的次數（兩邊車道數相同、兩中線皆在
+/// [`AGREEMENT`] 內才算吻合；量度出一條路者不算）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LookOffset {
+    pub offset: f32,
+    pub measured: usize,
+    pub agreeing: usize,
+    pub carriageways: Option<Carriageways>,
+    pub carriageways_agreeing: usize,
+    /// 外觀分岔時：其右邊車行道（面向道路行進方向）是否承載該方向的
+    /// 車流（靠右行駛），按絕大多數量度的結果；量度不一致時為 `None`。
+    pub forward_right: Option<bool>,
+}
+
+impl LookOffset {
+    /// 繪製該外觀道路時用的偏移：量度次數足夠且幾乎全部吻合時用
+    /// 量度值，否則不用偏移（偏移小至捨入範圍內亦不用）。
+    pub fn trusted(&self) -> f32 {
+        let trusted = self.measured >= TRUSTED_COUNT && self.agreeing as f32 >= TRUSTED_SHARE * self.measured as f32;
+        if trusted && self.offset.abs() >= AGREEMENT { self.offset } else { 0.0 }
+    }
+
+    /// 該外觀的兩條車行道，繪製時據此分開畫：須量度次數足夠、幾乎
+    /// 全部量度出同一佈局，且兩邊車道數相同（分隔道路如此：高速公路
+    /// 2+2 或 3+3、鄉郊路 1+1；1+2 道路的間隔只是漆線，預製件亦以
+    /// 一條路接駁它）。否則為 `None`，即一條路。
+    pub fn split(&self) -> Option<Carriageways> {
+        let trusted =
+            self.measured >= TRUSTED_COUNT && self.carriageways_agreeing as f32 >= TRUSTED_SHARE * self.measured as f32;
+        self.carriageways.filter(|split| trusted && split.left_lanes == split.right_lanes)
+    }
+}
+
+/// 在一個預製件末端對一種外觀的一次量度：車道中線、車行道佈局
+/// （如分岔），以及沿道路方向行駛的車道是否在節點線右邊。
+#[derive(Clone, Copy, Debug)]
+struct Sample {
+    centre: f32,
+    divided: Option<Carriageways>,
+    runs_on_right: Option<bool>,
+}
+
+// ---------------------------------------------------------------------------
+// 基本幾何
+// ---------------------------------------------------------------------------
+
+/// 向量 `v` 在方向 `way` 右邊的投影長度（x 向東、z 向南）。
+pub fn right_of(way: Point, v: Point) -> f32 {
+    v[0] * -way[1] + v[1] * way[0]
+}
+
+/// 一組點的平均位置（無點時為 `None`）。
+pub fn middle(points: &[Point]) -> Option<Point> {
+    let n = points.len() as f32;
+    (!points.is_empty())
+        .then(|| [points.iter().map(|p| p[0]).sum::<f32>() / n, points.iter().map(|p| p[1]).sum::<f32>() / n])
+}
+
+/// 把方向正規化；零方向回傳 `None`。
+fn unit_way(direction: Point) -> Option<Point> {
+    let length = direction[0].hypot(direction[1]);
+    (length != 0.0).then(|| [direction[0] / length, direction[1] / length])
+}
+
+/// 節點位置沿橫越道路的方向移 `side` 米（向右為正）後的點。
+fn shifted_across(position: Point, way: Point, side: f32) -> Point {
+    [position[0] - way[1] * side, position[1] + way[0] * side]
+}
+
+// ---------------------------------------------------------------------------
+// 節點處的車道
+// ---------------------------------------------------------------------------
+
+/// 一組曲線在節點一端的端點位置：`at_start` 為真取起點，否則取終點；
+/// 不存在的曲線略過，次序跟隨清單。
+fn curve_endpoints(prefab: &Prefab, curves: &[usize], at_start: bool) -> Vec<Point> {
+    curves
+        .iter()
+        .filter_map(|&curve| prefab.curves.get(curve).map(|curve| if at_start { curve.start } else { curve.end }))
+        .collect()
+}
+
+/// 預製件節點 `node` 處的車道位置（預製件自身空間）：於該處起始的曲線
+/// 取其起點、結束的取其終點，起始者排在前面。若任何一條離節點遠得
+/// 不像一條路的車道，整組作廢回傳空：有些預製件的節點列了不屬於該路
+/// 的車道（邊境閘口的節點列出其通道車道，在閘口橫向散開，離唯一接駁
+/// 的道路可達 35 米），該處用節點線本身估計反而較準。
 pub fn lanes_at(prefab: &Prefab, node: usize) -> Vec<Point> {
     let Some(at) = prefab.nodes.get(node) else { return Vec::new() };
-    let starts = at.curves_in.iter().filter_map(|&curve| prefab.curves.get(curve).map(|curve| curve.start));
-    let ends = at.curves_out.iter().filter_map(|&curve| prefab.curves.get(curve).map(|curve| curve.end));
-    let lanes: Vec<Point> = starts.chain(ends).collect();
-    let reach = (lanes.len() as f32 / 2.0 + NODE_SLACK) * GAME_LANE;
+    let mut lanes = curve_endpoints(prefab, &at.curves_in, true);
+    lanes.extend(curve_endpoints(prefab, &at.curves_out, false));
+    let reach = (lanes.len() as f32 / 2.0 + NODE_REACH_SLACK) * GAME_LANE;
     let near = |p: &Point| (p[0] - at.position[0]).hypot(p[1] - at.position[1]) <= reach;
     if !lanes.iter().all(near) {
         return Vec::new();
@@ -44,58 +156,9 @@ pub fn lanes_at(prefab: &Prefab, node: usize) -> Vec<Point> {
     lanes
 }
 
-/// Where the lanes at the prefab's node `from` are that lead to or come from its node `to` (by any chain of
-/// curves), in the prefab's space: the lanes of the road at `from` that the way between the two takes.
-/// Nothing where the node's lanes aren't plausibly one road's ([`lanes_at`]).
-pub fn lanes_between(prefab: &Prefab, from: usize, to: usize) -> Vec<Point> {
-    let (Some(start), Some(end)) = (prefab.nodes.get(from), prefab.nodes.get(to)) else { return Vec::new() };
-    if lanes_at(prefab, from).is_empty() {
-        return Vec::new();
-    }
-    // Lanes leaving `from` that reach `to`; lanes arriving at `from` that came from `to`.
-    let reaches = |first: usize, goal: &[usize]| reachable(prefab, &[first]).iter().any(|curve| goal.contains(curve));
-    let out = start
-        .curves_in
-        .iter()
-        .filter(|&&curve| reaches(curve, &end.curves_out))
-        .filter_map(|&curve| prefab.curves.get(curve).map(|curve| curve.start));
-    let from_to = reachable(prefab, &end.curves_in);
-    let back = start
-        .curves_out
-        .iter()
-        .filter(|curve| from_to.contains(curve))
-        .filter_map(|&curve| prefab.curves.get(curve).map(|curve| curve.end));
-    out.chain(back).collect()
-}
-
-/// Where the lanes at the prefab's node `at` are that a way through it between `at` and its node `other`
-/// drives: in at `at` heading for `other` (`entering`), or out at `at` having come from `other`; in the
-/// prefab's space. Of a motorway's three lanes before its exit, going on past it: the two that carry on,
-/// not the one that leaves. Nothing where the node's lanes aren't plausibly one road's ([`lanes_at`]).
-pub fn lanes_driven(prefab: &Prefab, at: usize, other: usize, entering: bool) -> Vec<Point> {
-    let (Some(here), Some(there)) = (prefab.nodes.get(at), prefab.nodes.get(other)) else { return Vec::new() };
-    if lanes_at(prefab, at).is_empty() {
-        return Vec::new();
-    }
-    if entering {
-        let reaches = |first: usize| reachable(prefab, &[first]).iter().any(|curve| there.curves_out.contains(curve));
-        here.curves_in
-            .iter()
-            .filter(|&&curve| reaches(curve))
-            .filter_map(|&curve| prefab.curves.get(curve).map(|curve| curve.start))
-            .collect()
-    } else {
-        let reached = reachable(prefab, &there.curves_in);
-        here.curves_out
-            .iter()
-            .filter(|curve| reached.contains(curve))
-            .filter_map(|&curve| prefab.curves.get(curve).map(|curve| curve.end))
-            .collect()
-    }
-}
-
-/// Every curve reachable from `first` (themselves included), following where curves lead.
-fn reachable(prefab: &Prefab, first: &[usize]) -> Vec<usize> {
+/// 由 `first` 出發沿曲線後繼可達的全部曲線（包括起點本身）。
+/// 以棧作深度優先走訪，次序與到訪標記的時機固定，結果次序由此決定。
+fn reachable_curves(prefab: &Prefab, first: &[usize]) -> Vec<usize> {
     let mut seen = vec![false; prefab.curves.len()];
     let mut stack: Vec<usize> = first.iter().copied().filter(|&curve| curve < seen.len()).collect();
     let mut found = Vec::new();
@@ -109,76 +172,143 @@ fn reachable(prefab: &Prefab, first: &[usize]) -> Vec<usize> {
     found
 }
 
-/// Where on the prefab's node `node`'s line across the road some of its lanes are, in the prefab's space:
-/// the node, moved across the road to their middle (`None` without any lanes). Only across: some prefabs'
-/// lanes start or stop a little along the road from their node (a weigh station's, 7 m on), and the road
-/// still ends at the node.
-pub fn across(prefab: &Prefab, node: usize, lanes: &[Point]) -> Option<Point> {
-    let (at, lanes) = (prefab.nodes.get(node)?, middle(lanes)?);
-    let length = at.direction[0].hypot(at.direction[1]);
-    if length == 0.0 {
-        return Some(lanes);
+/// 曲線 `first` 出發能否抵達 `goal` 中任何一條。
+fn can_reach(prefab: &Prefab, first: usize, goal: &[usize]) -> bool {
+    reachable_curves(prefab, &[first]).iter().any(|curve| goal.contains(curve))
+}
+
+/// 節點 `from` 處通往或來自節點 `to` 的車道位置（預製件自身空間）：
+/// 兩節點之間通路在 `from` 一端所用的車道。`from` 的車道不像一條路
+/// 時（見 [`lanes_at`]）回傳空。
+pub fn lanes_between(prefab: &Prefab, from: usize, to: usize) -> Vec<Point> {
+    let (Some(start), Some(end)) = (prefab.nodes.get(from), prefab.nodes.get(to)) else { return Vec::new() };
+    if lanes_at(prefab, from).is_empty() {
+        return Vec::new();
     }
-    let way = [at.direction[0] / length, at.direction[1] / length];
-    let side = right_of(way, [lanes[0] - at.position[0], lanes[1] - at.position[1]]);
-    Some([at.position[0] - way[1] * side, at.position[1] + way[0] * side])
+    // 離開 from 而能抵達 to 的車道，取其起點；由 to 來到 from 的，取其終點。
+    let leaving: Vec<usize> =
+        start.curves_in.iter().copied().filter(|&curve| can_reach(prefab, curve, &end.curves_out)).collect();
+    let arrived_from_to = reachable_curves(prefab, &end.curves_in);
+    let arriving: Vec<usize> =
+        start.curves_out.iter().copied().filter(|curve| arrived_from_to.contains(curve)).collect();
+    let mut lanes = curve_endpoints(prefab, &leaving, true);
+    lanes.extend(curve_endpoints(prefab, &arriving, false));
+    lanes
 }
 
-/// A central reservation at least this wide, metres, between a road's two directions (their inner lanes'
-/// edges) makes them two carriageways, drawn apart (a motorway's: 4 m); anything narrower is one road (a
-/// painted gap, a kerb: many roads' 2 m, which as the threshold split them at random, by rounding).
-pub const RESERVATION: f32 = 3.0;
-
-/// A road's two directions where a central reservation keeps them apart: each one's lanes' middle (how far
-/// to the right of the road's line, metres: the left one's is negative) and how many lanes it has.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Carriageways {
-    pub left: f32,
-    pub left_lanes: u32,
-    pub right: f32,
-    pub right_lanes: u32,
+/// 節點 `at` 處、往來節點 `other` 的通路實際行駛的車道位置
+/// （預製件自身空間）：`entering` 為真時是駛入 `at` 前往 `other` 的，
+/// 否則是自 `other` 來到 `at` 駛出的。例如高速公路出口前三條車道中
+/// 繼續直行的兩條，不含離開的一條。`at` 的車道不像一條路時
+/// （見 [`lanes_at`]）回傳空。
+pub fn lanes_driven(prefab: &Prefab, at: usize, other: usize, entering: bool) -> Vec<Point> {
+    let (Some(here), Some(there)) = (prefab.nodes.get(at), prefab.nodes.get(other)) else { return Vec::new() };
+    if lanes_at(prefab, at).is_empty() {
+        return Vec::new();
+    }
+    if entering {
+        let used: Vec<usize> =
+            here.curves_in.iter().copied().filter(|&curve| can_reach(prefab, curve, &there.curves_out)).collect();
+        curve_endpoints(prefab, &used, true)
+    } else {
+        let reached = reachable_curves(prefab, &there.curves_in);
+        let used: Vec<usize> = here.curves_out.iter().copied().filter(|curve| reached.contains(curve)).collect();
+        curve_endpoints(prefab, &used, false)
+    }
 }
 
-/// A road's two directions, its lanes given as how far each lies to the right of its line (left negative):
-/// the lanes either side of the line. `None` for a road with lanes on one side only: one way.
+/// 一組車道在節點 `node` 的橫線上的位置（預製件自身空間）：把節點
+/// 橫越道路移到車道中線處（無車道時為 `None`）。只橫移、不沿路移：
+/// 有些預製件的車道在節點沿路稍前或稍後才開始／結束（地磅站的在
+/// 7 米外），道路仍應在節點結束。
+pub fn across(prefab: &Prefab, node: usize, lanes: &[Point]) -> Option<Point> {
+    let (at, centre) = (prefab.nodes.get(node)?, middle(lanes)?);
+    let Some(way) = unit_way(at.direction) else {
+        return Some(centre);
+    };
+    let side = right_of(way, [centre[0] - at.position[0], centre[1] - at.position[1]]);
+    Some(shifted_across(at.position, way, side))
+}
+
+/// 節點 `node` 處道路兩條車行道與預製件相接的位置（預製件自身空間，
+/// 按駛入預製件的方向分左右），前提是該處車道確實分成兩條車行道
+/// （見 [`carriageways_of`]）。
+pub fn carriageways_at(prefab: &Prefab, node: usize) -> Option<(Point, Point)> {
+    let at = prefab.nodes.get(node)?;
+    let way = unit_way(at.direction)?;
+    let offsets: Vec<f32> = lanes_at(prefab, node)
+        .iter()
+        .map(|lane| right_of(way, [lane[0] - at.position[0], lane[1] - at.position[1]]))
+        .collect();
+    let split = carriageways_of(&offsets)?;
+    Some((shifted_across(at.position, way, split.left), shifted_across(at.position, way, split.right)))
+}
+
+// ---------------------------------------------------------------------------
+// 由車道偏移分方向與車行道
+// ---------------------------------------------------------------------------
+
+/// 一組偏移的平均（總和除以數目，次序不變）。
+fn mean_of(values: &[f32]) -> f32 {
+    values.iter().sum::<f32>() / values.len() as f32
+}
+
+/// 道路的兩方向：車道以其離節點線的右偏（左邊為負）給出，按節點線
+/// 分左右兩組。只有一邊有車道時（單行路）為 `None`；恰在線上的車道
+/// 歸入右邊。
 pub fn directions_of(offsets: &[f32]) -> Option<Carriageways> {
     let (left, right): (Vec<f32>, Vec<f32>) = offsets.iter().partition(|&&offset| offset < 0.0);
     if left.is_empty() || right.is_empty() {
         return None;
     }
-    let mean = |side: &[f32]| side.iter().sum::<f32>() / side.len() as f32;
     Some(Carriageways {
-        left: mean(&left),
+        left: mean_of(&left),
         left_lanes: left.len() as u32,
-        right: mean(&right),
+        right: mean_of(&right),
         right_lanes: right.len() as u32,
     })
 }
 
-/// The lanes at a road's end ([`directions_of`]), split into the road's two carriageways if a central
-/// reservation separates the lanes on either side of the line ([`RESERVATION`]); `None` for one road (one-way,
-/// or two-way with nothing between).
+/// 道路末端的車道（見 [`directions_of`]）：中央分隔帶夠寬
+/// （見 [`RESERVATION`]）時分成兩條車行道，否則為 `None`
+/// （單行路，或兩方向之間無分隔）。
 pub fn carriageways_of(offsets: &[f32]) -> Option<Carriageways> {
     let ways = directions_of(offsets)?;
-    // Lanes side by side: each side's inner edge half its lanes' width from its middle.
-    let inner = |middle: f32, lanes: u32| middle.abs() - lanes as f32 * GAME_LANE / 2.0;
-    (inner(ways.right, ways.right_lanes) + inner(ways.left, ways.left_lanes) >= RESERVATION).then_some(ways)
+    // 車道並排時，一邊的內緣離其中線半個該邊總寬。
+    let inner_edge = |centre: f32, lanes: u32| centre.abs() - lanes as f32 * GAME_LANE / 2.0;
+    (inner_edge(ways.right, ways.right_lanes) + inner_edge(ways.left, ways.left_lanes) >= RESERVATION).then_some(ways)
 }
 
-/// A road look's lanes as its definition lays them: how far each lies to the right of its line, metres (left
-/// negative). Its lanes' middle on either side (ATS's `us_tmpl14`: 8.75 m) is where prefabs' lanes meet them.
+// ---------------------------------------------------------------------------
+// 道路外觀定義中的車道
+// ---------------------------------------------------------------------------
+
+/// 外觀定義中某鍵的陣列項目值：陣列大小（如 `lanes_left: 2`）亦列在
+/// 同一鍵下，純數字者不是項目，濾走。
+fn entry_values<'a>(unit: &'a sii::Unit, key: &'static str) -> impl Iterator<Item = &'a str> {
+    unit.all(key).filter(|value| value.parse::<u32>().is_err())
+}
+
+/// 逐條車道的額外橫移（米）：定義以 `(4.5, 0)` 形式給出
+/// （橫越道路、沿道路），只取橫移分量；寫法不合者作零。
+fn lane_shifts(unit: &sii::Unit, key: &'static str) -> Vec<f32> {
+    entry_values(unit, key)
+        .map(|pair| pair.trim_matches(['(', ')']).split(',').next().and_then(|x| x.trim().parse().ok()))
+        .map(|x| x.unwrap_or(0.0))
+        .collect()
+}
+
+/// 道路外觀定義所排的車道：每條離節點線的右偏（左邊為負，米）。
+/// 兩邊各自的中線（例如美卡某外觀為 8.75 米）正是預製件車道與之
+/// 相接之處。
 pub fn look_lanes(unit: &sii::Unit) -> Vec<f32> {
-    let offset = unit.number("road_offset").unwrap_or(0.0);
-    // Array entries only: `lanes_left: 2`, an array's size, is listed under its key too.
-    let entries = |key: &'static str| unit.all(key).filter(|value| value.parse::<u32>().is_err());
+    let base = unit.number("road_offset").unwrap_or(0.0);
+    // 一邊的車道由節點線向外逐條排：第一條中心在半條車道寬加基礎
+    // 偏移處，再加該條自身的額外橫移；左邊取負。
     let side = |lanes: &'static str, moved: &'static str, sign: f32| -> Vec<f32> {
-        // `(4.5, 0)`: out across the road, along it.
-        let moved: Vec<f32> = entries(moved)
-            .map(|pair| pair.trim_matches(['(', ')']).split(',').next().and_then(|x| x.trim().parse().ok()))
-            .map(|x| x.unwrap_or(0.0))
-            .collect();
-        (0..entries(lanes).count())
-            .map(|i| sign * (offset + (i as f32 + 0.5) * GAME_LANE + moved.get(i).copied().unwrap_or(0.0)))
+        let shifts = lane_shifts(unit, moved);
+        (0..entry_values(unit, lanes).count())
+            .map(|i| sign * (base + (i as f32 + 0.5) * GAME_LANE + shifts.get(i).copied().unwrap_or(0.0)))
             .collect()
     };
     let mut across = side("lanes_left", "lane_offsets_left", -1.0);
@@ -186,86 +316,20 @@ pub fn look_lanes(unit: &sii::Unit) -> Vec<f32> {
     across
 }
 
-/// Where the two carriageways of the road at the prefab's node `node` meet it, in the prefab's space (left
-/// and right of the way into the prefab), if its lanes there are two carriageways ([`carriageways_of`]).
-pub fn carriageways_at(prefab: &Prefab, node: usize) -> Option<(Point, Point)> {
-    let at = prefab.nodes.get(node)?;
-    let length = at.direction[0].hypot(at.direction[1]);
-    if length == 0.0 {
-        return None;
-    }
-    let way = [at.direction[0] / length, at.direction[1] / length];
-    let offsets: Vec<f32> = lanes_at(prefab, node)
-        .iter()
-        .map(|lane| right_of(way, [lane[0] - at.position[0], lane[1] - at.position[1]]))
-        .collect();
-    let split = carriageways_of(&offsets)?;
-    let place = |side: f32| [at.position[0] - way[1] * side, at.position[1] + way[0] * side];
-    Some((place(split.left), place(split.right)))
-}
+// ---------------------------------------------------------------------------
+// 量度每種外觀的偏移
+// ---------------------------------------------------------------------------
 
-/// The middle of some points (`None` without any).
-pub fn middle(points: &[Point]) -> Option<Point> {
-    let n = points.len() as f32;
-    (!points.is_empty())
-        .then(|| [points.iter().map(|p| p[0]).sum::<f32>() / n, points.iter().map(|p| p[1]).sum::<f32>() / n])
-}
-
-/// Measurements closer than this to a look's offset agree with it, metres.
-pub const AGREEMENT: f32 = 0.3;
-
-/// A road look's measured offset: how far its lanes' middle lies to the right of its line (facing the way
-/// the road runs), metres, the middle of all measurements, rounded to a quarter metre; how many times it
-/// was measured, and how many of those agree with it. And its carriageways, where its two directions lie
-/// apart: the middle of the measurements that found them, with how many agree (the same lanes each side,
-/// both middles within [`AGREEMENT`]: measurements finding one road disagree).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct LookOffset {
-    pub offset: f32,
-    pub measured: usize,
-    pub agreeing: usize,
-    pub carriageways: Option<Carriageways>,
-    pub carriageways_agreeing: usize,
-    /// Where the look is split: whether its right carriageway (facing the way the road runs) carries
-    /// traffic that way (driving on the right), as nearly all its measurements found; `None` if they
-    /// don't agree.
-    pub forward_right: Option<bool>,
-}
-
-/// How many of a look's measurements must agree for its offset to be used, and how many there must be (one
-/// odd prefab mustn't move every road of a look).
-pub const TRUSTED_SHARE: f32 = 0.9;
-pub const TRUSTED_COUNT: usize = 3;
-
-impl LookOffset {
-    /// The offset to draw the look's roads at: the measured one where it was measured often enough and
-    /// nearly all measurements agree, and none otherwise (nor where it's within rounding of none).
-    pub fn trusted(&self) -> f32 {
-        let trusted = self.measured >= TRUSTED_COUNT && self.agreeing as f32 >= TRUSTED_SHARE * self.measured as f32;
-        if trusted && self.offset.abs() >= AGREEMENT { self.offset } else { 0.0 }
-    }
-
-    /// The look's two carriageways, to draw its roads as, where it was measured often enough, nearly all
-    /// measurements found the same ones, and both have as many lanes (divided roads do: a motorway's 2+2 or
-    /// 3+3, a rural road's 1+1; a 1+2 road's gap is paint, and the prefabs it meets join it as one road);
-    /// `None` (one road) otherwise.
-    pub fn split(&self) -> Option<Carriageways> {
-        let trusted =
-            self.measured >= TRUSTED_COUNT && self.carriageways_agreeing as f32 >= TRUSTED_SHARE * self.measured as f32;
-        self.carriageways.filter(|split| trusted && split.left_lanes == split.right_lanes)
-    }
-}
-
-/// Each road look's offset ([`LookOffset`]), measured at every node where a road of the look meets a prefab
-/// with lanes there: the middle of those lanes, against the road's line there (a road leaves and arrives
-/// along its nodes' way: [`geometry::road_curve`]). Only where the prefab has as many lanes there as the look,
-/// if it ever does: where it has more (a one-lane road into a two-lane filling station or crossing), their
-/// middle isn't the road's (`blke_40`, one lane 2.25 m left of its line at 1,565 of its 1,584 one-lane ends,
-/// agreed at only 87% of all 1,808 with the others: drawn on its line, its junctions' roads met it 2.25 m
-/// aside; owner 2026-10-22: "connections are fucked up").
+/// 每種道路外觀的偏移（[`LookOffset`]）：在該外觀的道路與有車道的
+/// 預製件相接的每個節點量度——車道中線相對該處的道路線（道路沿其
+/// 節點方向離開與抵達，見 [`geometry::road_curve`]）。只採用車道數
+/// 與外觀吻合的末端量度（如有此類量度）：預製件車道較多時（例如
+/// 單車道道路接入雙車道的加油站或路口），其中線不是該路的中線，
+/// 混入會把整種外觀的道路移偏、令路口接不上。
 pub fn road_offsets(map: &Map, prefabs: &mut Prefabs) -> HashMap<u64, LookOffset> {
     let definitions = prefabs.definitions();
-    let looks: HashMap<u64, u64> = map
+    // 每條道路屬於哪種外觀，以道路的 uid 查。
+    let look_of_road: HashMap<u64, u64> = map
         .items
         .iter()
         .filter_map(|item| match &item.data {
@@ -273,8 +337,8 @@ pub fn road_offsets(map: &Map, prefabs: &mut Prefabs) -> HashMap<u64, LookOffset
             _ => None,
         })
         .collect();
-    // Each look's measurements: at ends with as many lanes as it, and at the others.
-    let mut measured: HashMap<u64, (Vec<Measurement>, Vec<Measurement>)> = HashMap::new();
+    // 每種外觀的量度分兩堆：車道數吻合的末端，與其餘末端。
+    let mut samples: HashMap<u64, (Vec<Sample>, Vec<Sample>)> = HashMap::new();
     for item in &map.items {
         let ItemData::Prefab { model, nodes, origin, .. } = &item.data else { continue };
         let Some(prefab) = prefabs.get(*model) else { continue };
@@ -291,6 +355,7 @@ pub fn road_offsets(map: &Map, prefabs: &mut Prefabs) -> HashMap<u64, LookOffset
             if lanes.is_empty() {
                 continue;
             }
+            // 每條車道放到世界座標後，量它在道路線右邊多遠。
             let (way, line) = (geometry::node_forward(node), geometry::node_point(node));
             let offsets: Vec<f32> = lanes
                 .iter()
@@ -299,10 +364,10 @@ pub fn road_offsets(map: &Map, prefabs: &mut Prefabs) -> HashMap<u64, LookOffset
                     right_of(way, [at[0] - line[0], at[1] - line[1]])
                 })
                 .collect();
-            let offset = offsets.iter().sum::<f32>() / offsets.len() as f32;
-            let split = carriageways_of(&offsets);
-            // The lanes carrying traffic the way the road runs: into the prefab (its curves starting at the
-            // node, listed first by lanes_at) where the road runs into it there, out of it otherwise.
+            let centre = offsets.iter().sum::<f32>() / offsets.len() as f32;
+            let divided = carriageways_of(&offsets);
+            // 沿道路方向行駛的車道在哪邊：道路在此駛入預製件時，是於節點
+            // 起始的車道（lanes_at 把它們排在前面）；否則是駛出的車道。
             let at = &prefab.nodes[own];
             let into = {
                 let (a, b) = (
@@ -315,79 +380,80 @@ pub fn road_offsets(map: &Map, prefabs: &mut Prefabs) -> HashMap<u64, LookOffset
             let running_in = into[0] * way[0] + into[1] * way[1] > 0.0;
             let forward: Vec<f32> =
                 if running_in { offsets[..entering].to_vec() } else { offsets[entering..].to_vec() };
-            let forward_right = (!forward.is_empty()).then(|| forward.iter().sum::<f32>() > 0.0);
+            let runs_on_right = (!forward.is_empty()).then(|| forward.iter().sum::<f32>() > 0.0);
+            // 本節點接駁的兩條道路（前、後）各按其外觀記一次量度。
             for road in [node.forward_item, node.backward_item] {
-                if let Some(&look) = looks.get(&road) {
+                if let Some(&look) = look_of_road.get(&road) {
                     let fits = definitions.road_looks.get(&look).is_some_and(|look| look.lanes as usize == lanes.len());
-                    let (fitting, others) = measured.entry(look).or_default();
-                    let measurement = Measurement { offset, split, forward_right };
-                    if fits { fitting.push(measurement) } else { others.push(measurement) }
+                    let (fitting, others) = samples.entry(look).or_default();
+                    let sample = Sample { centre, divided, runs_on_right };
+                    if fits { fitting.push(sample) } else { others.push(sample) }
                 }
             }
         }
     }
-    measured
+    samples
         .into_iter()
-        .map(|(look, (fitting, others))| (look, summarise(if fitting.is_empty() { others } else { fitting })))
+        .map(|(look, (fitting, others))| (look, aggregate(if fitting.is_empty() { others } else { fitting })))
         .collect()
 }
 
-/// One look measured at one prefab's end: its lanes' middle, its carriageways if split, and whether the
-/// lanes running the road's way lie right of its line.
-#[derive(Clone, Copy, Debug)]
-struct Measurement {
-    offset: f32,
-    split: Option<Carriageways>,
-    forward_right: Option<bool>,
+/// 捨入至最接近的四分之一米。
+fn quarter_round(value: f32) -> f32 {
+    (value * 4.0).round() / 4.0
 }
 
-/// How far `v` reaches to the right of the way `way` (x east, z south).
-pub fn right_of(way: Point, v: Point) -> f32 {
-    v[0] * -way[1] + v[1] * way[0]
+/// 一組數值排序後的上中位數（偶數個時取較大的一個）。
+fn upper_median(mut values: Vec<f32>) -> f32 {
+    values.sort_by(f32::total_cmp);
+    values[values.len() / 2]
 }
 
-fn summarise(measurements: Vec<Measurement>) -> LookOffset {
-    let quarter = |value: f32| (value * 4.0).round() / 4.0;
-    let middle_of = |mut values: Vec<f32>| {
-        values.sort_by(f32::total_cmp);
-        values[values.len() / 2]
-    };
-    let offset = quarter(middle_of(measurements.iter().map(|m| m.offset).collect()));
-    let agreeing = measurements.iter().filter(|m| (m.offset - offset).abs() < AGREEMENT).count();
-    let found: Vec<Carriageways> = measurements.iter().filter_map(|m| m.split).collect();
-    // Which side carries the road's way, where split: as nearly all those measurements found.
-    let sides: Vec<bool> = measurements.iter().filter(|m| m.split.is_some()).filter_map(|m| m.forward_right).collect();
+/// 一組計數排序後的上中位數。
+fn upper_median_count(mut counts: Vec<u32>) -> u32 {
+    counts.sort_unstable();
+    counts[counts.len() / 2]
+}
+
+/// 把一種外觀的全部量度匯總成其偏移：中線與車行道取中位數，
+/// 吻合次數按 [`AGREEMENT`] 計，行駛方向按絕大多數定。
+fn aggregate(samples: Vec<Sample>) -> LookOffset {
+    let offset = quarter_round(upper_median(samples.iter().map(|s| s.centre).collect()));
+    let agreeing = samples.iter().filter(|s| (s.centre - offset).abs() < AGREEMENT).count();
+
+    let found: Vec<Carriageways> = samples.iter().filter_map(|s| s.divided).collect();
+    // 分岔時哪邊承載道路方向的車流：按量度出分岔者的絕大多數。
+    let sides: Vec<bool> = samples.iter().filter(|s| s.divided.is_some()).filter_map(|s| s.runs_on_right).collect();
     let right = sides.iter().filter(|&&right| right).count();
     let forward_right = [true, false].into_iter().find(|&side| {
         let agreeing = if side { right } else { sides.len() - right };
         !sides.is_empty() && agreeing as f32 >= TRUSTED_SHARE * sides.len() as f32
     });
-    let carriageways = (!found.is_empty()).then(|| {
-        let lanes = |count: fn(&Carriageways) -> u32| {
-            let mut counts: Vec<u32> = found.iter().map(count).collect();
-            counts.sort_unstable();
-            counts[counts.len() / 2]
-        };
-        Carriageways {
-            left: quarter(middle_of(found.iter().map(|c| c.left).collect())),
-            left_lanes: lanes(|c| c.left_lanes),
-            right: quarter(middle_of(found.iter().map(|c| c.right).collect())),
-            right_lanes: lanes(|c| c.right_lanes),
-        }
+
+    let carriageways = (!found.is_empty()).then(|| Carriageways {
+        left: quarter_round(upper_median(found.iter().map(|c| c.left).collect())),
+        left_lanes: upper_median_count(found.iter().map(|c| c.left_lanes).collect()),
+        right: quarter_round(upper_median(found.iter().map(|c| c.right).collect())),
+        right_lanes: upper_median_count(found.iter().map(|c| c.right_lanes).collect()),
     });
-    let carriageways_agreeing = carriageways.map_or(0, |middle| {
+    let carriageways_agreeing = carriageways.map_or(0, |centre| {
         found
             .iter()
             .filter(|c| {
-                c.left_lanes == middle.left_lanes
-                    && c.right_lanes == middle.right_lanes
-                    && (c.left - middle.left).abs() < AGREEMENT
-                    && (c.right - middle.right).abs() < AGREEMENT
+                c.left_lanes == centre.left_lanes
+                    && c.right_lanes == centre.right_lanes
+                    && (c.left - centre.left).abs() < AGREEMENT
+                    && (c.right - centre.right).abs() < AGREEMENT
             })
             .count()
     });
-    LookOffset { offset, measured: measurements.len(), agreeing, carriageways, carriageways_agreeing, forward_right }
+
+    LookOffset { offset, measured: samples.len(), agreeing, carriageways, carriageways_agreeing, forward_right }
 }
+
+// ---------------------------------------------------------------------------
+// 測試
+// ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
@@ -414,8 +480,8 @@ mod tests {
         }
     }
 
-    /// The game's motorway split (it_hw2_fork): a two-way motorway at node 0, two carriageways at nodes 1
-    /// and 2 (6.5 m to either side), every lane straight.
+    /// 遊戲中的高速公路分岔：節點 0 是雙向高速公路，節點 1、2 是兩條
+    /// 車行道（各偏 6.5 米），每條車道皆直行。
     fn split() -> Prefab {
         Prefab {
             nodes: vec![
@@ -436,16 +502,16 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_lanes_at_a_node_and_those_on_the_way_to_another() {
+    fn node_lanes_and_lanes_on_the_way_to_another_node() {
         let prefab = split();
         assert_eq!(middle(&lanes_at(&prefab, 0)), Some([0.0, 0.0]));
-        // The way from the motorway to each carriageway takes that carriageway's lanes: straight on.
+        // 由高速公路往每條車行道的通路用該車行道的車道：直行。
         assert_eq!(middle(&lanes_between(&prefab, 0, 1)), Some([6.5, 0.0]));
         assert_eq!(middle(&lanes_between(&prefab, 0, 2)), Some([-6.5, 0.0]));
         assert_eq!(middle(&lanes_between(&prefab, 1, 0)), Some([6.5, 15.0]));
-        // No lanes lead from one carriageway to the other.
+        // 兩條車行道之間無車道相通。
         assert!(lanes_between(&prefab, 1, 2).is_empty());
-        // Across the road at the node only: lanes starting a little on from it still end the road there.
+        // 只橫越道路對齊：車道在節點沿路稍後才開始，道路仍在節點結束。
         let mut late = split();
         late.curves[0].start = [-8.75, 7.0];
         late.curves[1].start = [-4.25, 7.0];
@@ -453,43 +519,44 @@ mod tests {
     }
 
     #[test]
-    fn lanes_spread_wider_than_a_road_are_not_its_lanes() {
-        // A border gate's node: one lane beside it, the other listed across the gate, 44.75 m from it.
+    fn lanes_spread_wider_than_a_road_are_rejected() {
+        // 邊境閘口的節點：一條車道在旁，另一條列在閘口另一邊，離節點 44.75 米。
         let mut gate = split();
         gate.nodes[1] = node([23.5, 15.0], [0.0, -1.0], vec![2, 3], vec![]);
         gate.curves[3] = lane([-21.25, 15.0], [-21.25, 0.0], vec![]);
         gate.curves[2] = lane([21.25, 15.0], [21.25, 0.0], vec![]);
         assert!(lanes_at(&gate, 1).is_empty());
         assert!(lanes_between(&gate, 1, 0).is_empty());
-        // A motorway's four lanes with their central reservation (17.5 m) are a road's.
+        // 高速公路四條車道連中央分隔帶（17.5 米）仍是一條路的車道。
         assert_eq!(lanes_at(&split(), 0).len(), 4);
     }
 
     #[test]
-    fn a_look_is_trusted_where_its_measurements_agree() {
-        let one = |offsets: Vec<f32>| {
-            summarise(
-                offsets.into_iter().map(|offset| Measurement { offset, split: None, forward_right: None }).collect(),
+    fn look_offset_trusted_only_when_measurements_agree() {
+        let one = |centres: Vec<f32>| {
+            aggregate(
+                centres.into_iter().map(|centre| Sample { centre, divided: None, runs_on_right: None }).collect(),
             )
         };
         let offset = one(vec![-2.25, -2.24, -2.26, -2.25, -2.25, -2.25, -2.25, -2.25, -2.25, 1.0]);
         assert_eq!((offset.offset, offset.measured, offset.agreeing), (-2.25, 10, 9));
         assert_eq!(offset.trusted(), -2.25);
         assert_eq!(offset.split(), None);
-        // Spread out: not trusted; on its line: none; measured too few times: not trusted.
+        // 分散者不採信；在節點線上者不用偏移；量度太少者不採信。
         assert_eq!(one(vec![-2.25, 0.0, 2.25, 4.5]).trusted(), 0.0);
         assert_eq!(one(vec![0.1, -0.1, 0.0]).trusted(), 0.0);
         assert_eq!(one(vec![-2.25, -2.25]).trusted(), 0.0);
     }
 
     #[test]
-    fn a_central_reservation_makes_two_carriageways() {
-        // The game's two-way motorway: two lanes each way, 4.25 and 8.75 m out (a 4 m reservation).
+    fn central_reservation_separates_carriageways() {
+        // 遊戲的雙向高速公路：每方向兩條車道，在 4.25 與 8.75 米處
+        // （中央分隔帶 4 米）。
         let motorway = carriageways_of(&[-8.75, -4.25, 4.25, 8.75]);
         assert_eq!(motorway, Some(Carriageways { left: -6.5, left_lanes: 2, right: 6.5, right_lanes: 2 }));
-        // A two-way street (nothing between its lanes), and one-way roads (lanes either side of their line,
-        // or a lane more on one side): one road.
-        // Finland's `balt23`, two lanes each way and 2 m between them: one road on the map, two directions on it.
+        // 雙向街道（車道之間無分隔）與單行路（車道全在線一邊，或一邊
+        // 多一條）：皆是一條路。芬蘭某路每方向兩條車道、中間 2 米：
+        // 地圖上是一條路，其上分兩方向。
         let road = [-7.75, -3.25, 3.25, 7.75];
         assert_eq!(carriageways_of(&road), None);
         assert_eq!(directions_of(&road), Some(Carriageways { left: -5.5, left_lanes: 2, right: 5.5, right_lanes: 2 }));
@@ -498,39 +565,39 @@ mod tests {
         assert_eq!(carriageways_of(&[-2.25, 2.25]), None);
         assert_eq!(carriageways_of(&[-2.25, 2.25, 6.75]), None);
         assert_eq!(carriageways_of(&[2.25, 6.75]), None);
-        // At the motorway split's node, the carriageways where its lanes are: facing into the prefab (south,
-        // +z), east (+x) is on the left.
+        // 高速公路分岔的節點處，車行道在車道所在之處：面向預製件內
+        // （向南，+z）時，東（+x）在左邊。
         assert_eq!(carriageways_at(&split(), 0), Some(([6.5, 0.0], [-6.5, 0.0])));
         assert_eq!(carriageways_at(&split(), 1), None);
     }
 
     #[test]
-    fn a_look_is_split_only_where_its_measurements_agree() {
-        let measured = |split, forward_right| Measurement { offset: 0.0, split, forward_right };
+    fn look_split_only_when_measurements_agree() {
+        let measured = |divided, runs_on_right| Sample { centre: 0.0, divided, runs_on_right };
         let found = Some(Carriageways { left: -6.5, left_lanes: 2, right: 6.5, right_lanes: 2 });
         let all: Vec<_> = (0..10).map(|_| measured(found, Some(true))).collect();
-        let look = summarise(all.clone());
+        let look = aggregate(all.clone());
         assert_eq!(look.split(), found);
         assert_eq!(look.forward_right, Some(true));
-        // Uneven (a 1+2 road with a painted gap): not split.
+        // 兩邊不均（1+2 道路的漆線間隔）：不分岔。
         let uneven = Some(Carriageways { left: -6.75, left_lanes: 1, right: 4.5, right_lanes: 2 });
-        assert_eq!(summarise((0..10).map(|_| measured(uneven, Some(true))).collect()).split(), None);
-        // Found at only some of its ends: not split.
+        assert_eq!(aggregate((0..10).map(|_| measured(uneven, Some(true))).collect()).split(), None);
+        // 只在部分末端量度到分岔：不分岔。
         let some: Vec<_> = all.iter().enumerate().map(|(i, &m)| if i < 3 { measured(None, None) } else { m }).collect();
-        assert_eq!(summarise(some).split(), None);
-        // Sides that don't agree: which carriageway is unknown.
+        assert_eq!(aggregate(some).split(), None);
+        // 方向不一致：哪邊承載車流未知。
         let mixed: Vec<_> = (0..10).map(|i| measured(found, Some(i % 2 == 0))).collect();
-        assert_eq!(summarise(mixed).forward_right, None);
+        assert_eq!(aggregate(mixed).forward_right, None);
     }
 
     #[test]
-    fn a_looks_lanes_lie_where_its_definition_lays_them() {
+    fn look_definition_places_its_lanes() {
         let unit = |attributes: &[(&str, &str)]| sii::Unit {
             class: "road_look".to_owned(),
             name: "road.test".to_owned(),
             attributes: attributes.iter().map(|(key, value)| ((*key).to_owned(), (*value).to_owned())).collect(),
         };
-        // ATS's `us_tmpl14`: 3+3, 2 m off its line, the arrays' sizes listed too.
+        // 美卡某外觀：左三右一、偏離節點線 2 米，陣列大小亦列在同鍵下。
         let freeway = unit(&[
             ("road_offset", "2"),
             ("lanes_left", "3"),
@@ -541,7 +608,7 @@ mod tests {
             ("lanes_right", "traffic_lane.road.freeway"),
         ]);
         assert_eq!(look_lanes(&freeway), [-4.25, -8.75, -13.25, 4.25]);
-        // A lane moved out across the road.
+        // 一條車道額外向外移。
         let moved = unit(&[
             ("lanes_right", "traffic_lane.road.local"),
             ("lanes_right", "traffic_lane.road.local"),
@@ -552,9 +619,61 @@ mod tests {
     }
 
     #[test]
-    fn measures_to_the_right_of_the_way_the_road_runs() {
-        // Heading north (-z), east is to the right.
+    fn right_of_measures_across_the_direction_of_travel() {
+        // 向北行（-z）時，東在右邊。
         assert_eq!(right_of([0.0, -1.0], [2.0, 0.0]), 2.0);
         assert_eq!(right_of([0.0, -1.0], [-2.0, 0.0]), -2.0);
+    }
+
+    // ---- 以下為重寫時補的邊界測試 ----
+
+    #[test]
+    fn driven_lanes_follow_the_way_through() {
+        let prefab = split();
+        // 駛入節點 0 前往車行道 1：用右邊兩條車道。
+        assert_eq!(middle(&lanes_driven(&prefab, 0, 1, true)), Some([6.5, 0.0]));
+        // 自車行道 1 來到節點 0 駛出：同樣是該邊兩條。
+        assert_eq!(middle(&lanes_driven(&prefab, 0, 1, false)), Some([6.5, 0.0]));
+        // 自車行道 2 無車道在節點 0 駛出（其車道是駛入的）。
+        assert!(lanes_driven(&prefab, 0, 2, false).is_empty());
+        // 節點不存在時一律空。
+        assert!(lanes_at(&prefab, 99).is_empty());
+        assert!(lanes_between(&prefab, 0, 99).is_empty());
+        assert!(lanes_driven(&prefab, 99, 0, true).is_empty());
+        assert_eq!(across(&prefab, 99, &[[0.0, 0.0]]), None);
+        assert_eq!(across(&prefab, 0, &[]), None);
+    }
+
+    #[test]
+    fn reservation_threshold_is_inclusive() {
+        // 兩邊各一條車道、中線各偏 3.75 米：內緣間隔恰為 3 米，分岔。
+        assert_eq!(
+            carriageways_of(&[-3.75, 3.75]),
+            Some(Carriageways { left: -3.75, left_lanes: 1, right: 3.75, right_lanes: 1 })
+        );
+        // 中線各偏 3.5 米：間隔 2.5 米，一條路。
+        assert_eq!(carriageways_of(&[-3.5, 3.5]), None);
+        // 恰在節點線上的車道歸入右邊；只有右邊時無兩方向可分。
+        assert_eq!(directions_of(&[0.0]), None);
+        assert_eq!(
+            directions_of(&[-2.25, 0.0]),
+            Some(Carriageways { left: -2.25, left_lanes: 1, right: 0.0, right_lanes: 1 })
+        );
+        assert_eq!(middle(&[]), None);
+        assert_eq!(middle(&[[2.0, -4.0]]), Some([2.0, -4.0]));
+    }
+
+    #[test]
+    fn aggregate_takes_the_upper_median() {
+        // 偶數個量度取排序後較大的一個中位：[0, 10] 取 10，
+        // 吻合者只有量度出 10 的那次。
+        let look = aggregate(vec![
+            Sample { centre: 0.0, divided: None, runs_on_right: None },
+            Sample { centre: 10.0, divided: None, runs_on_right: None },
+        ]);
+        assert_eq!((look.offset, look.measured, look.agreeing), (10.0, 2, 1));
+        assert_eq!(look.carriageways, None);
+        assert_eq!(look.carriageways_agreeing, 0);
+        assert_eq!(look.forward_right, None);
     }
 }
