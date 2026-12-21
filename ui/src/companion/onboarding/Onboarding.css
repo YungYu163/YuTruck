@@ -1,0 +1,644 @@
+/* YestPlay 首次設定（companion 第 6 批大件第一段）：深 petrol 卡片、冰青邊框、
+   大圓角＋右下小角，與前批同一設計語言。美感前五項：琥珀只表示目前狀態
+   （目前步點、已選遊戲／按鍵左條、進行中階段、已登入），冰青只表示可按
+   （繼續鍵、連結行、開關、勾選、聚焦框）；字體三級兩字重；按下 160ms 縮放
+   只用 transform；入場 200ms 只用 transform/opacity，進度條 scaleX 平滑推進；
+   卡片統一圓角間距。class 一律 .cp-onboarding 前綴本頁獨有，不受 CSS 載入
+   次序影響。平板本體樣式仍在 room.css，開啟邏輯不動。 */
+
+.cp-onboarding {
+  --cp-ice: #7de1f2;
+  --cp-ice-dim: rgb(125 225 242 / 0.16);
+  --cp-amber: #ffb703;
+  --cp-card:
+    radial-gradient(360px 200px at 92% -20%, rgb(18 181 203 / 0.14), transparent 64%),
+    linear-gradient(160deg, rgb(6 45 59 / 0.92), rgb(3 25 35 / 0.92));
+}
+
+/* ---------- 步驟面板 ---------- */
+
+.cp-onboarding .cp-onboarding-panel {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  transition:
+    opacity 500ms ease,
+    transform 900ms var(--ease);
+}
+.cp-onboarding .cp-onboarding-panel[data-place='side'] {
+  top: 64px;
+  bottom: 56px;
+  left: 52px;
+  width: 330px;
+}
+.cp-onboarding .cp-onboarding-panel[data-place='below'] {
+  bottom: 46px;
+  left: 50%;
+  width: min(600px, calc(100% - 48px));
+  transform: translateX(-50%);
+  align-items: center;
+  text-align: center;
+}
+.cp-onboarding .cp-onboarding-panel[data-place='below'][data-leaving] {
+  transform: translateX(-50%) translateY(-6px);
+}
+.cp-onboarding .cp-onboarding-panel[data-leaving] {
+  opacity: 0;
+  transform: translateY(-6px);
+  transition-duration: 220ms;
+}
+.cp-onboarding[data-finishing] .cp-onboarding-panel,
+.cp-onboarding[data-finishing] .cp-onboarding-dots {
+  opacity: 0;
+  transition: opacity 500ms ease;
+}
+
+.cp-onboarding .cp-onboarding-title {
+  margin: 0;
+  font-size: 38px;
+  font-weight: 650;
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+  color: #fff;
+}
+.cp-onboarding .cp-onboarding-word {
+  display: inline-block;
+  white-space: pre;
+}
+.cp-onboarding .cp-onboarding-word span {
+  display: inline-block;
+  white-space: pre;
+  animation: cp-onboarding-letter 600ms var(--ease) backwards;
+  animation-delay: calc(var(--n) * 18ms + 30ms);
+}
+@keyframes cp-onboarding-letter {
+  from {
+    opacity: 0;
+    transform: translateY(0.35em);
+  }
+}
+
+.cp-onboarding .cp-onboarding-sub {
+  margin: 10px 0 0;
+  font-size: 15.5px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  text-wrap: pretty;
+}
+.cp-onboarding .cp-onboarding-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  margin-top: 22px;
+  padding-block: 8px 14px;
+  margin-inline: -14px;
+  padding-inline: 14px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent, black 10px, black calc(100% - 26px), transparent);
+}
+.cp-onboarding .cp-onboarding-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 18px;
+}
+.cp-onboarding [data-place='below'] .cp-onboarding-actions {
+  margin-top: 22px;
+  padding-top: 0;
+}
+.cp-onboarding .cp-onboarding-in {
+  animation: cp-onboarding-in 200ms ease backwards;
+  animation-delay: calc(var(--n, 0) * 45ms);
+}
+@keyframes cp-onboarding-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.cp-onboarding .cp-onboarding-footnote {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  animation: cp-onboarding-in 200ms ease backwards;
+  animation-delay: calc(var(--n, 0) * 45ms);
+}
+
+/* ---------- 按鈕 ---------- */
+
+.cp-onboarding .cp-onboarding-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 24px;
+  border: 1px solid rgb(125 225 242 / 0.45);
+  border-radius: 99px;
+  background: linear-gradient(160deg, rgb(18 181 203 / 0.32), rgb(6 45 59 / 0.92));
+  color: #fff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 160ms ease,
+    opacity 160ms ease;
+}
+.cp-onboarding .cp-onboarding-button:hover:not(:disabled) {
+  background: linear-gradient(160deg, rgb(18 181 203 / 0.45), rgb(6 45 59 / 0.92));
+}
+.cp-onboarding .cp-onboarding-button:active:not(:disabled) {
+  transform: scale(0.96);
+}
+.cp-onboarding .cp-onboarding-button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.cp-onboarding .cp-onboarding-button[data-glass] {
+  border-color: var(--cp-ice-dim);
+  background: var(--cp-card);
+  color: var(--text);
+}
+.cp-onboarding .cp-onboarding-button[data-small] {
+  height: 32px;
+  padding: 0 14px;
+  font-size: 13.5px;
+}
+.cp-onboarding .cp-onboarding-button:focus-visible,
+.cp-onboarding .cp-onboarding-back:focus-visible,
+.cp-onboarding button.cp-onboarding-row:focus-visible,
+.cp-onboarding .cp-onboarding-key:focus-visible,
+.cp-onboarding .cp-onboarding-switch:focus-visible,
+.cp-onboarding .cp-onboarding-check:focus-visible {
+  outline: 2px solid var(--cp-ice);
+  outline-offset: 2px;
+}
+.cp-onboarding .cp-onboarding-back {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--cp-ice-dim);
+  border-radius: 99px;
+  background: var(--cp-card);
+  color: var(--cp-ice);
+  cursor: pointer;
+  transition: transform 160ms ease;
+}
+.cp-onboarding .cp-onboarding-back:active {
+  transform: scale(0.92);
+}
+.cp-onboarding .cp-onboarding-back svg {
+  width: 18px;
+  height: 18px;
+}
+.cp-onboarding .cp-onboarding-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  border: 2px solid rgb(255 255 255 / 0.25);
+  border-top-color: #fff;
+  animation: cp-onboarding-spin 800ms linear infinite var(--held, running);
+}
+.cp-onboarding .cp-onboarding-row-spinner {
+  flex-shrink: 0;
+  margin-inline: 8px;
+  width: 20px;
+  height: 20px;
+  border-color: rgb(125 225 242 / 0.25);
+  border-top-color: var(--cp-ice);
+}
+@keyframes cp-onboarding-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- 卡片組與行 ---------- */
+
+.cp-onboarding .cp-onboarding-group {
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid var(--cp-ice-dim);
+  border-radius: 16px 16px 16px 5px;
+  background: var(--cp-card);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+.cp-onboarding .cp-onboarding-group-title {
+  margin: 4px 0 -6px 14px;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.cp-onboarding .cp-onboarding-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  box-sizing: border-box;
+}
+.cp-onboarding .cp-onboarding-row + .cp-onboarding-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 0;
+  height: 1px;
+  background: rgb(125 225 242 / 0.12);
+}
+.cp-onboarding .cp-onboarding-row[data-live] {
+  box-shadow: inset 3px 0 0 var(--cp-amber);
+}
+.cp-onboarding button.cp-onboarding-row {
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 160ms ease;
+}
+.cp-onboarding button.cp-onboarding-row:hover {
+  background: rgb(125 225 242 / 0.08);
+}
+.cp-onboarding button.cp-onboarding-row:active {
+  transform: scale(0.99);
+}
+.cp-onboarding .cp-onboarding-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cp-onboarding .cp-onboarding-row-text b {
+  overflow: hidden;
+  font-size: 14.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cp-onboarding .cp-onboarding-row[data-wrap] .cp-onboarding-row-text b {
+  white-space: normal;
+}
+.cp-onboarding .cp-onboarding-row-text span {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.cp-onboarding .cp-onboarding-row-value {
+  flex-shrink: 0;
+  font-size: 14px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.cp-onboarding .cp-onboarding-row[data-link] b {
+  color: var(--cp-ice);
+}
+
+.cp-onboarding .cp-onboarding-tick {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  color: var(--cp-amber);
+}
+.cp-onboarding .cp-onboarding-tick path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: cp-onboarding-draw 500ms 80ms var(--ease) forwards;
+}
+.cp-onboarding .cp-onboarding-tick[data-cross] {
+  color: var(--red);
+}
+.cp-onboarding .cp-onboarding-tick[data-cross] path + path {
+  animation-delay: 220ms;
+}
+@keyframes cp-onboarding-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.cp-onboarding .cp-onboarding-status {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  background: var(--text-faint);
+}
+.cp-onboarding .cp-onboarding-status[data-tone='good'] {
+  background: var(--green);
+  box-shadow: 0 0 10px rgb(48 209 88 / 0.6);
+}
+.cp-onboarding .cp-onboarding-status[data-tone='bad'] {
+  background: var(--red);
+}
+.cp-onboarding .cp-onboarding-status[data-tone='busy'] {
+  background: var(--cp-amber);
+  animation: cp-onboarding-pulse 1.1s ease-in-out infinite var(--held, running);
+}
+@keyframes cp-onboarding-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+.cp-onboarding .cp-onboarding-note {
+  display: flex;
+  gap: 10px;
+  flex-shrink: 0;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text-dim);
+}
+.cp-onboarding .cp-onboarding-note::before {
+  content: '';
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  border-radius: 99px;
+  background: var(--cp-amber);
+  box-shadow: 0 0 8px var(--cp-amber);
+}
+.cp-onboarding .cp-onboarding-note[data-tone='bad']::before {
+  background: var(--red);
+  box-shadow: 0 0 8px var(--red);
+}
+.cp-onboarding .cp-onboarding-note[data-tone='calm']::before {
+  background: var(--cp-ice);
+  box-shadow: 0 0 8px var(--cp-ice);
+}
+.cp-onboarding .cp-onboarding-note b {
+  color: var(--text);
+  font-weight: 650;
+}
+
+/* ---------- 開關與勾選 ---------- */
+
+.cp-onboarding .cp-onboarding-check {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 2px solid rgb(125 225 242 / 0.45);
+  border-radius: 99px;
+  background: transparent;
+  color: #04222e;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 160ms ease,
+    border-color 160ms ease;
+}
+.cp-onboarding .cp-onboarding-check:active {
+  transform: scale(0.92);
+}
+.cp-onboarding .cp-onboarding-check[data-on] {
+  border-color: var(--cp-ice);
+  background: var(--cp-ice);
+}
+.cp-onboarding .cp-onboarding-check svg {
+  width: 16px;
+  height: 16px;
+}
+
+.cp-onboarding .cp-onboarding-switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 51px;
+  height: 31px;
+  padding: 0;
+  border: 1px solid var(--cp-ice-dim);
+  border-radius: 99px;
+  background: rgb(120 120 128 / 0.36);
+  cursor: pointer;
+  transition: background 200ms ease;
+}
+.cp-onboarding .cp-onboarding-switch[data-on] {
+  background: rgb(18 181 203 / 0.75);
+}
+.cp-onboarding .cp-onboarding-switch i {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 27px;
+  height: 27px;
+  border-radius: 99px;
+  background: #fff;
+  box-shadow: 0 3px 8px rgb(0 0 0 / 0.25);
+  transition:
+    transform 300ms var(--spring),
+    width 160ms ease;
+}
+.cp-onboarding .cp-onboarding-switch[data-on] i {
+  transform: translateX(20px);
+}
+.cp-onboarding .cp-onboarding-switch:active i {
+  width: 33px;
+}
+.cp-onboarding .cp-onboarding-switch[data-on]:active i {
+  transform: translateX(14px);
+}
+.cp-onboarding .cp-onboarding-switch:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* ---------- 地圖製作 ---------- */
+
+.cp-onboarding .cp-onboarding-build {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--cp-ice-dim);
+  border-radius: 16px 16px 16px 5px;
+  background: var(--cp-card);
+  box-shadow:
+    inset 3px 0 0 var(--cp-amber),
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+.cp-onboarding .cp-onboarding-percent {
+  font-size: 52px;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: -0.035em;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+}
+.cp-onboarding .cp-onboarding-bar {
+  position: relative;
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgb(125 225 242 / 0.18);
+}
+.cp-onboarding .cp-onboarding-bar i {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, rgb(18 181 203), var(--cp-ice));
+  transform-origin: left center;
+  transition: transform 300ms linear;
+}
+.cp-onboarding .cp-onboarding-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.cp-onboarding .cp-onboarding-stages li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--text-dim);
+  animation: cp-onboarding-in 200ms ease backwards;
+}
+.cp-onboarding .cp-onboarding-stages li .cp-onboarding-tick {
+  width: 16px;
+  height: 16px;
+}
+.cp-onboarding .cp-onboarding-stages li[data-now] span {
+  color: var(--cp-amber);
+  font-weight: 650;
+}
+.cp-onboarding .cp-onboarding-working {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 99px;
+  border: 2px solid rgb(255 183 3 / 0.25);
+  border-top-color: var(--cp-amber);
+  animation: cp-onboarding-spin 900ms linear infinite var(--held, running);
+}
+
+/* ---------- 操作鍵 ---------- */
+
+.cp-onboarding .cp-onboarding-keys {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.cp-onboarding .cp-onboarding-key {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--cp-ice-dim);
+  border-radius: 16px 16px 16px 5px;
+  background: var(--cp-card);
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    color 160ms ease,
+    border-color 160ms ease;
+}
+.cp-onboarding .cp-onboarding-key:hover:not(:disabled) {
+  border-color: rgb(125 225 242 / 0.45);
+}
+.cp-onboarding .cp-onboarding-key:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.cp-onboarding .cp-onboarding-key:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.cp-onboarding .cp-onboarding-key[data-chosen] {
+  color: var(--text);
+  border-color: rgb(255 183 3 / 0.55);
+  box-shadow: inset 3px 0 0 var(--cp-amber);
+}
+.cp-onboarding .cp-onboarding-cap {
+  display: grid;
+  place-items: center;
+  min-width: 52px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgb(6 45 59), rgb(3 25 35));
+  box-shadow:
+    inset 0 1px 0 rgb(125 225 242 / 0.35),
+    0 4px 0 rgb(2 16 22),
+    0 6px 10px rgb(0 0 0 / 0.5);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+  transition:
+    transform 160ms ease,
+    box-shadow 160ms ease;
+}
+.cp-onboarding [data-chosen] .cp-onboarding-cap {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 1px 0 rgb(125 225 242 / 0.35),
+    0 1px 0 rgb(2 16 22),
+    0 0 18px rgb(255 183 3 / 0.35);
+  color: #fff;
+}
+.cp-onboarding .cp-onboarding-mouse {
+  width: 26px;
+  height: 40px;
+}
+.cp-onboarding .cp-onboarding-mouse .side {
+  fill: var(--text-faint);
+  transition: fill 160ms ease;
+}
+.cp-onboarding [data-chosen] .cp-onboarding-mouse .side {
+  fill: var(--cp-amber);
+  filter: drop-shadow(0 0 4px var(--cp-amber));
+}
+
+/* ---------- 步點 ---------- */
+
+.cp-onboarding .cp-onboarding-dots {
+  position: absolute;
+  bottom: 18px;
+  left: 50%;
+  display: flex;
+  gap: 7px;
+  transform: translateX(-50%);
+  transition: opacity 500ms ease;
+}
+.cp-onboarding .cp-onboarding-dots i {
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--text-faint);
+  transition:
+    width 300ms ease,
+    background 300ms ease;
+}
+.cp-onboarding .cp-onboarding-dots i[data-here] {
+  width: 22px;
+  background: var(--cp-amber);
+}
+.cp-onboarding .cp-onboarding-dots i[data-passed] {
+  background: rgb(125 225 242 / 0.65);
+}

@@ -1,9 +1,8 @@
-// YestPlay preview controller, written for YestPlay.
+// YestPlay 預覽控制器。
 //
-// Owns the iframe that shows the cabin page in demo mode, sends it
-// commands, tracks the route it reports, and answers position queries
-// for the onboarding cursor. While the companion window is not in
-// front, both the room and the preview hold their animations still.
+// 管理顯示車機頁面（示範模式）的 iframe：向它發送指令、
+// 追蹤它回報的所在頁面，並回答引導游標的位置查詢。
+// 伴隨視窗不在前景時，房間與預覽一併暫停動畫。
 
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { DEMO_CHANNEL, type DemoCommand, type DemoReport } from '../../cabin/demo'
@@ -26,81 +25,95 @@ export function useDemo(): {
   const frame = useRef<HTMLIFrameElement>(null)
   const [ready, setReady] = useState(false)
   const [route, setRoute] = useState('home')
-  const pending = useRef(new Map<number, (rect: Rect | null) => void>())
-  const sequence = useRef(1)
+
+  // 等待定位回覆的查詢：編號對應其 resolve 函數。
+  const awaitingLocation = useRef(new Map<number, (rect: Rect | null) => void>())
+  const nextQueryId = useRef(1)
 
   const send = useCallback((command: DemoCommand) => {
-    frame.current?.contentWindow?.postMessage(
-      { channel: DEMO_CHANNEL, ...command },
-      location.origin,
-    )
+    frame.current?.contentWindow?.postMessage({ channel: DEMO_CHANNEL, ...command }, location.origin)
   }, [])
 
+  // 接收預覽頁面的回報。來源、視窗與頻道三者都對上才受理，
+  // 免得其他頁面或擴充功能的訊息混入。
   useEffect(() => {
-    const onMessage = (event: MessageEvent) => {
+    const handleReport = (event: MessageEvent) => {
       if (event.origin !== location.origin) return
       if (event.source !== frame.current?.contentWindow) return
-      const data = event.data as ({ channel?: string } & DemoReport) | null
-      if (data?.channel !== DEMO_CHANNEL) return
-      if (data.type === 'ready') setReady(true)
-      else if (data.type === 'route') setRoute(data.route)
-      else if (data.type === 'located') {
-        pending.current.get(data.id)?.(data.rect)
-        pending.current.delete(data.id)
+      const report = event.data as ({ channel?: string } & DemoReport) | null
+      if (report?.channel !== DEMO_CHANNEL) return
+
+      switch (report.type) {
+        case 'ready':
+          setReady(true)
+          break
+        case 'route':
+          setRoute(report.route)
+          break
+        case 'located': {
+          const resolve = awaitingLocation.current.get(report.id)
+          awaitingLocation.current.delete(report.id)
+          resolve?.(report.rect)
+          break
+        }
       }
     }
-    window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
+
+    window.addEventListener('message', handleReport)
+    return () => window.removeEventListener('message', handleReport)
   }, [])
 
+  // 每秒（以及焦點／可見度變化時）確認使用者是否還在看：
+  // 頁面可見且視窗在前景才算在場，否則通知房間與預覽暫停，
+  // 並記錄 room_held。狀態未變時不重複通知。
   useEffect(() => {
-    let alive = true
-    let held: boolean | null = null
-    let checking = false
+    let mounted = true
+    let heldState: boolean | null = null
+    let checkingPresence = false
 
-    const refresh = () => {
-      if (checking) return
-      checking = true
-      const visible = document.visibilityState === 'visible'
+    const checkPresence = () => {
+      if (checkingPresence) return
+      checkingPresence = true
+      const pageVisible = document.visibilityState === 'visible'
       windowInFront()
-        .then((front) => {
-          const away = !(visible && front)
-          if (!alive || away === held) return
-          held = away
+        .then((inFront) => {
+          const away = !(pageVisible && inFront)
+          if (!mounted || away === heldState) return
+          heldState = away
           document.documentElement.toggleAttribute('data-away', away)
           send({ type: 'away', away })
-          call('room_held', { held: away }).catch((error: unknown) =>
-            console.error('Not logged', error),
-          )
+          call('room_held', { held: away }).catch((error: unknown) => console.error('Not logged', error))
         }, console.error)
         .finally(() => {
-          checking = false
+          checkingPresence = false
         })
     }
 
-    refresh()
-    const timer = window.setInterval(refresh, 1000)
-    window.addEventListener('focus', refresh)
-    window.addEventListener('blur', refresh)
-    document.addEventListener('visibilitychange', refresh)
+    checkPresence()
+    const timer = window.setInterval(checkPresence, 1000)
+    window.addEventListener('focus', checkPresence)
+    window.addEventListener('blur', checkPresence)
+    document.addEventListener('visibilitychange', checkPresence)
+
     return () => {
-      alive = false
+      mounted = false
       window.clearInterval(timer)
-      window.removeEventListener('focus', refresh)
-      window.removeEventListener('blur', refresh)
-      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('focus', checkPresence)
+      window.removeEventListener('blur', checkPresence)
+      document.removeEventListener('visibilitychange', checkPresence)
       document.documentElement.removeAttribute('data-away')
     }
   }, [send, ready])
 
+  // 查詢元素位置：一秒內沒有回覆便當作找不到。
   const locate = useCallback(
     (target: string) =>
       new Promise<Rect | null>((resolve) => {
-        const id = sequence.current++
-        pending.current.set(id, resolve)
+        const id = nextQueryId.current++
+        awaitingLocation.current.set(id, resolve)
         send({ type: 'locate', target, id })
         window.setTimeout(() => {
-          if (pending.current.delete(id)) resolve(null)
+          if (awaitingLocation.current.delete(id)) resolve(null)
         }, 1000)
       }),
     [send],

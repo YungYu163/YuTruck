@@ -1,3 +1,6 @@
+// YestPlay 房間共用邏輯：語言環境、標題拆字、遊戲與登入狀態、
+// 地圖建立進度的平滑顯示，以及遊戲摘要與錯誤說明。
+
 import { createContext, type CSSProperties, useContext, useEffect, useState } from 'react'
 import { count, fill, type Words, wordsFor } from '../onboarding/words'
 import { type GameInfo, gameRunning } from '../setup'
@@ -5,137 +8,175 @@ import { startedOver } from '../mapRound'
 import type { MapStage } from '../useHostStatus'
 import type { Banner } from './TruckScreen'
 
-/* What the room's parts share that isn't a part: the language its words are in, a part's place in the order
-   things arrive in, a headline's letters, a banner from a note, and the hooks for the game and sign-ins. */
+/** 房間文字所用的語言，以及「返回」按鈕的名稱。 */
+export const RoomText = createContext<{ locale: string; back: string }>({
+  locale: 'en-US',
+  back: 'Back',
+})
 
-/** The language a room's words are in, and its Back button's name. */
-export const RoomText = createContext<{ locale: string; back: string }>({ locale: 'en-US', back: 'Back' })
-
+/** 把進場次序寫成 CSS 變數，讓樣式按次序安排動畫延遲。 */
 export const n = (place: number) => ({ '--n': place }) as CSSProperties
 
-/** A headline's words (each kept whole on a line) and their letters (as the language writes them: a letter
- * with its marks is one), with where each word's letters start in the whole. Words where the language has
- * them: Japanese and Chinese, without spaces, are split where a line may break. */
-export function headline(title: string, locale: string): { letters: string[]; start: number }[] {
-  const letters = (text: string) =>
-    [...new Intl.Segmenter(locale, { granularity: 'grapheme' }).segment(text)].map((part) => part.segment)
-  const words: { letters: string[]; start: number }[] = []
-  let start = 0
-  for (const { segment } of new Intl.Segmenter(locale, { granularity: 'word' }).segment(title)) {
-    const parts = letters(segment)
-    // Spaces and punctuation go with the word before them (no line starts with them).
-    if (words.length && !/\p{L}|\p{N}/u.test(segment)) {
-      words[words.length - 1].letters.push(...parts)
-    } else {
-      words.push({ letters: parts, start })
-    }
-    start += parts.length
-  }
-  return words
+// 判斷一段文字是否含有字母或數字（標點與空白不算）。
+const HAS_WORD_CHARACTER = /\p{L}|\p{N}/u
+
+/** 把文字拆成使用者眼中的「字」：連同附加符號的一個字母算一字。 */
+function graphemesOf(text: string, locale: string): string[] {
+  const segmenter = new Intl.Segmenter(locale, { granularity: 'grapheme' })
+  return Array.from(segmenter.segment(text), (part) => part.segment)
 }
 
-/** A banner on the screen from a note's words. */
+/**
+ * 標題拆解：按語言的斷詞規則切成詞組，每組附上逐字陣列，
+ * 以及該組第一個字在整句中的位置。
+ * 沒有字母／數字的片段（空白、標點）併入前一組，避免一行以標點開頭；
+ * 中文、日文沒有空格，則按可斷行位置切分。
+ */
+export function headline(title: string, locale: string): { letters: string[]; start: number }[] {
+  const groups: { letters: string[]; start: number }[] = []
+  let consumed = 0
+
+  const wordSegmenter = new Intl.Segmenter(locale, { granularity: 'word' })
+  for (const { segment } of wordSegmenter.segment(title)) {
+    const letters = graphemesOf(segment, locale)
+    const previous = groups[groups.length - 1]
+    if (previous && !HAS_WORD_CHARACTER.test(segment)) {
+      previous.letters.push(...letters)
+    } else {
+      groups.push({ letters, start: consumed })
+    }
+    consumed += letters.length
+  }
+  return groups
+}
+
+/** 把一則提示的標題與內文組成螢幕橫幅。 */
 export function banner(note: { title: string; text: string }, busy = false): Banner {
   return { title: note.title, detail: note.text, busy }
 }
 
-/** Whether the game is running, looked at every couple of seconds. */
+/**
+ * 遊戲是否正在運行：掛載時先查一次，之後每兩秒再查。
+ * 上一次查詢未回來時不重複發出；查不到（出錯）時回報 null。
+ */
 export function useGameRunning(): boolean | null {
   const [running, setRunning] = useState<boolean | null>(null)
+
   useEffect(() => {
-    let active = true
-    let asking = false
-    const look = () => {
-      if (asking) return
-      asking = true
+    let mounted = true
+    let queryInFlight = false
+
+    const poll = () => {
+      if (queryInFlight) return
+      queryInFlight = true
       gameRunning()
-        .then((now) => active && setRunning(now))
-        .catch(() => active && setRunning(null))
+        .then((now) => {
+          if (mounted) setRunning(now)
+        })
+        .catch(() => {
+          if (mounted) setRunning(null)
+        })
         .finally(() => {
-          asking = false
+          queryInFlight = false
         })
     }
-    look()
-    const timer = window.setInterval(look, 2000)
+
+    poll()
+    const timer = window.setInterval(poll, 2000)
     return () => {
-      active = false
+      mounted = false
       window.clearInterval(timer)
     }
   }, [])
+
   return running
 }
 
-/** How long a sign-out has to be done before its button can be pressed again (it failed, or took too long). */
+/** 登出最長等待時間（毫秒）：逾時或失敗後，按鈕可再次按下。 */
 export const SIGN_OUT_WAIT = 20000
 
 /**
- * A sign-out under way: it takes a while (the service's page loads again, signed out), so its button shows
- * it's working, and can't be pressed again, until the service says it's signed out, or `SIGN_OUT_WAIT`
- * passes (then it can be tried again).
+ * 登出進行中的狀態。登出需時（服務頁面要重新載入），期間按鈕顯示忙碌且不可重按；
+ * 服務確認已登出、登出出錯，或等滿 SIGN_OUT_WAIT 後，狀態解除。
  */
 export function useSignOut(signedIn: boolean, signOut: () => Promise<void>): { signingOut: boolean; start(): void } {
   const [signingOut, setSigningOut] = useState(false)
-  // Signed out: done.
+
+  // 已確認登出：立即解除忙碌狀態（渲染期間調整，React 會即時重渲染）。
   if (signingOut && !signedIn) setSigningOut(false)
+
   useEffect(() => {
     if (!signingOut) return
     const timer = window.setTimeout(() => setSigningOut(false), SIGN_OUT_WAIT)
     return () => window.clearTimeout(timer)
   }, [signingOut])
-  return {
-    signingOut,
-    start: () => {
-      setSigningOut(true)
-      signOut().catch(() => setSigningOut(false))
-    },
+
+  const start = () => {
+    setSigningOut(true)
+    signOut().catch(() => setSigningOut(false))
   }
+
+  return { signingOut, start }
 }
 
-/** How long a step waits to know whether its service is signed in before taking it as signed out (offline,
- * say), so it never holds the player up. */
+/** 登入狀態最長等待時間（毫秒）：逾時當作未登入，不讓玩家一直等。 */
 export const CHECK_WAIT = 15000
 
 /**
- * Whether a sign-in step is still finding out if its service is signed in (`known`: the status says, one way
- * or the other): it asks once (`check`: the service run, hidden), and gives up waiting after `CHECK_WAIT`.
+ * 登入步驟是否仍在確認狀態：顯示時只查一次（check 在背景執行服務），
+ * 狀態已知、查詢出錯，或等滿 CHECK_WAIT 後，便不再等待。
  */
 export function useChecking(known: boolean, check: () => Promise<void>): boolean {
-  const [waited, setWaited] = useState(false)
+  const [gaveUpWaiting, setGaveUpWaiting] = useState(false)
+
   useEffect(() => {
-    check().catch(() => setWaited(true))
-    const timer = window.setTimeout(() => setWaited(true), CHECK_WAIT)
+    check().catch(() => setGaveUpWaiting(true))
+    const timer = window.setTimeout(() => setGaveUpWaiting(true), CHECK_WAIT)
     return () => window.clearTimeout(timer)
-    // Asked once, as the step shows.
+    // 只在步驟首次顯示時查詢一次。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
-  return !known && !waited
+
+  return !known && !gaveUpWaiting
 }
 
-/** The onboarding's words, and their language's game code (`tr_tr`). */
-export const WordsContext = createContext<{ words: Words; code: string }>({ words: wordsFor('en_us'), code: 'en_us' })
+/** 引導流程的文字，以及該語言的遊戲代碼（例如 tr_tr）。 */
+export const WordsContext = createContext<{ words: Words; code: string }>({
+  words: wordsFor('en_us'),
+  code: 'en_us',
+})
 
 export function useWords(): Words {
   return useContext(WordsContext).words
 }
 
-/** How far (0 to 1) the shown progress may glide past the builder's last word. */
+// 顯示進度最多可滑行到建立程式回報值前方多少（0 至 1 的比例）。
 const GLIDE_AHEAD = 0.03
 
-/** Builder progress as a sane fraction: a non-finite or out-of-range word must not turn the bar
- * (and its percent label) into NaN or run it backwards. */
+/**
+ * 把建立程式回報的進度整理成合理的比例：
+ * 非有限值或 null 一律當作未知，超出範圍則夾回 0 至 1，
+ * 免得進度條與百分比變成 NaN 或倒退。
+ */
 export function clampProgress(done: number | null): number | null {
   if (done === null || !Number.isFinite(done)) return null
   return Math.min(1, Math.max(0, done))
 }
 
-/** Where the glide settles: ahead of the builder's word, never behind it (a stage whose end the
- * word has already passed must not drag the shown progress backwards tick after tick). */
+/**
+ * 滑行的終點：領先回報值一點，但永遠不落後於回報值。
+ * 若某階段的終點已被回報值越過，也不能把顯示進度逐格往回拖。
+ */
 export function glideCeiling(done: number, ends: number): number {
-  return Math.max(done, Math.min(done + GLIDE_AHEAD, done + (ends - done) * 0.94))
+  const aheadByFixedStep = done + GLIDE_AHEAD
+  const aheadByRemainingShare = done + (ends - done) * 0.94
+  return Math.max(done, Math.min(aheadByFixedStep, aheadByRemainingShare))
 }
 
-/** Each stage's end, as the builder shares a build out (crates/mapdata/src/export.rs `share`: `READING`, `TILES`,
- * `SAVING`), and about how long it takes (the base map, normal effort, 2026-11-12). */
+/**
+ * 地圖建立各階段的終點比例與約需秒數。
+ * 終點按建立程式分配工作量的方式劃分；秒數為基本地圖、一般效能下的實測約數。
+ */
 export const MAP_STAGES: { stage: MapStage; ends: number; seconds: number }[] = [
   { stage: 'reading', ends: 0.03, seconds: 12 },
   { stage: 'drawing', ends: 0.881, seconds: 290 },
@@ -144,10 +185,11 @@ export const MAP_STAGES: { stage: MapStage; ends: number; seconds: number }[] = 
 ]
 
 /**
- * How far the build is, to show: the builder says where each stage starts, and between those the share
- * glides on at the pace a stage takes, slowing as it goes; it never reaches the next stage before the
- * builder does. `build` names the build shown: another one starts again from where it is (the maps made one
- * after another), as the same one does when the builder's word goes back (it started over: `startedOver`).
+ * 供顯示的建立進度。建立程式只在階段起點回報，兩次回報之間，
+ * 顯示值按該階段的預計耗時慢慢滑行，越接近終點越慢，
+ * 但不會在建立程式之前抵達下一階段，也不會領先回報值太多。
+ * build 標識正在顯示哪一次建立：換了另一次（地圖逐張建立），
+ * 或回報值倒退（重新開始，見 startedOver），顯示值即由現值重新起步。
  */
 export function useGlidingProgress(
   rawDone: number | null,
@@ -156,52 +198,58 @@ export function useGlidingProgress(
 ): number {
   const done = clampProgress(rawDone)
   const [shown, setShown] = useState(done ?? 0)
-  const [following, setFollowing] = useState(build)
-  const [last, setLast] = useState(done)
-  if (build !== following) {
-    setFollowing(build)
+  const [trackedBuild, setTrackedBuild] = useState(build)
+  const [previousDone, setPreviousDone] = useState(done)
+
+  // 換了建立對象：顯示值重置到新對象的現值。
+  if (build !== trackedBuild) {
+    setTrackedBuild(build)
     setShown(done ?? 0)
   }
-  if (done !== last) {
-    setLast(done)
-    if (startedOver(last, done)) setShown(done ?? 0)
+  // 回報值倒退代表重新開始：顯示值跟著回到現值，不停留在舊高位。
+  if (done !== previousDone) {
+    setPreviousDone(done)
+    if (startedOver(previousDone, done)) setShown(done ?? 0)
   }
+
   useEffect(() => {
     if (done === null || stage === null) return
-    const { ends, seconds } = MAP_STAGES.find((known) => known.stage === stage) ?? MAP_STAGES[0]
-    // Toward the stage's end, but never more than a few points past what the builder last said (a long
-    // stretch between its words had it race far ahead, 2026-10-21).
-    const ceiling = glideCeiling(done, ends)
-    // Each 200 ms, a share of what's left: 95% of the way in about the stage's time.
-    const rate = 1 - Math.exp(-0.2 / (seconds / 3))
+    const stageInfo = MAP_STAGES.find((known) => known.stage === stage) ?? MAP_STAGES[0]
+    const ceiling = glideCeiling(done, stageInfo.ends)
+    // 每 200 毫秒走完餘下距離的一部分，約在階段耗時內走完九成半。
+    const stepRate = 1 - Math.exp(-0.2 / (stageInfo.seconds / 3))
+
     const timer = window.setInterval(() => {
-      // A hidden companion needs no 5 fps progress repaint; the next host status catches it up.
+      // 視窗隱藏時不用以每秒五格的速度重繪；下一次狀態回報會追上。
       if (document.hidden) return
-      setShown((now) => {
-        const base = Math.max(now, done)
-        const next = base + (ceiling - base) * rate
+      setShown((current) => {
+        const base = Math.max(current, done)
+        const next = base + (ceiling - base) * stepRate
         return ceiling - next < 0.0001 ? ceiling : next
       })
     }, 200)
     return () => window.clearInterval(timer)
   }, [done, stage])
+
   return Math.max(shown, done ?? 0)
 }
 
+/** 一行遊戲摘要：版本、尋獲方式與 DLC 數量。 */
 export function gameSummary(words: Words, game: GameInfo): string {
   const { summary } = words
   const version = game.version ? fill(summary.version, { version: game.version }) : summary.versionUnknown
-  return `${version} · ${summary[game.foundBy]} · ${count(words, summary.dlcs, game.dlcs)}`
+  const parts = [version, summary[game.foundBy], count(words, summary.dlcs, game.dlcs)]
+  return parts.join(' · ')
 }
 
-/** An error from setup, in the player's language if it's one setup names (`notTheGame`…). */
+/** 把安裝過程的錯誤翻成玩家語言；不認識的錯誤原樣顯示。 */
 export function explain(words: Words, error: unknown): string {
   const text = String(error)
-  const known: Record<string, string> = {
+  const knownErrors: Record<string, string> = {
     notTheGame: words.game.notTheGame,
     gameGone: words.game.gameGone,
     noPlugin: words.install.noPlugin,
     noDocuments: words.install.noDocuments,
   }
-  return known[text] ?? text
+  return knownErrors[text] ?? text
 }

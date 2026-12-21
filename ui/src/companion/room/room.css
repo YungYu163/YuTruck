@@ -1,16 +1,17 @@
 @import '@fontsource-variable/instrument-sans';
 
-/* The companion's onboarding: the truck's screen in a dark room, WestPlay live on it, the steps beside it.
-   It speaks WestPlay's own language: Instrument Sans (the cabin's type), iOS's grouped lists and capsules,
-   and Apple's curve for every move (cabin/shell/shell.css). One look, dark: a cab at night. */
+/* YestPlay 引導房間：深 petrol 夜色中懸浮的車機螢幕，步驟文字在旁。
+   色彩分工：冰青只給可按／連結／選中，琥珀只給狀態（提示預設、進行中），其餘中性。
+   字體三級：標題 38、內文 14.5–15.5、說明 12–13。 */
 
 @property --glow {
   syntax: '<color>';
   inherits: true;
-  initial-value: oklch(0.6 0.15 260);
+  initial-value: oklch(0.65 0.12 205);
 }
 
 .ob {
+  /* Apple 式緩動曲線，全房間共用 */
   --ease: linear(
     0,
     0.0575,
@@ -38,8 +39,7 @@
     0.9986,
     1
   );
-  --room: #060608;
-  /* A spring with a little bounce: past its place, then settling (the banner's drop, its give). */
+  /* 帶一點回彈的彈簧：越過位置再落定（橫幅落下與受壓） */
   --spring: linear(
     0,
     0.081,
@@ -60,30 +60,40 @@
     0.999,
     1
   );
-  --text: #f5f5f7;
-  --text-dim: rgb(235 235 245 / 0.6);
-  --text-faint: rgb(235 235 245 / 0.32);
-  --fill: rgb(255 255 255 / 0.07);
-  --fill-strong: rgb(255 255 255 / 0.12);
-  --hairline: rgb(255 255 255 / 0.09);
-  --blue: #0a84ff;
-  --green: #30d158;
-  --orange: #ff9f0a;
-  --red: #ff453a;
+  --room: #04141a;
+  --text: #eef7f8;
+  --text-dim: rgb(205 232 238 / 0.62);
+  --text-faint: rgb(205 232 238 / 0.34);
+  --fill: rgb(148 210 222 / 0.07);
+  --fill-strong: rgb(148 210 222 / 0.13);
+  --hairline: rgb(148 210 222 / 0.12);
+  --blue: #2bb3cf;
+  --green: #2ecc8f;
+  --orange: #f2a93b;
+  --red: #ff5a52;
 
   position: relative;
   height: 100svh;
   overflow: hidden;
-  background: var(--room);
+  background-color: var(--room);
+  background-image: radial-gradient(120% 90% at 50% 38%, #0a242e 0%, var(--room) 62%);
   color: var(--text);
   color-scheme: dark;
-  font-family: 'Instrument Sans Variable', 'Inter Variable', 'Microsoft JhengHei UI', 'Microsoft YaHei UI', 'PingFang TC', 'PingFang SC', 'Noto Sans TC', 'Noto Sans SC', sans-serif;
+  font-family:
+    'Instrument Sans Variable', 'Inter Variable', 'Microsoft JhengHei UI', 'Microsoft YaHei UI', 'PingFang TC',
+    'PingFang SC', 'Noto Sans TC', 'Noto Sans SC', sans-serif;
   -webkit-font-smoothing: antialiased;
   user-select: none;
   perspective: 1500px;
 }
 
-/* ---------- The screen ---------- */
+/* 鍵盤焦點：冰青描邊（可按元素專屬色） */
+.ob :focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+/* ---------- 車機螢幕 ---------- */
 
 .ts {
   position: absolute;
@@ -95,7 +105,7 @@
   transform-style: preserve-3d;
   transition:
     transform 1300ms var(--ease),
-    opacity 900ms var(--ease),
+    opacity 600ms var(--ease),
     --glow 1600ms ease;
 }
 
@@ -116,18 +126,16 @@
   opacity: 0;
   transition:
     transform 1100ms cubic-bezier(0.6, 0, 0.2, 1),
-    opacity 900ms 200ms ease;
+    opacity 600ms 200ms ease;
 }
 
-/* The light the screen casts into the room: its colour, blurred far beyond its edges. */
+/* 螢幕投進房間的光：螢幕色暈開。退到螢幕後方，轉動時不切過玻璃。 */
 .ts-light {
   position: absolute;
   inset: -30% -40%;
   background: radial-gradient(closest-side, color-mix(in oklch, var(--glow), transparent 35%), transparent);
   filter: blur(30px);
   opacity: var(--power, 0);
-  /* Well behind the screen: in the same 3D space as the turning screen, a light level with it would cut
-     through its glass as it turns. */
   transform: translateZ(-160px) scale(1.25);
   transition: opacity 1400ms ease;
   pointer-events: none;
@@ -137,38 +145,34 @@
   --power: 1;
 }
 
-/* The companion's window not in front (useDemo.ts): the room holds still, its float and everything else that
-   never ends paused where it is (each says so: `infinite var(--held, running)`), and so does the demo WestPlay in
-   it; nothing is drawn meanwhile (players' logs, 2026-10-27: the room took 0.7 to 1.9 processor threads behind the
-   game). Back in front, they go on. What ends is left to end: a page's entrance held would leave it empty, in a
-   window the player can see past the one in front, or that hasn't come up yet. */
+/* 視窗不在前景（useDemo.ts）：無限動畫原地暫停，不佔處理器；會結束的入場不攔。 */
 :root[data-away] {
   --held: paused;
 }
 
-/* The player's mouse turns it a little (--tilt-x, --tilt-y, -1 to 1, set on .ob). */
+/* 滑鼠令螢幕輕轉（--tilt-x/y 由 .ob 設定，-1 至 1） */
 .ts-tilt {
   position: absolute;
   inset: 0;
   transform: rotateY(calc(var(--tilt-x, 0) * 5deg)) rotateX(calc(var(--tilt-y, 0) * -4deg));
-  transition: transform 900ms cubic-bezier(0.2, 0.7, 0.2, 1);
+  transition: transform 700ms cubic-bezier(0.2, 0.7, 0.2, 1);
   transform-style: preserve-3d;
 }
 
 .ts-bezel {
   position: absolute;
   inset: 0;
-  /* It floats a little, as if hanging in the room. */
+  /* 輕輕浮沉，像懸在房間裡 */
   animation: ts-float 8s ease-in-out infinite var(--held, running);
   padding: 9px;
   border-radius: 26px;
-  background: linear-gradient(180deg, #1d1d21, #0d0d10);
+  background: linear-gradient(180deg, #12272e, #07171d);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    inset 0 1px 0 rgb(190 230 238 / 0.14),
     inset 0 -1px 0 rgb(0 0 0 / 0.6),
     0 2px 4px rgb(0 0 0 / 0.6),
     0 40px 80px rgb(0 0 0 / 0.7);
-  -webkit-box-reflect: below 16px linear-gradient(transparent 72%, rgb(255 255 255 / 0.07));
+  -webkit-box-reflect: below 16px linear-gradient(transparent 72%, rgb(190 230 238 / 0.06));
 }
 
 .ts-glass {
@@ -186,7 +190,7 @@
   }
 }
 
-/* WestPlay's 1280x720, scaled into the glass, and everything over it in the same pixels. */
+/* 車機 1280x720 縮入玻璃，覆蓋其上的元素同用這套像素 */
 .ts-frame {
   position: absolute;
   top: 0;
@@ -212,7 +216,7 @@
   opacity: 1;
 }
 
-/* A scan: a band of light passing down the glass, again and again. */
+/* 掃描：一道冰青光帶反覆掃過玻璃 */
 .ts-scan {
   position: absolute;
   inset: 0;
@@ -229,8 +233,8 @@
   background: linear-gradient(
     180deg,
     transparent,
-    rgb(10 132 255 / 0.08) 70%,
-    rgb(120 190 255 / 0.55) 98%,
+    rgb(43 179 207 / 0.08) 70%,
+    rgb(120 215 235 / 0.5) 98%,
     rgb(255 255 255 / 0.9) 100%
   );
   animation: ts-scan 2.1s cubic-bezier(0.45, 0, 0.35, 1) infinite var(--held, running);
@@ -245,7 +249,7 @@
   }
 }
 
-/* The banner: CarPlay's, glass at the top of the screen. */
+/* 橫幅：螢幕頂部的 petrol 玻璃（Lesson.css 會覆寫部分尺寸） */
 .ts-banner {
   position: absolute;
   top: 22px;
@@ -258,29 +262,29 @@
   margin-left: -300px;
   padding: 16px 22px;
   border-radius: 30px;
-  background: rgb(40 40 46 / 0.6);
+  background: rgb(10 34 42 / 0.62);
   backdrop-filter: blur(30px) saturate(1.6);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    inset 0 1px 0 rgb(190 230 238 / 0.16),
     0 12px 40px rgb(0 0 0 / 0.5);
   transform: translateY(-150%) scale(0.92);
   opacity: 0;
-  /* Going: back up, quickly. */
+  /* 離開：快速升回去 */
   transition:
     transform 450ms cubic-bezier(0.4, 0, 1, 1),
     opacity 350ms ease;
 }
 
-/* Coming: down on a spring, past its place a little, then settling, as iOS's banners do. */
+/* 進入：彈簧落下，越過少許再落定 */
 .ts-banner[data-open] {
   transform: none;
   opacity: 1;
   transition:
-    transform 900ms var(--spring),
+    transform 750ms var(--spring),
     opacity 300ms ease;
 }
 
-/* A new message: the banner gives a little and springs back (`scale`, apart from the drop's `transform`). */
+/* 新訊息：橫幅受壓回彈（scale 與落下的 transform 分開） */
 .ts-banner[data-give='a'] {
   animation: ts-give-a 650ms var(--spring);
 }
@@ -301,7 +305,7 @@
   }
 }
 
-/* Its icon pops with it. */
+/* 圖示跟著彈 */
 .ts-banner[data-give='a'] img {
   animation: ts-pop-a 700ms var(--spring);
 }
@@ -324,7 +328,7 @@
   }
 }
 
-/* The words, old and new in the same place: the old lift away, the new rise in. */
+/* 新舊文字同位交替：舊的升走，新的升入 */
 .ts-banner-words {
   display: grid;
   flex: 1;
@@ -340,7 +344,7 @@
 }
 
 .ts-banner-text[data-entering] {
-  animation: ts-words-in 650ms 90ms var(--ease) backwards;
+  animation: ts-words-in 550ms 90ms var(--ease) backwards;
 }
 
 @keyframes ts-words-out {
@@ -390,7 +394,7 @@
   margin-top: 8px;
   overflow: hidden;
   border-radius: 99px;
-  background: rgb(255 255 255 / 0.14);
+  background: rgb(190 230 238 / 0.16);
 }
 
 .ts-banner-bar i {
@@ -398,14 +402,14 @@
   inset: 0 auto 0 0;
   border-radius: inherit;
   background: #fff;
-  transition: width 900ms var(--ease);
+  transition: width 600ms var(--ease);
 }
 
 .ts-busy {
   width: 34px;
   height: 34px;
   border-radius: 99px;
-  border: 4px solid rgb(255 255 255 / 0.18);
+  border: 4px solid rgb(190 230 238 / 0.2);
   border-top-color: #fff;
   animation: ob-spin 900ms linear infinite var(--held, running);
 }
@@ -416,7 +420,7 @@
   }
 }
 
-/* The cabin's own touch point (cabin/shell/shell.css .cursor-dot), moved by the onboarding. */
+/* 車機觸控點，由引導移動 */
 .ts-cursor {
   position: absolute;
   top: -22px;
@@ -451,7 +455,7 @@
   background: rgb(255 255 255 / 0.6);
 }
 
-/* ---------- The words ---------- */
+/* ---------- 文字欄 ---------- */
 
 .ob-words {
   position: absolute;
@@ -459,7 +463,7 @@
   flex-direction: column;
   transition:
     opacity 500ms ease,
-    transform 900ms var(--ease);
+    transform 600ms var(--ease);
 }
 
 .ob-words[data-place='side'] {
@@ -508,13 +512,12 @@
   min-height: 0;
   margin-top: 22px;
   padding-block: 8px 14px;
-  /* A scroller cuts what reaches past its sides too: room beside the content, taken back by the margin, so a
-     note's glowing dot at the left edge (and a group's shadow) shows whole. */
+  /* 捲動區會裁掉兩側：留位再以負邊距收回，提示光點與群組陰影才完整 */
   margin-inline: -14px;
   padding-inline: 14px;
   overflow-y: auto;
   scrollbar-width: none;
-  /* A list longer than its room fades out at both ends as it scrolls. */
+  /* 列表長過空間時，兩端隨捲動淡出 */
   mask-image: linear-gradient(to bottom, transparent, black 10px, black calc(100% - 26px), transparent);
 }
 
@@ -531,21 +534,21 @@
   padding-top: 0;
 }
 
-/* Each part arrives a beat after the one before (`--n`), rising out of a blur. */
+/* 各部分按 --n 順序入場：升起、淡入、去模糊 */
 .ob-in {
-  animation: ob-in 900ms var(--ease) backwards;
+  animation: ob-in 600ms var(--ease) backwards;
   animation-delay: calc(var(--n, 0) * 70ms + 60ms);
 }
 
 @keyframes ob-in {
   from {
     opacity: 0;
-    transform: translateY(14px);
-    filter: blur(10px);
+    transform: translateY(10px);
+    filter: blur(6px);
   }
 }
 
-/* A headline's letters: each rises in turn. */
+/* 標題逐字升起 */
 .ob-letters .ob-word {
   display: inline-block;
   white-space: pre;
@@ -554,7 +557,7 @@
 .ob-letters .ob-word span {
   display: inline-block;
   white-space: pre;
-  animation: ob-letter 900ms var(--ease) backwards;
+  animation: ob-letter 600ms var(--ease) backwards;
   animation-delay: calc(var(--n) * 22ms + 40ms);
 }
 
@@ -562,12 +565,13 @@
   from {
     opacity: 0;
     transform: translateY(0.35em);
-    filter: blur(6px);
+    filter: blur(4px);
   }
 }
 
-/* ---------- Buttons ---------- */
+/* ---------- 按鈕 ---------- */
 
+/* 主按鈕冰青底深字；按下 160ms 縮放 */
 .ob-button {
   display: inline-flex;
   align-items: center;
@@ -577,21 +581,21 @@
   padding: 0 24px;
   border: 0;
   border-radius: 99px;
-  background: #f5f5f7;
-  color: #000;
+  background: var(--blue);
+  color: #03222b;
   font: inherit;
   font-size: 15px;
   font-weight: 600;
   cursor: pointer;
   transition:
-    transform 450ms var(--ease),
-    background 300ms ease,
+    transform 160ms ease-out,
+    background 200ms ease,
     opacity 300ms ease;
 }
 
 .ob-button:hover {
-  background: #fff;
-  transform: scale(1.03);
+  background: #45c6de;
+  transform: scale(1.02);
 }
 
 .ob-button:active {
@@ -607,11 +611,11 @@
 .ob-button[data-glass] {
   background: var(--fill-strong);
   color: var(--text);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  box-shadow: inset 0 1px 0 rgb(190 230 238 / 0.1);
 }
 
 .ob-button[data-glass]:hover {
-  background: rgb(255 255 255 / 0.18);
+  background: rgb(43 179 207 / 0.22);
 }
 
 .ob-button[data-small] {
@@ -631,12 +635,12 @@
   color: var(--text);
   cursor: pointer;
   transition:
-    transform 450ms var(--ease),
-    background 300ms ease;
+    transform 160ms ease-out,
+    background 200ms ease;
 }
 
 .ob-back:hover {
-  background: var(--fill-strong);
+  background: rgb(43 179 207 / 0.22);
 }
 
 .ob-back:active {
@@ -653,31 +657,32 @@
   width: 16px;
   height: 16px;
   border-radius: 99px;
-  border: 2px solid rgb(0 0 0 / 0.15);
-  border-top-color: #000;
+  border: 2px solid rgb(3 34 43 / 0.2);
+  border-top-color: #03222b;
   animation: ob-spin 800ms linear infinite var(--held, running);
 }
 
-/* A row's own spinner (finding out whether a service is signed in): light, on the dark list. */
+/* 列內轉圈（查服務登入狀態）：深底上用淺色 */
 .ob-spinner.ob-row-spinner {
   flex-shrink: 0;
   margin-inline: 8px;
   width: 20px;
   height: 20px;
-  border-color: rgb(255 255 255 / 0.2);
+  border-color: rgb(190 230 238 / 0.22);
   border-top-color: #fff;
 }
 
-/* ---------- iOS's grouped lists ---------- */
+/* ---------- 分組列表 ---------- */
 
 .ob-group {
   flex-shrink: 0;
   overflow: hidden;
   border-radius: 14px;
   background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--hairline);
 }
 
-/* Greyed out: nothing to choose here now (the coach speakers in a truck). */
+/* 停用：此刻無從選擇 */
 .ob-group[data-disabled],
 .ob-group-title[data-disabled],
 .ob-note[data-disabled] {
@@ -688,7 +693,7 @@
   margin: 4px 0 -6px 14px;
   font-size: 12px;
   font-weight: 500;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--text-faint);
 }
@@ -720,15 +725,15 @@
 
 button.ob-row {
   cursor: pointer;
-  transition: background 200ms ease;
+  transition: background 160ms ease;
 }
 
 button.ob-row:hover {
-  background: rgb(255 255 255 / 0.04);
+  background: rgb(43 179 207 / 0.07);
 }
 
 button.ob-row:active {
-  background: rgb(255 255 255 / 0.08);
+  background: rgb(43 179 207 / 0.14);
 }
 
 .ob-row-text {
@@ -747,7 +752,7 @@ button.ob-row:active {
   white-space: nowrap;
 }
 
-/* A row whose title is a sentence to read whole (a box to tick): it wraps. */
+/* 標題是完整句子要讀完的列（勾選項）：容許換行 */
 .ob-row[data-wrap] .ob-row-text b {
   white-space: normal;
 }
@@ -765,11 +770,12 @@ button.ob-row:active {
   font-variant-numeric: tabular-nums;
 }
 
+/* 連結列：冰青 */
 .ob-row[data-link] b {
   color: var(--blue);
 }
 
-/* iOS's checkmark, drawn as it appears. */
+/* 勾號：出現時逐筆畫出（選中＝冰青，完成＝綠，錯誤＝紅） */
 .ob-tick {
   flex-shrink: 0;
   width: 18px;
@@ -791,7 +797,7 @@ button.ob-row:active {
   color: var(--red);
 }
 
-/* Its second stroke after the first. */
+/* 第二筆在第一筆之後 */
 .ob-tick[data-cross] path + path {
   animation-delay: 220ms;
 }
@@ -812,15 +818,17 @@ button.ob-row:active {
 
 .ob-status[data-tone='good'] {
   background: var(--green);
-  box-shadow: 0 0 10px rgb(48 209 88 / 0.6);
+  box-shadow: 0 0 10px rgb(46 204 143 / 0.6);
 }
 
 .ob-status[data-tone='bad'] {
   background: var(--red);
 }
 
+/* 進行中：琥珀脈動（狀態專屬色） */
 .ob-status[data-tone='busy'] {
-  background: var(--blue);
+  background: var(--orange);
+  box-shadow: 0 0 10px rgb(242 169 59 / 0.55);
   animation: ob-pulse 1.1s ease-in-out infinite var(--held, running);
 }
 
@@ -830,7 +838,7 @@ button.ob-row:active {
   }
 }
 
-/* A note under the list: a coloured dot, a line, a reason. */
+/* 列表下提示：預設琥珀點，錯誤紅，平靜冰青 */
 .ob-note {
   display: flex;
   gap: 10px;
@@ -866,9 +874,9 @@ button.ob-row:active {
   font-weight: 600;
 }
 
-/* ---------- iOS's switch and slider ---------- */
+/* ---------- 開關與滑桿 ---------- */
 
-/* A box to tick: a ring, blue with a white tick once on. */
+/* 勾選圈：開啟時冰青底白勾 */
 .ob-check {
   display: grid;
   flex-shrink: 0;
@@ -876,14 +884,19 @@ button.ob-row:active {
   width: 26px;
   height: 26px;
   padding: 0;
-  border: 2px solid rgb(120 120 128 / 0.6);
+  border: 2px solid rgb(148 190 200 / 0.5);
   border-radius: 99px;
   background: transparent;
   color: #fff;
   cursor: pointer;
   transition:
     background 200ms ease,
-    border-color 200ms ease;
+    border-color 200ms ease,
+    transform 160ms ease-out;
+}
+
+.ob-check:active {
+  transform: scale(0.9);
 }
 
 .ob-check[data-on] {
@@ -904,16 +917,17 @@ button.ob-row:active {
   padding: 0;
   border: 0;
   border-radius: 99px;
-  background: rgb(120 120 128 / 0.36);
+  background: rgb(120 160 170 / 0.32);
   cursor: pointer;
   transition: background 300ms ease;
 }
 
+/* 開啟＝選中狀態，冰青 */
 .ob-switch[data-on] {
-  background: var(--green);
+  background: var(--blue);
 }
 
-/* The knob: it slides over on a spring, and stretches while it's pressed. */
+/* 旋鈕：彈簧滑過，按住時拉長 */
 .ob-switch i {
   position: absolute;
   top: 2px;
@@ -970,9 +984,10 @@ button.ob-row:active {
   background: var(--fill-strong);
 }
 
+/* 已選份額：冰青（可拖動） */
 .ob-slider-fill {
   width: calc(var(--share) * 100%);
-  background: #fff;
+  background: var(--blue);
 }
 
 .ob-slider-thumb {
@@ -992,7 +1007,7 @@ button.ob-row:active {
   scale: 1.15;
 }
 
-/* ---------- The map's build ---------- */
+/* ---------- 地圖建置 ---------- */
 
 .ob-build {
   display: flex;
@@ -1025,7 +1040,7 @@ button.ob-row:active {
   transition: width 300ms linear;
 }
 
-/* What it's doing: each stage rises in as it starts; the one going on shimmers, the ones done are ticked. */
+/* 進度階段：開始時升入，進行中微光掃過，完成打勾 */
 .ob-stages {
   display: flex;
   flex-direction: column;
@@ -1041,7 +1056,7 @@ button.ob-row:active {
   gap: 10px;
   font-size: 14px;
   color: var(--text-dim);
-  animation: ob-in 800ms var(--ease) backwards;
+  animation: ob-in 600ms var(--ease) backwards;
 }
 
 .ob-stages li .ob-tick {
@@ -1072,12 +1087,12 @@ button.ob-row:active {
   width: 16px;
   height: 16px;
   border-radius: 99px;
-  border: 2px solid rgb(255 255 255 / 0.18);
+  border: 2px solid rgb(190 230 238 / 0.2);
   border-top-color: #fff;
   animation: ob-spin 900ms linear infinite var(--held, running);
 }
 
-/* ---------- Keys ---------- */
+/* ---------- 按鍵選擇 ---------- */
 
 .ob-keys {
   display: grid;
@@ -1094,19 +1109,25 @@ button.ob-row:active {
   border: 0;
   border-radius: 14px;
   background: var(--fill);
+  box-shadow: inset 0 0 0 1px var(--hairline);
   color: var(--text-dim);
   font: inherit;
   font-size: 13px;
   text-align: left;
   cursor: pointer;
   transition:
-    background 250ms ease,
-    color 250ms ease,
-    box-shadow 250ms ease;
+    background 200ms ease,
+    color 200ms ease,
+    box-shadow 200ms ease,
+    transform 160ms ease-out;
 }
 
 .ob-key:hover {
   background: var(--fill-strong);
+}
+
+.ob-key:active {
+  transform: scale(0.98);
 }
 
 .ob-key[data-chosen] {
@@ -1114,7 +1135,7 @@ button.ob-row:active {
   box-shadow: inset 0 0 0 2px var(--blue);
 }
 
-/* A keycap: it goes down when chosen, as a key does. */
+/* 鍵帽：選中時按下，如真鍵 */
 .ob-cap {
   display: grid;
   place-items: center;
@@ -1122,10 +1143,10 @@ button.ob-row:active {
   height: 40px;
   padding: 0 12px;
   border-radius: 9px;
-  background: linear-gradient(180deg, #3a3a40, #2a2a2f);
+  background: linear-gradient(180deg, #1d3a43, #12262d);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.18),
-    0 4px 0 #18181b,
+    inset 0 1px 0 rgb(190 230 238 / 0.2),
+    0 4px 0 #08161b,
     0 6px 10px rgb(0 0 0 / 0.5);
   color: var(--text);
   font-size: 15px;
@@ -1138,9 +1159,9 @@ button.ob-row:active {
 [data-chosen] .ob-cap {
   transform: translateY(3px);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.18),
-    0 1px 0 #18181b,
-    0 0 18px rgb(10 132 255 / 0.45);
+    inset 0 1px 0 rgb(190 230 238 / 0.2),
+    0 1px 0 #08161b,
+    0 0 18px rgb(43 179 207 / 0.45);
   color: #fff;
 }
 
@@ -1159,7 +1180,7 @@ button.ob-row:active {
   filter: drop-shadow(0 0 4px var(--blue));
 }
 
-/* ---------- Final steps, in a row ---------- */
+/* ---------- 結尾步驟列 ---------- */
 
 .ob-steps {
   display: grid;
@@ -1198,7 +1219,7 @@ button.ob-row:active {
   font-style: normal;
 }
 
-/* ---------- Where the player is: iOS's page dots ---------- */
+/* ---------- 頁面圓點 ---------- */
 
 .ob-dots {
   position: absolute;
@@ -1219,13 +1240,14 @@ button.ob-row:active {
     background 600ms ease;
 }
 
+/* 當前頁：冰青拉長 */
 .ob-dots i[data-here] {
   width: 22px;
-  background: var(--text);
+  background: var(--blue);
 }
 
 .ob-dots i[data-passed] {
-  background: rgb(235 235 245 / 0.6);
+  background: rgb(205 232 238 / 0.6);
 }
 
 .ob[data-finishing] .ob-words,
