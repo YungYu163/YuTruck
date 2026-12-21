@@ -16,6 +16,7 @@ import {
   type View,
   type YouTubeMusicCollection,
   type YouTubeMusicItem,
+  type YouTubeMusicSection,
   type YouTubeMusicShelf,
   ask,
   forget,
@@ -33,7 +34,17 @@ import {
   useYouTubeMusic,
 } from './youtubeMusic'
 
-/** A page's scroller, asking for more as it nears its end (`onEnd`), saying how far it's scrolled (`onScrolled`). */
+/**
+ * 本檔是 YouTube Music 的各個頁面：三個分頁的根頁（首頁、探索、資料庫）、
+ * 搜尋歷史與打字建議、搜尋結果，以及疊在分頁之上的專輯／播放清單頁、
+ * 藝人頁與瀏覽頁。資料一律經 useAsked／useMore 向主機索取，本檔只負責呈現
+ * 與把用戶操作轉交 youtubeMusic.ts 的動作；大字大按鈕的深青樣式由 CSS 組負責，
+ * 這裡只保證 class 齊全。
+ */
+
+// --- 共用小元件 -----------------------------------------------------------------
+
+/** 頁面捲動容器：接近底部時要求載入更多（onEnd），並回報捲動位置（onScrolled）。 */
 function Scroll({
   children,
   onEnd,
@@ -45,19 +56,22 @@ function Scroll({
   onScrolled?(top: number, element: HTMLDivElement): void
   className?: string
 }) {
-  const nearEnd = (event: UIEvent<HTMLDivElement>) => {
+  const handleScroll = (event: UIEvent<HTMLDivElement>) => {
     const element = event.currentTarget
     onScrolled?.(element.scrollTop, element)
-    if (onEnd && element.scrollTop + element.clientHeight > element.scrollHeight - element.clientHeight * 0.8) onEnd()
+    // 距底部不足一屏的八成時先行載入，避免捲到底才開始等。
+    if (onEnd && element.scrollTop + element.clientHeight > element.scrollHeight - element.clientHeight * 0.8) {
+      onEnd()
+    }
   }
   return (
-    <div className={`ytm-scroll ${className}`} onScroll={nearEnd}>
+    <div className={`ytm-scroll ${className}`} onScroll={handleScroll}>
       {children}
     </div>
   )
 }
 
-/** A question's answer as a page: its shapes while it comes, Failed (and Try again) if it doesn't. */
+/** 等待回答的頁面內容：有答案顯示答案，失敗顯示重試，未到顯示骨架。 */
 function Answered<A>({
   asked,
   rows,
@@ -72,54 +86,102 @@ function Answered<A>({
   return <Skeletons rows={rows} />
 }
 
-// --- The tabs' own pages -------------------------------------------------------------------------------------
+/** 一排可切換的標籤（首頁情緒、搜尋種類、資料庫分類共用同一種呈現）。 */
+function ChipRow<T extends string>({
+  options,
+  chosen,
+  onChoose,
+}: {
+  options: readonly { value: T; label: string }[]
+  chosen: T | null
+  onChoose(value: T | null): void
+}) {
+  return (
+    <div className="ytm-chips">
+      {options.map((option) => {
+        const on = option.value === chosen
+        return (
+          <button
+            key={option.label}
+            type="button"
+            className={on ? 'ytm-chip on' : 'ytm-chip'}
+            onClick={() => onChoose(on ? null : option.value)}
+          >
+            {option.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
 
-/** Home: its moods (a chip chosen: Home of that mood), then its shelves, more as it's scrolled. */
+/** 一串內容區塊（貨架），首頁、探索、藝人、瀏覽頁共用。 */
+function SectionList({ sections }: { sections: YouTubeMusicSection[] }) {
+  return (
+    <>
+      {sections.map((section, index) => (
+        <Section key={`${section.title}-${index}`} section={section} />
+      ))}
+    </>
+  )
+}
+
+/** 歌曲列清單；專輯頁要顯示曲目編號時傳入 numbered。 */
+function SongList({ items, numbered = false }: { items: YouTubeMusicItem[]; numbered?: boolean }) {
+  return (
+    <div className="ytm-songs">
+      {items.map((item, index) => (
+        <SongRow
+          key={`${item.browse?.id ?? item.video ?? item.title}-${index}`}
+          item={item}
+          number={numbered ? item.rank || String(index + 1) : undefined}
+        />
+      ))}
+    </div>
+  )
+}
+
+// --- 分頁根頁 -------------------------------------------------------------------
+
+/** 首頁：情緒標籤（選了就看該情緒的首頁），其下是貨架，捲動時載入更多。 */
 export function Home({ shown }: { shown: boolean }) {
   const chip = useYouTubeMusic((state) => state.chip)
   const asked = useAsked({ ask: 'home', ...(chip ? { chip } : {}) }, useShownAgain(shown))
   const page = asked.answer
-  const {
-    items: sections,
-    load,
-    asking,
-  } = useMore(page, page?.more, (more) =>
-    ask({ ask: 'home', more }).then((next) => ({ items: next.sections, more: next.more })),
+  const more = useMore(page, page?.more, (token) =>
+    ask({ ask: 'home', more: token }).then((next) => ({
+      items: next.sections,
+      more: next.more,
+    })),
   )
-  // YouTube Music's picture for Home (as its mood is), behind its top (YouTubeMusicApp.tsx draws it).
+
+  // 首頁背景圖由主畫面繪製（墊在頂欄後），這裡把目前情緒的圖交給它。
   const background = page?.background ?? null
   useEffect(() => {
     if (page) useYouTubeMusic.setState({ backdrop: background })
   }, [page, background])
-  // How far Home is scrolled: its picture goes up with it.
-  const scrolled = (top: number, element: HTMLDivElement) =>
+
+  // 捲動時背景圖跟著上移：把捲動距離寫成 CSS 變數交給樣式處理。
+  const trackScroll = (top: number, element: HTMLDivElement) =>
     element.closest<HTMLElement>('.ytm-app')?.style.setProperty('--home-scrolled', `${Math.round(top)}px`)
+
   return (
-    <Scroll onEnd={load} onScrolled={scrolled}>
+    <Scroll onEnd={more.load} onScrolled={trackScroll}>
       {page && page.chips.length > 0 && (
-        <div className="ytm-chips">
-          {page.chips.map((each) => {
-            const on = Boolean(each.params && each.params === chip)
-            return (
-              <button
-                key={each.label}
-                type="button"
-                className={on ? 'ytm-chip on' : 'ytm-chip'}
-                onClick={() => useYouTubeMusic.setState({ chip: on ? null : (each.params ?? null) })}
-              >
-                {each.label}
-              </button>
-            )
-          })}
-        </div>
+        <ChipRow
+          options={page.chips.map((each) => ({
+            value: each.params ?? '',
+            label: each.label,
+          }))}
+          chosen={chip}
+          onChoose={(value) => useYouTubeMusic.setState({ chip: value || null })}
+        />
       )}
       <Answered asked={asked}>
         {(answer) => (
           <>
-            {[...answer.sections, ...sections].map((section, index) => (
-              <Section key={`${section.title}-${index}`} section={section} />
-            ))}
-            {asking && <Skeletons shelves={1} />}
+            <SectionList sections={[...answer.sections, ...more.items]} />
+            {more.asking && <Skeletons shelves={1} />}
           </>
         )}
       </Answered>
@@ -127,29 +189,26 @@ export function Home({ shown }: { shown: boolean }) {
   )
 }
 
+/** 探索：新發行、排行榜等貨架，一次載入。 */
 export function Explore() {
   const asked = useAsked({ ask: 'explore' })
   return (
     <Scroll>
-      <Answered asked={asked}>
-        {(page) =>
-          page.sections.map((section, index) => <Section key={`${section.title}-${index}`} section={section} />)
-        }
-      </Answered>
+      <Answered asked={asked}>{(page) => <SectionList sections={page.sections} />}</Answered>
     </Scroll>
   )
 }
 
 const SHELVES: YouTubeMusicShelf[] = ['playlists', 'songs', 'albums', 'artists', 'subscriptions', 'history']
 
-/** The Library: signed in, its lists (chips to choose); signed out, YouTube Music's ask to sign in. */
+/** 資料庫：已登入顯示分類標籤與內容；未登入顯示登入邀請。 */
 export function Library({ shown }: { shown: boolean }) {
-  const text = useText()
+  const words = useText().youtubeMusic
   const account = useAccount()
   const signingIn = useYouTubeMusic((state) => state.signingIn)
   const [shelf, setShelf] = useState<YouTubeMusicShelf>('playlists')
   const asked = useAsked(account === 'in' ? { ask: 'library', shelf } : null, useShownAgain(shown))
-  const words = text.youtubeMusic
+
   if (account !== 'in') {
     return (
       <Scroll className="ytm-pitch-page">
@@ -165,24 +224,21 @@ export function Library({ shown }: { shown: boolean }) {
       </Scroll>
     )
   }
+
   return (
     <Scroll className="ytm-library">
-      <div className="ytm-chips">
-        {SHELVES.map((each) => (
-          <button
-            key={each}
-            type="button"
-            className={each === shelf ? 'ytm-chip on' : 'ytm-chip'}
-            onClick={() => setShelf(each)}
-          >
-            {words.shelves[each]}
-          </button>
-        ))}
-      </div>
+      <ChipRow
+        options={SHELVES.map((each) => ({
+          value: each,
+          label: words.shelves[each],
+        }))}
+        chosen={shelf}
+        onChoose={(value) => value && setShelf(value)}
+      />
       <Answered asked={asked} rows={shelf === 'songs' || shelf === 'history'}>
         {(page) =>
           page.sections.some((section) => section.items.length > 0) ? (
-            page.sections.map((section, index) => <Section key={`${section.title}-${index}`} section={section} />)
+            <SectionList sections={page.sections} />
           ) : (
             <p className="ytm-note">{words.empty}</p>
           )
@@ -192,9 +248,11 @@ export function Library({ shown }: { shown: boolean }) {
   )
 }
 
-/** Search, before anything's typed: the searches made, newest first. */
+// --- 搜尋 -----------------------------------------------------------------------
+
+/** 搜尋根頁（未打字）：過往搜尋，最新在前，可逐項刪除。 */
 export function Search({ onSearch }: { onSearch(query: string): void }) {
-  const text = useText()
+  const words = useText().youtubeMusic
   const searches = useYouTubeMusic((state) => state.searches)
   return (
     <Scroll>
@@ -205,12 +263,7 @@ export function Search({ onSearch }: { onSearch(query: string): void }) {
               <HistoryGlyph size={26} />
               <span>{query}</span>
             </button>
-            <button
-              type="button"
-              className="ytm-round small"
-              aria-label={text.youtubeMusic.remove}
-              onClick={() => forget(query)}
-            >
+            <button type="button" className="ytm-round small" aria-label={words.remove} onClick={() => forget(query)}>
               <CloseGlyph size={22} />
             </button>
           </div>
@@ -220,7 +273,7 @@ export function Search({ onSearch }: { onSearch(query: string): void }) {
   )
 }
 
-/** What's typed so far: YouTube Music's words for it, and what it names straight away. */
+/** 打字中：建議字詞（可直接搜尋或填入欄位），以及即時命中的歌曲。 */
 export function Typing({
   query,
   onSearch,
@@ -232,7 +285,7 @@ export function Typing({
   onFill(query: string): void
   onPicked(): void
 }) {
-  // Asked once the typing pauses a moment.
+  // 停頓片刻才索取建議，避免每個字都問一次。
   const [settled, setSettled] = useState(query)
   useEffect(() => {
     const timer = setTimeout(() => setSettled(query), 220)
@@ -240,22 +293,29 @@ export function Typing({
   }, [query])
   const asked = useAsked(settled.trim() ? { ask: 'suggest', query: settled } : null)
   const found = asked.answer
+
   return (
     <Scroll>
       <div className="ytm-history">
-        {(found?.texts ?? []).map((words) => (
-          <div key={words} className="ytm-history-row">
-            <button type="button" className="ytm-history-words" onClick={() => onSearch(words)}>
+        {(found?.texts ?? []).map((suggestion) => (
+          <div key={suggestion} className="ytm-history-row">
+            <button type="button" className="ytm-history-words" onClick={() => onSearch(suggestion)}>
               <SearchGlyph size={26} />
-              <span>{words}</span>
+              <span>{suggestion}</span>
             </button>
-            <button type="button" className="ytm-round small" aria-label={words} onClick={() => onFill(words)}>
+            <button
+              type="button"
+              className="ytm-round small"
+              aria-label={suggestion}
+              onClick={() => onFill(suggestion)}
+            >
               <FillGlyph size={22} />
             </button>
           </div>
         ))}
       </div>
       {(found?.items.length ?? 0) > 0 && (
+        // 點選命中歌曲時先收起鍵盤（捕獲階段），再讓歌曲列處理播放。
         <div className="ytm-songs" onClickCapture={onPicked}>
           {found?.items.map((item, index) => (
             <SongRow key={`${item.title}-${index}`} item={item} />
@@ -266,39 +326,41 @@ export function Typing({
   )
 }
 
-/** A search's results: its kinds to choose from, its best match with its songs, then all it found. */
+/** 搜尋結果：種類標籤、最佳結果連同其歌曲、其餘結果，捲動載入更多。 */
 function Results({ query }: { query: string }) {
-  const text = useText()
+  const words = useText().youtubeMusic
   const [filter, setFilter] = useState<string | null>(null)
-  const asked = useAsked({ ask: 'search', query, ...(filter ? { filter } : {}) })
+  const asked = useAsked({
+    ask: 'search',
+    query,
+    ...(filter ? { filter } : {}),
+  })
   const found = asked.answer
-  useEffect(() => remember(query), [query])
   const more = useMore(found, found?.more, (token) =>
-    ask({ ask: 'search', query, ...(filter ? { filter } : {}), more: token }).then((next) => ({
+    ask({
+      ask: 'search',
+      query,
+      ...(filter ? { filter } : {}),
+      more: token,
+    }).then((next) => ({
       items: next.items,
       more: next.more,
     })),
   )
-  const load = more.load
-  const words = text.youtubeMusic
+  // 結果頁一出現，這次搜尋便記入歷史（不論由哪條路徑到達）。
+  useEffect(() => remember(query), [query])
+
   return (
-    <Scroll onEnd={load}>
+    <Scroll onEnd={more.load}>
       {found && found.chips.length > 0 && (
-        <div className="ytm-chips">
-          {found.chips.map((each) => {
-            const on = Boolean(each.params && each.params === filter)
-            return (
-              <button
-                key={each.label}
-                type="button"
-                className={on ? 'ytm-chip on' : 'ytm-chip'}
-                onClick={() => setFilter(on ? null : (each.params ?? null))}
-              >
-                {each.label}
-              </button>
-            )
-          })}
-        </div>
+        <ChipRow
+          options={found.chips.map((each) => ({
+            value: each.params ?? '',
+            label: each.label,
+          }))}
+          chosen={filter}
+          onChoose={(value) => setFilter(value || null)}
+        />
       )}
       <Answered asked={asked} rows>
         {(answer) =>
@@ -307,11 +369,7 @@ function Results({ query }: { query: string }) {
           ) : (
             <>
               {answer.top && <TopResult item={answer.top} songs={answer.topSongs} />}
-              <div className="ytm-songs">
-                {[...answer.items, ...more.items].map((item, index) => (
-                  <SongRow key={`${item.browse?.id ?? item.video ?? item.title}-${index}`} item={item} />
-                ))}
-              </div>
+              <SongList items={[...answer.items, ...more.items]} />
               {more.asking && <Skeletons shelves={1} rows />}
             </>
           )
@@ -321,12 +379,16 @@ function Results({ query }: { query: string }) {
   )
 }
 
-/** A search's best match: its big card (an artist's round picture), playing it, and its songs beside. */
+/** 最佳結果：大卡（藝人是圓圖）連播放鈕，旁邊列出其歌曲。 */
 function TopResult({ item, songs }: { item: YouTubeMusicItem; songs: YouTubeMusicItem[] }) {
-  const text = useText()
+  const words = useText().youtubeMusic
+  const playTop = (event: { stopPropagation(): void }) => {
+    event.stopPropagation()
+    if (item.play) playWatch(item.play, item.video ? trackOf(item) : null)
+  }
   return (
     <section className="ytm-top">
-      <h2>{text.youtubeMusic.topResult}</h2>
+      <h2>{words.topResult}</h2>
       <div className="ytm-top-body">
         <div role="button" tabIndex={0} className="ytm-top-card" onClick={() => openItem(item)}>
           <Cover item={item} className="ytm-top-cover" />
@@ -334,35 +396,24 @@ function TopResult({ item, songs }: { item: YouTubeMusicItem; songs: YouTubeMusi
             <span className="ytm-top-title">{item.title}</span>
             <span className="ytm-top-sub">{item.subtitle}</span>
             {item.play && (
-              <button
-                type="button"
-                className="ytm-pill white"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  if (item.play) playWatch(item.play, item.video ? trackOf(item) : null)
-                }}
-              >
+              <button type="button" className="ytm-pill white" onClick={playTop}>
                 <PlayGlyph size={24} />
-                {text.youtubeMusic.play}
+                {words.play}
               </button>
             )}
           </span>
         </div>
-        {songs.length > 0 && (
-          <div className="ytm-songs">
-            {songs.map((song, index) => (
-              <SongRow key={`${song.video ?? song.title}-${index}`} item={song} />
-            ))}
-          </div>
-        )}
+        {songs.length > 0 && <SongList items={songs} />}
       </div>
     </section>
   )
 }
 
-// --- The pages over the tabs' own --------------------------------------------------------------------------
+// --- 疊在分頁之上的頁面 -----------------------------------------------------------
 
-/** What a list shows as it starts playing, until YouTube Music says its song: the list itself. */
+/**
+ * 清單開始播放、尚未知道實際歌曲時，先以清單本身充當「正在播放」的顯示。
+ */
 function listShown(collection: YouTubeMusicCollection) {
   return {
     video: '',
@@ -377,9 +428,8 @@ function listShown(collection: YouTubeMusicCollection) {
   }
 }
 
-/** An album's or playlist's page: its cover and what it is beside its songs (more as it's scrolled). */
+/** 專輯／播放清單頁：左邊封面與資料、操作鈕，右邊曲目（捲動載入更多）與相關貨架。 */
 function CollectionPage({ item }: { item: YouTubeMusicItem }) {
-  const text = useText()
   const asked = useAsked(item.browse ? { ask: 'collection', id: item.browse.id } : null)
   const found = asked.answer
   const more = useMore(found, found?.more, (token) =>
@@ -388,15 +438,18 @@ function CollectionPage({ item }: { item: YouTubeMusicItem }) {
       more: next.more,
     })),
   )
-  const load = more.load
   const saved = useSaved(found?.playlist, found?.saved)
-  const words = text.youtubeMusic
-  const album = (found?.kind ?? item.kind) === 'album'
+  const isAlbum = (found?.kind ?? item.kind) === 'album'
+
   return (
-    <Scroll onEnd={load} className="ytm-collection">
+    <Scroll onEnd={more.load} className="ytm-collection">
       <aside className="ytm-collection-side">
         <Cover
-          item={{ title: found?.title ?? item.title, kind: item.kind, image: found?.image ?? item.image }}
+          item={{
+            title: found?.title ?? item.title,
+            kind: item.kind,
+            image: found?.image ?? item.image,
+          }}
           className="ytm-collection-cover"
         />
         <h1>{found?.title ?? item.title}</h1>
@@ -417,53 +470,7 @@ function CollectionPage({ item }: { item: YouTubeMusicItem }) {
             <span className="ytm-collection-line">{found.subtitle}</span>
             <span className="ytm-collection-line">{found.second}</span>
             {found.description && <p className="ytm-collection-words">{found.description}</p>}
-            <div className="ytm-actions">
-              {found.play && (
-                <button
-                  type="button"
-                  className="ytm-pill white"
-                  onClick={() =>
-                    found.play && playWatch(found.play, found.tracks[0] ? trackOf(found.tracks[0]) : listShown(found))
-                  }
-                >
-                  <PlayGlyph size={24} />
-                  {words.play}
-                </button>
-              )}
-              {found.shuffle && (
-                <button
-                  type="button"
-                  className="ytm-round"
-                  aria-label={words.shuffle}
-                  onClick={() => found.shuffle && playWatch(found.shuffle, listShown(found))}
-                >
-                  <ShuffleGlyph size={26} />
-                </button>
-              )}
-              {found.playlist && found.saved !== undefined && (
-                <button
-                  type="button"
-                  className={saved ? 'ytm-round on' : 'ytm-round'}
-                  aria-label={saved ? words.inLibrary : words.save}
-                  aria-pressed={saved}
-                  onClick={() =>
-                    found.playlist && save(found.playlist, !saved, { saved: words.saved, removed: words.removed })
-                  }
-                >
-                  <SaveGlyph size={26} saved={saved} />
-                </button>
-              )}
-              {found.radio && (
-                <button
-                  type="button"
-                  className="ytm-round"
-                  aria-label={words.radio}
-                  onClick={() => found.radio && playWatch(found.radio, listShown(found))}
-                >
-                  <RadioGlyph size={26} />
-                </button>
-              )}
-            </div>
+            <CollectionActions found={found} saved={saved} />
           </>
         )}
       </aside>
@@ -471,19 +478,9 @@ function CollectionPage({ item }: { item: YouTubeMusicItem }) {
         <Answered asked={asked} rows>
           {(answer) => (
             <>
-              <div className="ytm-songs">
-                {[...answer.tracks, ...more.items].map((track, index) => (
-                  <SongRow
-                    key={`${track.video ?? track.title}-${index}`}
-                    item={track}
-                    number={album ? track.rank || String(index + 1) : undefined}
-                  />
-                ))}
-              </div>
+              <SongList items={[...answer.tracks, ...more.items]} numbered={isAlbum} />
               {more.asking && <Skeletons shelves={1} rows />}
-              {answer.sections.map((section, index) => (
-                <Section key={`${section.title}-${index}`} section={section} />
-              ))}
+              <SectionList sections={answer.sections} />
             </>
           )}
         </Answered>
@@ -492,14 +489,73 @@ function CollectionPage({ item }: { item: YouTubeMusicItem }) {
   )
 }
 
-/** An artist's page: their picture wide under their name, Shuffle and their radio, then their shelves. */
+/** 專輯／播放清單的操作列：播放、隨機、儲存至資料庫、電台；有什麼顯示什麼。 */
+function CollectionActions({ found, saved }: { found: YouTubeMusicCollection; saved: boolean }) {
+  const words = useText().youtubeMusic
+  return (
+    <div className="ytm-actions">
+      {found.play && (
+        <button
+          type="button"
+          className="ytm-pill white"
+          onClick={() =>
+            found.play && playWatch(found.play, found.tracks[0] ? trackOf(found.tracks[0]) : listShown(found))
+          }
+        >
+          <PlayGlyph size={24} />
+          {words.play}
+        </button>
+      )}
+      {found.shuffle && (
+        <button
+          type="button"
+          className="ytm-round"
+          aria-label={words.shuffle}
+          onClick={() => found.shuffle && playWatch(found.shuffle, listShown(found))}
+        >
+          <ShuffleGlyph size={26} />
+        </button>
+      )}
+      {found.playlist && found.saved !== undefined && (
+        <button
+          type="button"
+          className={saved ? 'ytm-round on' : 'ytm-round'}
+          aria-label={saved ? words.inLibrary : words.save}
+          aria-pressed={saved}
+          onClick={() =>
+            found.playlist &&
+            save(found.playlist, !saved, {
+              saved: words.saved,
+              removed: words.removed,
+            })
+          }
+        >
+          <SaveGlyph size={26} saved={saved} />
+        </button>
+      )}
+      {found.radio && (
+        <button
+          type="button"
+          className="ytm-round"
+          aria-label={words.radio}
+          onClick={() => found.radio && playWatch(found.radio, listShown(found))}
+        >
+          <RadioGlyph size={26} />
+        </button>
+      )}
+    </div>
+  )
+}
+
+/** 藝人頁：寬幅圖片墊在名字之後，隨機與電台鈕，其下是貨架。 */
 function ArtistPage({ item }: { item: YouTubeMusicItem }) {
-  const text = useText()
+  const words = useText().youtubeMusic
   const asked = useAsked(item.browse ? { ask: 'artist', id: item.browse.id } : null)
   const found = asked.answer
-  const words = text.youtubeMusic
   const image = found?.image ?? item.image
-  const shown = (title: string) => ({ ...listShown({ title, by: '', image } as YouTubeMusicCollection) })
+  // 隨機／電台開始時先以藝人名字充當正在播放的顯示。
+  const shownAs = (title: string) => listShown({ title, by: '', image } as YouTubeMusicCollection)
+
   return (
     <Scroll className="ytm-artist">
       <header className={image ? 'ytm-artist-head' : 'ytm-artist-head plain'}>
@@ -513,7 +569,7 @@ function ArtistPage({ item }: { item: YouTubeMusicItem }) {
                 <button
                   type="button"
                   className="ytm-pill white"
-                  onClick={() => found.shuffle && playWatch(found.shuffle, shown(found.name))}
+                  onClick={() => found.shuffle && playWatch(found.shuffle, shownAs(found.name))}
                 >
                   <ShuffleGlyph size={24} />
                   {words.shuffle}
@@ -523,7 +579,7 @@ function ArtistPage({ item }: { item: YouTubeMusicItem }) {
                 <button
                   type="button"
                   className="ytm-pill outline"
-                  onClick={() => found.radio && playWatch(found.radio, shown(found.name))}
+                  onClick={() => found.radio && playWatch(found.radio, shownAs(found.name))}
                 >
                   <RadioGlyph size={24} />
                   {words.radio}
@@ -533,16 +589,12 @@ function ArtistPage({ item }: { item: YouTubeMusicItem }) {
           )}
         </div>
       </header>
-      <Answered asked={asked}>
-        {(page) =>
-          page.sections.map((section, index) => <Section key={`${section.title}-${index}`} section={section} />)
-        }
-      </Answered>
+      <Answered asked={asked}>{(page) => <SectionList sections={page.sections} />}</Answered>
     </Scroll>
   )
 }
 
-/** A page of YouTube Music's (a mood's, new releases, charts, a shelf's More). */
+/** 瀏覽頁（情緒、新發行、排行榜、貨架的「更多」）：標題加貨架。 */
 function BrowsePage({ view }: { view: Extract<View, { kind: 'browse' }> }) {
   const asked = useAsked({ ask: 'browse', page: view.page })
   return (
@@ -550,15 +602,12 @@ function BrowsePage({ view }: { view: Extract<View, { kind: 'browse' }> }) {
       <h1 className="ytm-page-title" style={view.color ? ({ '--mood': view.color } as CSSProperties) : undefined}>
         {asked.answer?.title || view.title}
       </h1>
-      <Answered asked={asked}>
-        {(page) =>
-          page.sections.map((section, index) => <Section key={`${section.title}-${index}`} section={section} />)
-        }
-      </Answered>
+      <Answered asked={asked}>{(page) => <SectionList sections={page.sections} />}</Answered>
     </Scroll>
   )
 }
 
+/** 疊在分頁之上的頁面，依種類分派；資料庫種類不在此呈現（它就是資料庫分頁本身）。 */
 export function Page({ view }: { view: View }) {
   switch (view.kind) {
     case 'collection':

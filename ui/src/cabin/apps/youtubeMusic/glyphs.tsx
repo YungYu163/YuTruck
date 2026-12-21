@@ -1,306 +1,330 @@
 import type { ReactNode } from 'react'
 
-/**
- * The YouTube Music app's glyphs: WestPlay's own drawings, in the manner of YouTube Music's (filled shapes,
- * rounded ends), on a 24-unit grid, in the text's colour.
+/*
+ * YestPlay YouTube Music 圖示（自家重畫）。
+ * 統一規格：24 單位格、粗線（2.2）、圓頭圓角、跟隨文字顏色；
+ * 駕駛時一眼可辨，不依賴細節。filled／saved／one／loud 等狀態
+ * 以填色或附加筆畫表達，介面與預設尺寸與既有呼叫完全一致。
  */
 
-function Glyph({ size, children, label }: { size: number; children: ReactNode; label?: string }) {
+type Size = { size?: number }
+
+/** 共用外框：只負責尺寸、無障礙標記與統一筆觸，圖形由各圖示自畫。 */
+function Frame({ size, label, children }: { size: number; label?: string; children: ReactNode }) {
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 24 24"
-      fill="currentColor"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
       aria-hidden={label ? undefined : true}
       role={label ? 'img' : undefined}
       aria-label={label}
+      focusable="false"
     >
       {children}
     </svg>
   )
 }
 
-type Size = { size?: number }
-
-/** The app's mark: a red disc, a ring and a play sign (drawn here, not YouTube's file). */
+/** 應用標記：深青圓盤、冰青環與播放三角，呼應冷鏈車機主題。 */
 export function MarkGlyph({ size = 30 }: Size) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
-      <circle cx="12" cy="12" r="11" fill="#ff0033" />
-      <circle cx="12" cy="12" r="6" fill="none" stroke="#fff" strokeWidth="1.2" />
-      <path d="M10.4 9.3 15 12l-4.6 2.7z" fill="#fff" />
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden focusable="false">
+      <circle cx="12" cy="12" r="10.6" fill="#07303b" />
+      <circle cx="12" cy="12" r="10.6" fill="none" stroke="#7fe7dc" strokeWidth="1.6" />
+      <circle cx="12" cy="12" r="6.4" fill="none" stroke="#7fe7dc" strokeWidth="1.7" />
+      <path d="M10.2 8.9v6.2c0 .8.9 1.3 1.6.9l4.7-3.1c.6-.4.6-1.4 0-1.8l-4.7-3.1c-.7-.4-1.6.1-1.6.9Z" fill="#eefaf8" />
     </svg>
   )
 }
 
 export function HomeGlyph({ size = 26, filled = false }: Size & { filled?: boolean }) {
   return (
-    <Glyph size={size}>
-      {filled ? (
-        <path d="M4 10.2 12 4l8 6.2V19a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z" />
-      ) : (
-        <path d="M12 4 4 10.2V19a1 1 0 0 0 1 1h5.5v-6h3v6H19a1 1 0 0 0 1-1v-8.8zm0 2.5 6 4.7V18h-2.5v-6h-7v6H6v-6.8z" />
-      )}
-    </Glyph>
+    <Frame size={size}>
+      <path
+        d="M4.2 11.1 12 4.3l7.8 6.8M6.3 9.4v9.1c0 .8.6 1.4 1.4 1.4h3v-5.2h2.6v5.2h3c.8 0 1.4-.6 1.4-1.4V9.4"
+        fill={filled ? 'currentColor' : 'none'}
+      />
+      {filled && <path d="M10.7 19.9v-5.2h2.6v5.2" stroke="var(--ytm-bg, #05262e)" />}
+    </Frame>
   )
 }
 
 export function ExploreGlyph({ size = 26, filled = false }: Size & { filled?: boolean }) {
   return (
-    <Glyph size={size}>
-      {filled ? (
-        <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm3.9 6.1-2.2 5.6-5.6 2.2 2.2-5.6zM12 10.8a1.2 1.2 0 1 0 0 2.4 1.2 1.2 0 0 0 0-2.4z" />
-      ) : (
-        <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm4 4-5.4 2.6L8 16l5.4-2.6zm-4 2.8a1.2 1.2 0 1 1 0 2.4 1.2 1.2 0 0 1 0-2.4z" />
-      )}
-    </Glyph>
+    <Frame size={size}>
+      <circle cx="12" cy="12" r="8.6" fill={filled ? 'currentColor' : 'none'} />
+      <path
+        d="m15.7 8.3-1.9 5.5-5.5 1.9 1.9-5.5Z"
+        fill={filled ? 'var(--ytm-bg, #05262e)' : 'currentColor'}
+        stroke="none"
+      />
+      <circle cx="12" cy="12" r="1" fill={filled ? 'currentColor' : 'var(--ytm-bg, #05262e)'} stroke="none" />
+    </Frame>
   )
 }
 
 export function LibraryGlyph({ size = 26, filled = false }: Size & { filled?: boolean }) {
   return (
-    <Glyph size={size}>
-      {filled ? (
-        <path d="M4 6h2v14h14v2H6a2 2 0 0 1-2-2zm4-4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm3.5 4v7.3a2.2 2.2 0 1 0 1.5 2.1V8.5h3V6z" />
-      ) : (
-        <path d="M4 6h2v14h14v2H6a2 2 0 0 1-2-2zm4-4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2zm0 2v12h12V4zm3.5 2h4.5v2.5h-3v6.9a2.2 2.2 0 1 1-1.5-2.1z" />
-      )}
-    </Glyph>
+    <Frame size={size}>
+      <path d="M4.4 7.2v11.2c0 .9.7 1.6 1.6 1.6h12.4" />
+      <rect x="7.2" y="3.6" width="13" height="14.6" rx="2" fill={filled ? 'currentColor' : 'none'} />
+      <path d="M16.8 7.2v5.2M16.8 7.2l-3.4.9v5.1" stroke={filled ? 'var(--ytm-bg, #05262e)' : 'currentColor'} />
+      <circle cx="11.7" cy="14.3" r="1.7" fill={filled ? 'var(--ytm-bg, #05262e)' : 'currentColor'} stroke="none" />
+    </Frame>
   )
 }
 
 export function SearchGlyph({ size = 26 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M10 3a7 7 0 0 1 5.6 11.2l5.1 5.1-1.4 1.4-5.1-5.1A7 7 0 1 1 10 3zm0 2a5 5 0 1 0 0 10 5 5 0 0 0 0-10z" />
-    </Glyph>
+    <Frame size={size}>
+      <circle cx="10.4" cy="10.4" r="6.2" />
+      <path d="m15.2 15.2 5 5" />
+    </Frame>
   )
 }
 
 export function BackGlyph({ size = 26 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M20 11H7.8l5.6-5.6L12 4l-8 8 8 8 1.4-1.4L7.8 13H20z" />
-    </Glyph>
+    <Frame size={size}>
+      <path d="M20 12H5.2M11 5.4 4.6 12l6.4 6.6" />
+    </Frame>
   )
 }
 
 export function CloseGlyph({ size = 24 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6l5.6-5.6L5 6.4z" />
-    </Glyph>
+    <Frame size={size}>
+      <path d="m6 6 12 12M18 6 6 18" />
+    </Frame>
   )
 }
 
 export function ChevronDownGlyph({ size = 30 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M5.4 8.6 12 15.2l6.6-6.6L20 10l-8 8-8-8z" />
-    </Glyph>
+    <Frame size={size}>
+      <path d="m5 9 7 7 7-7" />
+    </Frame>
   )
 }
 
-/** A searched-for words' row: the clock of the past. */
+/** 搜尋紀錄：帶回溯箭頭的時鐘。 */
 export function HistoryGlyph({ size = 24 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M13 3a9 9 0 1 1-8.5 12h2.1A7 7 0 1 0 6 9.5l2.5 2.5H2V5.5l2.6 2.6A9 9 0 0 1 13 3zm-1 4h1.5v5.2l4 2.4-.8 1.3-4.7-2.9z" />
-    </Glyph>
+    <Frame size={size}>
+      <path d="M4.6 5.2A8.6 8.6 0 1 1 3.4 13" />
+      <path d="M3.4 4.6v5h5M12 7.6V12l3.2 2" />
+    </Frame>
   )
 }
 
-/** A suggestion's arrow, up to the field: its words into it. */
+/** 把建議字詞填入搜尋欄：斜向上的箭頭。 */
 export function FillGlyph({ size = 24 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M17.6 19 7 8.4V15H5V5h10v2H8.4L19 17.6z" />
-    </Glyph>
+    <Frame size={size}>
+      <path d="M18.6 19.4 7.2 8M6 15.2V5.4h9.8" />
+    </Frame>
   )
 }
 
 export function PlayGlyph({ size = 26 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M8 5.1v13.8a.8.8 0 0 0 1.2.7l10.6-6.9a.8.8 0 0 0 0-1.4L9.2 4.4A.8.8 0 0 0 8 5.1z" />
-    </Glyph>
+    <Frame size={size}>
+      <path d="M8.2 5.6v12.8c0 .9 1 1.5 1.8 1l10-6.4c.7-.5.7-1.5 0-2L10 4.6c-.8-.5-1.8.1-1.8 1Z" fill="currentColor" />
+    </Frame>
   )
 }
 
 export function PauseGlyph({ size = 26 }: Size) {
   return (
-    <Glyph size={size}>
-      <rect x="6" y="4.5" width="4" height="15" rx="1" />
-      <rect x="14" y="4.5" width="4" height="15" rx="1" />
-    </Glyph>
+    <Frame size={size}>
+      <path d="M8 5.2v13.6M16 5.2v13.6" strokeWidth="3.4" />
+    </Frame>
   )
 }
 
 export function NextGlyph({ size = 26 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M5 6.2v11.6a.8.8 0 0 0 1.2.7l8.5-5.8a.8.8 0 0 0 0-1.4L6.2 5.5A.8.8 0 0 0 5 6.2zM16.5 5.5h2a.5.5 0 0 1 .5.5v12a.5.5 0 0 1-.5.5h-2a.5.5 0 0 1-.5-.5V6a.5.5 0 0 1 .5-.5z" />
-    </Glyph>
+    <Frame size={size}>
+      <path
+        d="M5.4 6.4v11.2c0 .9 1 1.5 1.8 1l7.8-5.6c.7-.5.7-1.5 0-2L7.2 5.4c-.8-.5-1.8.1-1.8 1Z"
+        fill="currentColor"
+      />
+      <path d="M18.4 5.4v13.2" strokeWidth="3" />
+    </Frame>
   )
 }
 
 export function PreviousGlyph({ size = 26 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M19 6.2v11.6a.8.8 0 0 1-1.2.7l-8.5-5.8a.8.8 0 0 1 0-1.4l8.5-5.8a.8.8 0 0 1 1.2.7zM7.5 5.5h-2a.5.5 0 0 0-.5.5v12a.5.5 0 0 0 .5.5h2a.5.5 0 0 0 .5-.5V6a.5.5 0 0 0-.5-.5z" />
-    </Glyph>
+    <Frame size={size}>
+      <path d="M18.6 6.4v11.2c0 .9-1 1.5-1.8 1L9 13c-.7-.5-.7-1.5 0-2l7.8-5.6c.8-.5 1.8.1 1.8 1Z" fill="currentColor" />
+      <path d="M5.6 5.4v13.2" strokeWidth="3" />
+    </Frame>
   )
 }
 
 export function ShuffleGlyph({ size = 26 }: Size) {
   return (
-    <Glyph size={size}>
-      <path
-        d="M3.5 7h3.2c2 0 3 1.2 4.3 3.5S13.8 17 16 17h2.5M3.5 17h3.2c2 0 3-1.2 4.3-3.5S13.8 7 16 7h2.5"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-      />
-      <path d="M17.5 4 21 7l-3.5 3zm0 10 3.5 3-3.5 3z" />
-    </Glyph>
+    <Frame size={size}>
+      <path d="M3.6 7h3.1c4.6 0 5.6 10 10.2 10h3.5M3.6 17h3.1c1.7 0 2.9-1.4 4-3.2M13.2 10.2c1.1-1.8 2.3-3.2 4-3.2h3.2" />
+      <path d="m17.4 4.2 3.2 2.8-3.2 2.8M17.4 14.2l3.2 2.8-3.2 2.8" />
+    </Frame>
   )
 }
 
 export function RepeatGlyph({ size = 26, one = false }: Size & { one?: boolean }) {
   return (
-    <Glyph size={size}>
-      <path d="M7 7h10V4l4 4-4 4V9H9v4H7zm10 10H7v3l-4-4 4-4v3h8v-4h2z" />
-      {one && <path d="M11.2 10.5h1.6v5h-1.4v-3.4l-.9.3v-1.1z" />}
-    </Glyph>
+    <Frame size={size}>
+      <path d="M17.8 8.2A6.4 6.4 0 0 0 6.6 6.4M6.2 15.8a6.4 6.4 0 0 0 11.2 1.8" />
+      <path d="M18.2 3.8v4.8h-4.8M5.8 20.2v-4.8h4.8" />
+      {one && <path d="M10.6 9.4 12.3 8.2v7.6" strokeWidth="2" />}
+    </Frame>
   )
 }
 
+/** 讚好：粗線拇指，filled 時整體填色。 */
 export function ThumbUpGlyph({ size = 24, filled = false }: Size & { filled?: boolean }) {
   return (
-    <Glyph size={size}>
-      {filled ? (
-        <path d="M2 10h3.5v11H2zm5.5 11V10l5.2-7.6a1.6 1.6 0 0 1 2.9 1.2L14.4 9H20a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.6 21z" />
-      ) : (
-        <path d="M2 10h3.5v11H2zm5.5 11V10l5.2-7.6a1.6 1.6 0 0 1 2.9 1.2L14.4 9H20a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.6 21zm2-10.4V19h9.1l1.4-8h-8.2l1.6-6.1z" />
-      )}
-    </Glyph>
+    <Frame size={size}>
+      <path
+        d="M7.2 20.4H4.6c-.6 0-1-.4-1-1v-8.2c0-.6.4-1 1-1h2.6Zm0 0V10.6l4.7-6.4c.4-.6 1.3-.7 1.9-.2.5.4.7 1 .5 1.7l-.9 3.5h5.2c1 0 1.8.9 1.6 1.9l-1.1 7.2c-.2 1.2-1.2 2.1-2.4 2.1Z"
+        fill={filled ? 'currentColor' : 'none'}
+      />
+    </Frame>
   )
 }
 
 export function ThumbDownGlyph({ size = 24, filled = false }: Size & { filled?: boolean }) {
   return (
-    <Glyph size={size}>
+    <Frame size={size}>
       <g transform="rotate(180 12 12)">
-        {filled ? (
-          <path d="M2 10h3.5v11H2zm5.5 11V10l5.2-7.6a1.6 1.6 0 0 1 2.9 1.2L14.4 9H20a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.6 21z" />
-        ) : (
-          <path d="M2 10h3.5v11H2zm5.5 11V10l5.2-7.6a1.6 1.6 0 0 1 2.9 1.2L14.4 9H20a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.6 21zm2-10.4V19h9.1l1.4-8h-8.2l1.6-6.1z" />
-        )}
+        <path
+          d="M7.2 20.4H4.6c-.6 0-1-.4-1-1v-8.2c0-.6.4-1 1-1h2.6Zm0 0V10.6l4.7-6.4c.4-.6 1.3-.7 1.9-.2.5.4.7 1 .5 1.7l-.9 3.5h5.2c1 0 1.8.9 1.6 1.9l-1.1 7.2c-.2 1.2-1.2 2.1-2.4 2.1Z"
+          fill={filled ? 'currentColor' : 'none'}
+        />
       </g>
-    </Glyph>
+    </Frame>
   )
 }
 
-/** Saving to the Library: a plus over lines; saved, a tick. */
+/** 儲存至音樂庫：清單加號；已儲存改為勾號。 */
 export function SaveGlyph({ size = 24, saved = false }: Size & { saved?: boolean }) {
   return (
-    <Glyph size={size}>
-      <path d="M3 6h12v2H3zm0 4h12v2H3zm0 4h8v2H3z" />
-      {saved ? (
-        <path d="m14.5 16.8 2 2 4.6-4.6 1.4 1.4-6 6-3.4-3.4z" />
-      ) : (
-        <path d="M17 13h2v3h3v2h-3v3h-2v-3h-3v-2h3z" />
-      )}
-    </Glyph>
+    <Frame size={size}>
+      <path d="M3.8 6h11.4M3.8 11h11.4M3.8 16h6.4" />
+      {saved ? <path d="m14.2 17.2 2.4 2.4 4.4-5" /> : <path d="M17.4 13.8v6.4M14.2 17h6.4" />}
+    </Frame>
   )
 }
 
-/** A radio: waves from a point. */
+/** 電台：中心點向兩側擴散的聲波。 */
 export function RadioGlyph({ size = 24 }: Size) {
   return (
-    <Glyph size={size}>
-      <circle cx="12" cy="12" r="2.2" />
-      <path d="M7.8 7.8l1.4 1.4a4 4 0 0 0 0 5.6l-1.4 1.4a6 6 0 0 1 0-8.4zm8.4 0a6 6 0 0 1 0 8.4l-1.4-1.4a4 4 0 0 0 0-5.6zM5 5l1.4 1.4a8 8 0 0 0 0 11.2L5 19a10 10 0 0 1 0-14zm14 0a10 10 0 0 1 0 14l-1.4-1.4a8 8 0 0 0 0-11.2z" />
-    </Glyph>
+    <Frame size={size}>
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <path d="M8.7 8.7a4.7 4.7 0 0 0 0 6.6M15.3 8.7a4.7 4.7 0 0 1 0 6.6" />
+      <path d="M5.9 5.9a8.6 8.6 0 0 0 0 12.2M18.1 5.9a8.6 8.6 0 0 1 0 12.2" />
+    </Frame>
   )
 }
 
 export function PersonGlyph({ size = 26 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 4a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zm0 14a8 8 0 0 1-6-2.7c.8-1.9 3.4-3.1 6-3.1s5.2 1.2 6 3.1A8 8 0 0 1 12 20z" />
-    </Glyph>
+    <Frame size={size}>
+      <circle cx="12" cy="12" r="8.6" />
+      <circle cx="12" cy="9.6" r="3" />
+      <path d="M5.9 18.6c1.2-2.3 3.4-3.4 6.1-3.4s4.9 1.1 6.1 3.4" />
+    </Frame>
   )
 }
 
-/** The song playing, in Up next: three bars. */
+/** 正在播放：三條圓角聲柱，class 供 CSS 做律動動畫。 */
 export function EqualizerGlyph({ size = 20 }: Size) {
   return (
-    <Glyph size={size}>
-      <rect className="ytm-eq-bar" x="4" y="9" width="3.4" height="11" rx="1" />
-      <rect className="ytm-eq-bar" x="10.3" y="4" width="3.4" height="16" rx="1" />
-      <rect className="ytm-eq-bar" x="16.6" y="12" width="3.4" height="8" rx="1" />
-    </Glyph>
+    <Frame size={size}>
+      <rect className="ytm-eq-bar" x="4" y="10" width="3.4" height="10" rx="1.7" fill="currentColor" stroke="none" />
+      <rect
+        className="ytm-eq-bar"
+        x="10.3"
+        y="4.6"
+        width="3.4"
+        height="15.4"
+        rx="1.7"
+        fill="currentColor"
+        stroke="none"
+      />
+      <rect className="ytm-eq-bar" x="16.6" y="13" width="3.4" height="7" rx="1.7" fill="currentColor" stroke="none" />
+    </Frame>
   )
 }
 
-/** A song's ⋮: its menu. */
+/** 更多選項：直向三點。 */
 export function MoreGlyph({ size = 24 }: Size) {
   return (
-    <Glyph size={size}>
-      <circle cx="12" cy="5.5" r="1.9" />
-      <circle cx="12" cy="12" r="1.9" />
-      <circle cx="12" cy="18.5" r="1.9" />
-    </Glyph>
+    <Frame size={size}>
+      <circle cx="12" cy="5.4" r="1.7" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="18.6" r="1.7" fill="currentColor" stroke="none" />
+    </Frame>
   )
 }
 
-/** Play next: a song in front of the list. */
+/** 下一首播放：清單旁的播放三角。 */
 export function PlayNextGlyph({ size = 24 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M3 5h12v2H3zm0 4h12v2H3zm0 4h8v2H3zm11 0 7 4.5-7 4.5z" />
-    </Glyph>
+    <Frame size={size}>
+      <path d="M3.8 5.4h11M3.8 10.4h11M3.8 15.4h6" />
+      <path
+        d="M14.6 13.8v6.8c0 .8.9 1.3 1.6.9l4.4-3.4c.6-.4.6-1.3 0-1.8l-4.4-3.4c-.7-.4-1.6.1-1.6.9Z"
+        fill="currentColor"
+      />
+    </Frame>
   )
 }
 
-/** Add to queue: a song at the list's end. */
+/** 加入佇列：清單尾端加號。 */
 export function QueueGlyph({ size = 24 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M3 5h14v2H3zm0 4h14v2H3zm0 4h9v2H3zm13 0h2v3h3v2h-3v3h-2v-3h-3v-2h3z" />
-    </Glyph>
+    <Frame size={size}>
+      <path d="M3.8 5.4h13.4M3.8 10.4h13.4M3.8 15.4h8" />
+      <path d="M17.2 13.8v6.6M13.9 17.1h6.6" />
+    </Frame>
   )
 }
 
-/** An album: a record. */
+/** 專輯：黑膠唱片。 */
 export function AlbumGlyph({ size = 24 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14zm0 4.5a2.5 2.5 0 1 1 0 5 2.5 2.5 0 0 1 0-5z" />
-    </Glyph>
+    <Frame size={size}>
+      <circle cx="12" cy="12" r="8.4" />
+      <circle cx="12" cy="12" r="4.6" />
+      <circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" />
+    </Frame>
   )
 }
 
-/** An artist: a person. */
+/** 藝人：頭肩輪廓。 */
 export function ArtistGlyph({ size = 24 }: Size) {
   return (
-    <Glyph size={size}>
-      <path d="M12 4a4 4 0 1 1 0 8 4 4 0 0 1 0-8zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 8c3.6 0 7 1.8 7 4.5V20H5v-1.5C5 15.8 8.4 14 12 14zm0 2c-2.6 0-4.6 1.1-4.9 2h9.8c-.3-.9-2.3-2-4.9-2z" />
-    </Glyph>
+    <Frame size={size}>
+      <circle cx="12" cy="8.2" r="3.8" />
+      <path d="M4.8 20.2c.9-3.8 3.6-5.6 7.2-5.6s6.3 1.8 7.2 5.6" />
+    </Frame>
   )
 }
 
-/** The volume: a speaker, quiet (no waves) or loud (two). */
+/** 音量：喇叭，loud 時加兩道聲波。 */
 export function VolumeGlyph({ size = 24, loud = false }: Size & { loud?: boolean }) {
   return (
-    <Glyph size={size}>
-      <path d="M4 9h4l5-4v14l-5-4H4z" />
-      {loud && (
-        <path d="M15.5 8.5a5 5 0 0 1 0 7l-1.4-1.4a3 3 0 0 0 0-4.2zm2.8-2.8a9 9 0 0 1 0 12.6l-1.4-1.4a7 7 0 0 0 0-9.8z" />
-      )}
-    </Glyph>
+    <Frame size={size}>
+      <path d="M4.2 9.6v4.8h3.4L13 18.8V5.2L7.6 9.6Z" fill="currentColor" />
+      {loud && <path d="M15.8 9.2a4.2 4.2 0 0 1 0 5.6M18.4 6.6a7.8 7.8 0 0 1 0 10.8" />}
+    </Frame>
   )
 }

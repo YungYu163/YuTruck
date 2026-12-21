@@ -1,95 +1,219 @@
-/* YouTube Music, in the look of its tablet app (YouTubeMusicApp.tsx): black, white words, grey lines under them,
-   rounded chips, square covers. Every rule is scoped under `.shell .ytm-app` (or `.shell .ytm-…`): the cab's own
-   button reset is `.shell button`, and an app's rules must outrank it. Always dark, as YouTube Music is. */
+/* YestPlay YouTube Music 樣式（自家重寫）。
+   設計原則：深青 petrol 為底、冰青代表可按／選中／進度、
+   琥珀只作提示（廣告、露骨標記、通知）；駕駛屏幕細小，
+   正文不小於 22px、標題不小於 27px、按鈕高不小於 64px；
+   按下反饋 160ms，轉場與動畫只動 transform 與 opacity。
+   所有規則收在 .shell .ytm-app 之下，權重高於車機外殼的按鈕重置。 */
 
-.shell .ytm-app {
-  --ytm-black: #030303;
-  --ytm-raised: #212121;
-  --ytm-raised-2: #2c2c2c;
-  --ytm-text: #fff;
-  --ytm-dim: rgb(255 255 255 / 0.62);
-  --ytm-faint: rgb(255 255 255 / 0.1);
-  --ytm-line: rgb(255 255 255 / 0.12);
-  --ytm-red: #ff0033;
+/* ============================================================
+   一、設計令牌
+   ============================================================ */
+
+.shell .app-panel.ytm-app {
+  /* 深青底色階 */
+  --ytm-bg: #05262e;
+  --ytm-bg-raised: #0a3641;
+  --ytm-bg-soft: #0e4250;
+  --ytm-bg-deep: #03181e;
+  --ytm-field: #07303b;
+
+  /* 文字 */
+  --ytm-ink: #eefaf8;
+  --ytm-ink-dim: #a9c8c6;
+  --ytm-ink-faint: #7fa5a6;
+
+  /* 冰青：可按、選中、進度 */
+  --ytm-ice: #7fe7dc;
+  --ytm-ice-strong: #a5f3ec;
+  --ytm-ice-ink: #04313a;
+  --ytm-ice-soft: rgb(127 231 220 / 0.16);
+  --ytm-ice-line: rgb(127 231 220 / 0.45);
+
+  /* 琥珀：只作提示 */
+  --ytm-amber: #ffb454;
+  --ytm-amber-ink: #3d2403;
+  --ytm-amber-soft: rgb(255 180 84 / 0.18);
+
+  --ytm-line: rgb(165 243 236 / 0.14);
+  --ytm-veil: rgb(3 24 30 / 0.62);
+  --ytm-shadow: rgb(0 0 0 / 0.45);
+
+  /* 字級下限：文字縮放只可放大，不可跌破駕駛可讀下限 */
+  --ytm-fs-body: max(22px, calc(22px * var(--text-scale, 1)));
+  --ytm-fs-title: max(27px, calc(27px * var(--text-scale, 1)));
+  --ytm-fs-head: max(32px, calc(32px * var(--text-scale, 1)));
+  --ytm-fs-hero: max(44px, calc(44px * var(--text-scale, 1)));
+
+  /* 形狀與節奏 */
   --ytm-gutter: 32px;
+  --ytm-touch: 64px;
+  --ytm-press: 160ms;
+  --ytm-ease: cubic-bezier(0.22, 0.9, 0.28, 1);
+  --ytm-radius: 16px;
+
+  /* 面板位置由外殼 .app-panel 的 absolute 四邊定位決定，此處不可改
+     position，否則高度塌陷、內容層被壓成零高（黑屏）。 */
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: var(--panel-radius);
-  background: var(--ytm-black);
-  color: var(--ytm-text);
-  /* What floats in it (Now Playing, the prompt, toasts) stays in it. */
+  border-radius: var(--panel-radius, 22px);
+  background: radial-gradient(120% 70% at 85% -10%, var(--ytm-bg-soft), transparent 60%), var(--ytm-bg);
+  color: var(--ytm-ink);
+  font-family: 'Roboto Variable', Roboto, 'Microsoft JhengHei', 'PingFang TC', 'Noto Sans TC', Arial, sans-serif;
+  font-size: var(--ytm-fs-body);
+  line-height: 1.35;
   isolation: isolate;
 }
 
-.shell .ytm-app button {
-  color: inherit;
+/* 淺色外觀：只換令牌，版面與機制不變。 */
+.shell.appearance-light .ytm-app {
+  --ytm-bg: #e9f4f2;
+  --ytm-bg-raised: #ffffff;
+  --ytm-bg-soft: #d8ebe8;
+  --ytm-bg-deep: #cfe4e1;
+  --ytm-field: #ffffff;
+  --ytm-ink: #06303b;
+  --ytm-ink-dim: #3d646c;
+  --ytm-ink-faint: #61858c;
+  --ytm-ice: #0b7d78;
+  --ytm-ice-strong: #095f63;
+  --ytm-ice-ink: #ffffff;
+  --ytm-ice-soft: rgb(11 125 120 / 0.14);
+  --ytm-ice-line: rgb(11 125 120 / 0.45);
+  --ytm-amber: #b96a00;
+  --ytm-amber-ink: #ffffff;
+  --ytm-amber-soft: rgb(185 106 0 / 0.16);
+  --ytm-line: rgb(6 48 59 / 0.14);
+  --ytm-veil: rgb(6 48 59 / 0.42);
+  --ytm-shadow: rgb(6 48 59 / 0.28);
 }
 
-/* --- The top bar: the mark (Back over a page), Search's field or button, the account ------------------------ */
+/* ============================================================
+   二、共用按壓反饋與焦點
+   ============================================================ */
 
-/* The top bar and the tabs keep their type whatever the text size, as iOS's bars do. */
+.shell .ytm-app button {
+  min-height: var(--ytm-touch);
+  color: inherit;
+  font: inherit;
+  transition:
+    transform var(--ytm-press) var(--ytm-ease),
+    opacity var(--ytm-press) var(--ytm-ease);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.shell .ytm-app button:active {
+  transform: scale(0.96);
+  opacity: 0.88;
+}
+
+.shell .ytm-app button:disabled {
+  opacity: 0.45;
+  transform: none;
+}
+
+.shell .ytm-app button:focus-visible,
+.shell .ytm-app .ytm-top-card:focus-visible {
+  outline: 3px solid var(--ytm-ice);
+  outline-offset: 3px;
+}
+
+/* 圓形圖示按鈕：頂欄、控制列、更多選項共用。 */
+.shell .ytm-app button.ytm-round {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--ytm-touch);
+  height: var(--ytm-touch);
+  border-radius: 50%;
+  color: var(--ytm-ice-strong);
+}
+
+.shell .ytm-app button.ytm-round.small {
+  width: var(--ytm-touch);
+  height: var(--ytm-touch);
+}
+
+.shell .ytm-app button.ytm-round:active {
+  background: var(--ytm-ice-soft);
+}
+
+.shell .ytm-app button.ytm-round.on {
+  background: var(--ytm-ice);
+  color: var(--ytm-ice-ink);
+}
+
+/* 膠囊按鈕：登入、更多、播放等主要動作。 */
+.shell .ytm-app button.ytm-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex: none;
+  height: var(--ytm-touch);
+  padding: 0 28px;
+  border-radius: 999px;
+  background: var(--ytm-bg-soft);
+  color: var(--ytm-ink);
+  font-size: var(--ytm-fs-body);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.shell .ytm-app button.ytm-pill.outline {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px var(--ytm-ice-line);
+  color: var(--ytm-ice-strong);
+}
+
+.shell .ytm-app button.ytm-pill.white {
+  background: var(--ytm-ice);
+  color: var(--ytm-ice-ink);
+}
+
+/* ============================================================
+   三、頂欄：標誌／返回、搜尋、帳戶
+   ============================================================ */
+
 .shell .ytm-top-bar {
   --text-scale: 1;
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 14px;
   flex: none;
-  height: 92px;
-  /* The pages' own edges (a round button's glyph sits in from its own edge: the bar's ends are its glyphs'). */
-  padding: 0 var(--ytm-gutter);
+  min-height: 96px;
+  padding: 8px var(--ytm-gutter);
 }
 
 .shell .ytm-top-bar > button.ytm-round:first-child {
-  margin-left: -16px;
+  margin-left: -14px;
 }
 
 .shell .ytm-top-bar > :last-child.ytm-round {
-  margin-right: -16px;
+  margin-right: -14px;
 }
 
 .shell .ytm-brand {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: calc(30px * var(--text-scale, 1));
-  letter-spacing: -0.6px;
+  gap: 10px;
+  font-size: var(--ytm-fs-head);
+  font-weight: 600;
+  letter-spacing: -0.4px;
+  white-space: nowrap;
 }
 
 .shell .ytm-brand b {
-  font-weight: 700;
+  font-weight: 800;
 }
 
 .shell .ytm-top-gap {
   flex: 1;
 }
 
-.shell .ytm-app button.ytm-round {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 60px;
-  height: 60px;
-  border-radius: 50%;
-  transition: background-color 160ms var(--motion-ease);
-}
-
-.shell .ytm-app button.ytm-round.small {
-  width: 44px;
-  height: 44px;
-}
-
-.shell .ytm-app button.ytm-round:active {
-  background: var(--ytm-faint);
-}
-
-.shell .ytm-app button.ytm-round.on {
-  color: var(--ytm-text);
-  background: var(--ytm-faint);
-}
-
-/* Search's field: the cab's own (its keyboard, its clear button), in YouTube Music's look: a dark rounded box,
-   a white caret, no coloured ring. */
+/* 搜尋欄沿用車機文字欄（鍵盤與清除鈕），只換深青外觀。 */
 .shell .ytm-search {
   display: flex;
   flex: 1;
@@ -99,59 +223,31 @@
 .shell .ytm-app .text-field {
   flex: 1;
   min-width: 0;
-  height: 60px;
-  border-radius: 12px;
-  background: var(--ytm-raised);
+  min-height: var(--ytm-touch);
+  padding-inline: 22px;
+  border: 1.5px solid var(--ytm-line);
+  border-radius: var(--ytm-radius);
+  background: var(--ytm-field);
   box-shadow: none;
-  padding-inline: 20px;
-  font-size: calc(22px * var(--text-scale, 1));
-  color: var(--ytm-text);
+  color: var(--ytm-ink);
+  font-size: var(--ytm-fs-body);
 }
 
 .shell .ytm-app .text-field.typing {
-  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.3);
+  border-color: var(--ytm-ice-line);
+  box-shadow: inset 0 0 0 1.5px var(--ytm-ice-line);
 }
 
 .shell .ytm-app .text-field-caret {
-  background: #fff;
+  background: var(--ytm-ice);
 }
 
 .shell .ytm-app .text-field > svg,
 .shell .ytm-app .text-field-hint {
-  color: var(--ytm-dim);
+  color: var(--ytm-ink-dim);
 }
 
-/* Pills: Sign in, More, Play (white, as YouTube Music's own main button), Not now. */
-.shell .ytm-app button.ytm-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  flex: none;
-  height: 52px;
-  padding: 0 24px;
-  border-radius: 26px;
-  background: var(--ytm-raised-2);
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.shell .ytm-app button.ytm-pill.outline {
-  height: 46px;
-  background: transparent;
-  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.3);
-}
-
-.shell .ytm-app button.ytm-pill.white {
-  background: #fff;
-  color: #030303;
-}
-
-.shell .ytm-app button.ytm-pill:disabled {
-  opacity: 0.5;
-}
-
+/* 帳戶頭像與其選單。 */
 .shell .ytm-account {
   position: relative;
   flex: none;
@@ -160,11 +256,13 @@
 .shell .ytm-app button.ytm-me {
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
+  width: var(--ytm-touch);
+  height: var(--ytm-touch);
   overflow: hidden;
+  border: 2px solid var(--ytm-ice-line);
   border-radius: 50%;
-  background: var(--ytm-raised-2);
+  background: var(--ytm-bg-soft);
+  color: var(--ytm-ice-strong);
 }
 
 .shell .ytm-me img {
@@ -184,24 +282,29 @@
   top: calc(100% + 10px);
   right: 0;
   z-index: 9;
-  min-width: 240px;
-  padding: 8px 0;
-  border-radius: 14px;
-  background: var(--ytm-raised-2);
-  box-shadow: 0 16px 40px rgb(0 0 0 / 0.5);
-  animation: ytm-fade 160ms var(--motion-ease) both;
+  min-width: 280px;
+  padding: 8px;
+  border: 1px solid var(--ytm-line);
+  border-radius: var(--ytm-radius);
+  background: var(--ytm-bg-raised);
+  box-shadow: 0 18px 44px var(--ytm-shadow);
+  animation: ytm-fade 200ms var(--ytm-ease) both;
 }
 
 .shell .ytm-app .ytm-menu button {
   width: 100%;
-  height: 60px;
-  padding: 0 24px;
-  font-size: calc(21px * var(--text-scale, 1));
+  min-height: 68px;
+  padding: 0 22px;
+  border-radius: 12px;
+  font-size: var(--ytm-fs-body);
   text-align: left;
 }
 
-/* Home's picture (YouTube Music's own, as its mood is): behind the top bar and the moods, fading into the black,
-   going up as Home is scrolled. Everything else is drawn over it. */
+.shell .ytm-app .ytm-menu button:active {
+  background: var(--ytm-ice-soft);
+}
+
+/* 首頁背景圖：墊在頂欄與內容之後，隨捲動輕微上移並淡入底色。 */
 .shell .ytm-backdrop {
   position: absolute;
   left: 0;
@@ -211,19 +314,18 @@
   height: 460px;
   overflow: hidden;
   pointer-events: none;
-  translate: 0 calc(-0.5 * var(--home-scrolled, 0px));
+  transform: translateY(calc(-0.5 * var(--home-scrolled, 0px)));
 }
 
 .shell .ytm-backdrop img {
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: brightness(0.62);
+  filter: brightness(0.6) saturate(0.85);
   mask-image: linear-gradient(#000 25%, transparent);
-  animation: ytm-fade 500ms var(--motion-ease) both;
+  animation: ytm-fade 500ms var(--ytm-ease) both;
 }
 
-.shell .ytm-top-bar,
 .shell .ytm-body,
 .shell .ytm-mini,
 .shell .ytm-tabs {
@@ -231,7 +333,9 @@
   z-index: 1;
 }
 
-/* --- The pages ----------------------------------------------------------------------------------------------- */
+/* ============================================================
+   四、頁面層與捲動區
+   ============================================================ */
 
 .shell .ytm-body {
   position: relative;
@@ -239,30 +343,29 @@
   min-height: 0;
 }
 
+/* 每個分頁各留一層，保留捲動位置；離開的層不排版、不繪製。 */
 .shell .ytm-layer {
   position: absolute;
   inset: 0;
 }
 
-/* Kept as it is (its scroll and all), but not laid out or drawn while away: every tab is kept at once, and
-   laying them all out held up the app's opening. */
 .shell .ytm-layer.away {
   visibility: hidden;
   content-visibility: hidden;
 }
 
 .shell .ytm-layer.fresh {
-  animation: ytm-layer-in 340ms var(--motion-ease) both;
+  animation: ytm-layer-in 320ms var(--ytm-ease) both;
 }
 
 .shell .ytm-layer:not(.away):not(.fresh) {
-  animation: ytm-fade 200ms var(--motion-ease) both;
+  animation: ytm-fade 200ms var(--ytm-ease) both;
 }
 
 @keyframes ytm-layer-in {
   from {
     opacity: 0;
-    translate: 48px 0;
+    transform: translateX(48px);
   }
 }
 
@@ -277,7 +380,7 @@
   inset: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 4px var(--ytm-gutter) 40px;
+  padding: 6px var(--ytm-gutter) 44px;
   scrollbar-width: none;
 }
 
@@ -286,17 +389,31 @@
 }
 
 .shell .ytm-note {
-  margin: 30px 0;
-  font-size: calc(22px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  margin: 32px 0;
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
+  line-height: 1.5;
 }
 
-/* Chips: Home's moods, a search's kinds, the Library's lists. */
+.shell .ytm-page-title {
+  margin: 8px 0 30px;
+  padding-left: 18px;
+  border-left: 8px solid var(--mood, var(--ytm-ice));
+  font-size: var(--ytm-fs-hero);
+  font-weight: 800;
+  letter-spacing: -0.6px;
+  line-height: 1.15;
+}
+
+/* ============================================================
+   五、標籤列、區塊標題與封面
+   ============================================================ */
+
 .shell .ytm-chips {
   display: flex;
   gap: 12px;
-  margin: 0 calc(-1 * var(--ytm-gutter)) 26px;
-  padding: 0 var(--ytm-gutter);
+  margin: 0 calc(-1 * var(--ytm-gutter)) 28px;
+  padding: 2px var(--ytm-gutter);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -307,28 +424,25 @@
 
 .shell .ytm-app button.ytm-chip {
   flex: none;
-  height: 48px;
-  padding: 0 20px;
-  border-radius: 10px;
-  background: rgb(255 255 255 / 0.08);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14);
-  font-size: calc(19px * var(--text-scale, 1));
-  font-weight: 500;
+  height: var(--ytm-touch);
+  padding: 0 24px;
+  border: 1.5px solid var(--ytm-line);
+  border-radius: 14px;
+  background: var(--ytm-bg-raised);
+  color: var(--ytm-ink);
+  font-size: var(--ytm-fs-body);
+  font-weight: 600;
   white-space: nowrap;
-  transition:
-    background-color 160ms var(--motion-ease),
-    color 160ms var(--motion-ease);
 }
 
 .shell .ytm-app button.ytm-chip.on {
-  background: #fff;
-  box-shadow: none;
-  color: #030303;
+  border-color: transparent;
+  background: var(--ytm-ice);
+  color: var(--ytm-ice-ink);
 }
 
-/* A shelf: its head (a small line over its title, "More" at its end), then its cards, songs or buttons. */
 .shell .ytm-section {
-  margin-bottom: 44px;
+  margin-bottom: 46px;
 }
 
 .shell .ytm-section-head {
@@ -347,28 +461,30 @@
 }
 
 .shell .ytm-strapline {
-  font-size: calc(17px * var(--text-scale, 1));
-  color: var(--ytm-dim);
-  text-transform: uppercase;
+  color: var(--ytm-ice-strong);
+  font-size: var(--ytm-fs-body);
+  font-weight: 600;
   letter-spacing: 0.4px;
+  text-transform: uppercase;
 }
 
 .shell .ytm-section-head h2 {
   margin: 0;
-  font-size: calc(32px * var(--text-scale, 1));
-  font-weight: 700;
+  font-size: var(--ytm-fs-head);
+  font-weight: 800;
   letter-spacing: -0.4px;
+  line-height: 1.2;
 }
 
-/* Covers: square, softly rounded; an artist's round; a video's wide; drawn (the preview's) from its title. */
+/* 封面：方形圓角、藝人圓形、預覽繪製封面走深青色階。 */
 .shell .ytm-cover {
   position: relative;
   display: block;
   width: 100%;
   aspect-ratio: 1;
   overflow: hidden;
-  border-radius: 8px;
-  background: var(--ytm-raised);
+  border-radius: 12px;
+  background: var(--ytm-bg-soft);
 }
 
 .shell .ytm-cover.round {
@@ -385,20 +501,28 @@
   display: grid;
   place-items: center;
   container-type: inline-size;
-  background: linear-gradient(150deg, hsl(var(--hue) 55% 42%), hsl(calc(var(--hue) + 40) 60% 20%));
+  background: linear-gradient(
+    150deg,
+    hsl(calc(168 + var(--hue, 0) * 0.12) 58% 32%),
+    hsl(calc(186 + var(--hue, 0) * 0.08) 64% 16%)
+  );
 }
 
 .shell .ytm-cover.drawn b {
+  color: rgb(238 250 248 / 0.92);
   font-size: 34cqi;
-  font-weight: 700;
-  color: rgb(255 255 255 / 0.85);
+  font-weight: 800;
 }
+
+/* ============================================================
+   六、橫向貨架與卡片
+   ============================================================ */
 
 .shell .ytm-shelf {
   display: flex;
   gap: 22px;
   margin: 0 calc(-1 * var(--ytm-gutter));
-  padding: 0 var(--ytm-gutter);
+  padding: 2px var(--ytm-gutter);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -412,7 +536,7 @@
   flex-direction: column;
   gap: 6px;
   flex: none;
-  width: 212px;
+  width: 216px;
   text-align: left;
 }
 
@@ -434,17 +558,19 @@
   bottom: 10px;
   display: grid;
   place-items: center;
-  width: 52px;
-  height: 52px;
+  width: var(--ytm-touch);
+  height: var(--ytm-touch);
   border-radius: 50%;
-  background: rgb(0 0 0 / 0.6);
+  background: var(--ytm-ice);
+  color: var(--ytm-ice-ink);
+  box-shadow: 0 10px 24px var(--ytm-shadow);
 }
 
 .shell .ytm-card-title {
   display: -webkit-box;
   overflow: hidden;
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 600;
+  font-size: var(--ytm-fs-title);
+  font-weight: 700;
   line-height: 1.25;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -453,29 +579,35 @@
 .shell .ytm-card-sub {
   display: -webkit-box;
   overflow: hidden;
-  font-size: calc(17px * var(--text-scale, 1));
-  line-height: 1.3;
-  color: var(--ytm-dim);
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
+  line-height: 1.35;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
 
+/* 露骨內容標記：琥珀提示色。 */
 .shell .ytm-explicit {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 18px;
-  height: 18px;
-  margin-right: 6px;
-  border-radius: 3px;
-  background: rgb(255 255 255 / 0.6);
-  color: #030303;
-  font-size: calc(12px * var(--text-scale, 1));
+  min-width: 30px;
+  height: 30px;
+  margin-right: 8px;
+  padding: 0 4px;
+  border-radius: 6px;
+  background: var(--ytm-amber);
+  color: var(--ytm-amber-ink);
+  font-size: var(--ytm-fs-body);
   font-weight: 800;
-  vertical-align: 2px;
+  line-height: 1;
+  vertical-align: -4px;
 }
 
-/* Songs: one under another; Quick picks' in columns of four, side by side. */
+/* ============================================================
+   七、歌曲列與快速精選欄
+   ============================================================ */
+
 .shell .ytm-songs {
   display: flex;
   flex-direction: column;
@@ -484,14 +616,13 @@
 .shell .ytm-columns {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: min(480px, 46%);
+  grid-auto-columns: min(500px, 46%);
   gap: 24px;
   margin: 0 calc(-1 * var(--ytm-gutter));
-  padding: 0 var(--ytm-gutter);
+  padding: 2px var(--ytm-gutter);
   overflow-x: auto;
   scrollbar-width: none;
   scroll-snap-type: x mandatory;
-  /* Snapped where the page's edge is, not the scroller's (its first column lines up with the titles). */
   scroll-padding-inline: var(--ytm-gutter);
 }
 
@@ -511,27 +642,26 @@
   align-items: center;
   gap: 18px;
   min-width: 0;
-  min-height: 80px;
-  padding: 8px 10px;
-  margin: 0 -10px;
-  border-radius: 10px;
+  min-height: 88px;
+  margin: 0 -12px;
+  padding: 10px 12px;
+  border-radius: 14px;
   text-align: left;
-  transition: background-color 160ms var(--motion-ease);
 }
 
 .shell .ytm-row:active,
 .shell .ytm-row.current {
-  background: var(--ytm-faint);
+  background: var(--ytm-ice-soft);
 }
 
 .shell .ytm-row-cover {
   position: relative;
   flex: none;
-  width: 64px;
+  width: 68px;
 }
 
 .shell .ytm-row-cover .ytm-cover:not(.round) {
-  border-radius: 6px;
+  border-radius: 10px;
 }
 
 .shell .ytm-row-playing {
@@ -539,17 +669,19 @@
   inset: 0;
   display: grid;
   place-items: center;
-  border-radius: 6px;
-  background: rgb(0 0 0 / 0.55);
+  border-radius: 10px;
+  background: rgb(3 24 30 / 0.58);
+  color: var(--ytm-ice);
 }
 
 .shell .ytm-row-number {
   display: grid;
   place-items: center;
   flex: none;
-  width: 40px;
-  font-size: calc(20px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  width: 44px;
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
+  font-variant-numeric: tabular-nums;
 }
 
 .shell .ytm-row-text {
@@ -568,28 +700,29 @@
 }
 
 .shell .ytm-row-title {
-  font-size: calc(21px * var(--text-scale, 1));
-  font-weight: 500;
+  font-size: var(--ytm-fs-title);
+  font-weight: 600;
+  line-height: 1.25;
 }
 
 .shell .ytm-row-sub {
-  font-size: calc(17px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
 }
 
 .shell .ytm-app button.ytm-row-more {
-  margin-right: -8px;
-  color: var(--ytm-dim);
+  margin-right: -10px;
+  color: var(--ytm-ink-dim);
 }
 
 .shell .ytm-row-length {
   flex: none;
-  font-size: calc(18px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
   font-variant-numeric: tabular-nums;
 }
 
-/* The song playing, in a list: its bars move while it plays. */
+/* 正在播放的聲柱：播放時律動，暫停時靜止。 */
 .shell .ytm-eq-bar {
   transform-box: fill-box;
   transform-origin: bottom;
@@ -598,6 +731,10 @@
 .shell .ytm-row-playing.playing .ytm-eq-bar,
 .shell .ytm-row.now .ytm-row-number .ytm-eq-bar {
   animation: ytm-eq 0.9s ease-in-out infinite alternate;
+}
+
+.shell .ytm-row-playing.paused .ytm-eq-bar {
+  animation: none;
 }
 
 .shell .ytm-eq-bar:nth-child(2) {
@@ -610,20 +747,22 @@
 
 @keyframes ytm-eq {
   from {
-    scale: 1 0.35;
+    transform: scaleY(0.35);
   }
 }
 
 .shell .ytm-row.now .ytm-row-title {
-  color: #fff;
-  font-weight: 700;
+  color: var(--ytm-ice-strong);
+  font-weight: 800;
 }
 
-/* Mood and genre buttons: their colour down their side. */
-/* All of them in a grid (a few share its width), or (Explore's shelf of them) four rows, side by side. */
+/* ============================================================
+   八、心情與曲風按鈕
+   ============================================================ */
+
 .shell .ytm-moods {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
   gap: 16px;
 }
 
@@ -631,10 +770,10 @@
   display: grid;
   grid-template-rows: repeat(4, auto);
   grid-auto-flow: column;
-  grid-auto-columns: 250px;
+  grid-auto-columns: 270px;
   gap: 14px 16px;
   margin: 0 calc(-1 * var(--ytm-gutter));
-  padding: 0 var(--ytm-gutter);
+  padding: 2px var(--ytm-gutter);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -645,13 +784,14 @@
 
 .shell .ytm-app button.ytm-mood {
   position: relative;
-  height: 64px;
+  height: 72px;
   overflow: hidden;
-  padding: 0 20px 0 26px;
-  border-radius: 10px;
-  background: var(--ytm-raised-2);
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 600;
+  padding: 0 22px 0 30px;
+  border: 1.5px solid var(--ytm-line);
+  border-radius: 14px;
+  background: var(--ytm-bg-raised);
+  font-size: var(--ytm-fs-title);
+  font-weight: 700;
   text-align: left;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -663,31 +803,27 @@
   left: 0;
   top: 0;
   bottom: 0;
-  width: 8px;
-  background: var(--mood);
+  width: 9px;
+  background: var(--mood, var(--ytm-ice));
 }
 
 .shell .ytm-about {
-  max-width: 900px;
+  max-width: 920px;
   margin: 0;
-  font-size: calc(20px * var(--text-scale, 1));
-  line-height: 1.5;
-  color: var(--ytm-dim);
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
+  line-height: 1.55;
   white-space: pre-line;
 }
 
-.shell .ytm-page-title {
-  margin: 6px 0 28px;
-  font-size: calc(44px * var(--text-scale, 1));
-  font-weight: 800;
-  letter-spacing: -0.8px;
-}
+/* ============================================================
+   九、音樂庫、登入招攬與搜尋紀錄
+   ============================================================ */
 
-/* The Library's lists: their cards in a grid, filling the page's width edge to edge. */
 .shell .ytm-library .ytm-shelf {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: 28px 22px;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 30px 22px;
   margin: 0;
   padding: 0;
   overflow: visible;
@@ -707,28 +843,32 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 18px;
-  max-width: 560px;
+  gap: 20px;
+  max-width: 600px;
+  padding: 36px;
+  border: 1.5px solid var(--ytm-line);
+  border-radius: 22px;
+  background: var(--ytm-bg-raised);
   text-align: center;
 }
 
 .shell .ytm-pitch h2 {
   margin: 0;
-  font-size: calc(34px * var(--text-scale, 1));
+  font-size: var(--ytm-fs-head);
+  line-height: 1.25;
 }
 
 .shell .ytm-pitch p {
-  margin: 0 0 10px;
-  font-size: calc(21px * var(--text-scale, 1));
-  line-height: 1.45;
-  color: var(--ytm-dim);
+  margin: 0 0 8px;
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
+  line-height: 1.5;
 }
 
-/* Search: the searches made, and what's typed's suggestions. */
 .shell .ytm-history {
   display: flex;
   flex-direction: column;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .shell .ytm-history-row {
@@ -743,14 +883,20 @@
   gap: 22px;
   flex: 1;
   min-width: 0;
-  height: 70px;
-  font-size: calc(22px * var(--text-scale, 1));
+  min-height: 76px;
+  padding: 0 12px;
+  border-radius: 14px;
+  font-size: var(--ytm-fs-title);
   text-align: left;
+}
+
+.shell .ytm-app button.ytm-history-words:active {
+  background: var(--ytm-ice-soft);
 }
 
 .shell .ytm-history-words svg {
   flex: none;
-  color: var(--ytm-dim);
+  color: var(--ytm-ice-strong);
 }
 
 .shell .ytm-history-words span {
@@ -759,14 +905,17 @@
   text-overflow: ellipsis;
 }
 
-/* A search's best match: its big card, its songs beside. */
+/* ============================================================
+   十、搜尋最佳結果
+   ============================================================ */
+
 .shell .ytm-top {
-  margin-bottom: 30px;
+  margin-bottom: 32px;
 }
 
 .shell .ytm-top h2 {
   margin: 0 0 16px;
-  font-size: calc(28px * var(--text-scale, 1));
+  font-size: var(--ytm-fs-head);
 }
 
 .shell .ytm-top-body {
@@ -780,15 +929,25 @@
   display: flex;
   align-items: center;
   gap: 24px;
-  padding: 22px;
-  border-radius: 16px;
-  background: var(--ytm-raised);
+  min-height: var(--ytm-touch);
+  padding: 24px;
+  border: 1.5px solid var(--ytm-line);
+  border-radius: 18px;
+  background: var(--ytm-bg-raised);
   text-align: left;
+  transition:
+    transform var(--ytm-press) var(--ytm-ease),
+    opacity var(--ytm-press) var(--ytm-ease);
+}
+
+.shell .ytm-top-card:active {
+  transform: scale(0.985);
+  opacity: 0.92;
 }
 
 .shell .ytm-top-cover.ytm-cover {
   flex: none;
-  width: 140px;
+  width: 148px;
 }
 
 .shell .ytm-top-text {
@@ -800,26 +959,28 @@
 }
 
 .shell .ytm-top-title {
-  font-size: calc(30px * var(--text-scale, 1));
-  font-weight: 700;
+  font-size: var(--ytm-fs-head);
+  font-weight: 800;
+  line-height: 1.2;
 }
 
 .shell .ytm-top-sub {
   margin-bottom: 8px;
-  font-size: calc(18px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
 }
 
-/* An album's or playlist's page: its cover and what it is on the left, its songs on the right. */
+/* ============================================================
+   十一、專輯／播放清單與藝人頁
+   ============================================================ */
+
 .shell .ytm-collection {
   display: grid;
-  grid-template-columns: 340px minmax(0, 1fr);
-  gap: 40px;
+  grid-template-columns: 350px minmax(0, 1fr);
+  gap: 42px;
   align-items: start;
 }
 
-/* It scrolls with the songs: held in place, it's taller than the room above the mini player, its buttons out of
-   reach. */
 .shell .ytm-collection-side {
   display: flex;
   flex-direction: column;
@@ -829,36 +990,38 @@
 }
 
 .shell .ytm-collection-cover.ytm-cover {
-  width: 240px;
-  margin-bottom: 10px;
-  border-radius: 10px;
+  width: 248px;
+  margin-bottom: 12px;
+  border-radius: 16px;
+  box-shadow: 0 18px 42px var(--ytm-shadow);
 }
 
 .shell .ytm-collection-side h1 {
   margin: 0;
-  font-size: calc(32px * var(--text-scale, 1));
+  font-size: var(--ytm-fs-head);
   font-weight: 800;
-  line-height: 1.15;
+  line-height: 1.2;
 }
 
 .shell .ytm-app button.ytm-link,
 .shell .ytm-collection-by {
-  font-size: calc(20px * var(--text-scale, 1));
-  font-weight: 600;
+  color: var(--ytm-ice-strong);
+  font-size: var(--ytm-fs-title);
+  font-weight: 700;
 }
 
 .shell .ytm-collection-line {
-  font-size: calc(17px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
 }
 
 .shell .ytm-collection-words {
   display: -webkit-box;
   margin: 6px 0 0;
   overflow: hidden;
-  font-size: calc(17px * var(--text-scale, 1));
-  line-height: 1.4;
-  color: var(--ytm-dim);
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
+  line-height: 1.45;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
 }
@@ -867,15 +1030,14 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  margin-top: 16px;
+  gap: 12px;
+  margin-top: 18px;
 }
 
 .shell .ytm-collection-songs {
   min-width: 0;
 }
 
-/* An artist's page: their picture wide, fading into the black, their name over it. */
 .shell .ytm-artist {
   padding-top: 0;
 }
@@ -884,14 +1046,14 @@
   position: relative;
   display: flex;
   align-items: flex-end;
-  min-height: 380px;
-  margin: 0 calc(-1 * var(--ytm-gutter)) 30px;
-  padding: 0 var(--ytm-gutter) 10px;
+  min-height: 390px;
+  margin: 0 calc(-1 * var(--ytm-gutter)) 32px;
+  padding: 0 var(--ytm-gutter) 12px;
 }
 
 .shell .ytm-artist-head.plain {
   min-height: 0;
-  padding-top: 20px;
+  padding-top: 22px;
 }
 
 .shell .ytm-artist-head img {
@@ -901,6 +1063,7 @@
   height: 100%;
   object-fit: cover;
   object-position: center 25%;
+  filter: brightness(0.72) saturate(0.88);
   mask-image: linear-gradient(#000 40%, transparent);
 }
 
@@ -908,41 +1071,53 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+  color: #eefaf8;
+  text-shadow: 0 2px 14px rgb(3 24 30 / 0.65);
+}
+
+.shell .ytm-artist-head.plain .ytm-artist-name {
+  color: var(--ytm-ink);
+  text-shadow: none;
 }
 
 .shell .ytm-artist-name h1 {
   margin: 0;
-  font-size: calc(58px * var(--text-scale, 1));
+  font-size: max(58px, calc(58px * var(--text-scale, 1)));
   font-weight: 800;
   letter-spacing: -1px;
+  line-height: 1.1;
 }
 
 .shell .ytm-artist-name span {
-  font-size: calc(19px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  color: inherit;
+  font-size: var(--ytm-fs-body);
+  opacity: 0.88;
 }
 
 .shell .ytm-artist-name .ytm-actions {
   justify-content: flex-start;
 }
 
-/* Shapes of what's still coming, breathing; and Failed. */
+/* ============================================================
+   十二、載入骨架與失敗狀態
+   ============================================================ */
+
 .shell .ytm-skeletons {
   pointer-events: none;
   animation: ytm-breathe 1.4s ease-in-out infinite alternate;
 }
 
 .shell .ytm-skeleton-block {
-  background: var(--ytm-faint);
+  background: var(--ytm-ice-soft);
 }
 
 .shell .ytm-skeleton-line {
   display: block;
   width: 88%;
-  height: 18px;
-  border-radius: 5px;
-  background: var(--ytm-faint);
+  height: 24px;
+  border-radius: 7px;
+  background: var(--ytm-ice-soft);
 }
 
 .shell .ytm-skeleton-line.short {
@@ -950,9 +1125,9 @@
 }
 
 .shell .ytm-skeleton-line.title {
-  width: 260px;
-  height: 30px;
-  margin-bottom: 20px;
+  width: 280px;
+  height: 36px;
+  margin-bottom: 22px;
 }
 
 @keyframes ytm-breathe {
@@ -965,13 +1140,24 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 18px;
-  padding-top: 80px;
-  font-size: calc(22px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  gap: 20px;
+  padding: 84px 32px 0;
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-title);
+  text-align: center;
 }
 
-/* --- The foot: the mini player over the tabs ------------------------------------------------------------------ */
+.shell .ytm-failed::before {
+  content: '';
+  width: 72px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ytm-amber);
+}
+
+/* ============================================================
+   十三、底部迷你播放器與分頁籤
+   ============================================================ */
 
 .shell .ytm-mini {
   position: relative;
@@ -979,35 +1165,34 @@
   align-items: center;
   gap: 16px;
   flex: none;
-  height: 72px;
-  /* The pages' edges: its cover at the left one, its last button's glyph at the right one. */
-  padding: 0 calc(var(--ytm-gutter) - 16px) 0 var(--ytm-gutter);
-  background: var(--ytm-raised);
+  min-height: 88px;
+  padding: 8px calc(var(--ytm-gutter) - 14px) 8px var(--ytm-gutter);
+  border-top: 1px solid var(--ytm-line);
+  background: var(--ytm-bg-raised);
   text-align: left;
-  animation: ytm-mini-in 280ms var(--motion-ease) both;
+  animation: ytm-mini-in 280ms var(--ytm-ease) both;
 }
 
 @keyframes ytm-mini-in {
   from {
-    translate: 0 30px;
     opacity: 0;
+    transform: translateY(30px);
   }
 }
 
-/* How far the song is: a thin line along its top; waiting for the sound, it breathes where it is. */
 .shell .ytm-mini-line {
   position: absolute;
   left: 0;
   right: 0;
   top: 0;
-  height: 2px;
-  background: rgb(255 255 255 / 0.18);
+  height: 4px;
+  background: var(--ytm-ice-soft);
 }
 
 .shell .ytm-mini-line span {
   position: absolute;
   inset: 0;
-  background: #fff;
+  background: var(--ytm-ice);
   transform-origin: left;
 }
 
@@ -1017,8 +1202,8 @@
 
 .shell .ytm-mini-cover.ytm-cover {
   flex: none;
-  width: 50px;
-  border-radius: 4px;
+  width: 64px;
+  border-radius: 10px;
 }
 
 .shell .ytm-mini-text {
@@ -1037,23 +1222,25 @@
 }
 
 .shell .ytm-mini-title {
-  font-size: calc(19px * var(--text-scale, 1));
-  font-weight: 600;
+  font-size: var(--ytm-fs-title);
+  font-weight: 700;
+  line-height: 1.25;
 }
 
 .shell .ytm-mini-sub {
-  font-size: calc(17px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
 }
 
 .shell .ytm-tabs {
   --text-scale: 1;
   display: flex;
   justify-content: center;
-  gap: 40px;
+  gap: 36px;
   flex: none;
-  height: 88px;
+  min-height: 96px;
   border-top: 1px solid var(--ytm-line);
+  background: var(--ytm-bg);
 }
 
 .shell .ytm-app button.ytm-tab {
@@ -1062,155 +1249,173 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-  width: 150px;
-  color: var(--ytm-dim);
-  font-size: calc(16px * var(--text-scale, 1));
-  font-weight: 500;
+  width: 160px;
+  min-height: 88px;
+  border-radius: 16px;
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
+  font-weight: 600;
 }
 
 .shell .ytm-app button.ytm-tab.on {
-  color: #fff;
+  background: var(--ytm-ice-soft);
+  color: var(--ytm-ice-strong);
 }
 
+/* 登入中與通知：琥珀邊提示，浮在底部之上。 */
 .shell .ytm-signing-in,
 .shell .ytm-toast {
   position: absolute;
   left: 50%;
-  bottom: 196px;
+  bottom: 208px;
   z-index: 6;
-  max-width: 80%;
+  max-width: 82%;
   margin: 0;
-  padding: 16px 26px;
-  border-radius: 10px;
-  background: #f1f1f1;
-  color: #030303;
-  font-size: calc(19px * var(--text-scale, 1));
-  font-weight: 500;
-  translate: -50% 0;
-  box-shadow: 0 10px 30px rgb(0 0 0 / 0.5);
+  padding: 18px 28px;
+  border: 2px solid var(--ytm-amber);
+  border-radius: 14px;
+  background: var(--ytm-bg-raised);
+  color: var(--ytm-ink);
+  font-size: var(--ytm-fs-body);
+  font-weight: 600;
+  transform: translateX(-50%);
+  box-shadow: 0 14px 36px var(--ytm-shadow);
 }
 
 .shell .ytm-toast {
-  animation: ytm-toast 2600ms var(--motion-ease) both;
+  animation: ytm-toast 2600ms var(--ytm-ease) both;
 }
 
 @keyframes ytm-toast {
   0% {
     opacity: 0;
-    translate: -50% 16px;
+    transform: translate(-50%, 16px);
   }
   10%,
   86% {
     opacity: 1;
-    translate: -50% 0;
+    transform: translate(-50%, 0);
   }
   100% {
     opacity: 0;
-    translate: -50% 0;
+    transform: translate(-50%, 0);
   }
 }
 
-/* The sign-in prompt, over the app. */
+/* 登入提示窗。 */
 .shell .ytm-prompt-veil {
   position: absolute;
   inset: 0;
   z-index: 20;
   display: grid;
   place-items: center;
-  background: rgb(0 0 0 / 0.6);
-  animation: ytm-fade 200ms var(--motion-ease) both;
+  background: var(--ytm-veil);
+  animation: ytm-fade 200ms var(--ytm-ease) both;
 }
 
 .shell .ytm-prompt {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  width: min(520px, 80%);
-  padding: 36px;
-  border-radius: 20px;
-  background: var(--ytm-raised);
+  gap: 16px;
+  width: min(560px, 84%);
+  padding: 40px;
+  border: 1.5px solid var(--ytm-line);
+  border-radius: 22px;
+  background: var(--ytm-bg-raised);
   text-align: center;
 }
 
 .shell .ytm-prompt h2 {
   margin: 6px 0 0;
-  font-size: calc(28px * var(--text-scale, 1));
+  font-size: var(--ytm-fs-head);
 }
 
 .shell .ytm-prompt p {
   margin: 0 0 10px;
-  font-size: calc(20px * var(--text-scale, 1));
-  line-height: 1.4;
-  color: var(--ytm-dim);
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
+  line-height: 1.5;
 }
 
 .shell .ytm-prompt-buttons {
   display: flex;
-  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 14px;
 }
 
-/* --- Now Playing: YouTube Music's iPad player, side by side for the cab ---------------------------------------- */
+/* ============================================================
+   十四、正在播放
+   封面色只作深青底的輕微染色，文字對比維持不變；
+   淺色外觀下播放器仍是深青，保證影片與歌詞可讀。
+   ============================================================ */
 
-/* On a deep colour of the cover's (YouTube Music's own player takes the song's colour), darker to the foot. */
 .shell .ytm-now {
-  --now: var(--now-color, #1f1f1f);
+  --ytm-bg: #05262e;
+  --ytm-bg-raised: #0a3641;
+  --ytm-bg-soft: #0e4250;
+  --ytm-bg-deep: #03181e;
+  --ytm-ink: #eefaf8;
+  --ytm-ink-dim: #a9c8c6;
+  --ytm-ice: #7fe7dc;
+  --ytm-ice-strong: #a5f3ec;
+  --ytm-ice-ink: #04313a;
+  --ytm-ice-soft: rgb(127 231 220 / 0.16);
+  --ytm-ice-line: rgb(127 231 220 / 0.45);
+  --ytm-line: rgb(165 243 236 / 0.14);
+  --now-tint: color-mix(in srgb, var(--now-color, #0a3641) 52%, #05262e);
   position: absolute;
   inset: 0;
   z-index: 10;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding: 12px var(--ytm-gutter) 0;
-  background: linear-gradient(var(--now), color-mix(in srgb, var(--now) 45%, #000));
-  animation: ytm-now-in 360ms var(--motion-ease) both;
+  padding: 14px var(--ytm-gutter) 0;
+  background: linear-gradient(var(--now-tint), var(--ytm-bg-deep));
+  color: var(--ytm-ink);
+  animation: ytm-now-in 340ms var(--ytm-ease) both;
 }
 
 @keyframes ytm-now-in {
   from {
-    translate: 0 60px;
     opacity: 0;
+    transform: translateY(56px);
   }
 }
 
-/* Its top: the chevron, the Song/Video switch, ⋮ (the round buttons' glyphs at the page's edges). */
 .shell .ytm-now-top {
   display: grid;
-  grid-template-columns: 60px 1fr 60px;
+  grid-template-columns: var(--ytm-touch) 1fr var(--ytm-touch);
   align-items: center;
   flex: none;
-  margin: 0 -16px 4px;
+  margin: 0 -14px 6px;
 }
 
+/* 歌曲／影片切換。 */
 .shell .ytm-switch {
   display: flex;
   justify-self: center;
-  padding: 4px;
-  border-radius: 24px;
-  background: rgb(0 0 0 / 0.3);
+  padding: 5px;
+  border: 1.5px solid var(--ytm-line);
+  border-radius: 999px;
+  background: rgb(3 24 30 / 0.42);
 }
 
 .shell .ytm-app .ytm-switch button {
-  height: 40px;
-  padding: 0 22px;
-  border-radius: 20px;
-  font-size: calc(18px * var(--text-scale, 1));
-  font-weight: 600;
-  color: var(--ytm-dim);
-  transition:
-    background-color 200ms var(--motion-ease),
-    color 200ms var(--motion-ease);
+  min-height: var(--ytm-touch);
+  padding: 0 28px;
+  border-radius: 999px;
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
+  font-weight: 700;
 }
 
 .shell .ytm-app .ytm-switch button.on {
-  background: rgb(255 255 255 / 0.22);
-  color: #fff;
+  background: var(--ytm-ice);
+  color: var(--ytm-ice-ink);
 }
 
-/* The cover (or the video's picture) beside the song: as high as there's room for, but no wider than about a
-   third of the row (owner 2026-10-24: on the tablet's taller screen the cover, sized by the height, grew and
-   squeezed the song into a narrow column; 2026-11-16: at half the row, "album art takes half the page"). A size
-   container, for the cover and the song's spacing. */
 .shell .ytm-now-main {
   container-type: size;
   display: flex;
@@ -1218,7 +1423,7 @@
   gap: 44px;
   flex: 1;
   min-height: 0;
-  padding-bottom: 14px;
+  padding-bottom: 16px;
 }
 
 .shell .ytm-now-art {
@@ -1226,7 +1431,7 @@
   flex: none;
   width: min(100cqh, 36cqw);
   aspect-ratio: 1;
-  animation: ytm-art-in 380ms var(--motion-ease) both;
+  animation: ytm-art-in 360ms var(--ytm-ease) both;
 }
 
 .shell .ytm-now-art.back {
@@ -1236,25 +1441,24 @@
 @keyframes ytm-art-in {
   from {
     opacity: 0;
-    translate: 40px 0;
+    transform: translateX(40px);
   }
 }
 
 @keyframes ytm-art-back {
   from {
     opacity: 0;
-    translate: -40px 0;
+    transform: translateX(-40px);
   }
 }
 
 .shell .ytm-now-cover.ytm-cover {
   width: 100%;
   height: 100%;
-  border-radius: 10px;
-  box-shadow: 0 20px 50px rgb(0 0 0 / 0.45);
+  border-radius: 16px;
+  box-shadow: 0 22px 52px var(--ytm-shadow);
 }
 
-/* The music video's picture (the page cut open over it, the video under): wide, as a video is. */
 .shell .ytm-now-art.video {
   width: 56%;
   height: auto;
@@ -1266,8 +1470,8 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border-radius: 10px;
-  background: #000;
+  border-radius: 16px;
+  background: var(--ytm-bg-deep);
 }
 
 .shell .ytm-video img {
@@ -1276,24 +1480,24 @@
   object-fit: cover;
 }
 
+/* 廣告標記：琥珀提示。 */
 .shell .ytm-ad {
   position: absolute;
-  left: 12px;
-  top: 12px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  background: #ffcc00;
-  color: #030303;
-  font-size: calc(16px * var(--text-scale, 1));
-  font-weight: 700;
+  left: 14px;
+  top: 14px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: var(--ytm-amber);
+  color: var(--ytm-amber-ink);
+  font-size: var(--ytm-fs-body);
+  font-weight: 800;
+  line-height: 1.2;
 }
 
-/* The song: its title and artist, its chips, how far it is, the controls, the volume. Spaced further apart on a
-   taller screen (the tablet's), so they fill its height as the cover does: 16px at 16:9's height. */
 .shell .ytm-now-song {
   display: flex;
   flex-direction: column;
-  gap: clamp(16px, calc(16px + (100cqh - 520px) / 6), 40px);
+  gap: clamp(16px, calc(16px + (100cqh - 520px) / 6), 38px);
   flex: 1;
   min-width: 0;
 }
@@ -1305,22 +1509,23 @@
   min-width: 0;
 }
 
-/* Two lines before it's cut (a long title was cut after a few words). */
 .shell .ytm-now-title {
   display: -webkit-box;
   overflow: hidden;
-  font-size: calc(32px * var(--text-scale, 1));
-  font-weight: 700;
+  font-size: var(--ytm-fs-head);
+  font-weight: 800;
   line-height: 1.2;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
 }
 
-.shell .ytm-app .ytm-now-artist {
+.shell .ytm-app button.ytm-now-artist {
+  min-height: var(--ytm-touch);
   overflow: hidden;
-  font-size: calc(21px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  color: var(--ytm-ice-strong);
+  font-size: var(--ytm-fs-title);
+  font-weight: 600;
   text-align: left;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1328,48 +1533,59 @@
 
 .shell .ytm-now-chips {
   display: flex;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .shell .ytm-likes {
   display: flex;
   flex: none;
   overflow: hidden;
-  border-radius: 22px;
-  background: rgb(255 255 255 / 0.12);
+  border: 1.5px solid var(--ytm-line);
+  border-radius: 999px;
+  background: rgb(3 24 30 / 0.36);
 }
 
 .shell .ytm-app .ytm-likes button {
   display: grid;
   place-items: center;
-  width: 62px;
-  height: 46px;
+  width: 76px;
+  min-height: var(--ytm-touch);
+  color: var(--ytm-ink-dim);
 }
 
 .shell .ytm-app .ytm-likes button + button {
-  box-shadow: inset 1px 0 0 rgb(255 255 255 / 0.18);
+  box-shadow: inset 1.5px 0 0 var(--ytm-line);
+}
+
+.shell .ytm-app .ytm-likes button.on {
+  background: var(--ytm-ice);
+  color: var(--ytm-ice-ink);
 }
 
 .shell .ytm-app button.ytm-now-chip {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   flex: none;
-  height: 46px;
-  padding: 0 20px;
-  border-radius: 23px;
-  background: rgb(255 255 255 / 0.12);
-  font-size: calc(17px * var(--text-scale, 1));
-  font-weight: 600;
+  min-height: var(--ytm-touch);
+  padding: 0 24px;
+  border: 1.5px solid var(--ytm-line);
+  border-radius: 999px;
+  background: rgb(3 24 30 / 0.36);
+  color: var(--ytm-ice-strong);
+  font-size: var(--ytm-fs-body);
+  font-weight: 700;
 }
 
+/* 進度與音量滑桿：觸控區高 64px，軌道置中，冰青顯示進度。 */
 .shell .ytm-progress {
   width: 100%;
 }
 
 .shell .ytm-slider {
   position: relative;
-  height: 30px;
+  height: var(--ytm-touch);
   touch-action: none;
 }
 
@@ -1378,36 +1594,38 @@
   position: absolute;
   left: 0;
   right: 0;
-  top: 13px;
-  height: 4px;
-  border-radius: 2px;
+  top: 50%;
+  height: 7px;
+  border-radius: 999px;
+  transform: translateY(-50%);
 }
 
 .shell .ytm-slider-track {
-  background: rgb(255 255 255 / 0.25);
+  background: rgb(165 243 236 / 0.24);
 }
 
 .shell .ytm-slider-fill {
-  background: #fff;
-  transform-origin: left;
+  background: var(--ytm-ice);
+  transform-origin: left center;
 }
 
 .shell .ytm-slider-thumb {
   position: absolute;
-  top: 7px;
-  width: 16px;
-  height: 16px;
-  margin-left: -8px;
+  top: 50%;
+  width: 24px;
+  height: 24px;
+  margin-left: -12px;
+  border: 3px solid var(--ytm-bg-deep);
   border-radius: 50%;
-  background: #fff;
-  transition: scale 160ms var(--motion-ease);
+  background: var(--ytm-ice-strong);
+  transform: translateY(-50%);
+  transition: transform var(--ytm-press) var(--ytm-ease);
 }
 
 .shell .ytm-slider.dragging .ytm-slider-thumb {
-  scale: 1.4;
+  transform: translateY(-50%) scale(1.35);
 }
 
-/* Waiting for the song's sound: its time held, the bar breathing. */
 .shell .ytm-slider.loading .ytm-slider-fill,
 .shell .ytm-slider.loading .ytm-slider-track {
   animation: ytm-breathe 0.9s ease-in-out infinite alternate;
@@ -1416,11 +1634,12 @@
 .shell .ytm-times {
   display: flex;
   justify-content: space-between;
-  font-size: calc(16px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
   font-variant-numeric: tabular-nums;
 }
 
+/* 播放控制列。 */
 .shell .ytm-controls {
   display: flex;
   align-items: center;
@@ -1429,114 +1648,105 @@
 }
 
 .shell .ytm-app .ytm-controls button.ytm-round {
-  width: 68px;
-  height: 68px;
-  color: var(--ytm-dim);
+  width: 72px;
+  height: 72px;
+  color: var(--ytm-ink-dim);
 }
 
 .shell .ytm-app .ytm-controls button.ytm-round:nth-child(2),
-.shell .ytm-app .ytm-controls button.ytm-round:nth-child(4),
-.shell .ytm-app .ytm-controls button.ytm-round.on {
-  color: #fff;
-  background: transparent;
+.shell .ytm-app .ytm-controls button.ytm-round:nth-child(4) {
+  color: var(--ytm-ink);
 }
 
-/* Play: in a large round button. */
+.shell .ytm-app .ytm-controls button.ytm-round.on {
+  background: var(--ytm-ice-soft);
+  color: var(--ytm-ice-strong);
+  box-shadow: inset 0 0 0 2px var(--ytm-ice-line);
+}
+
 .shell .ytm-app button.ytm-play {
   display: grid;
   place-items: center;
   flex: none;
-  width: 86px;
-  height: 86px;
+  width: 92px;
+  height: 92px;
   border-radius: 50%;
-  background: rgb(255 255 255 / 0.16);
-  color: #fff;
-  transition: scale 120ms var(--motion-ease);
-}
-
-.shell .ytm-app button.ytm-play:active {
-  scale: 0.94;
+  background: var(--ytm-ice);
+  color: var(--ytm-ice-ink);
+  box-shadow: 0 14px 34px var(--ytm-shadow);
 }
 
 .shell .ytm-volume {
   display: flex;
   align-items: center;
-  gap: 14px;
-  color: var(--ytm-dim);
+  gap: 16px;
+  color: var(--ytm-ice-strong);
 }
 
 .shell .ytm-volume .ytm-slider {
   flex: 1;
 }
 
-/* Up next, Lyrics or Related, in the cover's place: the song and its controls stay beside it (as a sheet over
-   the whole player it hid them all). */
+/* ============================================================
+   十五、播放面板（接下來／歌詞／相關）與底部籤
+   ============================================================ */
+
 .shell .ytm-now-panel {
+  --ytm-gutter: 22px;
   position: relative;
   flex: none;
   align-self: stretch;
   width: 46cqw;
   overflow: hidden;
-  border-radius: 12px;
-  background: rgb(0 0 0 / 0.28);
-  animation: ytm-panel-in 260ms var(--motion-ease) both;
+  border: 1.5px solid var(--ytm-line);
+  border-radius: 18px;
+  background: rgb(3 24 30 / 0.42);
+  animation: ytm-panel-in 260ms var(--ytm-ease) both;
 }
 
 @keyframes ytm-panel-in {
   from {
     opacity: 0;
-    scale: 0.97;
+    transform: scale(0.97);
   }
 }
 
-.shell .ytm-now-panel {
-  --ytm-gutter: 20px;
-}
-
 .shell .ytm-now-panel .ytm-scroll {
-  padding: 16px var(--ytm-gutter) 24px;
+  padding: 18px var(--ytm-gutter) 26px;
 }
 
-/* Related's columns of songs, one across the panel at a time (the next peeking), so their names have room: at the
-   page's two across, each was a few letters wide. */
 .shell .ytm-now-panel .ytm-columns {
   grid-auto-columns: 88%;
 }
 
-/* Its shelves' titles a size down from a page's (the panel is under half the player). */
 .shell .ytm-now-panel .ytm-section-head h2 {
-  font-size: calc(24px * var(--text-scale, 1));
+  font-size: var(--ytm-fs-title);
 }
 
 .shell .ytm-now-panel .ytm-section {
-  margin-bottom: 28px;
+  margin-bottom: 30px;
 }
 
-/* Its foot: Up next, Lyrics, Related; the one open (in the cover's place) lit and underlined; pressed again, it
-   closes. */
 .shell .ytm-now-tabs {
   display: flex;
   flex: none;
   margin: 0 calc(-1 * var(--ytm-gutter));
-  border-top: 1px solid var(--ytm-line);
+  border-top: 1.5px solid var(--ytm-line);
 }
 
 .shell .ytm-app .ytm-now-tabs button {
   position: relative;
   flex: 1;
-  height: 62px;
-  font-size: calc(17px * var(--text-scale, 1));
-  font-weight: 600;
-  text-transform: uppercase;
+  min-height: 76px;
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
+  font-weight: 700;
   letter-spacing: 0.6px;
-  color: var(--ytm-dim);
-  transition: color 160ms var(--motion-ease);
+  text-transform: uppercase;
 }
 
-/* The open one's line under it: a bar of its own (an inset shadow leaves a hairline up a tab's side where its
-   width falls between pixels). */
 .shell .ytm-app .ytm-now-tabs button.on {
-  color: #fff;
+  color: var(--ytm-ice-strong);
 }
 
 .shell .ytm-app .ytm-now-tabs button.on::after {
@@ -1544,144 +1754,52 @@
   position: absolute;
   left: 0;
   right: 0;
-  top: -1px;
-  height: 3px;
-  background: #fff;
-}
-
-/* A short player (the Scania 7"'s, its UI 1.7 times larger: its row about 310 tall, every other screen's 450 or
-   more): its controls smaller and closer, so all five fit beside the cover (Play was squeezed into an oval and
-   repeat pushed off). */
-@container (max-height: 380px) {
-  .shell .ytm-now-song {
-    gap: 10px;
-  }
-
-  .shell .ytm-now-title {
-    font-size: calc(26px * var(--text-scale, 1));
-  }
-
-  .shell .ytm-app .ytm-now-artist {
-    font-size: calc(19px * var(--text-scale, 1));
-  }
-
-  .shell .ytm-app .ytm-likes button {
-    width: 54px;
-    height: 42px;
-  }
-
-  .shell .ytm-app button.ytm-now-chip {
-    height: 42px;
-    padding: 0 16px;
-  }
-
-  .shell .ytm-app .ytm-controls button.ytm-round {
-    width: 52px;
-    height: 52px;
-  }
-
-  .shell .ytm-app .ytm-controls button.ytm-round svg {
-    width: 28px;
-    height: 28px;
-  }
-
-  .shell .ytm-app button.ytm-play {
-    width: 66px;
-    height: 66px;
-  }
-
-  .shell .ytm-app button.ytm-play svg {
-    width: 34px;
-    height: 34px;
-  }
-
-  .shell .ytm-now-panel {
-    --ytm-gutter: 14px;
-  }
-
-  .shell .ytm-now-panel .ytm-scroll {
-    padding-top: 10px;
-    padding-bottom: 16px;
-  }
-
-  /* The panel's rows smaller, so a song's name has room beside its cover and ⋮. */
-  .shell .ytm-now-panel .ytm-columns {
-    grid-auto-columns: 100%;
-  }
-
-  .shell .ytm-now-panel .ytm-section-head h2 {
-    font-size: calc(20px * var(--text-scale, 1));
-  }
-
-  .shell .ytm-now-panel .ytm-row {
-    gap: 10px;
-    min-height: 60px;
-  }
-
-  .shell .ytm-now-panel .ytm-row-cover {
-    width: 44px;
-  }
-
-  .shell .ytm-now-panel .ytm-row-title {
-    font-size: calc(18px * var(--text-scale, 1));
-  }
-
-  .shell .ytm-now-panel .ytm-row-sub {
-    font-size: calc(15px * var(--text-scale, 1));
-  }
-
-  .shell .ytm-app .ytm-now-panel button.ytm-row-more {
-    width: 32px;
-  }
-
-  /* Up next's songs without their lengths here: the room is the names' ("Weigh Sta…" beside its length). */
-  .shell .ytm-now-panel .ytm-row-length {
-    display: none;
-  }
-
-  .shell .ytm-now-panel .ytm-lyrics p {
-    font-size: calc(20px * var(--text-scale, 1));
-  }
+  top: -1.5px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--ytm-ice);
 }
 
 .shell .ytm-from {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  margin: 0 0 12px;
-  font-size: calc(17px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  margin: 0 0 14px;
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
 }
 
 .shell .ytm-from b {
-  font-size: calc(21px * var(--text-scale, 1));
-  color: #fff;
+  color: var(--ytm-ink);
+  font-size: var(--ytm-fs-title);
 }
 
 .shell .ytm-lyrics p {
   margin: 0;
-  font-size: calc(26px * var(--text-scale, 1));
-  font-weight: 600;
+  font-size: max(28px, calc(28px * var(--text-scale, 1)));
+  font-weight: 700;
   line-height: 1.55;
   white-space: pre-line;
 }
 
 .shell .ytm-lyrics small {
   display: block;
-  margin-top: 26px;
-  font-size: calc(16px * var(--text-scale, 1));
-  color: var(--ytm-dim);
+  margin-top: 28px;
+  color: var(--ytm-ink-dim);
+  font-size: var(--ytm-fs-body);
 }
 
 .shell .ytm-lyrics-wait {
-  height: calc(100% - 32px);
-  margin: 16px var(--ytm-gutter);
-  border-radius: 12px;
-  background: var(--ytm-faint);
+  height: calc(100% - 36px);
+  margin: 18px var(--ytm-gutter);
+  border-radius: 16px;
+  background: var(--ytm-ice-soft);
   animation: ytm-breathe 1.4s ease-in-out infinite alternate;
 }
 
-/* --- A song's ⋮: its choices in a sheet rising over the app ------------------------------------------------------ */
+/* ============================================================
+   十六、歌曲選單底頁
+   ============================================================ */
 
 .shell .ytm-menu-sheet-veil {
   position: absolute;
@@ -1690,24 +1808,31 @@
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  background: rgb(0 0 0 / 0.55);
-  animation: ytm-fade 200ms var(--motion-ease) both;
+  background: var(--ytm-veil);
+  animation: ytm-fade 200ms var(--ytm-ease) both;
 }
 
 .shell .ytm-menu-sheet {
-  width: min(640px, 100%);
+  width: min(680px, 100%);
   max-height: 92%;
   overflow-y: auto;
-  padding: 6px 0 16px;
-  border-radius: 22px 22px 0 0;
-  background: #212121;
+  padding: 8px 0 18px;
+  border: 1.5px solid var(--ytm-line);
+  border-bottom: none;
+  border-radius: 24px 24px 0 0;
+  background: var(--ytm-bg-raised);
+  color: var(--ytm-ink);
   scrollbar-width: none;
-  animation: ytm-sheet-in 300ms var(--motion-ease) both;
+  animation: ytm-sheet-in 300ms var(--ytm-ease) both;
+}
+
+.shell .ytm-menu-sheet::-webkit-scrollbar {
+  display: none;
 }
 
 @keyframes ytm-sheet-in {
   from {
-    translate: 0 100%;
+    transform: translateY(100%);
   }
 }
 
@@ -1715,15 +1840,15 @@
   display: flex;
   align-items: center;
   gap: 18px;
-  padding: 16px 28px 18px;
-  margin-bottom: 6px;
-  border-bottom: 1px solid var(--ytm-line);
+  margin-bottom: 8px;
+  padding: 18px 30px;
+  border-bottom: 1.5px solid var(--ytm-line);
 }
 
 .shell .ytm-menu-sheet-cover.ytm-cover {
   flex: none;
-  width: 64px;
-  border-radius: 6px;
+  width: 68px;
+  border-radius: 10px;
 }
 
 .shell .ytm-app .ytm-menu-sheet > button {
@@ -1731,161 +1856,152 @@
   align-items: center;
   gap: 24px;
   width: 100%;
-  height: 66px;
-  padding: 0 28px;
-  font-size: calc(20px * var(--text-scale, 1));
+  min-height: 76px;
+  padding: 0 30px;
+  color: var(--ytm-ink);
+  font-size: var(--ytm-fs-title);
   text-align: left;
 }
 
-.shell .ytm-app .ytm-menu-sheet > button:active {
-  background: var(--ytm-faint);
+.shell .ytm-app .ytm-menu-sheet > button svg {
+  flex: none;
+  color: var(--ytm-ice-strong);
 }
 
-/* --- A narrow screen: the Scania 7"'s CarPlay, 753 across at its sizing (1.7); every other screen's over 1000 --- */
+.shell .ytm-app .ytm-menu-sheet > button:active {
+  background: var(--ytm-ice-soft);
+}
 
-/* Its bars lower, its pages' parts smaller: at the full sizes its Home showed one row of Quick picks, its
-   Explore three buttons, its Library two covers, an album's songs two letters each beside its cover, and an
-   artist's page their name alone. */
+/* ============================================================
+   十七、矮身播放器（小尺寸車機）
+   只收間距與封面，不縮字級、不縮按鈕下限。
+   ============================================================ */
+
+@container (max-height: 380px) {
+  .shell .ytm-now-song {
+    gap: 10px;
+  }
+
+  .shell .ytm-now-title {
+    font-size: var(--ytm-fs-title);
+  }
+
+  .shell .ytm-app .ytm-controls button.ytm-round {
+    width: var(--ytm-touch);
+    height: var(--ytm-touch);
+  }
+
+  .shell .ytm-app button.ytm-play {
+    width: 80px;
+    height: 80px;
+  }
+
+  .shell .ytm-now-panel {
+    --ytm-gutter: 16px;
+  }
+
+  .shell .ytm-now-panel .ytm-scroll {
+    padding-top: 12px;
+    padding-bottom: 18px;
+  }
+
+  .shell .ytm-now-panel .ytm-columns {
+    grid-auto-columns: 100%;
+  }
+
+  .shell .ytm-now-panel .ytm-row {
+    gap: 12px;
+    min-height: 80px;
+  }
+
+  .shell .ytm-now-panel .ytm-row-cover {
+    width: 56px;
+  }
+
+  .shell .ytm-now-panel .ytm-row-length {
+    display: none;
+  }
+
+  .shell .ytm-now-panel .ytm-lyrics p {
+    font-size: var(--ytm-fs-title);
+  }
+}
+
+/* ============================================================
+   十八、窄屏車機
+   版面收窄、欄數減少；字級與按鈕下限維持不變。
+   ============================================================ */
+
 @container carplay (max-width: 760px) {
   .shell .ytm-app {
     --ytm-gutter: 22px;
   }
 
-  .shell .ytm-top-bar {
-    height: 70px;
-  }
-
   .shell .ytm-brand {
-    font-size: calc(24px * var(--text-scale, 1));
+    font-size: var(--ytm-fs-title);
   }
 
   .shell .ytm-tabs {
-    gap: 24px;
-    height: 64px;
+    gap: 16px;
   }
 
   .shell .ytm-app button.ytm-tab {
-    width: 120px;
-    gap: 2px;
-    font-size: calc(14px * var(--text-scale, 1));
-  }
-
-  .shell .ytm-app button.ytm-tab svg {
-    width: 26px;
-    height: 26px;
+    width: 132px;
   }
 
   .shell .ytm-chips {
-    gap: 8px;
-    margin-bottom: 16px;
-  }
-
-  .shell .ytm-app button.ytm-chip {
-    height: 40px;
-    padding: 0 14px;
-    font-size: calc(16px * var(--text-scale, 1));
+    gap: 10px;
+    margin-bottom: 20px;
   }
 
   .shell .ytm-section {
-    margin-bottom: 26px;
+    margin-bottom: 32px;
   }
 
   .shell .ytm-section-head {
-    margin-bottom: 10px;
+    margin-bottom: 12px;
   }
 
-  .shell .ytm-section-head h2 {
-    font-size: calc(24px * var(--text-scale, 1));
-  }
-
-  .shell .ytm-strapline {
-    font-size: calc(14px * var(--text-scale, 1));
-  }
-
-  /* Quick picks: one column across (the next peeking), so a song's name has room. */
   .shell .ytm-columns {
     grid-auto-columns: 88%;
     gap: 16px;
   }
 
   .shell .ytm-row {
-    gap: 12px;
-    min-height: 60px;
-    padding: 4px 8px;
-    margin: 0 -8px;
+    gap: 14px;
+    min-height: 84px;
   }
 
   .shell .ytm-row-cover {
-    width: 48px;
-  }
-
-  .shell .ytm-row-title {
-    font-size: calc(18px * var(--text-scale, 1));
-  }
-
-  .shell .ytm-row-sub {
-    font-size: calc(15px * var(--text-scale, 1));
+    width: 60px;
   }
 
   .shell .ytm-card {
-    width: 150px;
-  }
-
-  .shell .ytm-card-title {
-    font-size: calc(17px * var(--text-scale, 1));
-  }
-
-  .shell .ytm-card-sub {
-    font-size: calc(15px * var(--text-scale, 1));
-  }
-
-  .shell .ytm-app button.ytm-card-play {
-    width: 42px;
-    height: 42px;
+    width: 176px;
   }
 
   .shell .ytm-library .ytm-shelf {
-    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-    gap: 18px 14px;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 24px 16px;
   }
 
   .shell .ytm-moods {
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 12px;
   }
 
   .shell .ytm-mood-rows {
-    grid-auto-columns: 190px;
-    gap: 10px 12px;
+    grid-auto-columns: 240px;
+    gap: 12px;
   }
 
-  .shell .ytm-app button.ytm-mood {
-    height: 50px;
-    padding: 0 14px 0 20px;
-    font-size: calc(17px * var(--text-scale, 1));
-  }
-
-  .shell .ytm-page-title {
-    margin-bottom: 16px;
-    font-size: calc(32px * var(--text-scale, 1));
-  }
-
-  /* An album's or playlist's page: its side narrower, so its songs have room beside it. */
   .shell .ytm-collection {
-    grid-template-columns: 180px minmax(0, 1fr);
-    gap: 20px;
-  }
-
-  .shell .ytm-collection-words {
-    -webkit-line-clamp: 2;
+    grid-template-columns: 230px minmax(0, 1fr);
+    gap: 24px;
   }
 
   .shell .ytm-collection-cover.ytm-cover {
-    width: 150px;
-  }
-
-  .shell .ytm-collection-side h1 {
-    font-size: calc(24px * var(--text-scale, 1));
+    width: 190px;
   }
 
   .shell .ytm-collection-side .ytm-actions {
@@ -1893,28 +2009,57 @@
   }
 
   .shell .ytm-artist-head {
-    min-height: 200px;
-    margin-bottom: 16px;
+    min-height: 240px;
+    margin-bottom: 20px;
   }
 
   .shell .ytm-artist-name h1 {
-    font-size: calc(40px * var(--text-scale, 1));
+    font-size: var(--ytm-fs-hero);
   }
 
   .shell .ytm-top-cover.ytm-cover {
-    width: 96px;
+    width: 112px;
   }
 
   .shell .ytm-top-card {
     gap: 16px;
-    padding: 14px;
-  }
-
-  .shell .ytm-top-title {
-    font-size: calc(24px * var(--text-scale, 1));
+    padding: 16px;
   }
 
   .shell .ytm-top-body {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell .ytm-pitch {
+    padding: 28px 22px;
+  }
+}
+
+/* ============================================================
+   十九、減少動態：停用轉場與循環動畫，內容即時呈現
+   ============================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  .shell .ytm-app *,
+  .shell .ytm-app *::before,
+  .shell .ytm-app *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .shell .ytm-app button:active,
+  .shell .ytm-top-card:active {
+    transform: none;
+  }
+
+  .shell .ytm-skeletons,
+  .shell .ytm-lyrics-wait,
+  .shell .ytm-mini-line.loading span,
+  .shell .ytm-slider.loading .ytm-slider-fill,
+  .shell .ytm-slider.loading .ytm-slider-track,
+  .shell .ytm-row-playing.playing .ytm-eq-bar,
+  .shell .ytm-row.now .ytm-row-number .ytm-eq-bar {
+    animation: none;
   }
 }
