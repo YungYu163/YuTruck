@@ -1,34 +1,39 @@
-/** A progress observation: when (ms) and how far (0 to 1). */
+/**
+ * YestPlay 地圖準備 ETA（companion 重寫，第 4 批地圖組）。
+ * 由最近的進度樣本估算尚餘秒數；證據不足時回 null，不亂報。
+ */
 export interface ProgressSample {
   at: number
   progress: number
 }
 
-/**
- * Estimates seconds left from recent progress. Returns null until there is enough movement to say
- * anything honest: at least ten seconds of samples and one percentage point of progress. A restart
- * (progress going backwards) discards older samples instead of producing a nonsense estimate.
- */
+const STALL_MS = 30_000
+const MIN_SPAN_MS = 10_000
+const MIN_GAIN = 0.01
+
 export function estimateSecondsLeft(samples: readonly ProgressSample[], now?: number): number | null {
   if (samples.length < 2) return null
-  // Progress that has not moved for half a minute has stalled; an ETA from before the stall would
-  // keep promising the same few minutes for as long as it lasts.
-  if (now !== undefined && now - samples[samples.length - 1].at > 30_000) return null
-  let start = samples.length - 1
-  while (start > 0 && samples[start - 1].progress <= samples[start].progress) start -= 1
-  const first = samples[start]
   const last = samples[samples.length - 1]
-  const elapsed = (last.at - first.at) / 1000
+  // 半分鐘無新樣本＝進度停滯，舊估算作廢，不繼續許諾。
+  if (now !== undefined && now - last.at > STALL_MS) return null
+  // 只用最後一段單調上升的樣本：重啟（進度倒退）之前的全部丟棄。
+  let first = last
+  for (let i = samples.length - 2; i >= 0; i -= 1) {
+    if (samples[i].progress > samples[i + 1].progress) break
+    first = samples[i]
+  }
+  const spanSeconds = (last.at - first.at) / 1000
   const gained = last.progress - first.progress
-  if (elapsed < 10 || gained < 0.01 || last.progress >= 1) return null
-  const eta = ((1 - last.progress) / gained) * elapsed
+  if (spanSeconds * 1000 < MIN_SPAN_MS || gained < MIN_GAIN || last.progress >= 1) return null
+  const eta = ((1 - last.progress) / gained) * spanSeconds
   return Number.isFinite(eta) ? Math.round(eta) : null
 }
 
-/** A compact, language-neutral ETA label for the map banner (`~45 s`, `~3 min`). */
+/** 語言中立的緊湊 ETA 標籤（`~45 s`、`~3 min`、`~1 h 5 min`）。 */
 export function etaLabel(seconds: number | null): string | null {
   if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return null
   if (seconds < 90) return `~${Math.max(5, Math.round(seconds / 5) * 5)} s`
   const minutes = Math.ceil(seconds / 60)
-  return minutes < 90 ? `~${minutes} min` : `~${Math.floor(minutes / 60)} h ${minutes % 60} min`
+  if (minutes < 90) return `~${minutes} min`
+  return `~${Math.floor(minutes / 60)} h ${minutes % 60} min`
 }

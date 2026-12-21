@@ -1,0 +1,313 @@
+/* YestPlay 地圖頁（companion 重寫，第 4 批地圖組）：
+   深 petrol 卡片、冰青邊框、大圓角＋右下小角，與前批同一
+   設計語言。美感前五項：琥珀只表示目前狀態（製作中卡片左條、
+   已選效能模式、階段進行點、ETA），冰青只表示可按（效能
+   選項、開關、重新準備、聚焦框）；字體三級兩字重；按下
+   160ms 縮放只用 transform；卡片入場 200ms 只用
+   transform/opacity，進度條以 scaleX 平滑推進；卡片統一圓角
+   間距。class 一律 .cp-map 前綴本頁獨有，不受 CSS 載入次序
+   影響。舊 .ob-build 等樣式留待樣式收尾批，本包不動
+   companion.css。 */
+
+.cp-map {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cp-map .cp-map-card {
+  padding: 16px 18px 10px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 16px 16px 16px 5px;
+  background:
+    radial-gradient(360px 200px at 92% -20%, rgb(18 181 203 / 0.14), transparent 64%),
+    linear-gradient(160deg, rgb(6 45 59 / 0.92), rgb(3 25 35 / 0.92));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  color: var(--text);
+  animation: cp-map-in 200ms ease both;
+}
+.cp-map .cp-map-card:nth-of-type(2) {
+  animation-delay: 45ms;
+}
+.cp-map .cp-map-card:nth-of-type(3) {
+  animation-delay: 90ms;
+}
+.cp-map .cp-map-card:nth-of-type(4) {
+  animation-delay: 135ms;
+}
+.cp-map .cp-map-card[data-live] {
+  border-color: rgb(255 183 3 / 0.45);
+  box-shadow:
+    inset 3px 0 0 #ffb703,
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+@keyframes cp-map-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+.cp-map .cp-map-heading {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: #fff;
+}
+
+/* ---------- 進度 ---------- */
+.cp-map .cp-map-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cp-map .cp-map-percent {
+  font-size: 34px;
+  font-weight: 650;
+  line-height: 1.1;
+  color: #fff;
+}
+.cp-map .cp-map-eta {
+  font-size: 13px;
+  font-weight: 650;
+  color: #ffd166;
+  white-space: nowrap;
+}
+.cp-map .cp-map-bar {
+  display: block;
+  height: 8px;
+  margin: 10px 0 14px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgb(125 225 242 / 0.14);
+}
+.cp-map .cp-map-bar > i {
+  display: block;
+  height: 100%;
+  width: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #12b5cb, #7de1f2);
+  transform-origin: left center;
+  transition: transform 300ms ease;
+}
+.cp-map .cp-map-stages {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.cp-map .cp-map-stages li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 0;
+  font-size: 13.5px;
+  line-height: 1.45;
+  color: rgb(214 238 245 / 0.72);
+}
+.cp-map .cp-map-stages li[data-now] {
+  color: #fff;
+  font-weight: 650;
+}
+.cp-map .cp-map-working {
+  flex-shrink: 0;
+  width: 9px;
+  height: 9px;
+  margin: 0 5px;
+  border-radius: 50%;
+  background: #ffb703;
+  animation: cp-map-pulse 1200ms ease-in-out infinite;
+}
+@keyframes cp-map-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-map .cp-map-card,
+  .cp-map .cp-map-working {
+    animation: none;
+  }
+  .cp-map .cp-map-bar > i {
+    transition: none;
+  }
+}
+
+/* ---------- 行 ---------- */
+.cp-map .cp-map-row {
+  box-sizing: border-box;
+  width: 100%;
+  display: block;
+  padding: 10px 8px;
+  border: 0;
+  border-radius: 12px 12px 12px 4px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+}
+button.cp-map-row {
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 160ms ease;
+}
+button.cp-map-row:hover {
+  background: rgb(125 225 242 / 0.08);
+}
+button.cp-map-row:active {
+  transform: scale(0.985);
+}
+button.cp-map-row:focus-visible {
+  outline: 2px solid #7de1f2;
+  outline-offset: 2px;
+}
+.cp-map .cp-map-row[data-selected] {
+  box-shadow: inset 3px 0 0 #ffb703;
+  background: rgb(255 183 3 / 0.07);
+}
+.cp-map .cp-map-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cp-map .cp-map-row-text b {
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+.cp-map .cp-map-row-text span {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgb(214 238 245 / 0.72);
+  overflow-wrap: anywhere;
+}
+.cp-map .cp-map-tick {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  color: #ffd166;
+}
+.cp-map .cp-map-cross {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  color: #ff8a80;
+}
+.cp-map .cp-map-spinner {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid rgb(125 225 242 / 0.25);
+  border-top-color: #7de1f2;
+  animation: cp-map-spin 800ms linear infinite;
+}
+@keyframes cp-map-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- 開關 ---------- */
+.cp-map .cp-map-switch {
+  flex-shrink: 0;
+  width: 52px;
+  height: 32px;
+  padding: 3px;
+  border: 1px solid rgb(125 225 242 / 0.3);
+  border-radius: 999px;
+  background: rgb(10 54 72 / 0.7);
+  cursor: pointer;
+  transition:
+    background 160ms ease,
+    transform 160ms ease;
+}
+.cp-map .cp-map-switch:active {
+  transform: scale(0.96);
+}
+.cp-map .cp-map-switch:focus-visible {
+  outline: 2px solid #7de1f2;
+  outline-offset: 2px;
+}
+.cp-map .cp-map-switch i {
+  display: block;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #bfeef7;
+  transition: transform 200ms ease;
+}
+.cp-map .cp-map-switch[data-on] {
+  background: #0e7d94;
+}
+.cp-map .cp-map-switch[data-on] i {
+  transform: translateX(20px);
+  background: #fff;
+}
+
+/* ---------- 說明與重新準備 ---------- */
+.cp-map .cp-map-note {
+  margin: 0;
+  padding: 14px 18px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 16px 16px 16px 5px;
+  background: linear-gradient(160deg, rgb(6 45 59 / 0.92), rgb(3 25 35 / 0.92));
+  color: rgb(214 238 245 / 0.85);
+  overflow-wrap: anywhere;
+  animation: cp-map-in 200ms ease both;
+}
+.cp-map .cp-map-note[data-tone='bad'] {
+  border-color: rgb(255 138 128 / 0.45);
+  color: #ffc9c4;
+}
+.cp-map-again {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border: 1px solid rgb(125 225 242 / 0.35);
+  border-radius: 999px;
+  background: rgb(10 54 72 / 0.65);
+  color: #dff6fb;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 160ms ease,
+    opacity 160ms ease;
+}
+.cp-map-again:hover:not(:disabled) {
+  background: rgb(18 90 112 / 0.75);
+}
+.cp-map-again:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.cp-map-again:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.cp-map-again:focus-visible {
+  outline: 2px solid #7de1f2;
+  outline-offset: 2px;
+}
+.cp-map-again .cp-map-spinner {
+  width: 14px;
+  height: 14px;
+}
+
+.cp-map .cp-map-row-inner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}

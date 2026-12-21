@@ -1,0 +1,189 @@
+/* YestPlay 選擇重新準備地圖彈窗（companion 重寫，第 4 批）：
+   深 petrol 彈窗、冰青邊框，與地圖頁同一設計語言。琥珀只
+   表示已勾選，冰青只表示可按；按下 160ms 縮放；入場 200ms
+   只用 transform/opacity。class 一律 .cp-preparemaps 前綴
+   本彈窗獨有，不掛 .cp-sheet，不受 CSS 載入次序影響。 */
+
+.cp-preparemaps-veil {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(2 18 26 / 0.55);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  animation: cp-preparemaps-fade 200ms ease both;
+}
+@keyframes cp-preparemaps-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.cp-preparemaps {
+  box-sizing: border-box;
+  width: min(400px, 100%);
+  height: min(80vh, 720px);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 22px 22px 18px;
+  border: 1px solid rgb(125 225 242 / 0.25);
+  border-radius: 20px 20px 20px 6px;
+  background:
+    radial-gradient(420px 220px at 92% -20%, rgb(18 181 203 / 0.18), transparent 64%),
+    linear-gradient(160deg, rgb(8 56 74 / 0.98), rgb(3 25 35 / 0.98));
+  box-shadow:
+    0 24px 60px rgb(0 0 0 / 0.45),
+    inset 0 1px 0 rgb(255 255 255 / 0.08);
+  color: var(--text);
+  animation: cp-preparemaps-in 200ms ease both;
+}
+@keyframes cp-preparemaps-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cp-preparemaps-veil,
+  .cp-preparemaps {
+    animation: none;
+  }
+}
+.cp-preparemaps h2 {
+  margin: 0 0 6px;
+  font-size: 19px;
+  font-weight: 650;
+  color: #fff;
+}
+.cp-preparemaps > p {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: rgb(214 238 245 / 0.78);
+}
+
+.cp-preparemaps-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+.cp-preparemaps-list[data-more] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
+.cp-preparemaps-row {
+  box-sizing: border-box;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid rgb(125 225 242 / 0.16);
+  border-radius: 14px 14px 14px 5px;
+  background: rgb(10 54 72 / 0.45);
+  color: var(--text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 160ms ease,
+    border-color 160ms ease;
+}
+.cp-preparemaps-row:hover {
+  background: rgb(18 90 112 / 0.5);
+}
+.cp-preparemaps-row:active {
+  transform: scale(0.985);
+}
+.cp-preparemaps-row:focus-visible {
+  outline: 2px solid #7de1f2;
+  outline-offset: 2px;
+}
+.cp-preparemaps-row[data-chosen] {
+  border-color: rgb(255 183 3 / 0.45);
+  box-shadow: inset 3px 0 0 #ffb703;
+  background: rgb(255 183 3 / 0.07);
+}
+.cp-preparemaps-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cp-preparemaps-row-text b {
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.35;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+.cp-preparemaps-row-text span {
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgb(214 238 245 / 0.72);
+  overflow-wrap: anywhere;
+}
+.cp-preparemaps-tick {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  color: #ffd166;
+}
+
+.cp-preparemaps-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 18px;
+}
+.cp-preparemaps-cancel,
+.cp-preparemaps-go {
+  padding: 10px 20px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+  transition:
+    transform 160ms ease,
+    background 160ms ease,
+    opacity 160ms ease;
+}
+.cp-preparemaps-cancel {
+  border: 1px solid rgb(125 225 242 / 0.35);
+  background: rgb(10 54 72 / 0.65);
+  color: #dff6fb;
+}
+.cp-preparemaps-go {
+  border: 1px solid transparent;
+  background: #0e7d94;
+  color: #fff;
+}
+.cp-preparemaps-cancel:hover,
+.cp-preparemaps-go:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+.cp-preparemaps-cancel:active,
+.cp-preparemaps-go:active:not(:disabled) {
+  transform: scale(0.97);
+}
+.cp-preparemaps-go:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.cp-preparemaps-cancel:focus-visible,
+.cp-preparemaps-go:focus-visible {
+  outline: 2px solid #7de1f2;
+  outline-offset: 2px;
+}

@@ -1,90 +1,101 @@
 import type { HostStatus, MapStatus, ProfileMap } from './useHostStatus'
 
 /**
- * A round of maps being prepared: the maps waiting or being made since the round began (each by [`mapKey`]), in
- * the order first seen. Prepare Maps Again makes every profile's map, so all of them; a profile whose mods changed,
- * just its own. The Map page's bar shows the round, each map an equal share (ten maps: a tenth each), however many
- * profiles play it: the host lists a map once for each of its profiles, and counted so, eleven profiles on one map
- * and one on another put the bar at 92% once the first was made, the second's whole build then a twelfth of it
- * (review of 2026-11-11, players reporting "stuck at 92%").
+ * YestPlay 地圖準備「一輪」進度（companion 重寫，第 4 批地圖組）。
+ *
+ * 一輪＝自準備開始起曾經等待或正在製作的地圖（以 mapKey 識別，
+ * 共用同一張地圖的玩家檔案只計一份）。進度條與側欄共用同一
+ * 計算：每張地圖等份，完成計全份，製作中按其自身進度，等待
+ * 計零——但排隊等共用基礎層的存檔例外（見 shareOf）。
+ * 分層加載：原版基礎層佔 MOD 存檔總量的首 40%；原版存檔排在
+ * MOD 存檔之後時，基礎層進度即其自身進度除以 0.4（封頂 1），
+ * 基礎層完成後原版直接就緒、不重算；反之 MOD 存檔排在原版
+ * 之後，進度為基礎層進度乘 0.4。雙存檔進度因此同步顯示，
+ * 不會一邊 100% 一邊像卡住。
  */
 export type MapRound = string[]
 
-/** Waiting its turn (for the game to close, or memory too) or being made: not done in this round yet. */
+const BASE_LAYER_SHARE = 0.4
+
+/** 尚未完成：製作中、排隊、等遊戲關閉或等記憶體。 */
 export function pending(status: MapStatus): boolean {
-  return (
-    status.state === 'building' ||
-    status.state === 'queued' ||
-    status.state === 'waitingForGame' ||
-    status.state === 'waitingForMemory'
-  )
+  switch (status.state) {
+    case 'building':
+    case 'queued':
+    case 'waitingForGame':
+    case 'waitingForMemory':
+      return true
+    default:
+      return false
+  }
 }
 
-/** A map, told apart from the others: its folder (profiles sharing a map share it), else its profile's (none
- * known), and its game and ProMods' or not (TruckersMP's maps, ETS2's, ATS's and ProMods', all have TruckersMP's
- * installation for their profile: ATS's being made counted as ETS2's, done). */
+/** 地圖識別鍵：遊戲＋資料夾（無資料夾用玩家檔案目錄）＋ProMods 與否。 */
 export function mapKey(map: ProfileMap): string {
-  return `${map.game}|${map.folder || map.dir}|${map.promods ? 'promods' : ''}`
+  return [map.game, map.folder || map.dir, map.promods ? 'promods' : ''].join('|')
 }
 
-/** The round after the host's latest word on each profile's map: those pending join it; none pending, it's over. */
+/** 依主機最新狀態推進一輪：待辦地圖加入；無待辦則一輪結束。 */
 export function nextRound(round: MapRound, maps: ProfileMap[]): MapRound {
-  const now = maps.filter((each) => pending(each.status)).map(mapKey)
-  if (now.length === 0) return []
-  return [...round, ...now.filter((key, at) => !round.includes(key) && now.indexOf(key) === at)]
+  const waiting = maps.filter((each) => pending(each.status)).map(mapKey)
+  if (waiting.length === 0) return []
+  const known = new Set(round)
+  const joined = [...round]
+  for (const key of waiting) {
+    if (!known.has(key)) {
+      known.add(key)
+      joined.push(key)
+    }
+  }
+  return joined
 }
 
-/**
- * How far the round is, 0 to 1: each of its profiles an equal share, a map done (made, or failed) whole, the
- * one being made by `making` (its own progress, as shown), one waiting nothing. `null` without a round.
- */
+function hasMods(map: ProfileMap): boolean {
+  return (map.mapMods ?? []).length > 0
+}
+
+/** 單張地圖在本輪已完成的份額（0 至 1）。 */
+function shareOf(key: string, maps: ProfileMap[], making: number, buildingMap: ProfileMap | undefined): number {
+  const each = maps.find((map) => mapKey(map) === key)
+  if (!each) return 1
+  const { status } = each
+  if (status.state === 'building') return making
+  if (status.state === 'queued' && buildingMap && (buildingMap.map ?? each.map) === each.map) {
+    // 共用基礎層同步：見檔頭說明。
+    if (!hasMods(each) && hasMods(buildingMap)) return Math.min(making / BASE_LAYER_SHARE, 1)
+    if (hasMods(each) && !hasMods(buildingMap)) return making * BASE_LAYER_SHARE
+  }
+  return pending(status) ? 0 : 1
+}
+
+/** 本輪總進度 0 至 1；無一輪進行中回 null。 */
 export function roundProgress(round: MapRound, maps: ProfileMap[], making: number): number | null {
   if (round.length === 0) return null
-  const makingMap = maps.find((each) => each.status.state === 'building')
-  const share = (key: string) => {
-    const each = maps.find((map) => mapKey(map) === key)
-    const status = each?.status
-    if (!status) return 1
-    if (status.state === 'building') return making
-    // Perf v14: a queued profile sharing the base layer is not at 0 — the
-    // build in progress is making that shared layer first (its first 40%).
-    // Counting it as 0 halved the round total (two profiles at 100%/97%
-    // showed 49%). Mirror MapPage's synced display here.
-    if (status.state === 'queued' && makingMap && each && (makingMap.map ?? each.map) === each.map) {
-      const makingMods = (makingMap.mapMods ?? []).length > 0
-      const mods = (each.mapMods ?? []).length > 0
-      if (!mods && makingMods) return Math.min(making / 0.4, 1)
-      if (mods && !makingMods) return making * 0.4
-    }
-    return pending(status) ? 0 : 1
-  }
-  return round.reduce((sum, key) => sum + share(key), 0) / round.length
+  const buildingMap = maps.find((each) => each.status.state === 'building')
+  const total = round.reduce((sum, key) => sum + shareOf(key, maps, making, buildingMap), 0)
+  return total / round.length
 }
 
-/** The round as the companion has followed it, across every status the host has sent. */
-let current: MapRound = []
+/** companion 跟隨中的一輪（跨主機每次狀態更新）。 */
+let followed: MapRound = []
 
-/** Each profile's map; before any profile (a new player), the played one's. */
 function mapsOf(status: HostStatus): ProfileMap[] {
-  return status.profileMaps.length ? status.profileMaps : [{ game: 'ets2', dir: '', folder: '', status: status.map }]
+  if (status.profileMaps.length > 0) return status.profileMaps
+  // 新玩家尚無玩家檔案清單：以目前遊玩檔案的地圖為準。
+  return [{ game: 'ets2', dir: '', folder: '', status: status.map }]
 }
 
-/** Follows the round with the host's latest status (`useHostStatus` calls it with each). */
+/** 主機每次送來狀態時呼叫，推進一輪。 */
 export function followRound(status: HostStatus): void {
-  current = nextRound(current, mapsOf(status))
+  followed = nextRound(followed, mapsOf(status))
 }
 
-/** How far the round followed is, the map being made at `making` (`null`: no round). */
+/** 跟隨中的一輪目前進度；無一輪回 null。 */
 export function roundShown(status: HostStatus | null, making: number): number | null {
-  return status ? roundProgress(current, mapsOf(status), making) : null
+  return status ? roundProgress(followed, mapsOf(status), making) : null
 }
 
-/**
- * Whether a build's word on how far it is went back (`last`, then `done`): it started over, the same map built again
- * from its start (a map mod left out of it; the game closed after it stopped one). The bar starts over with it: held at
- * its old peak, it sat still through the whole new build (review of 2026-11-11, minor 31). Within one build the host's
- * word only goes up.
- */
+/** 製作進度倒退＝重新開始，進度條須跟著重來，不停在舊高位。 */
 export function startedOver(last: number | null, done: number | null): boolean {
   return last !== null && done !== null && done < last
 }
