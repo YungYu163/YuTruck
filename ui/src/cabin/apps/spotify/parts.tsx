@@ -1,76 +1,95 @@
+// Spotify 各頁共用的小零件：封面、卡片與橫架、列表行、篩選膠囊，以及載入時的骨架屏。
+// 視覺尺寸與深青配色由 spotify.css 的設計令牌統一控制，本檔只負責結構與行為；
+// 所有 class 名稱維持不變，讓樣式表可以獨立調整字體大小與按鈕高度。
 import type { CSSProperties, ReactNode } from 'react'
 import { useText } from '../../state/text'
-import { Equalizer, HeartGlyph, PinGlyph, DownloadedGlyph } from './glyphs'
+import { DownloadedGlyph, Equalizer, HeartGlyph, PinGlyph } from './glyphs'
 import { clock, type Covered, trackCover, useKindLine, usePlaysFrom } from './look'
 import { currentTrack, type SpotifyItem, type SpotifyTrack, useSpotify } from './spotify'
 
-/** The pieces the Spotify app's pages share: covers, cards and their shelves, rows. */
+/* ------------------------------------------------------------------ 封面 */
+
+// 藝人沒有圖片時，以名字首兩個詞的首字母作圓形封面。
+function artistInitials(name: string): string {
+  const letters: string[] = []
+  for (const word of name.split(/\s+/)) {
+    if (letters.length === 2) break
+    if (/^\p{L}/u.test(word)) letters.push(word[0])
+  }
+  return letters.join('')
+}
+
+// 專輯沒有圖片時，用名字算出穩定的種子，決定裝飾形狀的位置；
+// 同一張專輯每次出現的位置一致，不同專輯則各有不同。
+function albumShape(name: string): CSSProperties {
+  let seed = 3
+  for (const letter of name) seed = (seed * 17 + letter.charCodeAt(0)) % 997
+  return {
+    '--x': `${20 + (seed % 60)}%`,
+    '--y': `${25 + ((seed >> 2) % 50)}%`,
+  } as CSSProperties
+}
 
 /**
- * A cover: the picture Spotify has, or (the preview's, which has none) one drawn in the cover's colour as
- * Spotify draws its own: Liked Songs' heart on its violet, a playlist's name on its colour, an album's
- * shapes, an artist's initials in a circle.
+ * 封面：有 Spotify 提供的圖片就直接顯示；沒有圖片（例如預覽資料）則按種類繪製——
+ * 「已按讚的歌曲」是紫底愛心、藝人是圓形首字母、專輯是色塊形狀，其餘顯示名稱。
+ * 藝人封面一律圓形，其餘方形。
  */
 export function Cover({ item, className = '' }: { item: Covered; className?: string }) {
-  const round = item.kind === 'artist'
-  const classes = `sp-cover${round ? ' round' : ''} ${className}`
+  const base = `sp-cover${item.kind === 'artist' ? ' round' : ''} ${className}`
+
   if (item.image) {
     return (
-      <span className={classes}>
+      <span className={base}>
         <img src={item.image} alt="" draggable={false} />
       </span>
     )
   }
-  const style = { '--cover': item.color } as CSSProperties
-  if (item.kind === 'liked') {
-    return (
-      <span className={`${classes} drawn liked`}>
-        <HeartGlyph />
-      </span>
-    )
+
+  const colour = { '--cover': item.color } as CSSProperties
+  switch (item.kind) {
+    case 'liked':
+      return (
+        <span className={`${base} drawn liked`}>
+          <HeartGlyph />
+        </span>
+      )
+    case 'artist':
+      return (
+        <span className={`${base} drawn artist`} style={colour}>
+          <b>{artistInitials(item.name)}</b>
+        </span>
+      )
+    case 'album':
+      return <span className={`${base} drawn album`} style={{ ...colour, ...albumShape(item.name) }} />
+    default:
+      return (
+        <span className={`${base} drawn ${item.kind}`} style={colour}>
+          <b>{item.name}</b>
+        </span>
+      )
   }
-  if (item.kind === 'artist') {
-    const initials = item.name
-      .split(/\s+/)
-      .filter((word) => /^\p{L}/u.test(word))
-      .slice(0, 2)
-      .map((word) => word[0])
-      .join('')
-    return (
-      <span className={`${classes} drawn artist`} style={style}>
-        <b>{initials}</b>
-      </span>
-    )
-  }
-  if (item.kind === 'album') {
-    // Two shapes, placed by the name: every album its own.
-    const seed = [...item.name].reduce((sum, letter) => (sum * 17 + letter.charCodeAt(0)) % 997, 3)
-    const shapes = { '--x': `${20 + (seed % 60)}%`, '--y': `${25 + ((seed >> 2) % 50)}%` } as CSSProperties
-    return <span className={`${classes} drawn album`} style={{ ...style, ...shapes }} />
-  }
-  return (
-    <span className={`${classes} drawn ${item.kind}`} style={style}>
-      <b>{item.name}</b>
-    </span>
-  )
 }
 
-/** A card on a shelf: the cover, its name, and its description or what it is. */
+/* ------------------------------------------------------------ 卡片與橫架 */
+
+/** 橫架上的一張卡：封面、名稱，以及簡介（沒有簡介時改顯示種類說明）。正在播放來源的名稱會亮起。 */
 export function Card({ item, onOpen }: { item: SpotifyItem; onOpen(item: SpotifyItem): void }) {
   const kindLine = useKindLine()
   const { from } = usePlaysFrom(item.uri)
+  const subtitle = item.description
+    ? { className: 'sp-card-sub', words: item.description }
+    : { className: 'sp-card-sub sp-card-kind', words: kindLine(item) }
   return (
     <button type="button" className="sp-card" onClick={() => onOpen(item)}>
       <Cover item={item} />
       <span className={from ? 'sp-card-name sp-on' : 'sp-card-name'}>{item.name}</span>
-      <span className={item.description ? 'sp-card-sub' : 'sp-card-sub sp-card-kind'}>
-        {item.description || kindLine(item)}
-      </span>
+      <span className={subtitle.className}>{subtitle.words}</span>
     </button>
   )
 }
 
-/** A shelf: its title over a row of cards, more to the side. */
+/** 一列橫架：標題（右側可放「顯示全部」等操作）之下橫向排列卡片；沒有內容時整列不出現。 */
 export function Shelf({
   title,
   items,
@@ -98,7 +117,12 @@ export function Shelf({
   )
 }
 
-/** A row of Your Library or the searches: the cover, the name, what it is (pinned, downloaded). */
+/* ---------------------------------------------------------------- 列表行 */
+
+/**
+ * 「你的音樂庫」與搜尋紀錄的一行：封面、名稱、種類說明（置頂與已下載會加小圖示）。
+ * 行尾可再放額外按鈕（例如移除搜尋紀錄的交叉），與開啟按鈕分開，避免巢狀按鈕。
+ */
 export function ItemRow({
   item,
   onOpen,
@@ -128,8 +152,15 @@ export function ItemRow({
   )
 }
 
-/** A song in a list: its number (the green bars while it plays), its cover (in a playlist), its name and
- * artists, its length. Pressed, it plays from there. */
+// 歌曲行三種狀態用固定物件回傳，令 store 選擇器結果穩定，不會因每次新建物件而重複渲染。
+const TRACK_PLAYING = { current: true, playing: true }
+const TRACK_CURRENT = { current: true, playing: false }
+const TRACK_OTHER = { current: false, playing: false }
+
+/**
+ * 歌單中的一首歌：編號（播放中換成律動條）、封面（歌單才顯示）、歌名與藝人、長度。
+ * 按下即由該位置開始播放。沒有編號的列表中，播放標示改放在歌名右側。
+ */
 export function TrackRow({
   track,
   number,
@@ -145,9 +176,12 @@ export function TrackRow({
 }) {
   const text = useText()
   const { current, playing } = useSpotify((state) => {
+    // 只有播放來源正是這個列表、而且目前歌曲相同，才算「正在播這一首」。
     const now = state.playback?.context?.uri === contextUri ? currentTrack(state.playback) : null
-    return now?.uri === track.uri ? (state.playback!.playing ? PLAYING_TRACK : CURRENT) : OTHER
+    if (now?.uri !== track.uri) return TRACK_OTHER
+    return state.playback!.playing ? TRACK_PLAYING : TRACK_CURRENT
   })
+  const artists = track.artists.map((artist) => artist.name).join(', ')
   return (
     <button type="button" className={current ? 'sp-track sp-current' : 'sp-track'} onClick={onPlay}>
       {number !== null && <span className="sp-track-number">{current ? <Equalizer playing={playing} /> : number}</span>}
@@ -156,7 +190,7 @@ export function TrackRow({
         <span className="sp-track-name">{track.name}</span>
         <span className="sp-track-artists">
           {track.explicit && <span className="sp-explicit">{text.spotify.explicit}</span>}
-          {track.artists.map((artist) => artist.name).join(', ')}
+          {artists}
         </span>
       </span>
       {number === null && current && <Equalizer playing={playing} />}
@@ -165,11 +199,9 @@ export function TrackRow({
   )
 }
 
-const PLAYING_TRACK = { current: true, playing: true }
-const CURRENT = { current: true, playing: false }
-const OTHER = { current: false, playing: false }
+/* -------------------------------------------------------------- 篩選膠囊 */
 
-/** Spotify's chips: the one chosen green. */
+/** 一排篩選膠囊；選中的一顆亮起。是否允許取消選取由呼叫端決定。 */
 export function Chips<T extends string>({
   options,
   chosen,
@@ -181,41 +213,50 @@ export function Chips<T extends string>({
 }) {
   return (
     <div className="sp-chips">
-      {options.map((option) => (
-        <button
-          key={option.id}
-          type="button"
-          className={chosen === option.id ? 'sp-chip on' : 'sp-chip'}
-          aria-pressed={chosen === option.id}
-          onClick={() => onChoose(option.id)}
-        >
-          {option.label}
-        </button>
-      ))}
+      {options.map((option) => {
+        const on = chosen === option.id
+        return (
+          <button
+            key={option.id}
+            type="button"
+            className={on ? 'sp-chip on' : 'sp-chip'}
+            aria-pressed={on}
+            onClick={() => onChoose(option.id)}
+          >
+            {option.label}
+          </button>
+        )
+      })}
     </div>
   )
 }
 
-/** A line of words still coming. */
-function Line({ short = false }: { short?: boolean }) {
+/* -------------------------------------------------------------- 骨架屏 */
+
+// 載入中先以灰色形狀佔位，形狀與正式內容對齊，資料到達時版面不跳動。
+function repeat(count: number): number[] {
+  return Array.from({ length: count }, (_, index) => index)
+}
+
+function SkeletonLine({ short = false }: { short?: boolean }) {
   return <span className={short ? 'sp-skel-line short' : 'sp-skel-line'} />
 }
 
-/** Home's tiles still coming: their shapes, grey, breathing (as Spotify waits). */
+/** 首頁頂部八格捷徑載入中。 */
 export function ShortcutsSkeleton() {
   return (
     <div className="sp-shortcuts sp-skeleton" role="progressbar">
-      {Array.from({ length: 8 }, (_, index) => (
+      {repeat(8).map((index) => (
         <span key={index} className="sp-shortcut">
           <span className="sp-cover sp-skel" />
-          <Line />
+          <SkeletonLine />
         </span>
       ))}
     </div>
   )
 }
 
-/** A shelf still coming: its title and a row of cards. */
+/** 一列橫架載入中；藝人橫架傳入 round，封面佔位改為圓形。 */
 export function ShelfSkeleton({ round = false }: { round?: boolean }) {
   return (
     <section className="sp-section sp-skeleton" role="progressbar">
@@ -223,11 +264,11 @@ export function ShelfSkeleton({ round = false }: { round?: boolean }) {
         <span className="sp-skel-line title" />
       </div>
       <div className="sp-shelf">
-        {Array.from({ length: 6 }, (_, index) => (
+        {repeat(6).map((index) => (
           <span key={index} className="sp-card">
             <span className={round ? 'sp-cover round sp-skel' : 'sp-cover sp-skel'} />
-            <Line />
-            <Line short />
+            <SkeletonLine />
+            <SkeletonLine short />
           </span>
         ))}
       </div>
@@ -235,17 +276,17 @@ export function ShelfSkeleton({ round = false }: { round?: boolean }) {
   )
 }
 
-/** Rows still coming (Your Library's, a search's). */
+/** 列表行載入中（音樂庫、搜尋結果）。 */
 export function RowsSkeleton({ count = 8 }: { count?: number }) {
   return (
     <div className="sp-rows sp-skeleton" role="progressbar">
-      {Array.from({ length: count }, (_, index) => (
+      {repeat(count).map((index) => (
         <div key={index} className="sp-row">
           <span className="sp-row-open">
             <span className="sp-cover sp-skel" />
             <span className="sp-row-text">
-              <Line />
-              <Line short />
+              <SkeletonLine />
+              <SkeletonLine short />
             </span>
           </span>
         </div>
@@ -254,24 +295,24 @@ export function RowsSkeleton({ count = 8 }: { count?: number }) {
   )
 }
 
-/** A playlist's, album's or artist's page still coming: its header, then its songs. */
+/** 歌單／專輯／藝人頁載入中：先佔頁首，再佔歌曲列。 */
 export function PageSkeleton({ round = false }: { round?: boolean }) {
   return (
     <div className="sp-scroll sp-page sp-skeleton" role="progressbar">
       <header className={round ? 'sp-header sp-artist-header' : 'sp-header'}>
         <span className={round ? 'sp-cover round sp-header-cover sp-skel' : 'sp-cover sp-header-cover sp-skel'} />
         <span className="sp-header-text">
-          <Line short />
+          <SkeletonLine short />
           <span className="sp-skel-line big" />
-          <Line short />
+          <SkeletonLine short />
         </span>
       </header>
       <div className="sp-tracks">
-        {Array.from({ length: 8 }, (_, index) => (
+        {repeat(8).map((index) => (
           <span key={index} className="sp-track">
             <span className="sp-track-text">
-              <Line />
-              <Line short />
+              <SkeletonLine />
+              <SkeletonLine short />
             </span>
           </span>
         ))}
@@ -280,11 +321,11 @@ export function PageSkeleton({ round = false }: { round?: boolean }) {
   )
 }
 
-/** Browse all's tiles still coming. */
+/** 「瀏覽全部」分類磚載入中。 */
 export function BrowseSkeleton() {
   return (
     <div className="sp-browse sp-skeleton" role="progressbar">
-      {Array.from({ length: 12 }, (_, index) => (
+      {repeat(12).map((index) => (
         <span key={index} className="sp-tile sp-skel" />
       ))}
     </div>

@@ -1,36 +1,41 @@
 import { type MusicPlayer, pauseMusicWithGame } from '../musicWithGame'
 import { pauseHere, playingHere, resumeHere, setVolume, skip, spotify, useSpotify } from './spotify'
 
-/** The volume of the device it plays on here (`null`: on another device, or none Spotify can set). */
-function volume(): number | null {
-  const playback = useSpotify.getState().playback
+/**
+ * 把 Spotify 接入駕駛室的共用播放器介面（見 musicWithGame.ts、oneAtATime.ts）：
+ * 只管在本機播放的音樂，經 Spotify Connect 在手機等其他裝置播放的不在此列。
+ * 播放狀態以頁內播放器即時回報為準；淡入淡出在頁內播放器做，
+ * Spotify 本身的音量（每步都要往返其伺服器）維持玩家所選不動。
+ */
+
+/** 本機播放裝置的音量；不在本機播放或裝置不接受設定時為 null。 */
+function localVolume(): number | null {
+  const { playback } = useSpotify.getState()
   return playback && playback.here !== false ? playback.volume : null
 }
 
-/** Spotify as one of the cab's players (musicWithGame.ts, oneAtATime.ts): only music playing here, not on
- * another of the account's devices (a phone, through Spotify Connect). Whether it plays, and when it starts,
- * as its player in its page says at once; a fade in the page's own player, Spotify's volume (a round trip to
- * its servers each step) left as chosen (owner 2026-10-24: "Song starts too late, and then alt tabbing is
- * totally fucked"). */
 export const spotifyPlayer: MusicPlayer = {
   name: 'spotify',
   playingHere,
   pauseHere,
   resumeHere,
-  volume,
+  volume: localVolume,
+  // 淡出比例換算成頁內播放器的相對電平：目標音量除以玩家所選音量。
   sendVolume: (share) => {
-    const chosen = volume()
+    const chosen = localVolume()
     spotify({ action: 'fade', level: chosen ? Math.min(1, share / chosen) : 1 })
   },
   setVolume: (share) => setVolume(share, true),
   skip,
+  // 只在「由停轉播且在本機」時通知 started=true，其餘變化通知 false。
   subscribe: (changed) =>
-    useSpotify.subscribe((now, before) =>
-      changed(Boolean(now.playing && !before.playing && now.playback?.here !== false)),
-    ),
+    useSpotify.subscribe((now, before) => {
+      const justStartedHere = Boolean(now.playing && !before.playing && now.playback?.here !== false)
+      changed(justStartedHere)
+    }),
 }
 
-/** Spotify with the game (musicWithGame.ts). Returns the function that stops it. */
+/** Spotify 隨遊戲暫停／恢復；回傳停止此聯動的函式。 */
 export function pauseSpotifyWithGame(): () => void {
   return pauseMusicWithGame(spotifyPlayer)
 }
