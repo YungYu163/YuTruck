@@ -1,7 +1,14 @@
-/* The companion's window: the onboarding's dark room (room/room.css), past the onboarding the room it ends
-   in. One look, dark: a cab at night. */
+/* YestPlay companion 主外殼樣式（第 6 批第三部分：樣式收尾，獨立重寫）。
+   只負責四件事：頁面地基、左欄導覽、頁面欄位與彈窗外殼、視窗框。
+   各頁自己的卡片樣式在 pages/*.css，平板與房間在 room/room.css，
+   本檔不再夾帶任何單頁樣式。
+   色彩分工（美感前五項）：冰青只表示可按／選中，琥珀只表示狀態，
+   紅色只表示危險動作；字體三級（標題 31／內文 14／說明 11–12.5）；
+   按下回饋 160ms，入場只用 transform/opacity；卡片圓角與間距全域統一。
+   渲染穩定：外殼表面近乎不透明、不疊 backdrop blur、不跑常駐動畫，
+   避免 WebView2 在部分 Windows/GPU 組合下渲染器耗盡。 */
 
-/* ---------- The page's ground (what the stock look's reset gave) ---------- */
+/* ---------- 地基 ---------- */
 
 *,
 ::before,
@@ -14,7 +21,7 @@ body,
 #root {
   height: 100%;
   margin: 0;
-  background: #060608;
+  background: transparent;
 }
 
 h1,
@@ -43,68 +50,199 @@ button {
   color: inherit;
 }
 
+/* 載入中／載入失敗的空白頁：深 petrol 底，置中一行字。 */
 .cp-blank {
   display: grid;
   place-items: center;
   height: 100svh;
   padding: 40px;
-  color: rgb(235 235 245 / 0.6);
+  background:
+    radial-gradient(620px 420px at 88% -8%, rgb(18 181 203 / 0.2), transparent 64%),
+    linear-gradient(145deg, #04151d, #062633 54%, #031018);
+  color: rgb(205 239 248 / 0.68);
   font:
-    13px/1.45 'Instrument Sans Variable', 'Microsoft JhengHei UI', 'Microsoft YaHei UI', 'PingFang TC', 'PingFang SC', 'Noto Sans TC', 'Noto Sans SC',
+    13px/1.45 'Instrument Sans Variable',
+    'Microsoft JhengHei UI',
+    'Microsoft YaHei UI',
+    'PingFang TC',
+    'PingFang SC',
+    'Noto Sans TC',
+    'Noto Sans SC',
     sans-serif;
+  text-align: center;
 }
 
-/* ---------- The screen, turned aside at the right ---------- */
+/* ---------- 設計令牌與房間底色 ---------- */
 
-/* Smaller than in the onboarding's steps, and turned further towards the page: it's what each section is
-   about, beside it. It comes out of the dive the onboarding ends in. */
+/* 覆寫 room.css 的中性令牌為冷鏈身分：深 petrol、冰青、琥珀訊號。
+   Onboarding 與 companion 共用 .ob 根，兩邊同一套色。 */
+.ob {
+  --room: #04151d;
+  --text: #f2fbff;
+  --text-dim: rgb(205 239 248 / 0.68);
+  --text-faint: rgb(180 226 238 / 0.42);
+  --fill: rgb(18 181 203 / 0.1);
+  --fill-strong: rgb(18 181 203 / 0.2);
+  --hairline: rgb(125 225 242 / 0.16);
+  --blue: #12b5cb;
+  --green: #2ee6a8;
+  --orange: #ffb703;
+  --cp-ice: #7de1f2;
+  --cp-amber: #ffb703;
+  background:
+    radial-gradient(760px 480px at 88% -8%, rgb(18 181 203 / 0.24), transparent 64%),
+    radial-gradient(620px 520px at -12% 108%, rgb(255 183 3 / 0.13), transparent 62%),
+    linear-gradient(145deg, #04151d 0%, #062633 52%, #031018 100%);
+}
+
+/* 背景兩道斜光紋：冷鏈貨櫃的反光，只作氛圍，不擋操作。 */
+.ob::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(115deg, transparent 0 58%, rgb(125 225 242 / 0.045) 58% 58.35%, transparent 58.35%),
+    linear-gradient(115deg, transparent 0 72%, rgb(255 183 3 / 0.05) 72% 72.25%, transparent 72.25%);
+}
+
+/* ---------- 平板姿勢（companion 階段） ---------- */
+
+/* 陪伴頁：平板縮小轉向頁面，停在右側作該分區的示意。 */
 .cp .ts[data-pose='aside'] {
   transform: translate3d(262px, -3svh, 0) scale(0.47) rotateY(-22deg) rotateX(2deg);
 }
 
-/* ---------- The sections, at the left ---------- */
+/* 教學：平板正對玩家放大使用（Lesson.css 再微調位置與橫幅）。 */
+.cp .ts[data-pose='full'] {
+  transform: translate3d(0, -8svh, 0) scale(1.27);
+}
+
+.cp[data-phase='lesson'] .ts-tilt {
+  transform: none;
+}
+
+.cp[data-phase='lesson'] .ts-bezel {
+  animation: none;
+}
+
+/* 渲染穩定：陪伴階段平板不跑倒影、浮動與傾斜過渡，橫幅改深 petrol。 */
+.cp .ts-banner {
+  background: rgb(4 38 50 / 0.92);
+}
+
+.cp .ts-light {
+  filter: none;
+}
+
+.cp .ts-bezel {
+  animation: none;
+  -webkit-box-reflect: none;
+}
+
+.cp .ts-tilt {
+  transition: none;
+}
+
+/* 按住操作鍵時玻璃上的觸控層：系統游標隱藏，改用駕駛室游標。 */
+.ts-touch {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ts-touch[data-active] {
+  pointer-events: auto;
+  cursor: none;
+}
+
+/* 玩家自己的游標即時跟隨（導覽示範游標則滑行，見 room.css）。 */
+.ts-cursor[data-live] {
+  transition: opacity 200ms ease;
+}
+
+/* ---------- 左欄導覽 ---------- */
 
 .cp-list {
   position: absolute;
-  top: 22px;
-  bottom: 22px;
-  left: 16px;
+  top: 18px;
+  bottom: 18px;
+  left: 18px;
   z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  width: 200px;
+  gap: 10px;
+  width: 202px;
+  padding: 16px 12px 14px;
+  overflow: hidden;
+  border: 1px solid rgb(125 225 242 / 0.2);
+  border-radius: 24px;
+  background: linear-gradient(180deg, rgb(6 45 59 / 0.96), rgb(3 25 35 / 0.95));
+  box-shadow:
+    0 20px 46px rgb(0 0 0 / 0.38),
+    0 4px 14px rgb(0 0 0 / 0.24),
+    inset 0 1px 0 rgb(255 255 255 / 0.09);
 }
 
 .cp-brand {
   display: flex;
-  align-items: center;
-  gap: 11px;
-  padding: 2px 12px 8px;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 0 4px 12px;
+  border-bottom: 1px solid rgb(125 225 242 / 0.14);
 }
 
 .cp-brand img {
-  width: 32px;
-  height: 32px;
-  border-radius: 8px;
-  box-shadow: 0 4px 14px rgb(0 0 0 / 0.5);
+  width: 40px;
+  height: 40px;
+  border-radius: 13px;
+  box-shadow: 0 8px 24px rgb(18 181 203 / 0.28);
+}
+
+.cp-brand > span {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .cp-brand b {
   display: block;
-  font-size: 15.5px;
+  font-size: 17px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+  white-space: nowrap;
 }
 
-/* Where WestPlay is now: a dot, and a line. */
+.cp-brand b small {
+  display: block;
+  margin-top: 2px;
+  color: var(--cp-amber);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.cp-tagline {
+  display: block;
+  margin-top: 2px;
+  color: #8fe7f5;
+  font-size: 11px;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
+
+/* 連線狀態：一顆點加一行字；顏色只表狀態，不可按。 */
 .cp-state {
   display: flex;
   align-items: center;
   gap: 6px;
   margin-top: 1px;
-  font-size: 12px;
   color: var(--text-dim);
+  font-size: 12px;
+  line-height: 1.3;
   white-space: nowrap;
 }
 
@@ -115,13 +253,13 @@ button {
   border-radius: 99px;
   background: var(--text-faint);
   transition:
-    background 600ms ease,
-    box-shadow 600ms ease;
+    background 300ms ease,
+    box-shadow 300ms ease;
 }
 
 .cp-state[data-state='live'] i {
   background: var(--green);
-  box-shadow: 0 0 8px rgb(48 209 88 / 0.7);
+  box-shadow: 0 0 8px rgb(46 230 168 / 0.7);
 }
 
 .cp-state[data-state='original'] i,
@@ -152,7 +290,7 @@ button {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  height: 40px;
+  height: 37px;
   padding: 0 12px;
   border: 0;
   border-radius: 12px;
@@ -162,8 +300,8 @@ button {
   text-align: left;
   cursor: pointer;
   transition:
-    color 300ms ease,
-    transform 450ms var(--ease);
+    color 200ms ease,
+    transform 160ms ease;
 }
 
 .cp-row b {
@@ -171,21 +309,21 @@ button {
   white-space: nowrap;
 }
 
-/* What it is now: a value as iOS's lists put it, quieter. */
+/* 分區目前值：安靜的次級字，過長省略，數字等寬不跳動。 */
 .cp-row span {
   overflow: hidden;
   max-width: 96px;
-  font-size: 12.5px;
   color: var(--text-faint);
+  font-size: 12.5px;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: color 300ms ease;
+  transition: color 200ms ease;
 }
 
 .cp-row:hover,
 .cp-row[data-here] {
-  color: var(--text);
+  color: #fff;
 }
 
 .cp-row[data-here] span {
@@ -196,77 +334,60 @@ button {
   transform: scale(0.97);
 }
 
-/* WestPlay's pages elsewhere, at the foot: each a round of glass with its mark, in the site's colour as it's
-   pointed at. */
-.cp-socials {
-  display: flex;
-  gap: 8px;
-  margin-top: auto;
-  padding: 0 12px;
-}
-
-.cp-socials button {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  border: 0;
-  border-radius: 99px;
-  background: rgb(255 255 255 / 0.07);
-  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.1);
-  color: var(--text-dim);
-  cursor: pointer;
-  transition:
-    color 300ms ease,
-    background 300ms ease,
-    transform 450ms var(--ease);
-}
-
-.cp-socials svg {
-  width: 17px;
-  height: 17px;
-  fill: currentColor;
-}
-
-.cp-socials button:hover {
-  background: rgb(255 255 255 / 0.12);
-}
-
-.cp-socials button[data-site='youtube']:hover {
-  color: #ff0033;
-}
-
-.cp-socials button[data-site='discord']:hover {
-  color: #5865f2;
-}
-
-/* Patreon's own colours since its rebrand: its mark white on the dark (owner 2026-11-03). */
-.cp-socials button[data-site='patreon']:hover {
-  color: #fff;
-}
-
-.cp-socials button:active {
-  transform: scale(0.92);
-}
-
-/* The open section's light: one capsule of glass that glides to it, on a spring. */
+/* 目前分區的光：冰青膠囊滑到該列，琥珀左條表目前位置。 */
 .cp-lit {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: 12px;
+  right: 12px;
   z-index: 0;
   border-radius: 12px;
-  background: var(--fill-strong);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  background: linear-gradient(90deg, rgb(18 181 203 / 0.34), rgb(18 181 203 / 0.12));
+  box-shadow:
+    inset 3px 0 0 var(--cp-amber),
+    inset 0 1px 0 rgb(255 255 255 / 0.1);
   transition:
     top 700ms var(--spring),
     height 700ms var(--spring);
   animation: ob-in 900ms var(--ease) 300ms backwards;
 }
 
-/* ---------- The page, between them ---------- */
+/* 左欄底的版本卡：琥珀只表版本狀態，GPL 非官方聲明常駐。 */
+.cp-fork {
+  flex-shrink: 0;
+  margin-top: auto;
+  padding: 10px 12px;
+  border: 1px solid rgb(255 183 3 / 0.22);
+  border-radius: 14px 14px 14px 4px;
+  background: rgb(255 183 3 / 0.07);
+  color: var(--text-dim);
+}
 
+.cp-fork b {
+  display: block;
+  color: #ffd166;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.cp-fork span {
+  display: block;
+  margin-top: 2px;
+  color: #fff;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cp-fork small {
+  display: block;
+  margin-top: 4px;
+  font-size: 10.5px;
+  line-height: 1.3;
+}
+
+/* ---------- 頁面欄位 ---------- */
+
+/* 頁面文字欄停在左欄與平板之間；卡片由各頁自己排版。 */
 .ob-words[data-place='page'] {
   top: 36px;
   bottom: 24px;
@@ -277,241 +398,21 @@ button {
 
 .cp h1 {
   font-size: 31px;
+  letter-spacing: -0.045em;
 }
 
-/* The page's cards: iOS's dark grouped grey, nearly solid and frosted, so the screen's light behind them
-   never muddies their words. */
-.cp .ob-group,
-.cp .ob-key {
-  background: rgb(28 28 31 / 0.88);
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
-  backdrop-filter: blur(24px) saturate(1.5);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+/* 頁面內容整體捲動，上下緣淡出；子卡不被 flex 擠壓。 */
+.cp .ob-content {
+  padding-bottom: 28px;
+  mask-image: linear-gradient(to bottom, transparent, black 8px, black calc(100% - 12px), transparent);
 }
 
-.cp .ob-key:hover {
-  background: rgb(44 44 48 / 0.9);
+.cp .ob-content > * {
+  flex-shrink: 0;
 }
 
-/* The keycaps, a little more compact beside the screen than in the onboarding. */
-.cp .ob-keys {
-  gap: 8px;
-}
-
-.cp .ob-key {
-  gap: 10px;
-  padding: 11px 12px;
-}
-
-.cp .ob-cap {
-  height: 34px;
-  min-width: 46px;
-  font-size: 14px;
-}
-
-.cp .ob-mouse {
-  width: 22px;
-  height: 34px;
-}
-
-/* The pointer's speed: its words and value, the slider under them. */
-.cp-slider-row {
-  flex-wrap: wrap;
-  row-gap: 10px;
-}
-
-.cp-slider-row .ob-slider {
-  flex-basis: 100%;
-}
-
-/* ---------- Uninstalling ---------- */
-
-.ob-button[data-danger] {
-  background: var(--red);
-  color: #fff;
-}
-
-.ob-button[data-danger]:hover {
-  background: #ff5c52;
-}
-
-.ob-row[data-danger] b {
-  color: var(--red);
-}
-
-/* The room dims and blurs behind the sheet. */
-.cp-veil {
-  position: absolute;
-  inset: 0;
-  z-index: 10;
-  display: grid;
-  place-items: center;
-  background: rgb(0 0 0 / 0.5);
-  -webkit-backdrop-filter: blur(8px);
-  backdrop-filter: blur(8px);
-  animation: cp-veil 400ms ease both;
-}
-
-@keyframes cp-veil {
-  from {
-    opacity: 0;
-  }
-}
-
-/* The sheet: frosted, rising on a spring. */
-.cp-sheet {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 400px;
-  padding: 24px;
-  border-radius: 24px;
-  background: rgb(30 30 33 / 0.92);
-  -webkit-backdrop-filter: blur(30px) saturate(1.6);
-  backdrop-filter: blur(30px) saturate(1.6);
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.08),
-    0 30px 80px rgb(0 0 0 / 0.6);
-  animation: cp-sheet 650ms var(--spring) both;
-}
-
-@keyframes cp-sheet {
-  from {
-    opacity: 0;
-    transform: translateY(26px) scale(0.96);
-  }
-}
-
-.cp-sheet h2 {
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-}
-
-.cp-sheet > p {
-  font-size: 13.5px;
-  line-height: 1.45;
-  color: var(--text-dim);
-}
-
-.cp-sheet .ob-group {
-  background: rgb(255 255 255 / 0.06);
-}
-
-.cp-sheet-steps {
-  margin: 2px 0 4px;
-}
-
-/* A long list in a sheet (the languages): it scrolls, the sheet staying in the window. */
-.cp-sheet-list {
-  max-height: min(52vh, 440px);
-  overflow-y: auto;
-  border-radius: 14px;
-  scrollbar-width: none;
-  /* As the pages' lists: it fades out at its foot while there's more below. */
-  mask-image: linear-gradient(to bottom, black calc(100% - 26px), transparent);
-}
-
-/* A sheet holding a list to pick from (the maps to prepare again): most of the window's height, the list taking
-   what the words and buttons leave, the buttons at the foot. */
-.cp-sheet-tall {
-  height: min(80vh, 720px);
-}
-
-.cp-sheet-tall .cp-sheet-actions {
-  margin-top: auto;
-}
-
-/* The maps to prepare again: rows roomier, fading at its foot only while there's more below. */
-.cp-sheet-maps {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: none;
-  mask-image: none;
-}
-
-.cp-sheet-maps[data-more] {
-  mask-image: linear-gradient(to bottom, black calc(100% - 26px), transparent);
-}
-
-.cp-sheet-maps .ob-row {
-  min-height: 60px;
-}
-
-/* An update's notes: what's new, a list on a card of its own, scrolling if it's long. */
-.cp-sheet-notes {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 180px;
-  overflow-y: auto;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: rgb(255 255 255 / 0.06);
-}
-
-.cp-sheet-notes b {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-dim);
-}
-
-.cp-sheet-notes ul {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.cp-sheet-notes li {
-  position: relative;
-  padding-left: 14px;
-  font-size: 13px;
-  line-height: 1.4;
-}
-
-.cp-sheet-notes li::before {
-  content: '';
-  position: absolute;
-  left: 2px;
-  top: 0.55em;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--text-dim);
-}
-
-.cp-sheet-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 10px;
-  margin-top: 4px;
-}
-
-/* WestPlay leaving: the whole room fades to black. */
-.cp[data-leaving-pc] > * {
-  opacity: 0;
-  transition: opacity 1600ms ease 200ms;
-}
-
-/* ---------- The tutorial ---------- */
-
-/* The screen, full size, to be used: square to the player, still. */
-.cp .ts[data-pose='full'] {
-  transform: translate3d(0, -8svh, 0) scale(1.27);
-}
-
-.cp[data-phase='lesson'] .ts-tilt {
-  transform: none;
-}
-
-.cp[data-phase='lesson'] .ts-bezel {
-  animation: none;
-}
-
-/* The words under it, smaller than the onboarding's (the screen takes the room). */
+/* 教學文字在平板下方：寬欄置中，字級收一級讓平板做主角。
+   Lesson.css 再預留完成步高度，令每步文字頂邊對齊。 */
 .cp[data-phase='lesson'] .ob-words[data-place='below'] {
   bottom: 22px;
   width: 720px;
@@ -531,645 +432,93 @@ button {
   margin-top: 12px;
 }
 
-/* Over the glass while the key's held: the player's mouse is the cab's cursor (the system's hides). */
-.ts-touch {
+/* room 元件的危險旗標：紅色只給卸載一類不可逆動作。 */
+.ob-button[data-danger] {
+  background: var(--red);
+  color: #fff;
+}
+
+.ob-button[data-danger]:hover {
+  background: #ff5c52;
+}
+
+.ob-row[data-danger] b {
+  color: var(--red);
+}
+
+/* ---------- 彈窗外殼 ---------- */
+
+/* 遮罩：房間壓暗，彈窗置中；不疊模糊，保渲染穩定。 */
+.cp-veil {
   position: absolute;
   inset: 0;
-  pointer-events: none;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 0.62);
+  animation: cp-veil 400ms ease both;
 }
 
-.ts-touch[data-active] {
-  pointer-events: auto;
-  cursor: none;
+@keyframes cp-veil {
+  from {
+    opacity: 0;
+  }
 }
 
-/* The player's own cursor: where the mouse is, at once (the tours' cursor glides). */
-.ts-cursor[data-live] {
-  transition: opacity 200ms ease;
-}
-
-/* The tour's card, under the list: what the open section is for. */
-.cp-tour {
-  position: absolute;
-  bottom: 22px;
-  left: 16px;
-  z-index: 3;
+/* 彈窗本體：深 petrol、冰青邊，彈簧升起；語言選擇等頁在此之上加自己的前綴。 */
+.cp-sheet {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  width: 200px;
-  padding: 14px 14px 12px;
-  border-radius: 16px;
-  background: rgb(30 30 33 / 0.9);
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
-  backdrop-filter: blur(24px) saturate(1.5);
+  gap: 14px;
+  width: 400px;
+  padding: 24px;
+  border: 1px solid rgb(125 225 242 / 0.2);
+  border-radius: 24px;
+  background:
+    radial-gradient(420px 260px at 92% -10%, rgb(18 181 203 / 0.22), transparent 64%),
+    linear-gradient(160deg, rgb(6 45 59 / 0.98), rgb(3 25 35 / 0.98));
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.08),
-    0 18px 40px rgb(0 0 0 / 0.5);
-  animation: cp-sheet 600ms var(--spring) both;
+    0 30px 80px rgb(0 0 0 / 0.55),
+    inset 0 1px 0 rgb(255 255 255 / 0.09);
+  color: var(--text);
+  animation: cp-sheet 650ms var(--spring) both;
 }
 
-.cp-tour b {
-  font-size: 14px;
+@keyframes cp-sheet {
+  from {
+    opacity: 0;
+    transform: translateY(26px) scale(0.96);
+  }
+}
+
+.cp-sheet h2 {
+  font-size: 22px;
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
-.cp-tour p {
-  font-size: 12.5px;
-  line-height: 1.45;
+.cp-sheet > p {
   color: var(--text-dim);
+  font-size: 13.5px;
+  line-height: 1.45;
 }
 
-.cp-tour div {
+.cp-sheet-actions {
   display: flex;
   justify-content: flex-end;
-  margin-top: 2px;
-}
-
-/* ---------- Customize ---------- */
-
-/* Wallpapers, two to a row, at the screen's own shape; the chosen one ringed in blue, as iOS does. */
-.cz-wallpapers {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 10px;
-  padding: 12px;
-}
-
-.cz-wallpaper {
-  position: relative;
-  min-width: 0;
-}
-
-.cz-wallpaper-choose,
-.cz-add {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.cz-wallpaper img {
-  width: 100%;
-  aspect-ratio: 16 / 9;
-  object-fit: cover;
-  border-radius: 9px;
-  background: var(--fill);
-  box-shadow: 0 0 0 1px var(--hairline);
-  transition: box-shadow 200ms ease;
-}
-
-.cz-wallpaper[data-chosen] img {
-  box-shadow:
-    0 0 0 2px rgb(28 28 31),
-    0 0 0 4px var(--blue);
-}
-
-.cz-wallpaper-name {
-  overflow: hidden;
-  font-size: 12px;
-  font-weight: 500;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.cz-wallpaper-pair {
-  margin-top: -4px;
-  font-size: 11px;
-  color: var(--text-faint);
-}
-
-.cz-add {
-  align-items: center;
-  justify-content: center;
-  aspect-ratio: 16 / 9;
-  border-radius: 9px;
-  box-shadow: inset 0 0 0 1.5px var(--hairline);
-  font-size: 12px;
-  color: var(--blue);
-  transition: background 200ms ease;
-}
-
-.cz-add span {
-  font-size: 22px;
-  line-height: 1;
-}
-
-.cz-add:hover:not(:disabled) {
-  background: var(--fill);
-}
-
-/* A small grey disc to remove one of the player's own, shown where the pointer is. */
-.cz-remove {
-  position: absolute;
-  top: -6px;
-  right: -6px;
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: rgb(72 72 76);
-  color: var(--text);
-  box-shadow: 0 2px 6px rgb(0 0 0 / 0.4);
-  cursor: pointer;
-  opacity: 0;
-  transition:
-    opacity 160ms ease,
-    background 160ms ease;
-}
-
-.cz-remove svg {
-  width: 14px;
-  height: 14px;
-}
-
-.cz-remove:hover {
-  background: var(--red);
-}
-
-.cz-wallpaper:hover .cz-remove,
-.cz-set:hover .cz-remove,
-.cz-remove:focus-visible {
-  opacity: 1;
-}
-
-/* An icon set: its name, then its icons in a strip, and the tick. */
-.cz-set {
-  padding: 0;
-}
-
-.cz-set-choose {
-  display: flex;
-  align-items: center;
   gap: 10px;
-  width: 100%;
-  min-width: 0;
-  padding: 10px 14px;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
+  margin-top: 4px;
 }
 
-/* Its name, and its icons under it. */
-.cz-set-text {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-
-.cz-set-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-}
-
-.cz-set-head b {
-  overflow: hidden;
-  font-weight: 500;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.cz-set-head span {
-  flex-shrink: 0;
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--text-faint);
-}
-
-.cz-strip {
-  display: flex;
-  gap: 3px;
-}
-
-.cz-strip img {
-  flex-shrink: 0;
-  width: 17px;
-  height: 17px;
-  border-radius: 4.5px;
-  object-fit: cover;
-}
-
-/* Where a set has no icon of its own: WestPlay's, faded. */
-.cz-set:not(:first-child) .cz-strip img[data-own] {
-  opacity: 0.35;
-}
-
-.cz-set-tick {
-  display: grid;
-  flex-shrink: 0;
-  place-items: center;
-  width: 22px;
-  color: var(--blue);
-  transition: opacity 160ms ease;
-}
-
-/* A set's remove button: in the row, where its tick is (the tick making way while the pointer's on the row). */
-.cz-set .cz-remove {
-  top: 50%;
-  right: 14px;
-  transform: translateY(-50%);
-  box-shadow: none;
-}
-
-.cz-set:has(.cz-remove):hover .cz-set-tick {
+/* 卸載完成離開：整個房間淡出至黑，時序由卸載流程把關。 */
+.cp[data-leaving-pc] > * {
   opacity: 0;
+  transition: opacity 1600ms ease 200ms;
 }
 
-.cz-note {
-  margin: -4px 14px 2px;
-  font-size: 11.5px;
-  line-height: 1.4;
-  color: var(--text-faint);
-}
+/* ---------- 視窗框 ---------- */
 
-.cz-problem {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-}
-
-/* The icons' look: Auto, Light or Dark, as iOS's segmented control. */
-.cz-style {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: -2px 14px 0;
-  font-size: 13px;
-  color: var(--text-dim);
-}
-
-.cz-segments {
-  display: flex;
-  padding: 2px;
-  border-radius: 9px;
-  background: rgb(118 118 128 / 0.24);
-}
-
-.cz-segments button {
-  min-width: 52px;
-  padding: 4px 10px;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background 200ms ease;
-}
-
-.cz-segments button[aria-checked='true'] {
-  background: rgb(99 99 102);
-  box-shadow: 0 2px 6px rgb(0 0 0 / 0.25);
-}
-
-/* ---------- Keybinds ---------- */
-
-/* A keybind's key (pages/KeyButton.tsx): listening for a new one, ringed in blue. */
-.cp-keybind {
-  flex-shrink: 0;
-  min-width: 92px;
-  max-width: 220px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.cp-keybind[data-listening] {
-  box-shadow: inset 0 0 0 2px var(--blue);
-}
-
-/* ---------- YestPlay by YUX2004: an original cold-chain identity ----------
-   Deep petrol, ice cyan and a small amber signal replace the upstream companion's neutral dark room.
-   The layout and controls stay familiar; the colour, geometry and brand surfaces are this fork's own. */
-.ob {
-  --room: #04151d;
-  --text: #f2fbff;
-  --text-dim: rgb(205 239 248 / 0.68);
-  --text-faint: rgb(180 226 238 / 0.42);
-  --fill: rgb(18 181 203 / 0.1);
-  --fill-strong: rgb(18 181 203 / 0.2);
-  --hairline: rgb(125 225 242 / 0.16);
-  --blue: #12b5cb;
-  --green: #2ee6a8;
-  --orange: #ffb703;
-  background:
-    radial-gradient(760px 480px at 88% -8%, rgb(18 181 203 / 0.24), transparent 64%),
-    radial-gradient(620px 520px at -12% 108%, rgb(255 183 3 / 0.13), transparent 62%),
-    linear-gradient(145deg, #04151d 0%, #062633 52%, #031018 100%);
-}
-.ob::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background:
-    linear-gradient(115deg, transparent 0 58%, rgb(125 225 242 / 0.045) 58% 58.35%, transparent 58.35%),
-    linear-gradient(115deg, transparent 0 72%, rgb(255 183 3 / 0.05) 72% 72.25%, transparent 72.25%);
-}
-.cp-list {
-  padding: 16px 12px 14px;
-  border: 1px solid rgb(125 225 242 / 0.16);
-  border-radius: 22px 22px 22px 6px;
-  background: linear-gradient(180deg, rgb(6 45 59 / 0.82), rgb(3 25 35 / 0.78));
-  box-shadow:
-    0 24px 60px rgb(0 0 0 / 0.34),
-    inset 0 1px 0 rgb(255 255 255 / 0.07);
-  -webkit-backdrop-filter: blur(22px) saturate(1.25);
-  backdrop-filter: blur(22px) saturate(1.25);
-}
-.cp-brand {
-  align-items: flex-start;
-  padding: 0 4px 12px;
-  border-bottom: 1px solid rgb(125 225 242 / 0.14);
-}
-.cp-brand img {
-  width: 42px;
-  height: 42px;
-  border-radius: 12px 12px 12px 4px;
-  box-shadow: 0 8px 24px rgb(18 181 203 / 0.28);
-}
-.cp-brand b {
-  font-size: 19px;
-  letter-spacing: -0.035em;
-}
-.cp-brand b small {
-  color: #ffb703;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.cp-tagline {
-  display: block;
-  margin-top: 2px;
-  color: #8fe7f5;
-  font-size: 11.5px;
-  line-height: 1.25;
-}
-.cp-row {
-  border-radius: 10px 10px 10px 3px;
-}
-.cp-row[data-here] {
-  color: #fff;
-}
-.cp-lit {
-  left: 12px;
-  right: 12px;
-  border-radius: 10px 10px 10px 3px;
-  background: linear-gradient(90deg, rgb(18 181 203 / 0.34), rgb(18 181 203 / 0.12));
-  box-shadow:
-    inset 3px 0 0 #ffb703,
-    inset 0 1px 0 rgb(255 255 255 / 0.1);
-}
-.cp-fork {
-  margin-top: auto;
-  padding: 12px;
-  border: 1px solid rgb(255 183 3 / 0.22);
-  border-radius: 14px 14px 14px 4px;
-  background: rgb(255 183 3 / 0.07);
-  color: var(--text-dim);
-}
-.cp-fork b {
-  display: block;
-  color: #ffd166;
-  font-size: 12px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-.cp-fork span {
-  display: block;
-  margin-top: 2px;
-  color: #fff;
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums;
-}
-.cp-fork small {
-  display: block;
-  margin-top: 6px;
-  font-size: 10.5px;
-  line-height: 1.35;
-}
-.cp .ob-group,
-.cp .ob-key {
-  border: 1px solid rgb(125 225 242 / 0.13);
-  border-radius: 16px 16px 16px 5px;
-  background: rgb(5 35 47 / 0.88);
-}
-.cp .ob-key:hover {
-  background: rgb(9 57 72 / 0.92);
-}
-.cp h1 {
-  letter-spacing: -0.045em;
-}
-.yp-hero {
-  position: relative;
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  overflow: hidden;
-  margin-bottom: 14px;
-  padding: 16px;
-  border: 1px solid rgb(125 225 242 / 0.24);
-  border-radius: 20px 20px 20px 6px;
-  background: linear-gradient(135deg, rgb(8 127 140 / 0.92), rgb(4 39 54 / 0.94) 68%);
-  box-shadow:
-    0 18px 42px rgb(0 0 0 / 0.28),
-    inset 0 1px 0 rgb(255 255 255 / 0.12);
-}
-.yp-hero::after {
-  content: '';
-  position: absolute;
-  right: -34px;
-  bottom: -52px;
-  width: 150px;
-  height: 150px;
-  border: 22px solid rgb(255 183 3 / 0.13);
-  border-radius: 50%;
-}
-.yp-hero img {
-  width: 54px;
-  height: 54px;
-  border-radius: 15px 15px 15px 5px;
-}
-.yp-hero small {
-  color: #ffd166;
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-.yp-hero b {
-  display: block;
-  margin-top: 3px;
-  font-size: 19px;
-  letter-spacing: -0.03em;
-}
-.yp-hero p {
-  margin-top: 4px;
-  color: rgb(226 248 255 / 0.76);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-.yp-hero > span {
-  position: relative;
-  z-index: 1;
-  margin-left: auto;
-  color: #b9f3ff;
-  font-size: 30px;
-}
-
-/* 900x600 companion fit: the sidebar and page cards must keep their natural height and scroll as a whole,
-   rather than letting flex layout squeeze text out of the hero or footer. */
-.cp-list {
-  gap: 10px;
-  overflow: hidden;
-}
-.cp-brand > span {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.cp-brand b {
-  display: flex;
-  align-items: baseline;
-  gap: 5px;
-  font-size: 17px;
-  line-height: 1.15;
-  white-space: nowrap;
-}
-.cp-brand b small {
-  font-size: 9.5px;
-}
-.cp-tagline {
-  font-size: 11px;
-  line-height: 1.3;
-  letter-spacing: -0.02em;
-  white-space: nowrap;
-}
-.cp-state {
-  line-height: 1.3;
-}
-.cp-row {
-  height: 37px;
-}
-.cp-fork {
-  flex-shrink: 0;
-  padding: 10px 12px;
-}
-.cp-fork small {
-  margin-top: 4px;
-  line-height: 1.3;
-}
-.cp .ob-content {
-  padding-bottom: 28px;
-  mask-image: linear-gradient(to bottom, transparent, black 8px, black calc(100% - 12px), transparent);
-}
-.cp .ob-content > * {
-  flex-shrink: 0;
-}
-.yp-hero {
-  flex: 0 0 auto;
-  align-items: flex-start;
-  padding: 14px;
-}
-.yp-hero img {
-  flex: 0 0 auto;
-  width: 48px;
-  height: 48px;
-}
-.yp-hero > div {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.yp-hero small {
-  display: block;
-  line-height: 1.3;
-  overflow-wrap: anywhere;
-}
-.yp-hero b {
-  font-size: 18px;
-  line-height: 1.25;
-}
-.yp-hero p {
-  line-height: 1.45;
-  text-wrap: pretty;
-}
-.yp-hero > span {
-  flex: 0 0 auto;
-  line-height: 1;
-}
-
-/* Renderer-stability safe mode for the companion window only. The decorative 1280x720 cabin
-   preview already contains liquid-glass filters; layering large backdrop blurs, a reflected
-   3D slab and a perpetual float animation over it can exhaust WebView2's renderer on some
-   Windows/GPU combinations and surface as STATUS_BREAKPOINT. Keep the same layout and colours,
-   but make the companion surfaces nearly opaque and static. The in-game cabin WebView is a
-   separate host surface and is unaffected. */
-.cp .ob-group,
-.cp .ob-key,
-.cp-list,
-.cp-sheet,
-.cp-veil,
-.cp .ts-banner {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-.cp .ob-group,
-.cp .ob-key {
-  background: rgb(5 35 47 / 0.96);
-}
-.cp-list {
-  background: linear-gradient(180deg, rgb(6 45 59 / 0.96), rgb(3 25 35 / 0.95));
-}
-.cp-sheet {
-  background: rgb(30 30 33 / 0.98);
-}
-.cp-veil {
-  background: rgb(0 0 0 / 0.62);
-}
-.cp .ts-banner {
-  background: rgb(40 40 46 / 0.92);
-}
-.cp .ts-light {
-  filter: none;
-}
-.cp .ts-bezel {
-  animation: none;
-  -webkit-box-reflect: none;
-}
-.cp .ts-tilt {
-  transition: none;
-}
-
-/* ---------- YestPlay's own window frame ----------
-   The Tauri window is transparent and undecorated, with a 14px gutter on every side for this
-   shell's shadow. The shell is still exactly the companion's 900x600 surface. No backdrop blur
-   or perpetual animation is added here: account/map stability matters more than glass effects. */
-html,
-body,
-#root {
-  background: transparent;
-}
-
+/* Tauri 視窗透明無邊框，900x600 表面即外殼；不加模糊與常駐動畫。 */
 .yp-window {
   display: grid;
   place-items: center;
@@ -1199,36 +548,6 @@ body,
   height: 100%;
 }
 
-.cp-load-error {
-  display: grid;
-  justify-items: center;
-  gap: 16px;
-  max-width: 520px;
-  text-align: center;
-}
-.cp-load-error p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.cp-load-error button {
-  border: 1px solid rgb(255 255 255 / 0.28);
-  border-radius: 999px;
-  padding: 9px 22px;
-  background: rgb(255 255 255 / 0.12);
-  color: #fff;
-  font: inherit;
-  cursor: pointer;
-}
-.cp-load-error button:hover {
-  background: rgb(255 255 255 / 0.2);
-}
-
-.yp-shell > .cp-blank {
-  background:
-    radial-gradient(620px 420px at 88% -8%, rgb(18 181 203 / 0.2), transparent 64%),
-    linear-gradient(145deg, #04151d, #062633 54%, #031018);
-}
-
 .yp-drag {
   position: absolute;
   top: 0;
@@ -1244,6 +563,7 @@ body,
   cursor: grabbing;
 }
 
+/* 頂部拖拽提示線：冰青到琥珀的漸層，半透明不搶戲。 */
 .yp-drag i {
   position: absolute;
   top: 9px;
@@ -1312,64 +632,21 @@ body,
 }
 
 .yp-window-button:focus-visible {
-  outline: 2px solid #ffb703;
+  outline: 2px solid var(--cp-amber);
   outline-offset: 2px;
 }
 
-/* The section list becomes a clearly floating YestPlay panel inside the rounded shell. Its
-   width and the page's 236px left edge stay as they were, preserving the 900x600 layout. */
-.cp-list {
-  top: 18px;
-  bottom: 18px;
-  left: 18px;
-  width: 202px;
-  border-color: rgb(125 225 242 / 0.2);
-  border-radius: 24px;
-  box-shadow:
-    0 20px 46px rgb(0 0 0 / 0.38),
-    0 4px 14px rgb(0 0 0 / 0.24),
-    inset 0 1px 0 rgb(255 255 255 / 0.09);
-}
+/* 減少動態：外殼入場與滑動即時到位，內容不變。 */
+@media (prefers-reduced-motion: reduce) {
+  .cp-lit,
+  .cp-veil,
+  .cp-sheet {
+    animation: none;
+    transition: none;
+  }
 
-.cp-brand {
-  gap: 10px;
-}
-
-.cp-brand img {
-  width: 40px;
-  height: 40px;
-  border-radius: 13px;
-}
-
-.cp-brand b {
-  display: block;
-  font-size: 17px;
-  line-height: 1.12;
-}
-
-.cp-brand b small {
-  display: block;
-  margin-top: 2px;
-  font-size: 9px;
-  line-height: 1.15;
-}
-
-.cp-row,
-.cp-lit {
-  border-radius: 12px;
-}
-
-.cp-settings-error {
-  position: absolute;
-  left: 18px;
-  bottom: 18px;
-  z-index: 70;
-  max-width: 420px;
-  padding: 10px 14px;
-  border: 1px solid rgb(255 120 120 / 0.45);
-  border-radius: 12px;
-  background: rgb(70 18 24 / 0.92);
-  color: #ffd7d7;
-  font: 13px/1.45 'Instrument Sans Variable', 'Microsoft JhengHei UI', 'Microsoft YaHei UI', 'PingFang TC', 'PingFang SC', 'Noto Sans TC', 'Noto Sans SC', sans-serif;
-  overflow-wrap: anywhere;
+  .cp-row,
+  .yp-window-button {
+    transition: none;
+  }
 }
