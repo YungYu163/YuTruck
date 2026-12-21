@@ -34,7 +34,7 @@ use windows::Win32::System::WinRT::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW, WS_POPUP,
+    CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_OVERLAPPEDWINDOW,
 };
 use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
 use windows_numerics::Vector2;
@@ -223,32 +223,18 @@ pub struct OffscreenWebView {
 impl OffscreenWebView {
     /// A WebView of `width` x `height` on `stage`'s compositor (not on the frame until [`Stage::add`]).
     pub fn new(stage: &Stage, width: u32, height: u32, user_data: &Path) -> Result<Self, Error> {
-        Self::in_environment(stage, width, height, create_environment(user_data, true)?)
+        Self::in_environment(stage, width, height, create_environment(user_data)?)
     }
 
     /// A WebView as [`OffscreenWebView::new`], in a WebView2 environment already made: another WebView of a
-    /// profile in use ([`OffscreenWebView::environment`]), or one of [`browsing_environment`].
+    /// profile in use ([`OffscreenWebView::environment`]).
     pub fn in_environment(
         stage: &Stage,
         width: u32,
         height: u32,
         environment: ICoreWebView2Environment,
     ) -> Result<Self, Error> {
-        Self::hosted(stage, width, height, environment, false)
-    }
-
-    /// A WebView as [`OffscreenWebView::in_environment`], for web pages of anyone's (Safari's): its hidden host
-    /// window at the screen's top left, of no size. A page sees the mouse where its window is: off the desktop, at
-    /// (-32000, -32000) less the window's own (0, 0), the like of which no browser gives, and bot checks (Cloudflare's)
-    /// fail it (owner 2026-11-08). WebView2's window over the host's client area that takes the mouse (below) has
-    /// nothing to cover there: the host has no client area; the page's size is its bounds', not the host's.
-    pub fn on_screen(
-        stage: &Stage,
-        width: u32,
-        height: u32,
-        environment: ICoreWebView2Environment,
-    ) -> Result<Self, Error> {
-        Self::hosted(stage, width, height, environment, true)
+        Self::hosted(stage, width, height, environment)
     }
 
     fn hosted(
@@ -256,7 +242,6 @@ impl OffscreenWebView {
         width: u32,
         height: u32,
         environment: ICoreWebView2Environment,
-        on_screen: bool,
     ) -> Result<Self, Error> {
         let root = stage.compositor.CreateContainerVisual()?;
         root.SetSize(Vector2 { X: width as f32, Y: height as f32 })?;
@@ -273,11 +258,11 @@ impl OffscreenWebView {
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
                 w!("westplay-offscreen-host"),
-                if on_screen { WS_POPUP } else { WS_OVERLAPPEDWINDOW },
-                if on_screen { 0 } else { OFF_THE_DESKTOP },
-                if on_screen { 0 } else { OFF_THE_DESKTOP },
-                if on_screen { 0 } else { width as i32 },
-                if on_screen { 0 } else { height as i32 },
+                WS_OVERLAPPEDWINDOW,
+                OFF_THE_DESKTOP,
+                OFF_THE_DESKTOP,
+                width as i32,
+                height as i32,
                 None,
                 None,
                 Some(GetModuleHandleW(None)?.into()),
@@ -706,42 +691,6 @@ impl OffscreenWebView {
         unsafe { self.composition.SendMouseInput(kind, keys, data, point) }
     }
 
-    /// The WebView itself, for what only a browser's tab needs (safari.rs: its navigation's events).
-    pub fn core(&self) -> &ICoreWebView2 {
-        &self.webview
-    }
-
-    /// The colour shown where the page draws nothing (WestPlay's own pages: none, the game's screen through;
-    /// a web page: white, as a browser's).
-    pub fn set_background(&self, red: u8, green: u8, blue: u8) -> windows::core::Result<()> {
-        // SAFETY: the controller is alive as long as `self`; a plain value.
-        unsafe {
-            self.controller.cast::<ICoreWebView2Controller2>()?.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
-                A: 255,
-                R: red,
-                G: green,
-                B: blue,
-            })
-        }
-    }
-
-    /// The WebView's picture cut to its rectangle (`width` x `height`) with its bottom corners rounded by `radius` (0:
-    /// not cut): a web page shown where the cab has round corners (Safari's, at the app's foot) shows nothing past them
-    /// (owner 2026-11-08: a thin strip of the page showed round the corners, the cab's own there see-through).
-    pub fn round_bottom_corners(&self, width: f32, height: f32, radius: f32) -> windows::core::Result<()> {
-        if radius <= 0.0 {
-            return self.root.SetClip(None::<&windows::UI::Composition::CompositionClip>);
-        }
-        let compositor = self.root.Compositor()?;
-        let shape = compositor.CreateRoundedRectangleGeometry()?;
-        // Its top corners above the picture (not shown): only the bottom ones round it.
-        shape.SetOffset(Vector2 { X: 0.0, Y: -radius })?;
-        shape.SetSize(Vector2 { X: width, Y: height + radius })?;
-        shape.SetCornerRadius(Vector2 { X: radius, Y: radius })?;
-        let clip = compositor.CreateGeometricClipWithGeometry(&shape)?;
-        self.root.SetClip(&clip)
-    }
-
     /// The cookies this WebView's profile sends to `uri`, read (waiting for WebView2's answer).
     pub fn cookies(&self, uri: &str) -> Result<Vec<Cookie>, Error> {
         use webview2_com::GetCookiesCompletedHandler;
@@ -971,12 +920,6 @@ fn process_failure(kind: COREWEBVIEW2_PROCESS_FAILED_KIND) -> String {
     name.to_owned()
 }
 
-/// A WebView2 environment on the profile `user_data` for browsing the web (Safari): as the players' own, but a
-/// page plays sound by itself only as a browser lets it (once the player has clicked in it), not as it loads.
-pub fn browsing_environment(user_data: &Path) -> Result<ICoreWebView2Environment, Error> {
-    create_environment(user_data, false)
-}
-
 /// Whether `error` is WebView2's "invalid state" (`HRESULT_FROM_WIN32(ERROR_INVALID_STATE)`): a browser of the same
 /// profile still running with other options, which starting again can't change. Microsoft's sample app starts WebView2
 /// again after any other failure.
@@ -989,16 +932,14 @@ pub fn invalid_state(error: &Error) -> bool {
     code == Some(INVALID_STATE)
 }
 
-/// `autoplay`: pages play sound without being clicked first (WestPlay's own players, which play as the cab asks).
-fn create_environment(user_data: &Path, autoplay: bool) -> Result<ICoreWebView2Environment, Error> {
+/// Pages play sound without being clicked first (WestPlay's own players, which play as the cab asks).
+fn create_environment(user_data: &Path) -> Result<ICoreWebView2Environment, Error> {
     let options = CoreWebView2EnvironmentOptions::default();
     // Chromium throttles or stops rendering for hidden or occluded windows; ours is never shown.
     let mut arguments = "--disable-features=CalculateNativeWinOcclusion --disable-background-timer-throttling \
                          --disable-renderer-backgrounding --disable-backgrounding-occluded-windows"
         .to_string();
-    if autoplay {
-        arguments.push_str(" --autoplay-policy=no-user-gesture-required");
-    }
+    arguments.push_str(" --autoplay-policy=no-user-gesture-required");
     // The GPU it draws on (graphics.rs).
     if let Some(gpu) = GPU_ARGUMENT.lock().unwrap_or_else(|e| e.into_inner()).as_deref() {
         arguments = format!("{arguments} {gpu}");
