@@ -1,15 +1,15 @@
 /**
- * Turn-by-turn: the route's next turn and how far it is. The host works out the turns at the route's
- * junctions from the game's own lanes (crates/mapdata junctions.rs: only where there's a choice, in the
- * terms of the game's voice navigation), and each route node carries the game's own distance left from it
- * to the destination; the SDK's distance left, less the node's, is how far the truck is from the turn, as
- * the game counts distances (its map's scale, so the same figures as its own GPS).
+ * 逐向導航指示：路線的下一個轉彎是甚麼、還有多遠。
  *
- * The game's scale is about 3 to 1 in cities and 15-19 to 1 between them, so at a steady speed the
- * distance counts down several times faster out of town. That's deliberate: the
- * figures stay the game's own, matching its GPS, its jobs and the trip pill, rather than metres driven.
+ * 轉彎清單由主機按遊戲本身的車道資料算出（只在真正有選擇的路口，
+ * 用詞跟隨遊戲的語音導航）；每個路線節點帶有遊戲給的「由該節點到
+ * 目的地」剩餘距離，貨車當前剩餘距離減去節點的剩餘距離，就是到
+ * 該轉彎的距離——全部用遊戲自己的計距口徑，與其 GPS、貨單與行程
+ * 顯示一致。遊戲地圖比例市區約 3:1、市外約 15–19:1，故市外距離
+ * 倒數較快，這是刻意保留的遊戲數字，不換算成實際行駛米數。
  */
 
+/** 轉彎種類：與遊戲語音導航的分類對應。 */
 export type TurnKind =
   | 'slight-left'
   | 'left'
@@ -24,8 +24,11 @@ export type TurnKind =
   | 'exit-right'
   | 'roundabout'
 
-/** A turn of the route, at the junction entered at its node `node`: how far it turns (degrees, right
- * positive), and a roundabout's exit. */
+/**
+ * 路線的一個轉彎：在節點 `node` 進入的路口發生，`turn` 為種類，
+ * `angle` 為轉向角度（度，右轉為正），`exit` 為圓環出口序號
+ * （非圓環時 null）。
+ */
 export interface Maneuver {
   node: number
   turn: TurnKind
@@ -43,29 +46,48 @@ export const U_TURN_WITHIN = 165
  * 這裡再守一層，舊主機資料也不會說錯。真圓環出口（角度未達門檻）不變。
  */
 export function shownTurn(maneuver: Maneuver): TurnKind {
-  return maneuver.turn === 'roundabout' && Math.abs(maneuver.angle) >= U_TURN_WITHIN ? 'u-turn' : maneuver.turn
+  const foldedBack = maneuver.turn === 'roundabout' && Math.abs(maneuver.angle) >= U_TURN_WITHIN
+  return foldedBack ? 'u-turn' : maneuver.turn
 }
 
-/** What to do next: a turn, or arrive. */
+/** 下一步要做甚麼：一個轉彎，或抵達目的地。 */
 export type Step = { kind: 'turn'; maneuver: Maneuver } | { kind: 'arrive' }
 
+/** 一次導航指示：下一步、距離，以及緊隨其後的再下一步（如有）。 */
 export interface Guidance {
   step: Step
-  /** How far to it, metres (as the game counts them). */
+  /** 到下一步的距離，米（遊戲計距口徑）。 */
   distance: number
-  /** What comes right after it, when it's that close behind (the game's "…and then"). */
+  /** 緊貼在下一步之後的再下一步（遊戲的「……然後」），不夠近時 null。 */
   then: Step | null
 }
 
-/** A second step this close behind the first (metres, as the game counts them) is shown with it. */
+/** 再下一步與下一步相距不超過此距離（米，遊戲計距）時，一併顯示。 */
 export const THEN_WITHIN = 400
 
-const ARRIVE: Step = { kind: 'arrive' }
+/** 「抵達」步驟的共用實例，避免每次新建。 */
+const ARRIVE_STEP: Step = { kind: 'arrive' }
+
+/** 把一個轉彎包裝成導航步驟。 */
+function turnStep(maneuver: Maneuver): Step {
+  return { kind: 'turn', maneuver }
+}
 
 /**
- * The guidance along a route (`distances`: each node's distance left to the destination; `maneuvers` in
- * route order) for a truck before its node `next`, with `distanceLeft` to go; `null` without a route. A
- * turn stays next until the truck is through its junction (it's "now" while inside).
+ * 由貨車當前剩餘距離 `distanceLeft` 與節點剩餘距離，算到某轉彎的
+ * 距離；已駛入路口（算出負數）時夾為 0，即「現在」。
+ */
+function distanceToManeuver(distances: readonly number[], maneuver: Maneuver, distanceLeft: number): number {
+  return Math.max(0, distanceLeft - (distances[maneuver.node] ?? 0))
+}
+
+/**
+ * 計算當前導航指示：`distances` 為各節點到目的地的剩餘距離，
+ * `maneuvers` 為按路線次序排列的轉彎，`next` 為貨車前方的節點，
+ * `distanceLeft` 為貨車當前剩餘距離。無路線（剩餘距離非正或無
+ * 節點）時回傳 null。轉彎在貨車完全駛出其路口前一直是下一步
+ * （駛入期間距離為 0，顯示「現在」）；其後一步若在 `THEN_WITHIN`
+ * 之內，一併作為 `then` 顯示，最後一個轉彎之後的「然後」是抵達。
  */
 export function guidanceOf(
   distances: readonly number[],
@@ -74,41 +96,43 @@ export function guidanceOf(
   distanceLeft: number,
 ): Guidance | null {
   if (distanceLeft <= 0 || distances.length === 0) return null
-  const ahead = maneuvers.filter((maneuver) => maneuver.node >= next - 1)
-  const to = (maneuver: Maneuver) => Math.max(0, distanceLeft - (distances[maneuver.node] ?? 0))
-  const [first, second] = ahead
-  if (!first) return { step: ARRIVE, distance: distanceLeft, then: null }
-  const distance = to(first)
-  const after: [Step, number] = second ? [{ kind: 'turn', maneuver: second }, to(second)] : [ARRIVE, distanceLeft]
+  // 保留剛駛入的路口：節點在 next 前一位的轉彎仍算下一步。
+  const remaining = maneuvers.filter((maneuver) => maneuver.node >= next - 1)
+  const [nextManeuver, followingManeuver] = remaining
+  if (!nextManeuver) return { step: ARRIVE_STEP, distance: distanceLeft, then: null }
+  const nextDistance = distanceToManeuver(distances, nextManeuver, distanceLeft)
+  const followingStep: Step = followingManeuver ? turnStep(followingManeuver) : ARRIVE_STEP
+  const followingGap = followingManeuver ? distanceToManeuver(distances, followingManeuver, distanceLeft) : distanceLeft
   return {
-    step: { kind: 'turn', maneuver: first },
-    distance,
-    then: after[1] - distance <= THEN_WITHIN ? after[0] : null,
+    step: turnStep(nextManeuver),
+    distance: nextDistance,
+    then: followingGap - nextDistance <= THEN_WITHIN ? followingStep : null,
   }
 }
 
-/** Within this, metres, a step is "now". */
+/** 距離在此之內（米）視為「現在」。 */
 export const NOW_WITHIN = 30
 
 /**
- * The guidance along `route` as a line for the log: the turn taken as the next, at which node and that node's own
- * distance left, the node ahead (`next`), the game's distance left (`distanceLeft`), and what's shown.
+ * 把當前導航指示寫成一行日誌文字：路線編號與規模、前方節點與
+ * 剩餘距離、選中的下一步轉彎（連同該節點自身的剩餘距離），以及
+ * 畫面上顯示的距離（或「now」）。供排查導航顯示問題時對照。
  */
 export function guidanceLine(
   route: { id: number; distances: readonly number[]; maneuvers: readonly Maneuver[] },
   next: number,
   distanceLeft: number,
 ): string {
-  const guidance = guidanceOf(route.distances, route.maneuvers, next, distanceLeft)
-  const count = `route ${route.id}: ${route.distances.length} nodes, ${route.maneuvers.length} turns`
-  const at = `node ahead ${next}, distance left ${Math.round(distanceLeft)} m (the game's telemetry)`
-  if (!guidance) return `${count}; ${at}; no guidance shown`
-  const step = guidance.step
-  const own = (node: number) => Math.round(route.distances[node] ?? -1)
-  const turn =
-    step.kind === 'turn'
-      ? `${step.maneuver.turn} at node ${step.maneuver.node} (its own distance left ${own(step.maneuver.node)} m)`
+  const current = guidanceOf(route.distances, route.maneuvers, next, distanceLeft)
+  const routeSummary = `route ${route.id}: ${route.distances.length} nodes, ${route.maneuvers.length} turns`
+  const positionNote = `node ahead ${next}, distance left ${Math.round(distanceLeft)} m (the game's telemetry)`
+  if (!current) return `${routeSummary}; ${positionNote}; no guidance shown`
+  const nextStep = current.step
+  const ownDistanceLeft = (node: number) => Math.round(route.distances[node] ?? -1)
+  const turnNote =
+    nextStep.kind === 'turn'
+      ? `${nextStep.maneuver.turn} at node ${nextStep.maneuver.node} (its own distance left ${ownDistanceLeft(nextStep.maneuver.node)} m)`
       : 'arriving'
-  const shown = guidance.distance < NOW_WITHIN ? 'now' : `${Math.round(guidance.distance)} m`
-  return `${count}; ${at}; next: ${turn}; shown: ${shown}`
+  const shownDistance = current.distance < NOW_WITHIN ? 'now' : `${Math.round(current.distance)} m`
+  return `${routeSummary}; ${positionNote}; next: ${turnNote}; shown: ${shownDistance}`
 }

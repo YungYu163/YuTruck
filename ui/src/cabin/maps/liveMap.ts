@@ -1,12 +1,28 @@
+// 駕駛室即時地圖（YestPlay 自家實現）
+//
+// 全頁只有一張地圖實例：儀表板地圖格與地圖 app 共用同一個 DOM 容器與
+// WebGL context，畫面切換時只是把容器搬過去，所以開啟即時、鏡頭位置延續。
+//
+// 鏡頭預設跟隨貨車（車後追隨視角）。在地圖 app 內玩家可拖動瀏覽：
+// 拖移／右鍵旋轉離開貨車進入瀏覽，滾輪或縮放鈕在跟隨時只調跟隨距離；
+// 按回正鈕或一段時間無操作，鏡頭滑翔回貨車。羅盤點按切北向上俯視。
+//
+// 本檔負責：地圖建立與搬移、每幀同步（外觀、車庫圖示、TruckersMP 玩家、
+// 路線與交通、屋簷遮擋、立體道路／建築、鏡頭、地名、視角保存），以及
+// 貼合地形的白色轉彎箭頭繪製。
+
 import maplibregl, { type GeoJSONSource } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-csp-worker.js?url'
-import { displayClock, mapFrameDue } from './frameCap'
 import { create as createStore } from 'zustand'
+
 import type { Telemetry } from '../../shared/host'
 import type { Appearance } from '../state/appearance'
 import { type LiveState, useCabin, useLive } from '../state/store'
 import { textScale } from '../state/textSize'
+
+import { type BuildingMeshes, buildingMeshes } from './buildingMeshes'
+import { buildingFilter, type Canopy, canopiesOver } from './buildings'
 import {
   AUTO_RECENTRE_MS,
   bearingOf,
@@ -24,15 +40,14 @@ import {
   zoomForSpeed,
   zoomOffsetFor,
 } from './camera'
-import { buildingFilter, type Canopy, canopiesOver } from './buildings'
+import { displayClock, mapFrameDue } from './frameCap'
 import { guidanceOf } from './guidance'
 import { labelLines, placeLabels } from './labels'
-import { NO_ENTRY_ICON, drawNoEntry, drawPlaceIcon, parsePlaceIcon } from './placeIcons'
-import { type BuildingMeshes, buildingMeshes } from './buildingMeshes'
-import { type RaisedRoads, raisedRoads } from './raisedRoads'
 import { cameraBounds, type MapData } from './mapData'
 import { loadView, type SavedView, saveView } from './mapView'
+import { NO_ENTRY_ICON, drawNoEntry, drawPlaceIcon, parsePlaceIcon } from './placeIcons'
 import { fromLngLat, labelRange, metresBetween, toLngLat } from './projection'
+import { type RaisedRoads, raisedRoads } from './raisedRoads'
 import {
   approachLine,
   cutRaised,
@@ -40,192 +55,233 @@ import {
   heightOnSpan,
   type Heights,
   type Point,
-  routeAhead,
   type Progress,
   progressOf,
   type RaisedLine,
   restLine,
+  routeAhead,
   routeHeights,
   routeSpans,
   snapToRoute,
   type Spans,
   turnArrowPath,
 } from './route'
+import { addSeaProtocol } from './seaTiles'
 import {
   BUILDING_FLAT_LAYER,
   BUILDING_LAYER,
   MAP_SOURCE,
-  SURFACE_SOURCE,
-  mapStyle,
   OFFERED_SOURCE,
   PLAYERS_SOURCE,
-  paintFor,
-  placeImagesFor,
   ROUTE_HEAD_SOURCE,
   ROUTE_SOURCE,
-  routeWidth,
+  SURFACE_SOURCE,
   TRAFFIC_SOURCE,
+  mapStyle,
+  paintFor,
+  placeImagesFor,
+  routeWidth,
 } from './style'
 import { corridorOf, type TrafficStretch, trafficAlong } from './traffic'
 import { setMapView, setRouteAhead, useTruckersMp } from './truckersmp'
 import { type Area, type OtherPlayer, trackAt } from './truckersmpFeed'
-import { addSeaProtocol } from './seaTiles'
 
-/**
- * The one live map of the page. It's made once and moved between the screens that show it (the
- * Dashboard's map tile, the Maps app), so opening either is instant: no new WebGL context, no parsing
- * the map again, and the camera carries on where it was.
- *
- * It follows the truck. In the Maps app the player can also move it (holding the interaction key): drag
- * to pan, right-drag to turn, the wheel or the zoom buttons to zoom. Moving it leaves the truck behind
- * (browsing) until the recentre button, or a while without touching it, glides it back; zooming while
- * following only brings the following camera closer or further.
- */
-
-// MapLibre's worker as its own file: the copy inlined in its main bundle never starts once Vite has
-// pre-bundled it.
+// MapLibre worker 必須用獨立檔案：Vite 預打包後，內嵌在主 bundle 的
+// worker 起不來。
 maplibregl.setWorkerUrl(workerUrl)
 
-/** The driving view's tilt, degrees. */
-const PITCH = 52
-/** The truck sits this far down the map (share of its height above it), leaving the road ahead in view. */
-const PUCK_FROM_TOP = 0.66
-/** How quickly the map turns after the truck (ms): slow enough to feel calm, quick enough to keep up. */
-const BEARING_TAU_MS = 450
-const ZOOM_TAU_MS = 1500
-const SAMPLES_KEPT = 8
-/** Place names' type size (a second line smaller: labelLines; both times the player's text size,
- * `nameScale`), and halo (maps.css), and the space kept between two names, pixels. */
-const LABEL_SIZE = 26
-const LABEL_SECOND_SIZE = 20
-const LABEL_HALO = 4
-const LABEL_GAP = 16
-/** How much the player's text size scales the map's names (state/textSize.ts). */
-const nameScale = () => textScale(useCabin.getState().textSize)
-/** How long the text size stays put before the map's names follow it, ms. */
-const TEXT_SIZE_SETTLE_MS = 350
-/** Stops the map following the text size (the map's own, let go of when this module is replaced in
- * development: the store outlives it). */
-let stopTextSize: (() => void) | undefined
-/** Zoom levels per wheel notch (120 units). */
-const WHEEL_ZOOM = 0.5
-const MIN_ZOOM = 9
-const MAX_ZOOM = 19.5
-/** How far the truck moves along the route before the route's head is drawn again from it, metres. */
-const ROUTE_HEAD_STEP = 0.5
+// ---------------------------------------------------------------------------
+// 常數（分組：鏡頭／地名／互動／同步節奏）
+// ---------------------------------------------------------------------------
 
-type Mode = 'follow' | 'browse' | 'return'
+/** 追隨視角傾角（度）。 */
+const CHASE_TILT_DEG = 52
+/** 貨車在畫面高度的位置比例（偏下，留前方路面入鏡）。 */
+const TRUCK_SCREEN_SHARE = 0.66
+/** 鏡頭方位跟隨的阻尼時間常數（毫秒）：夠穩又跟得上轉彎。 */
+const HEADING_DAMP_MS = 450
+/** 鏡頭縮放跟隨的阻尼時間常數（毫秒）。 */
+const ZOOM_DAMP_MS = 1500
+/** 保留的貨車位置樣本數（鏡頭插值用）。 */
+const TRACK_BUFFER_SIZE = 8
+const ZOOM_FLOOR = 9
+const ZOOM_CEILING = 19.5
+/** 滾輪每格（120 單位）對應的縮放級數。 */
+const WHEEL_STEP_ZOOM = 0.5
 
-interface LiveMap {
-  data: MapData
-  map: maplibregl.Map
-  /** The map's own container, moved into whichever screen shows it. */
-  element: HTMLDivElement
-  puck: maplibregl.Marker
-  /** The roads at their real heights, on a map with them, and how high over the map the puck is drawn, m. */
-  raised: RaisedRoads | null
-  /** The buildings in their real shapes, on a map with them. */
-  meshes: BuildingMeshes | null
-  puckHeight: number
-  /** The end of the route. */
-  destination: maplibregl.Marker
-  /** What the terrain-hugging turn arrow last showed (`''`: nothing), so a parked truck
-   * doesn't redraw it; the arrow itself is GeoJSON layers (syncTurnArrow). */
-  turnArrowShown: string
-  turnArrowZoom: number
-  /** The route drawn (`route`, as the store has it), as spans, with the span the rest of it is drawn after
-   * and where its head was last drawn from (`null`: not drawn yet). */
-  routeShown: {
-    route: LiveState['route']
-    spans: Spans
-    restAfter: number | null
-    headFrom: Point | null
-    /** How high its points are drawn, as of which of `raised`'s tiles, and its stretches over the flat map. */
-    heights: Heights
-    heightsFor: number | null
-    restRaised: RaisedLine[]
-    headRaised: RaisedLine[]
-  } | null
-  /** Where the truck is along the route this frame (`null`: no route). */
-  progress: Progress | null
-  /** The canopies the truck is under, left out of the raised buildings (their ids, joined), and when they
-   * were last looked for. */
-  canopies: { hidden: string; at: number }
-  /** Place names, most important first, with their size on screen. */
-  labels: { marker: maplibregl.Marker; at: [number, number]; width: number; height: number }[]
-  /** The appearance the page wants, and the one the map is painted in (they differ until it's restyled). */
-  wanted: Appearance
-  painted: Appearance
-  /** The owned garages' cities the place icons show as the player's (`null`: not applied yet). */
-  garagesShown: string | null
-  /** TruckersMP's other players: how many were last drawn, when, and when the part of the map shown was last
-   * told the reader. */
-  playersShown: number
-  playersDrawn: number
-  viewTold: number
-  /** Under TruckersMP, driving a route: the route ahead (its traffic shown on it), when it was last worked
-   * out, and the read of the trucks along it last shown (`null`: to show anew). */
-  ahead: Point[] | null
-  aheadTold: number
-  aheadShown: readonly OtherPlayer[] | null
-  /** The following camera's damped bearing and zoom. */
-  camera: { bearing: number; zoom: number } | null
-  mode: Mode
-  /** Whether the screen showing it lets the player move it (the Maps app). */
-  interactive: boolean
-  /** A mouse button is held on the map: a drag may be starting, which moving the camera would cancel. */
-  pressed: boolean
-  /** When the player last moved the map, ms. */
-  touched: number
-  /** Showing the routes offered before Go (Directions): the map stays on them, not back on the truck. */
-  overview: boolean
-  /** Picks one of the routes offered, by its index, as its line on the map is tapped (`null`: none offered). */
-  offeredPick: ((index: number) => void) | null
-  /** How far the player zoomed the following camera from its speed zoom. */
-  zoomOffset: number
-  /** The zoom when browsing began: a different zoom when it ends is one the player chose, and kept. */
-  browsedFrom: number
-  /** The glide back onto the truck: where it set off from, and when. */
-  glide: { from: CameraPose; fromTop: number; started: number } | null
-  /** Following north up, from above (the compass tapped), rather than behind the truck; the arrow brings the
-   * chase view back. */
-  northUp: boolean
-  /** The view the place names were last placed for (`null`: place them again). */
-  labelsPlacedFor: string | null
-  /** The view as last kept (mapView.ts), and when it was last looked at. */
-  kept: string
-  keptAt: number
+/** 地名字號（像素）：主名與副名，實際再乘玩家文字大小；光暈與間距同為像素。 */
+const PLACE_NAME_PX = 26
+const PLACE_SUBNAME_PX = 20
+const PLACE_NAME_HALO_PX = 4
+const PLACE_NAME_GAP_PX = 16
+/** 玩家文字大小對地名大小的縮放。 */
+const currentNameScale = () => textScale(useCabin.getState().textSize)
+/** 文字大小停定多久（毫秒）地名才跟隨重測（拖滑桿途中不逐格重排）。 */
+const TEXT_SCALE_SETTLE_MS = 350
+/** 取消訂閱駕駛室設定（開發熱更新時舊模組要放手，store 比模組長命）。 */
+let unsubscribeCabin: (() => void) | undefined
+
+/** 貨車沿路線移動多少米才重畫路線頭段。 */
+const ROUTE_HEAD_REDRAW_M = 0.5
+/** 視角保存的檢查間隔（毫秒）。 */
+const VIEW_SAVE_CHECK_MS = 500
+/** 屋簷（加油站頂等）遮擋檢查間隔（毫秒）。 */
+const CANOPY_CHECK_MS = 400
+
+/** TruckersMP：可見範圍回報間隔與其他玩家重畫間隔（毫秒）。 */
+const VIEW_REPORT_MS = 500
+const PLAYERS_REDRAW_MS = 33
+/** 遠處玩家按 feed 時鐘延後多少秒繪製：只在已給位置之間滑動，永不猜測
+ * 前方（猜測會來回抖）。feed 每 3 秒讀一次、最新位置可舊至 3 秒、feed
+ * 本身滯後一兩秒，5 秒可保證前方永遠有一個位置可滑向。 */
+const PLAYERS_LAG_S = 5
+/** 可見範圍回報時，中心四周最多取多少米（傾斜視角望到地平線，要封頂）。 */
+const VIEW_REACH_M = 20000
+/** 路線前方多少米（約 20 分鐘車程）顯示交通狀況。 */
+const TRAFFIC_LOOKAHEAD_M = 25000
+/** 路線前方走廊重算間隔（毫秒）。 */
+const AHEAD_RECOMPUTE_MS = 2000
+
+/** 貨車離立體路面高度多少米內仍算在該路面上（須小於下層道路落差）。 */
+const SURFACE_TOLERANCE_M = 3
+/** 貨車標記升上／降下立體路面的平滑時間（毫秒）。 */
+const TRUCK_LIFT_MS = 200
+
+/** 點按候選路線的容差（像素，線兩側各一指寬）。 */
+const OFFERED_TAP_PX = 16
+/** 候選路線的圖層 id（style.ts 定義，次序即查詢次序）。 */
+const OFFERED_LAYER_IDS = ['offered-picked', 'offered-picked-casing', 'offered', 'offered-casing']
+
+// ---------------------------------------------------------------------------
+// 狀態型別
+// ---------------------------------------------------------------------------
+
+type CameraMode = 'follow' | 'browse' | 'return'
+
+/** 已繪製路線的快取：來源路線、分段、已畫到哪、高度資料。 */
+interface DrawnRoute {
+  sourceRoute: LiveState['route']
+  segments: Spans
+  /** 餘段已畫到哪一段之後（null：未畫）。 */
+  restDrawnAfter: number | null
+  /** 頭段上次從哪個位置畫起（null：未畫）。 */
+  headDrawnFrom: Point | null
+  /** 各點繪製高度、對應立體道路磚塊版本、以及平／立體分段。 */
+  pointHeights: Heights
+  heightsTileStamp: number | null
+  restRaisedLines: RaisedLine[]
+  headRaisedLines: RaisedLine[]
 }
 
-/** Whether the map is browsing (moved away from the truck): the Maps app shows its recentre button. */
+interface PlaceNameEntry {
+  marker: maplibregl.Marker
+  at: [number, number]
+  width: number
+  height: number
+}
+
+/** 一張即時地圖的全部運行狀態。 */
+interface MapSession {
+  mapData: MapData
+  glMap: maplibregl.Map
+  /** 地圖自己的容器，在顯示它的畫面之間搬移。 */
+  containerEl: HTMLDivElement
+  truckMarker: maplibregl.Marker
+  /** 立體道路層（地圖有立體資料時），與貨車標記目前的抬升高度（米）。 */
+  raisedRoadLayer: RaisedRoads | null
+  /** 立體建築層（地圖有建築網格時）。 */
+  buildingMeshLayer: BuildingMeshes | null
+  truckLiftM: number
+  /** 路線終點旗標。 */
+  finishMarker: maplibregl.Marker
+  /** 白箭頭上次顯示的內容鍵（''：無），停車時不重畫；及上次線寬縮放。 */
+  arrowKeyShown: string
+  arrowZoomShown: number
+  drawnRoute: DrawnRoute | null
+  /** 本幀貨車在路線上的進度（null：無路線）。 */
+  routeProgress: Progress | null
+  /** 貨車正下方屋簷的隱藏鍵（id 串接）與上次檢查時間。 */
+  canopyState: { hiddenKey: string; checkedAt: number }
+  /** 地名標記，重要性由高至低，連螢幕尺寸。 */
+  placeNames: PlaceNameEntry[]
+  /** 畫面想要的外觀與地圖已塗上的外觀（重塗前兩者不同）。 */
+  wantedAppearance: Appearance
+  paintedAppearance: Appearance
+  /** 地點圖示已套用的自有車庫城市鍵（null：未套用）。 */
+  garagesKeyShown: string | null
+  /** TruckersMP：上次畫了多少玩家、何時畫、可見範圍何時回報。 */
+  playersDrawnCount: number
+  playersDrawnAt: number
+  viewReportedAt: number
+  /** TruckersMP 行駛中：路線前方走廊、何時算、已顯示的沿線車輛讀數。 */
+  aheadLine: Point[] | null
+  aheadComputedAt: number
+  aheadTrafficShown: readonly OtherPlayer[] | null
+  /** 跟隨鏡頭阻尼後的方位與縮放。 */
+  dampedCamera: { bearing: number; zoom: number } | null
+  cameraMode: CameraMode
+  /** 目前顯示畫面是否容許玩家移動地圖（地圖 app 可以，儀表板不可以）。 */
+  canInteract: boolean
+  /** 滑鼠鍵按住中：可能正要拖動，鏡頭移動會取消拖動，須暫停。 */
+  pointerDown: boolean
+  /** 玩家上次觸碰地圖的時間（毫秒）。 */
+  lastTouchedAt: number
+  /** 顯示出發前候選路線中：地圖停在候選上，不自動回貨車。 */
+  showingOffered: boolean
+  /** 點按候選路線時的回呼（null：無候選）。 */
+  onOfferedPick: ((index: number) => void) | null
+  /** 玩家把跟隨鏡頭調離速度縮放的偏移量。 */
+  followZoomOffset: number
+  /** 瀏覽開始時的縮放：結束時不同即玩家自選，予以保留。 */
+  browseStartZoom: number
+  /** 滑翔回貨車：起點姿態、起點頂部留白、開始時間。 */
+  returnGlide: { startPose: CameraPose; startTopPadding: number; startedAt: number } | null
+  /** 北向上俯視跟隨（點羅盤），而非車後追隨；回正箭頭切回追隨。 */
+  northUpMode: boolean
+  /** 地名上次為哪個視角排版（null：要重排）。 */
+  labelsPlacedKey: string | null
+  /** 上次保存的視角鍵與檢查時間（mapView.ts）。 */
+  savedViewKey: string
+  savedViewCheckedAt: number
+}
+
+// ---------------------------------------------------------------------------
+// 對外狀態：瀏覽中旗標、方位訂閱
+// ---------------------------------------------------------------------------
+
+/** 地圖是否瀏覽中（離開貨車）：地圖 app 據此顯示回正鈕。 */
 export const useMapBrowsing = createStore<{ browsing: boolean }>()(() => ({ browsing: false }))
 
-/** Those following the map's bearing (the compass), told each time it turns. */
-const bearingListeners = new Set<(bearing: number) => void>()
+/** 訂閱地圖方位者（羅盤），每次轉動通知。 */
+const bearingSubscribers = new Set<(bearing: number) => void>()
 
-function tellBearing(bearing: number) {
-  for (const listener of bearingListeners) listener(bearing)
+function broadcastBearing(bearing: number) {
+  for (const subscriber of bearingSubscribers) subscriber(bearing)
 }
 
-/** Follows the map's bearing (degrees clockwise from north): told it now, and each time the map turns.
- * Returns the function that stops it. */
+/** 跟隨地圖方位（由北順時針度數）：即時告知一次，之後每次轉動告知。
+ * 回傳取消訂閱函數。 */
 export function followBearing(listener: (bearing: number) => void): () => void {
-  bearingListeners.add(listener)
-  listener(live?.map.getBearing() ?? 0)
-  return () => bearingListeners.delete(listener)
+  bearingSubscribers.add(listener)
+  listener(session?.glMap.getBearing() ?? 0)
+  return () => bearingSubscribers.delete(listener)
 }
 
-let live: LiveMap | null = null
+// ---------------------------------------------------------------------------
+// 模組級單例與貨車軌跡
+// ---------------------------------------------------------------------------
 
-/** The truck's recent positions, kept from the first map onwards so the camera never starts cold. */
-const samples: TruckSample[] = []
-let collecting = false
+let session: MapSession | null = null
 
-function collectSamples() {
-  if (collecting) return
-  collecting = true
-  const add = (telemetry: Telemetry) => {
-    samples.push({
+/** 貨車近期位置樣本，由第一張地圖起持續收集，鏡頭永不冷啟動。 */
+const truckTrack: TruckSample[] = []
+let trackStarted = false
+
+function startTruckTracking() {
+  if (trackStarted) return
+  trackStarted = true
+  const record = (telemetry: Telemetry) => {
+    truckTrack.push({
       time: performance.now(),
       x: telemetry.x,
       y: telemetry.y,
@@ -233,565 +289,623 @@ function collectSamples() {
       heading: telemetry.heading,
       speed: telemetry.speed,
     })
-    if (samples.length > SAMPLES_KEPT) samples.shift()
+    if (truckTrack.length > TRACK_BUFFER_SIZE) truckTrack.shift()
   }
-  // Where the truck is now: the host only sends telemetry when it changes, so a parked truck may send
-  // nothing more for a long while.
+  // 先補目前位置：host 只在遙測變化時推送，停車後可能長時間無新資料。
   const current = useLive.getState().telemetry
-  if (current) add(current)
+  if (current) record(current)
   useLive.subscribe((state, previous) => {
-    if (state.telemetry && state.telemetry !== previous.telemetry) add(state.telemetry)
+    if (state.telemetry && state.telemetry !== previous.telemetry) record(state.telemetry)
   })
 }
 
-function create(data: MapData, appearance: Appearance): LiveMap {
+// ---------------------------------------------------------------------------
+// 小型共用 helper
+// ---------------------------------------------------------------------------
+
+/** 路線來源的 GeoJSON 資料型別。 */
+type RouteSourceData = Parameters<GeoJSONSource['setData']>[0]
+
+const EMPTY_LINE_DATA: RouteSourceData = { type: 'FeatureCollection', features: [] }
+
+/** 遊戲座標折線轉經緯度折線。 */
+function lngLatLine(line: Point[]): [number, number][] {
+  return line.map(([x, z]) => toLngLat(x, z))
+}
+
+/** 多段折線組成一個 MultiLineString 資料（無段則空集合）。 */
+function multiLineData(lines: Point[][]): RouteSourceData {
+  if (lines.length === 0) return EMPTY_LINE_DATA
+  return {
+    type: 'Feature',
+    properties: {},
+    geometry: { type: 'MultiLineString', coordinates: lines.map(lngLatLine) },
+  }
+}
+
+/** 一段折線組成一個 LineString feature，附自訂屬性。 */
+function lineFeature(line: Point[], properties: Record<string, unknown>) {
+  return {
+    type: 'Feature' as const,
+    properties,
+    geometry: { type: 'LineString' as const, coordinates: lngLatLine(line) },
+  }
+}
+
+/** 地圖目前姿態（中心／縮放／方位／傾角）。 */
+function currentPose(glMap: maplibregl.Map): CameraPose {
+  return {
+    center: glMap.getCenter().toArray() as [number, number],
+    zoom: glMap.getZoom(),
+    bearing: glMap.getBearing(),
+    pitch: glMap.getPitch(),
+  }
+}
+
+/** 羅盤方位（度）的地面單位向量（x 東、z 南）。 */
+function headingVector(bearing: number): Point {
+  const radians = (bearing * Math.PI) / 180
+  return [Math.sin(radians), -Math.cos(radians)]
+}
+
+/** 內嵌 SVG 的標記（貨車箭頭／終點旗）。 */
+function svgMarker(className: string, svg: string, rotationAlignment: 'map' | 'viewport'): maplibregl.Marker {
   const element = document.createElement('div')
-  element.className = 'road-map'
+  element.className = className
+  element.innerHTML = svg
+  return new maplibregl.Marker({ element, pitchAlignment: 'viewport', rotationAlignment })
+}
+
+// ---------------------------------------------------------------------------
+// 建立地圖
+// ---------------------------------------------------------------------------
+
+function buildSession(mapData: MapData, appearance: Appearance): MapSession {
+  const containerEl = document.createElement('div')
+  containerEl.className = 'road-map'
   addSeaProtocol(maplibregl)
-  const map = new maplibregl.Map({
-    container: element,
-    style: mapStyle(appearance, data),
-    center: data.centre,
+  const glMap = new maplibregl.Map({
+    container: containerEl,
+    style: mapStyle(appearance, mapData),
+    center: mapData.centre,
     zoom: 15,
-    pitch: PITCH,
+    pitch: CHASE_TILT_DEG,
     maxPitch: 70,
-    minZoom: MIN_ZOOM,
-    maxZoom: MAX_ZOOM,
-    maxBounds: cameraBounds(data),
-    // Gestures are switched on only where the map can be moved (setInteractive).
+    minZoom: ZOOM_FLOOR,
+    maxZoom: ZOOM_CEILING,
+    maxBounds: cameraBounds(mapData),
+    // 手勢只在可移動地圖的畫面開啟（applyInteractivity）。
     interactive: false,
-    // Turning (right-drag) keeps the tilt.
+    // 右鍵旋轉時保持傾角。
     pitchWithRotate: false,
     attributionControl: false,
     fadeDuration: 0,
     canvasContextAttributes: { antialias: true },
   })
 
-  // Added to the map when in range and clear of more important names (showLabels). Each says what
-  // labelLines gives: the name in the player's language, under the place's own where that's in another
-  // script.
-  const measure = document.createElement('canvas').getContext('2d')
+  // 地名：按人口重要性排序，入鏡且不與更重要地名重疊才顯示（placePlaceNames）。
+  // 每個地名兩行：玩家語言名，若原名屬另一文字系統則副行顯示原名（labelLines）。
+  const measureContext = document.createElement('canvas').getContext('2d')
   const fontFamily = getComputedStyle(document.body).fontFamily
-  const font = (size: number) => `600 ${size}px ${fontFamily}`
-  const textWidth = (text: string, size: number) => {
-    if (!measure) return text.length * size * 0.6
-    measure.font = font(size)
-    return measure.measureText(text).width
+  const fontFor = (size: number) => `600 ${size}px ${fontFamily}`
+  const textWidthPx = (text: string, size: number) => {
+    if (!measureContext) return text.length * size * 0.6
+    measureContext.font = fontFor(size)
+    return measureContext.measureText(text).width
   }
-  const lines = [...data.labels]
+  const nameLines = [...mapData.labels]
     .sort((a, b) => b.population - a.population)
     .map((label) => ({ label, ...labelLines(label.name, label.localized) }))
-  const measured = ({ first, second }: { first: string; second: string | null }) => {
-    const [size, secondSize] = [LABEL_SIZE * nameScale(), LABEL_SECOND_SIZE * nameScale()]
+  const measureName = ({ first, second }: { first: string; second: string | null }) => {
+    const [size, secondSize] = [PLACE_NAME_PX * currentNameScale(), PLACE_SUBNAME_PX * currentNameScale()]
     return {
-      width: Math.max(textWidth(first, size), second ? textWidth(second, secondSize) : 0) + LABEL_HALO * 2,
-      height: (size + (second ? secondSize : 0)) * 1.2 + LABEL_HALO * 2,
+      width: Math.max(textWidthPx(first, size), second ? textWidthPx(second, secondSize) : 0) + PLACE_NAME_HALO_PX * 2,
+      height: (size + (second ? secondSize : 0)) * 1.2 + PLACE_NAME_HALO_PX * 2,
     }
   }
-  const labels = lines.map(({ label, first, second }) => {
+  const placeNames: PlaceNameEntry[] = nameLines.map(({ label, first, second }) => {
     const element = document.createElement('div')
     element.className = `map-label map-label-${label.kind}`
-    const line = (text: string, className: string) => {
+    const addLine = (text: string, className: string) => {
       const span = document.createElement('span')
       span.className = className
       span.textContent = text
       element.append(span)
     }
-    line(first, 'map-label-first')
-    if (second) line(second, 'map-label-second')
+    addLine(first, 'map-label-first')
+    if (second) addLine(second, 'map-label-second')
     const marker = new maplibregl.Marker({ element, pitchAlignment: 'viewport', rotationAlignment: 'viewport' })
-    return { marker: marker.setLngLat(label.at), at: label.at, ...measured({ first, second }) }
+    return { marker: marker.setLngLat(label.at), at: label.at, ...measureName({ first, second }) }
   })
-  // Measured again once the type for every name is in: the fonts for other scripts load only when a page
-  // first needs them, and until then the sizes are a fallback font's.
-  const allText = lines.map(({ first, second }) => `${first} ${second ?? ''}`).join(' ')
-  Promise.all([document.fonts.load(font(LABEL_SIZE), allText), document.fonts.load(font(LABEL_SECOND_SIZE), allText)])
+  // 所有地名字體載入後重測：其他文字系統的字體要到頁面首次需要才載入，
+  // 此前尺寸是後備字體的。
+  const allNameText = nameLines.map(({ first, second }) => `${first} ${second ?? ''}`).join(' ')
+  Promise.all([
+    document.fonts.load(fontFor(PLACE_NAME_PX), allNameText),
+    document.fonts.load(fontFor(PLACE_SUBNAME_PX), allNameText),
+  ])
     .then(() => {
-      lines.forEach((line, index) => Object.assign(labels[index], measured(line)))
-      created.labelsPlacedFor = null
+      nameLines.forEach((line, index) => Object.assign(placeNames[index], measureName(line)))
+      created.labelsPlacedKey = null
     })
     .catch(() => {})
 
-  const puckElement = document.createElement('div')
-  puckElement.className = 'map-puck'
-  puckElement.innerHTML =
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5 18 19l-6-3.2L6 19Z" fill="currentColor"/></svg>'
-  const puck = new maplibregl.Marker({ element: puckElement, pitchAlignment: 'viewport', rotationAlignment: 'map' })
-  const destinationElement = document.createElement('div')
-  destinationElement.className = 'map-destination'
-  destinationElement.innerHTML =
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 21V4.2c3.6-1.9 6.6 1.6 11 0v8.6c-4.4 1.6-7.4-1.9-11 0" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>'
-  const destination = new maplibregl.Marker({
-    element: destinationElement,
-    pitchAlignment: 'viewport',
-    rotationAlignment: 'viewport',
-  })
+  const truckMarker = svgMarker(
+    'map-puck',
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5 18 19l-6-3.2L6 19Z" fill="currentColor"/></svg>',
+    'map',
+  )
+  const finishMarker = svgMarker(
+    'map-destination',
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 21V4.2c3.6-1.9 6.6 1.6 11 0v8.6c-4.4 1.6-7.4-1.9-11 0" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>',
+    'viewport',
+  )
 
-  const raised = data.raised ? raisedRoads(map, data.raised, () => created.painted) : null
-  raised?.setShown(useCabin.getState().mapRoads)
-  const meshes = data.meshes ? buildingMeshes(map, data.meshes, () => created.painted) : null
-  meshes?.setShown(useCabin.getState().mapBuildings)
-  const created: LiveMap = {
-    data,
-    map,
-    element,
-    raised,
-    meshes,
-    puckHeight: 0,
-    puck,
-    destination,
-    turnArrowShown: '',
-    turnArrowZoom: -1,
-    routeShown: null,
-    progress: null,
-    canopies: { hidden: '', at: -Infinity },
-    labels,
-    wanted: appearance,
-    painted: appearance,
-    garagesShown: null,
-    playersShown: 0,
-    playersDrawn: 0,
-    viewTold: 0,
-    ahead: null,
-    aheadTold: 0,
-    aheadShown: null,
-    camera: null,
-    mode: 'follow',
-    interactive: false,
-    pressed: false,
-    touched: 0,
-    overview: false,
-    offeredPick: null,
-    zoomOffset: 0,
-    browsedFrom: 0,
-    glide: null,
-    northUp: false,
-    labelsPlacedFor: null,
-    kept: '',
-    keptAt: 0,
+  const raisedRoadLayer = mapData.raised ? raisedRoads(glMap, mapData.raised, () => created.paintedAppearance) : null
+  raisedRoadLayer?.setShown(useCabin.getState().mapRoads)
+  const buildingMeshLayer = mapData.meshes
+    ? buildingMeshes(glMap, mapData.meshes, () => created.paintedAppearance)
+    : null
+  buildingMeshLayer?.setShown(useCabin.getState().mapBuildings)
+
+  const created: MapSession = {
+    mapData,
+    glMap,
+    containerEl,
+    raisedRoadLayer,
+    buildingMeshLayer,
+    truckLiftM: 0,
+    truckMarker,
+    finishMarker,
+    arrowKeyShown: '',
+    arrowZoomShown: -1,
+    drawnRoute: null,
+    routeProgress: null,
+    canopyState: { hiddenKey: '', checkedAt: -Infinity },
+    placeNames,
+    wantedAppearance: appearance,
+    paintedAppearance: appearance,
+    garagesKeyShown: null,
+    playersDrawnCount: 0,
+    playersDrawnAt: 0,
+    viewReportedAt: 0,
+    aheadLine: null,
+    aheadComputedAt: 0,
+    aheadTrafficShown: null,
+    dampedCamera: null,
+    cameraMode: 'follow',
+    canInteract: false,
+    pointerDown: false,
+    lastTouchedAt: 0,
+    showingOffered: false,
+    onOfferedPick: null,
+    followZoomOffset: 0,
+    browseStartZoom: 0,
+    returnGlide: null,
+    northUpMode: false,
+    labelsPlacedKey: null,
+    savedViewKey: '',
+    savedViewCheckedAt: 0,
   }
-  // Place icons are drawn when the map first needs each (placeIcons.ts), and again once the type for their
-  // names is in.
-  map.on('styleimagemissing', ({ id }: { id: string }) => {
+
+  // 地點圖示在地圖首次需要時才繪製（placeIcons.ts），字體就緒後再繪一次。
+  glMap.on('styleimagemissing', ({ id }: { id: string }) => {
     const pixelRatio = window.devicePixelRatio || 1
-    if (id === NO_ENTRY_ICON && !map.hasImage(id)) {
-      map.addImage(id, drawNoEntry(pixelRatio), { pixelRatio })
+    if (id === NO_ENTRY_ICON && !glMap.hasImage(id)) {
+      glMap.addImage(id, drawNoEntry(pixelRatio), { pixelRatio })
       return
     }
     const icon = parsePlaceIcon(id)
-    if (!icon || map.hasImage(id)) return
-    map.addImage(id, drawPlaceIcon(icon.kind, icon.name, created.painted, pixelRatio, fontFamily, nameScale()), {
-      pixelRatio,
-    })
+    if (!icon || glMap.hasImage(id)) return
+    glMap.addImage(
+      id,
+      drawPlaceIcon(icon.kind, icon.name, created.paintedAppearance, pixelRatio, fontFamily, currentNameScale()),
+      { pixelRatio },
+    )
   })
-  document.fonts.ready.then(() => redrawPlaceIcons(created)).catch(() => {})
-  // The player's text size changed: once it has settled (a drag along the slider passes several), the names
-  // measured again for where they fit, and the places' images let go of. Drawn anew at the new size only as the
-  // tiles laid out again ask for them (styleimagemissing, above): the map keeps every place it has shown, and
-  // drawing them all again (some 2 ms each) held the cab up for a second at each step.
-  let resized: ReturnType<typeof setTimeout> | undefined
-  stopTextSize?.()
-  stopTextSize = useCabin.subscribe((state, before) => {
+  document.fonts.ready.then(() => refreshPlaceIcons(created)).catch(() => {})
+
+  // 駕駛室設定變化：立體建築／道路開關即時套用；文字大小停定後地名重測、
+  // 地點圖示放棄舊圖，待磚塊重新排版時按新尺寸逐個重繪（styleimagemissing）。
+  // 一次全重繪（每個約 2 毫秒、地圖記住所有顯示過的地點）會令駕駛室卡頓一秒。
+  let textResizeTimer: ReturnType<typeof setTimeout> | undefined
+  unsubscribeCabin?.()
+  unsubscribeCabin = useCabin.subscribe((state, before) => {
     if (state.mapBuildings !== before.mapBuildings) {
-      showBuildings(map)
-      meshes?.setShown(state.mapBuildings)
+      applyBuildingVisibility(glMap)
+      buildingMeshLayer?.setShown(state.mapBuildings)
     }
-    if (state.mapRoads !== before.mapRoads) raised?.setShown(state.mapRoads)
+    if (state.mapRoads !== before.mapRoads) raisedRoadLayer?.setShown(state.mapRoads)
     if (state.textSize === before.textSize) return
-    clearTimeout(resized)
-    resized = setTimeout(() => {
-      lines.forEach((line, index) => Object.assign(labels[index], measured(line)))
-      created.labelsPlacedFor = null
-      for (const id of map.listImages()) {
-        if (parsePlaceIcon(id)?.name) map.removeImage(id)
+    clearTimeout(textResizeTimer)
+    textResizeTimer = setTimeout(() => {
+      nameLines.forEach((line, index) => Object.assign(placeNames[index], measureName(line)))
+      created.labelsPlacedKey = null
+      for (const id of glMap.listImages()) {
+        if (parsePlaceIcon(id)?.name) glMap.removeImage(id)
       }
-    }, TEXT_SIZE_SETTLE_MS)
+    }, TEXT_SCALE_SETTLE_MS)
   })
-  map.once('style.load', () => showBuildings(map))
-  listen(created)
-  restoreView(created)
+  glMap.once('style.load', () => applyBuildingVisibility(glMap))
+  wirePointerInput(created)
+  restoreSavedView(created)
   return created
 }
 
-/** The map's buildings raised or flat, as the player has it (the companion's Map page). */
-function showBuildings(map: maplibregl.Map) {
-  if (!map.getLayer(BUILDING_LAYER) || !map.getLayer(BUILDING_FLAT_LAYER)) return
+/** 建築立體／平面顯示按玩家設定（同伴程式地圖頁開關）。 */
+function applyBuildingVisibility(glMap: maplibregl.Map) {
+  if (!glMap.getLayer(BUILDING_LAYER) || !glMap.getLayer(BUILDING_FLAT_LAYER)) return
   const raised = useCabin.getState().mapBuildings
-  map.setLayoutProperty(BUILDING_LAYER, 'visibility', raised ? 'visible' : 'none')
-  map.setLayoutProperty(BUILDING_FLAT_LAYER, 'visibility', raised ? 'none' : 'visible')
+  glMap.setLayoutProperty(BUILDING_LAYER, 'visibility', raised ? 'visible' : 'none')
+  glMap.setLayoutProperty(BUILDING_FLAT_LAYER, 'visibility', raised ? 'none' : 'visible')
 }
 
-/** How often the view is looked at to be kept, ms. */
-const KEEP_EVERY_MS = 500
+/** 地點圖示按目前外觀（名稱顏色）與字體重繪。 */
+function refreshPlaceIcons({ glMap, paintedAppearance }: MapSession) {
+  const pixelRatio = window.devicePixelRatio || 1
+  const fontFamily = getComputedStyle(document.body).fontFamily
+  for (const id of glMap.listImages()) {
+    const icon = parsePlaceIcon(id)
+    if (icon?.name) {
+      glMap.updateImage(
+        id,
+        drawPlaceIcon(icon.kind, icon.name, paintedAppearance, pixelRatio, fontFamily, currentNameScale()),
+      )
+    }
+  }
+}
 
-/** The view the player left the map in, kept from before (a hot reload, a reload, a restart): their
- * follow zoom, and where they'd browsed to (with the full while to look again before it glides back). */
-function restoreView(target: LiveMap) {
+// ---------------------------------------------------------------------------
+// 視角保存與還原
+// ---------------------------------------------------------------------------
+
+/** 還原玩家上次離開地圖的視角（熱更新／重載／重啟）：跟隨縮放偏移，及
+ * 瀏覽位置（連同完整的自動回正等待時間）。 */
+function restoreSavedView(target: MapSession) {
   const saved = loadView()
   if (!saved) return
-  target.zoomOffset = clampZoomOffset(saved.zoomOffset)
+  target.followZoomOffset = clampZoomOffset(saved.zoomOffset)
   if (saved.browse) {
     const { center, zoom, bearing, pitch, from } = saved.browse
-    target.map.jumpTo({ center, zoom, bearing, pitch })
-    browse(target)
-    target.browsedFrom = from
+    target.glMap.jumpTo({ center, zoom, bearing, pitch })
+    enterBrowse(target)
+    target.browseStartZoom = from
   }
-  target.kept = JSON.stringify(viewOf(target))
+  target.savedViewKey = JSON.stringify(snapshotView(target))
 }
 
-/** Keeps the view, now and then, when it has changed. */
-function keepView(target: LiveMap, now: number) {
-  if (now - target.keptAt < KEEP_EVERY_MS) return
-  target.keptAt = now
-  const view = JSON.stringify(viewOf(target))
-  if (view === target.kept) return
-  target.kept = view
+/** 視角有變時定期保存。 */
+function maybeSaveView(target: MapSession, now: number) {
+  if (now - target.savedViewCheckedAt < VIEW_SAVE_CHECK_MS) return
+  target.savedViewCheckedAt = now
+  const view = JSON.stringify(snapshotView(target))
+  if (view === target.savedViewKey) return
+  target.savedViewKey = view
   saveView(JSON.parse(view) as SavedView)
 }
 
-function viewOf({ map, mode, zoomOffset, browsedFrom }: LiveMap): SavedView {
+function snapshotView({ glMap, cameraMode, followZoomOffset, browseStartZoom }: MapSession): SavedView {
   const browse =
-    mode === 'browse'
+    cameraMode === 'browse'
       ? {
-          center: map.getCenter().toArray() as [number, number],
-          zoom: map.getZoom(),
-          bearing: map.getBearing(),
-          pitch: map.getPitch(),
-          from: browsedFrom,
+          center: glMap.getCenter().toArray() as [number, number],
+          zoom: glMap.getZoom(),
+          bearing: glMap.getBearing(),
+          pitch: glMap.getPitch(),
+          from: browseStartZoom,
         }
       : null
-  return { zoomOffset, browse }
+  return { zoomOffset: followZoomOffset, browse }
 }
 
-/** The player's hands on the map. */
-function listen(target: LiveMap) {
-  const { map } = target
-  const canvas = map.getCanvasContainer()
+// ---------------------------------------------------------------------------
+// 玩家操作：拖動／旋轉／點按／滾輪，及瀏覽—跟隨切換
+// ---------------------------------------------------------------------------
+
+function wirePointerInput(target: MapSession) {
+  const { glMap } = target
+  const canvas = glMap.getCanvasContainer()
   canvas.addEventListener('mousedown', () => {
-    if (!target.interactive) return
-    target.pressed = true
-    target.touched = performance.now()
+    if (!target.canInteract) return
+    target.pointerDown = true
+    target.lastTouchedAt = performance.now()
   })
   window.addEventListener('mouseup', () => {
-    target.pressed = false
+    target.pointerDown = false
   })
-  // Dragging or turning it leaves the truck behind.
-  const leave = (event: { originalEvent?: unknown }) => {
-    if (event.originalEvent && target.interactive) browse(target)
+  // 拖動或旋轉即離開貨車進入瀏覽。
+  const leaveTruck = (event: { originalEvent?: unknown }) => {
+    if (event.originalEvent && target.canInteract) enterBrowse(target)
   }
-  map.on('dragstart', leave)
-  map.on('rotatestart', leave)
-  // The compass (MapControls.tsx) turns with the map.
-  map.on('rotate', () => tellBearing(map.getBearing()))
-  // A route offered tapped (Directions): picked, as its row on the card is.
-  map.on('click', (event) => {
-    if (target.interactive && target.offeredPick) pickOffered(target, event.point, target.offeredPick)
+  glMap.on('dragstart', leaveTruck)
+  glMap.on('rotatestart', leaveTruck)
+  // 羅盤（MapControls.tsx）隨地圖轉動。
+  glMap.on('rotate', () => broadcastBearing(glMap.getBearing()))
+  // 點按候選路線（Directions）：與點卡片該行同效。
+  glMap.on('click', (event) => {
+    if (target.canInteract && target.onOfferedPick) handleOfferedTap(target, event.point, target.onOfferedPick)
   })
-  map.on('move', (event) => {
-    if (event.originalEvent) target.touched = performance.now()
+  glMap.on('move', (event) => {
+    if (event.originalEvent) target.lastTouchedAt = performance.now()
   })
-  // The wheel, while following: closer or further, still following. (Browsing, MapLibre zooms.)
+  // 跟隨時滾輪：拉近／推遠仍跟隨；瀏覽時由 MapLibre 自己縮放。
   canvas.addEventListener(
     'wheel',
     (event) => {
-      if (!target.interactive) return
-      target.touched = performance.now()
-      if (target.mode !== 'browse') {
-        target.zoomOffset = clampZoomOffset(target.zoomOffset - (event.deltaY / 120) * WHEEL_ZOOM)
+      if (!target.canInteract) return
+      target.lastTouchedAt = performance.now()
+      if (target.cameraMode !== 'browse') {
+        target.followZoomOffset = clampZoomOffset(target.followZoomOffset - (event.deltaY / 120) * WHEEL_STEP_ZOOM)
       }
     },
     { passive: true },
   )
 }
 
-function browse(target: LiveMap) {
-  // Measured from here (a glide back cut short may have moved the zoom already: that's no choice).
-  target.browsedFrom = target.map.getZoom()
-  target.mode = 'browse'
-  target.glide = null
-  target.touched = performance.now()
-  // Browsing, the wheel zooms around the cursor, like any desktop map.
-  target.map.scrollZoom.enable()
+function enterBrowse(target: MapSession) {
+  // 由此刻量起（滑翔中途被打斷可能已改變縮放，那不是玩家選擇）。
+  target.browseStartZoom = target.glMap.getZoom()
+  target.cameraMode = 'browse'
+  target.returnGlide = null
+  target.lastTouchedAt = performance.now()
+  // 瀏覽時滾輪圍繞游標縮放，如一般桌面地圖。
+  target.glMap.scrollZoom.enable()
   useMapBrowsing.setState({ browsing: true })
 }
 
-function follow(target: LiveMap) {
-  target.mode = 'follow'
-  target.glide = null
-  target.map.scrollZoom.disable()
-  // North up, the arrow stays: it brings the chase view back.
-  useMapBrowsing.setState({ browsing: target.northUp })
+function enterFollow(target: MapSession) {
+  target.cameraMode = 'follow'
+  target.returnGlide = null
+  target.glMap.scrollZoom.disable()
+  // 北向上時回正箭頭保留：它負責切回追隨視角。
+  useMapBrowsing.setState({ browsing: target.northUpMode })
 }
 
-/** Switches the gestures for the screen showing the map: the Maps app moves it, the Dashboard doesn't. */
-function setInteractive(target: LiveMap, interactive: boolean) {
-  target.interactive = interactive
-  const { map } = target
-  for (const handler of [map.dragPan, map.dragRotate]) {
+/** 按顯示畫面切換手勢：地圖 app 可移動，儀表板不可。 */
+function applyInteractivity(target: MapSession, interactive: boolean) {
+  target.canInteract = interactive
+  const { glMap } = target
+  for (const handler of [glMap.dragPan, glMap.dragRotate]) {
     if (interactive) handler.enable()
     else handler.disable()
   }
   if (!interactive) {
-    target.pressed = false
-    follow(target)
-    // Straight onto the truck.
-    target.camera = null
+    target.pointerDown = false
+    enterFollow(target)
+    // 直接貼上貨車，不由舊鏡頭位置緩入。
+    target.dampedCamera = null
   }
 }
 
-/**
- * Restyles the map to the wanted appearance, if it isn't already. Called every frame: until the style
- * itself has loaded, MapLibre refuses paint changes, and the next frame tries again. (Its "is the style
- * loaded" check also waits for every tile, which never settles while driving: a switch made then was lost.)
- */
-function syncAppearance(target: LiveMap) {
-  if (target.painted === target.wanted) return
+// ---------------------------------------------------------------------------
+// 每幀同步：外觀與自有車庫（樣式未載入完則下幀重試）
+// ---------------------------------------------------------------------------
+
+/** 把地圖重塗至想要的外觀（未塗才做）。逐幀呼叫：樣式本身未載入完時
+ * MapLibre 拒絕改 paint，下幀再試。（其「樣式已載入」檢查還等所有磚塊，
+ * 行駛中永不安定，期間的切換曾因此遺失。） */
+function applyAppearance(target: MapSession) {
+  if (target.paintedAppearance === target.wantedAppearance) return
   try {
-    for (const { layer, property, value } of paintFor(target.wanted, Boolean(target.map.getSource(SURFACE_SOURCE)))) {
-      target.map.setPaintProperty(layer, property, value)
+    const hasSurface = Boolean(target.glMap.getSource(SURFACE_SOURCE))
+    for (const { layer, property, value } of paintFor(target.wantedAppearance, hasSurface)) {
+      target.glMap.setPaintProperty(layer, property, value)
     }
-    target.painted = target.wanted
-    // Names' colours follow the appearance.
-    redrawPlaceIcons(target)
+    target.paintedAppearance = target.wantedAppearance
+    // 地名顏色跟隨外觀。
+    refreshPlaceIcons(target)
   } catch {
-    // The style is still loading.
+    // 樣式仍在載入。
   }
 }
 
-/** Shows the player's own garages as theirs (the host reads them from their save), once they change.
- * Like the appearance, retried each frame until the style has loaded. */
-function syncGarages(target: LiveMap) {
+/** 自有車庫城市在地點圖示上標示為玩家的（host 由存檔讀取），有變才套用；
+ * 與外觀同理，樣式載入前逐幀重試。 */
+function applyOwnedGarages(target: MapSession) {
   const owned = useLive.getState().ownedGarages
   const key = owned.join(',')
-  if (target.garagesShown === key) return
+  if (target.garagesKeyShown === key) return
   try {
-    for (const { layer, value } of placeImagesFor(owned)) target.map.setLayoutProperty(layer, 'icon-image', value)
-    target.garagesShown = key
+    for (const { layer, value } of placeImagesFor(owned)) {
+      target.glMap.setLayoutProperty(layer, 'icon-image', value)
+    }
+    target.garagesKeyShown = key
   } catch {
-    // The style is still loading.
+    // 樣式仍在載入。
   }
 }
 
-/** How often (ms) the part of the map shown is told TruckersMP's reader, and the other players drawn. */
-const VIEW_TOLD_EVERY = 500
-const PLAYERS_DRAWN_EVERY = 33
-/** How far behind the feed's clock (s) the further trucks are drawn: between places it has given, never
- * guessing ahead (guessing ahead went back and forth: owner 2026-10-21). Read every 3 s (truckersmp.ts), each
- * truck's newest place is up to 3 s older than the read, and the feed lags a second or two: 5 s keeps one
- * place ahead to slide to. */
-const PLAYERS_BEHIND = 5
-/** How far (m) round its centre the part of the map shown reaches at most (tilted, it sees to the horizon). */
-const VIEW_REACH = 20000
+// ---------------------------------------------------------------------------
+// TruckersMP：其他玩家與路線交通
+// ---------------------------------------------------------------------------
 
-/** The part of the map shown (the game's x and z), at most [`VIEW_REACH`] round its centre. */
-function viewArea(map: maplibregl.Map): Area {
-  const bounds = map.getBounds()
+/** 目前顯示範圍（遊戲 x／z 座標），中心四周最多 VIEW_REACH_M。 */
+function visibleGameArea(glMap: maplibregl.Map): Area {
+  const bounds = glMap.getBounds()
   const [x0, z0] = fromLngLat(bounds.getWest(), bounds.getNorth())
   const [x1, z1] = fromLngLat(bounds.getEast(), bounds.getSouth())
-  const [cx, cz] = fromLngLat(map.getCenter().lng, map.getCenter().lat)
+  const [cx, cz] = fromLngLat(glMap.getCenter().lng, glMap.getCenter().lat)
   return [
-    Math.max(Math.min(x0, x1), cx - VIEW_REACH),
-    Math.max(Math.min(z0, z1), cz - VIEW_REACH),
-    Math.min(Math.max(x0, x1), cx + VIEW_REACH),
-    Math.min(Math.max(z0, z1), cz + VIEW_REACH),
+    Math.max(Math.min(x0, x1), cx - VIEW_REACH_M),
+    Math.max(Math.min(z0, z1), cz - VIEW_REACH_M),
+    Math.min(Math.max(x0, x1), cx + VIEW_REACH_M),
+    Math.min(Math.max(z0, z1), cz + VIEW_REACH_M),
   ]
 }
 
-/** Draws TruckersMP's other players smoothly (owner 2026-10-21): those around the player where TruckersMP's
- * SDK has them now (the plugin's, as the game draws them); the rest each where it was [`PLAYERS_BEHIND`]
- * seconds ago on the feed's clock, between the places the feed gave it (truckersmp.ts). Tells the reader the
- * part of the map shown (none: nothing is read for it). */
-function syncPlayers(target: LiveMap, now: number) {
-  if (now - target.viewTold >= VIEW_TOLD_EVERY) {
-    target.viewTold = now
-    setMapView(hosts.length > 0 ? viewArea(target.map) : null)
+/** 平滑繪製 TruckersMP 其他玩家：身邊的用 SDK 即時位置（插件給的，如遊戲
+ * 本身所畫）；其餘按 feed 時鐘延後 PLAYERS_LAG_S 秒，在 feed 給的位置之間
+ * 滑動。同時把顯示範圍告訴讀取器（無畫面顯示時告訴它不用讀）。 */
+function drawOtherPlayers(target: MapSession, now: number) {
+  if (now - target.viewReportedAt >= VIEW_REPORT_MS) {
+    target.viewReportedAt = now
+    setMapView(hostStack.length > 0 ? visibleGameArea(target.glMap) : null)
   }
   const { tracks, clock } = useTruckersMp.getState()
   const around = useLive.getState().nearby?.players ?? []
-  if (hosts.length === 0 || now - target.playersDrawn < PLAYERS_DRAWN_EVERY) return
-  // None to draw, and none drawn: nothing to do.
-  if (tracks.size === 0 && around.length === 0 && target.playersShown === 0) return
-  const source = target.map.getSource<GeoJSONSource>(PLAYERS_SOURCE)
-  // The style still loading: next frame.
+  if (hostStack.length === 0 || now - target.playersDrawnAt < PLAYERS_REDRAW_MS) return
+  // 無可畫、亦未畫過：無事可做。
+  if (tracks.size === 0 && around.length === 0 && target.playersDrawnCount === 0) return
+  const source = target.glMap.getSource<GeoJSONSource>(PLAYERS_SOURCE)
+  // 樣式仍在載入：下幀再畫。
   if (!source) return
-  target.playersDrawn = now
-  const point = (x: number, z: number) => ({
+  target.playersDrawnAt = now
+  const pointFeature = (x: number, z: number) => ({
     type: 'Feature' as const,
     properties: {},
     geometry: { type: 'Point' as const, coordinates: toLngLat(x, z) },
   })
-  // Around the player, as the SDK has them; the feed's own place for them left out.
-  const close = new Set(around.map(([id]) => id))
-  const t = now / 1000 + (clock ?? 0) - PLAYERS_BEHIND
+  // 身邊玩家按 SDK 位置畫，feed 對他們的位置略去，避免重複。
+  const closeIds = new Set(around.map(([id]) => id))
+  const feedTime = now / 1000 + (clock ?? 0) - PLAYERS_LAG_S
   const features = [
-    ...around.map(([, x, z]) => point(x, z)),
-    ...[...tracks].filter(([id]) => !close.has(id)).map(([, samples]) => point(...trackAt(samples, t))),
+    ...around.map(([, x, z]) => pointFeature(x, z)),
+    ...[...tracks]
+      .filter(([id]) => !closeIds.has(id))
+      .map(([, samples]) => pointFeature(...trackAt(samples, feedTime))),
   ]
-  target.playersShown = features.length
+  target.playersDrawnCount = features.length
   source.setData({ type: 'FeatureCollection', features })
 }
 
-/** How far ahead along the route driven (m, the world's own: about 20 minutes' drive) its traffic is shown. */
-const TRAFFIC_AHEAD = 25000
-/** How often (ms) the route ahead is worked out again, for its traffic. */
-const AHEAD_EVERY = 2000
-/** How far off a raised road's height the truck can be and still be on it, m: less than a road under it is. */
-const TRUCK_ON_SURFACE = 3
-/** How quickly the puck goes up to and down from a raised road, ms. */
-const PUCK_RISE_MS = 200
-
-/** Under TruckersMP, driving a route: the traffic on the route ahead, over its blue line (owner 2026-10-21),
- * from the trucks along it (truckersmp.ts reads its corridor). While routes are offered, theirs is shown
- * instead (Destinations.tsx). */
-function syncRouteTraffic(target: LiveMap, now: number) {
-  if (target.overview) return
-  const shown = target.routeShown
-  const progress = target.progress
-  if (!useLive.getState().truckersmp || !shown?.route || !progress) {
-    if (target.ahead) {
-      target.ahead = null
-      target.aheadShown = null
+/** TruckersMP 行駛路線中：路線前方交通狀況疊在藍線上（沿線車輛由
+ * truckersmp.ts 讀走廊）。顯示候選路線期間改顯示候選的交通（Destinations.tsx）。 */
+function updateRouteTraffic(target: MapSession, now: number) {
+  if (target.showingOffered) return
+  const drawn = target.drawnRoute
+  const progress = target.routeProgress
+  if (!useLive.getState().truckersmp || !drawn?.sourceRoute || !progress) {
+    if (target.aheadLine) {
+      target.aheadLine = null
+      target.aheadTrafficShown = null
       setRouteAhead(null)
       showTraffic([])
     }
     return
   }
-  if (!target.ahead || now - target.aheadTold >= AHEAD_EVERY) {
-    target.aheadTold = now
-    target.ahead = routeAhead(shown.spans, progress.span, TRAFFIC_AHEAD)
-    target.aheadShown = null
-    setRouteAhead(corridorOf(target.ahead))
+  if (!target.aheadLine || now - target.aheadComputedAt >= AHEAD_RECOMPUTE_MS) {
+    target.aheadComputedAt = now
+    target.aheadLine = routeAhead(drawn.segments, progress.span, TRAFFIC_LOOKAHEAD_M)
+    target.aheadTrafficShown = null
+    setRouteAhead(corridorOf(target.aheadLine))
   }
   const { aheadAlong } = useTruckersMp.getState()
-  if (aheadAlong !== target.aheadShown) {
-    target.aheadShown = aheadAlong
-    showTraffic(trafficAlong(target.ahead, aheadAlong))
+  if (aheadAlong !== target.aheadTrafficShown) {
+    target.aheadTrafficShown = aheadAlong
+    showTraffic(trafficAlong(target.aheadLine, aheadAlong))
   }
 }
 
-/** Shows the traffic on the route previewed (traffic.ts: TruckersMP's), over it; none to clear it. */
+/** 顯示預覽路線上的交通狀況（traffic.ts，TruckersMP）；傳空陣列清除。 */
 export function showTraffic(stretches: readonly TrafficStretch[]) {
-  const source = live?.map.getSource<GeoJSONSource>(TRAFFIC_SOURCE)
+  const source = session?.glMap.getSource<GeoJSONSource>(TRAFFIC_SOURCE)
   if (!source) return
   source.setData({
     type: 'FeatureCollection',
-    features: stretches
-      .filter(({ line }) => line.length > 1)
-      .map(({ line, level }) => ({
-        type: 'Feature',
-        properties: { level },
-        geometry: { type: 'LineString', coordinates: line.map(([x, z]) => toLngLat(x, z)) },
-      })),
+    features: stretches.filter(({ line }) => line.length > 1).map(({ line, level }) => lineFeature(line, { level })),
   })
 }
 
-/** Draws the place icons the map has again, for its appearance (names' colours) and type. */
-function redrawPlaceIcons({ map, painted }: LiveMap) {
-  const pixelRatio = window.devicePixelRatio || 1
-  const fontFamily = getComputedStyle(document.body).fontFamily
-  for (const id of map.listImages()) {
-    const icon = parsePlaceIcon(id)
-    if (icon?.name) {
-      map.updateImage(id, drawPlaceIcon(icon.kind, icon.name, painted, pixelRatio, fontFamily, nameScale()))
-    }
-  }
-}
+// ---------------------------------------------------------------------------
+// 掛載：地圖在最新顯示它的畫面中，幀迴圈隨之啟停
+// ---------------------------------------------------------------------------
 
-/** The screens showing the map, latest last: it's in the latest, and goes back when that one closes. */
-const hosts: { element: HTMLElement; interactive: boolean }[] = []
-let frame: number | null = null
+/** 顯示地圖的畫面棧，最新在最後：地圖在最新者內，其關閉後回到前一個。 */
+const hostStack: { element: HTMLElement; interactive: boolean }[] = []
+let frameHandle: number | null = null
 
-/**
- * Shows the live map in `host` and follows the truck there (letting the player move it if `interactive`),
- * until the returned function is called (the map then stays alive, ready for the next screen).
- */
+/** 在 host 顯示即時地圖並跟隨貨車（interactive 時玩家可移動），直至呼叫
+ * 回傳的函數（地圖保持存活，供下一個畫面即時開啟）。 */
 export function showLiveMap(
   host: HTMLElement,
   data: MapData,
   appearance: Appearance,
   interactive: boolean,
 ): () => void {
-  collectSamples()
-  if (live?.data !== data) {
-    if (frame !== null) cancelAnimationFrame(frame)
-    frame = null
-    live?.map.remove()
-    live = create(data, appearance)
-    // Development: the map, for inspecting it from the browser's console.
+  startTruckTracking()
+  if (session?.mapData !== data) {
+    if (frameHandle !== null) cancelAnimationFrame(frameHandle)
+    frameHandle = null
+    session?.glMap.remove()
+    session = buildSession(data, appearance)
+    // 開發用：由瀏覽器主控台檢查地圖。
     if (import.meta.env.DEV)
-      Object.assign(window, { westplayMap: live.map, westplayRaised: live.raised, westplayMeshes: live.meshes })
+      Object.assign(window, {
+        westplayMap: session.glMap,
+        westplayRaised: session.raisedRoadLayer,
+        westplayMeshes: session.buildingMeshLayer,
+      })
   }
-  live.wanted = appearance
-  syncAppearance(live)
+  session.wantedAppearance = appearance
+  applyAppearance(session)
   const entry = { element: host, interactive }
-  hosts.push(entry)
-  place()
+  hostStack.push(entry)
+  mountInLatestHost()
   return () => {
-    hosts.splice(hosts.lastIndexOf(entry), 1)
-    place()
+    hostStack.splice(hostStack.lastIndexOf(entry), 1)
+    mountInLatestHost()
   }
 }
 
-/** Puts the map in the latest screen showing it, following the truck while any does. */
-function place() {
-  if (!live) return
-  const current = live
-  const host = hosts.at(-1)
+/** 把地圖放進最新顯示它的畫面；有畫面顯示期間跟隨貨車。 */
+function mountInLatestHost() {
+  if (!session) return
+  const current = session
+  const host = hostStack.at(-1)
   if (!host) {
-    current.element.remove()
-    if (frame !== null) cancelAnimationFrame(frame)
-    frame = null
+    current.containerEl.remove()
+    if (frameHandle !== null) cancelAnimationFrame(frameHandle)
+    frameHandle = null
     return
   }
-  if (current.element.parentElement !== host.element) {
-    host.element.appendChild(current.element)
-    current.map.resize()
-    // Straight onto the truck, without easing in from wherever the camera was.
-    current.camera = null
+  if (current.containerEl.parentElement !== host.element) {
+    host.element.appendChild(current.containerEl)
+    current.glMap.resize()
+    // 直接貼上貨車，不由舊鏡頭位置緩入。
+    current.dampedCamera = null
   }
-  if (current.interactive !== host.interactive) setInteractive(current, host.interactive)
-  if (frame === null) {
-    let lastFrame = performance.now()
+  if (current.canInteract !== host.interactive) applyInteractivity(current, host.interactive)
+  if (frameHandle === null) {
+    let lastFrameAt = performance.now()
     const display = displayClock()
-    frame = requestAnimationFrame(function step(now) {
-      frame = requestAnimationFrame(step)
-      // On every display frame, or evenly every few on a fast one (frameCap.ts): each frame drawn here redraws every
-      // 3D building in view (a player's log, 2026-10-27: the cab page's share up to 4x in towns), and the host hands
-      // the game a new one in each of its 60 a second only if they come evenly and more often than that.
+    frameHandle = requestAnimationFrame(function step(now) {
+      frameHandle = requestAnimationFrame(step)
+      // 每個顯示幀畫，或在高刷新螢幕上均勻隔幾幀畫（frameCap.ts）：此處每幀
+      // 都重畫視野內全部立體建築（玩家日誌 2026-10-27：市鎮內駕駛室頁佔用
+      // 達 4 倍），而 host 每秒 60 幀交給遊戲的畫面，須來得均勻且密於 60。
       const frameMs = display.tick(now)
-      if (!mapFrameDue(now, lastFrame, frameMs)) return
-      const dt = Math.min(now - lastFrame, 100)
-      lastFrame = now
-      syncAppearance(current)
-      syncGarages(current)
-      syncPlayers(current, now)
-      syncRouteTraffic(current, now)
-      syncRoute(current, now)
-      syncCanopies(current, now)
-      current.raised?.update(now)
-      current.meshes?.update(now)
-      updateCamera(current, now, dt)
-      showLabels(current)
-      keepView(current, now)
+      if (!mapFrameDue(now, lastFrameAt, frameMs)) return
+      const dt = Math.min(now - lastFrameAt, 100)
+      lastFrameAt = now
+      applyAppearance(current)
+      applyOwnedGarages(current)
+      drawOtherPlayers(current, now)
+      updateRouteTraffic(current, now)
+      updateRouteDrawing(current, now)
+      updateCanopyHiding(current, now)
+      current.raisedRoadLayer?.update(now)
+      current.buildingMeshLayer?.update(now)
+      stepCamera(current, now, dt)
+      placePlaceNames(current)
+      maybeSaveView(current, now)
     })
   }
 }
 
-/** How near a tap (px) picks a route offered: a finger's width either side of its line. */
-const OFFERED_TAP = 16
-/** The layers the routes offered are drawn in (style.ts). */
-const OFFERED_LAYERS = ['offered-picked', 'offered-picked-casing', 'offered', 'offered-casing']
+// ---------------------------------------------------------------------------
+// 候選路線（出發前選擇）
+// ---------------------------------------------------------------------------
 
-/** Picks the route offered whose line is under `point`: where the one picked runs too (a road they share), it
- * stays picked. */
-function pickOffered(target: LiveMap, point: { x: number; y: number }, pick: (index: number) => void) {
-  const { map } = target
-  const layers = OFFERED_LAYERS.filter((id) => map.getLayer(id))
+/** 點按候選路線：挑 point 下方的那條；已選中者亦經此處（共用路段）時
+ * 保持已選中。 */
+function handleOfferedTap(target: MapSession, point: { x: number; y: number }, pick: (index: number) => void) {
+  const { glMap } = target
+  const layers = OFFERED_LAYER_IDS.filter((id) => glMap.getLayer(id))
   if (layers.length === 0) return
-  const hits = map.queryRenderedFeatures(
+  const hits = glMap.queryRenderedFeatures(
     [
-      [point.x - OFFERED_TAP, point.y - OFFERED_TAP],
-      [point.x + OFFERED_TAP, point.y + OFFERED_TAP],
+      [point.x - OFFERED_TAP_PX, point.y - OFFERED_TAP_PX],
+      [point.x + OFFERED_TAP_PX, point.y + OFFERED_TAP_PX],
     ],
     { layers },
   )
@@ -800,206 +914,172 @@ function pickOffered(target: LiveMap, point: { x: number; y: number }, pick: (in
   pick(indices[0])
 }
 
-/** How far the map's left edge is covered by the search panel (px, in the map's own units): the routes
- * offered are framed beside it. */
-function panelCover(map: maplibregl.Map): number {
-  const container = map.getContainer()
+/** 搜尋面板遮住地圖左緣多少像素（地圖自身單位）：候選路線在面板旁取景。 */
+function searchPanelCoverPx(glMap: maplibregl.Map): number {
+  const container = glMap.getContainer()
   const box = container.getBoundingClientRect()
   const panel = document.querySelector('.map-tile .map-search')?.getBoundingClientRect()
   if (!panel || box.width === 0) return 0
-  // The screen may be scaled: the map's padding is in its own pixels.
+  // 畫面可能縮放：地圖 padding 用其自身像素。
   return Math.max(0, (panel.right - box.left) * (container.clientWidth / box.width))
 }
 
-/** Shows the routes offered before Go (`lines`, `[x, z]` metres each), `picked` in the route's blue over the
- * others, `onPick` called with a route's index as its line is tapped; none to clear them. */
+/** 多條折線的座標範圍（逐點掃描：長路線點太多，不能展開入 Math.min）。 */
+function linesBounds(lines: Point[][]): [number, number, number, number] {
+  let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity]
+  for (const [x, z] of lines.flat()) {
+    ;[x0, x1, z0, z1] = [Math.min(x0, x), Math.max(x1, x), Math.min(z0, z), Math.max(z1, z)]
+  }
+  return [x0, x1, z0, z1]
+}
+
+/** 顯示出發前候選路線（lines 各為 [x, z] 米座標），picked 以路線藍色
+ * 疊在其餘之上，點按其線時以索引呼叫 onPick；傳空陣列清除。 */
 export function showOfferedRoutes(lines: Point[][], picked: number | null, onPick?: (index: number) => void) {
-  const source = live?.map.getSource<GeoJSONSource>(OFFERED_SOURCE)
-  if (!live || !source) return
-  live.offeredPick = lines.length > 0 ? (onPick ?? null) : null
-  // Offered, the map shows them all, from above (as Apple Maps' Directions), in the part the search panel
-  // leaves free; gone, it's back on the truck.
-  if (lines.length > 0 && !live.overview) {
-    browse(live)
-    live.overview = true
-    // (A loop: a long route has too many points to spread into Math.min.)
-    let [x0, x1, z0, z1] = [Infinity, -Infinity, Infinity, -Infinity]
-    for (const [x, z] of lines.flat()) {
-      ;[x0, x1, z0, z1] = [Math.min(x0, x), Math.max(x1, x), Math.min(z0, z), Math.max(z1, z)]
-    }
+  const source = session?.glMap.getSource<GeoJSONSource>(OFFERED_SOURCE)
+  if (!session || !source) return
+  session.onOfferedPick = lines.length > 0 ? (onPick ?? null) : null
+  // 有候選：地圖俯視顯示全部（仿 Apple Maps Directions），取景於搜尋面板
+  // 留下的空間；候選消失：回到貨車。
+  if (lines.length > 0 && !session.showingOffered) {
+    enterBrowse(session)
+    session.showingOffered = true
+    const [x0, x1, z0, z1] = linesBounds(lines)
     if (x0 < x1 || z0 < z1) {
       const [lng0, lat0] = toLngLat(x0, z1)
       const [lng1, lat1] = toLngLat(x1, z0)
-      live.map.fitBounds(
+      session.glMap.fitBounds(
         [
           [lng0, lat0],
           [lng1, lat1],
         ],
         {
-          padding: { top: 60, right: 60, bottom: 60, left: panelCover(live.map) + 40 },
+          padding: { top: 60, right: 60, bottom: 60, left: searchPanelCoverPx(session.glMap) + 40 },
           pitch: 0,
           bearing: 0,
           duration: 900,
         },
       )
     }
-  } else if (lines.length === 0 && live.overview) {
-    live.overview = false
-    // Back on the truck at the zoom the player had before the routes were offered: zooming out to show them
-    // all was the map's doing, not a zoom they chose (owner 2026-10-21).
-    live.browsedFrom = live.map.getZoom()
+  } else if (lines.length === 0 && session.showingOffered) {
+    session.showingOffered = false
+    // 以候選顯示前的縮放回貨車：拉遠看全部是地圖所為，非玩家選擇
+    // （owner 2026-10-21）。
+    session.browseStartZoom = session.glMap.getZoom()
     recentreLiveMap()
   }
-  // The picked one last: drawn over the others where they share roads.
-  const order = lines
+  // 已選中者最後畫：共用路段上疊在其餘之上。
+  const drawOrder = lines
     .map((line, index) => ({ line, index, picked: index === picked }))
     .sort((a, b) => +a.picked - +b.picked)
   source.setData({
     type: 'FeatureCollection',
-    features: order
+    features: drawOrder
       .filter(({ line }) => line.length > 1)
-      .map(({ line, index, picked }) => ({
-        type: 'Feature',
-        properties: { picked, index },
-        geometry: { type: 'LineString', coordinates: line.map(([x, z]) => toLngLat(x, z)) },
-      })),
+      .map(({ line, index, picked }) => lineFeature(line, { picked, index })),
   })
 }
 
-/** The route as the map draws it, and where the truck is along it this frame (`null`: no route, or the
- * truck not placed on it yet). */
+// ---------------------------------------------------------------------------
+// 對外控制：進度查詢、外觀、回正、北向上、縮放
+// ---------------------------------------------------------------------------
+
+/** 地圖所畫路線與本幀貨車進度（null：無路線，或貨車尚未定位到路線上）。 */
 export function liveRouteProgress(): { spans: Spans; progress: Progress } | null {
-  const spans = live?.routeShown?.spans
-  const progress = live?.progress
+  const spans = session?.drawnRoute?.segments
+  const progress = session?.routeProgress
   return spans && spans.length > 0 && progress ? { spans, progress } : null
 }
 
 export function setLiveMapAppearance(appearance: Appearance) {
-  if (!live) return
-  live.wanted = appearance
-  syncAppearance(live)
+  if (!session) return
+  session.wantedAppearance = appearance
+  applyAppearance(session)
 }
 
-/** Glides the map back onto the truck, behind it (the arrow): from a map moved away, or from north up. */
+/** 滑翔回貨車身後（回正箭頭）：由瀏覽位置或北向上切回。 */
 export function recentreLiveMap() {
-  if (!live || (live.mode !== 'browse' && !live.northUp)) return
-  live.northUp = false
-  glideToTruck(live)
+  if (!session || (session.cameraMode !== 'browse' && !session.northUpMode)) return
+  session.northUpMode = false
+  startReturnGlide(session)
   useMapBrowsing.setState({ browsing: false })
 }
 
-/** Turns the map north up and looks down from above, following the truck still (the compass tapped, as
- * CarPlay's Maps does); the arrow appears, and brings the chase view back (owner 2026-10-21). */
+/** 轉北向上俯視仍跟隨貨車（點羅盤，仿 CarPlay 地圖）；回正箭頭出現，
+ * 按下切回追隨視角（owner 2026-10-21）。 */
 export function northUpLiveMap() {
-  if (!live || live.northUp) return
-  live.northUp = true
-  glideToTruck(live)
+  if (!session || session.northUpMode) return
+  session.northUpMode = true
+  startReturnGlide(session)
   useMapBrowsing.setState({ browsing: true })
 }
 
-/** Glides from where the map is to the following camera ([`updateCamera`]): behind the truck, or north up. */
-function glideToTruck(target: LiveMap) {
-  const { map } = target
-  // A zoom the player chose while browsing (the wheel, the buttons) stays: the camera follows at it.
-  if (target.mode === 'browse' && Math.abs(map.getZoom() - target.browsedFrom) > 0.01) {
-    const speed = truckAt(samples, performance.now() - FOLLOW_DELAY_MS)?.speed ?? 0
-    target.zoomOffset = zoomOffsetFor(map.getZoom(), speed)
+/** 由目前位置滑翔至跟隨鏡頭（stepCamera）：車後追隨或北向上。 */
+function startReturnGlide(target: MapSession) {
+  const { glMap } = target
+  // 瀏覽期間玩家自選的縮放（滾輪／按鈕）保留：鏡頭以該縮放跟隨。
+  if (target.cameraMode === 'browse' && Math.abs(glMap.getZoom() - target.browseStartZoom) > 0.01) {
+    const speed = truckAt(truckTrack, performance.now() - FOLLOW_DELAY_MS)?.speed ?? 0
+    target.followZoomOffset = zoomOffsetFor(glMap.getZoom(), speed)
   }
-  target.glide = {
-    from: {
-      center: map.getCenter().toArray() as [number, number],
-      zoom: map.getZoom(),
-      bearing: map.getBearing(),
-      pitch: map.getPitch(),
-    },
-    fromTop: map.getPadding().top ?? 0,
-    started: performance.now(),
+  target.returnGlide = {
+    startPose: currentPose(glMap),
+    startTopPadding: glMap.getPadding().top ?? 0,
+    startedAt: performance.now(),
   }
-  target.mode = 'return'
-  map.scrollZoom.disable()
+  target.cameraMode = 'return'
+  glMap.scrollZoom.disable()
 }
 
-/** Zooms in (1) or out (-1) a step: the following camera closer or further, or the browsed map. */
+/** 縮放一級（1 放大／-1 縮小）：跟隨鏡頭拉近推遠，或瀏覽中的地圖。 */
 export function zoomLiveMap(direction: 1 | -1) {
-  if (!live) return
-  live.touched = performance.now()
-  // Browsing, or with no truck to follow (none yet: the camera only follows one), the map itself zooms.
-  const following = truckAt(samples, performance.now() - FOLLOW_DELAY_MS) !== null
-  if (live.mode === 'browse' || !following) {
-    live.map.easeTo({ zoom: live.map.getZoom() + direction, duration: 300 })
+  if (!session) return
+  session.lastTouchedAt = performance.now()
+  // 瀏覽中，或無貨車可跟隨（尚未有貨車：鏡頭只跟隨貨車），縮放地圖本身。
+  const following = truckAt(truckTrack, performance.now() - FOLLOW_DELAY_MS) !== null
+  if (session.cameraMode === 'browse' || !following) {
+    session.glMap.easeTo({ zoom: session.glMap.getZoom() + direction, duration: 300 })
   } else {
-    live.zoomOffset = clampZoomOffset(live.zoomOffset + direction)
+    session.followZoomOffset = clampZoomOffset(session.followZoomOffset + direction)
   }
 }
 
-/**
- * Shows the place names that fit: only places near enough to matter at this zoom (the tilted view reaches
- * to the horizon, where everything far away would pile up, and the game's distances between cities are
- * short), and of those, none overlapping a more important one.
- */
-function showLabels(target: LiveMap) {
-  const { map, labels } = target
-  const centre = map.getCenter().toArray() as [number, number]
-  const { clientWidth: width, clientHeight: height } = map.getContainer()
-  // Only when the view has changed: placing them projects every name.
-  const view = `${centre} ${map.getZoom()} ${map.getBearing()} ${map.getPitch()} ${width}x${height}`
-  if (view === target.labelsPlacedFor) return
-  target.labelsPlacedFor = view
-  const range = labelRange(map.getZoom(), width)
-  const boxes = labels.map((label) => {
-    if (metresBetween(centre, label.at) > range) return null
-    const { x, y } = map.project(label.at)
-    if (x < -label.width || x > width + label.width || y < -label.height || y > height + label.height) return null
-    return { x, y, width: label.width, height: label.height }
+// ---------------------------------------------------------------------------
+// 地名排版
+// ---------------------------------------------------------------------------
+
+/** 顯示放得下的地名：只考慮此縮放下夠近的地點（傾斜視角望到地平線，
+ * 遠處全擠在一起，且遊戲內城市間距短），其中不與更重要地名重疊者。 */
+function placePlaceNames(target: MapSession) {
+  const { glMap, placeNames } = target
+  const centre = glMap.getCenter().toArray() as [number, number]
+  const { clientWidth: width, clientHeight: height } = glMap.getContainer()
+  // 視角有變才重排：排版要投影每個地名。
+  const viewKey = `${centre} ${glMap.getZoom()} ${glMap.getBearing()} ${glMap.getPitch()} ${width}x${height}`
+  if (viewKey === target.labelsPlacedKey) return
+  target.labelsPlacedKey = viewKey
+  const range = labelRange(glMap.getZoom(), width)
+  const boxes = placeNames.map((entry) => {
+    if (metresBetween(centre, entry.at) > range) return null
+    const { x, y } = glMap.project(entry.at)
+    if (x < -entry.width || x > width + entry.width || y < -entry.height || y > height + entry.height) return null
+    return { x, y, width: entry.width, height: entry.height }
   })
-  const shown = placeLabels(boxes, LABEL_GAP)
-  labels.forEach(({ marker }, index) => {
+  const shown = placeLabels(boxes, PLACE_NAME_GAP_PX)
+  placeNames.forEach(({ marker }, index) => {
     const visible = marker.getElement().isConnected
-    if (shown.has(index) && !visible) marker.addTo(map)
+    if (shown.has(index) && !visible) marker.addTo(glMap)
     else if (!shown.has(index) && visible) marker.remove()
   })
 }
 
-/** A unit direction on the ground (x east, z south) for a compass bearing (degrees). */
-function along(bearing: number): Point {
-  const radians = (bearing * Math.PI) / 180
-  return [Math.sin(radians), -Math.cos(radians)]
-}
+// ---------------------------------------------------------------------------
+// 屋簷遮擋：貨車正下方的屋頂不畫
+// ---------------------------------------------------------------------------
 
-/** A route source's data. */
-type LineData = Parameters<GeoJSONSource['setData']>[0]
-
-const NO_LINE: LineData = { type: 'FeatureCollection', features: [] }
-
-/** The route line, in its stretches `lines`. */
-function linesOf(lines: Point[][]): LineData {
-  if (lines.length === 0) return NO_LINE
-  return {
-    type: 'Feature',
-    properties: {},
-    geometry: { type: 'MultiLineString', coordinates: lines.map((line) => line.map(([x, z]) => toLngLat(x, z))) },
-  }
-}
-
-/** How often the canopies over the truck are looked for, ms. */
-const CANOPIES_EVERY_MS = 400
-
-/**
- * Leaves the canopies the truck is under out of the raised buildings, and every other one in (owner
- * 2026-10-22: a filling station's or a border crossing's roof would cover the truck). From the tiles loaded;
- * the layer's filter changed only when they change.
- */
-function syncCanopies(target: LiveMap, now: number) {
-  const { canopies, map } = target
-  if (now - canopies.at < CANOPIES_EVERY_MS || !map.getLayer(BUILDING_LAYER)) return
-  canopies.at = now
-  const truck = samples.at(-1)
-  if (!truck) return
-  const found = map.querySourceFeatures(MAP_SOURCE, {
-    sourceLayer: 'building',
-    filter: ['==', ['get', 'kind'], 'canopy'],
-  })
-  const shapes: Canopy[] = found.flatMap((feature) => {
+/** 由查詢到的建築 feature 抽出屋簷形狀（Polygon／MultiPolygon）。 */
+function canopyShapesOf(features: ReturnType<maplibregl.Map['querySourceFeatures']>): Canopy[] {
+  return features.flatMap((feature) => {
     const id = feature.properties?.id
     const geometry = feature.geometry
     if (typeof id !== 'number') return []
@@ -1009,35 +1089,54 @@ function syncCanopies(target: LiveMap, now: number) {
     }
     return []
   })
-  const hidden = canopiesOver(shapes, toLngLat(truck.x, truck.z))
-  const key = hidden.join(',')
-  if (key === canopies.hidden) return
-  canopies.hidden = key
-  map.setFilter(BUILDING_LAYER, buildingFilter(hidden))
 }
 
-/** 貼合地形箭頭的圖層／來源 id（自家命名，樣式重載後由 syncTurnArrow 重建）。 */
-const TURN_ARROW_SOURCE = 'yp-turn-arrow'
-const TURN_ARROW_SHAFT = 'yp-turn-arrow-shaft'
-const TURN_ARROW_HEAD = 'yp-turn-arrow-head'
+/** 貨車正下方的屋簷（加油站／邊境檢查站屋頂）不入立體建築，其餘照畫
+ * （owner 2026-10-22：屋頂會遮住貨車）。資料來自已載入磚塊；圖層 filter
+ * 只在集合變化時改。 */
+function updateCanopyHiding(target: MapSession, now: number) {
+  const { canopyState, glMap } = target
+  if (now - canopyState.checkedAt < CANOPY_CHECK_MS || !glMap.getLayer(BUILDING_LAYER)) return
+  canopyState.checkedAt = now
+  const truck = truckTrack.at(-1)
+  if (!truck) return
+  const found = glMap.querySourceFeatures(MAP_SOURCE, {
+    sourceLayer: 'building',
+    filter: ['==', ['get', 'kind'], 'canopy'],
+  })
+  const hidden = canopiesOver(canopyShapesOf(found), toLngLat(truck.x, truck.z))
+  const key = hidden.join(',')
+  if (key === canopyState.hiddenKey) return
+  canopyState.hiddenKey = key
+  glMap.setFilter(BUILDING_LAYER, buildingFilter(hidden))
+}
+
+// ---------------------------------------------------------------------------
+// 白色轉彎箭頭（貼合地形，Yu 2026-12-21 定案款式，幾何與樣式不動）
+// ---------------------------------------------------------------------------
+
+/** 貼合地形箭頭的圖層／來源 id（自家命名，樣式重載後由 updateTurnArrow 重建）。 */
+const ARROW_SOURCE_ID = 'yp-turn-arrow'
+const ARROW_SHAFT_ID = 'yp-turn-arrow-shaft'
+const ARROW_HEAD_ID = 'yp-turn-arrow-head'
 /** 舊版深色描邊（casing）圖層 id：Yu 2026-12-21 要求箭頭裏面不要任何線條，
- * 純實心白箭頭，殘留圖層（開發熱更新）一律移除（見 ensureTurnArrowLayers）。 */
-const TURN_ARROW_LEGACY_CASING = ['yp-turn-arrow-casing', 'yp-turn-arrow-head-casing']
+ * 純實心白箭頭，殘留圖層（開發熱更新）一律移除（見 ensureArrowLayers）。 */
+const ARROW_LEGACY_CASING_IDS = ['yp-turn-arrow-casing', 'yp-turn-arrow-head-casing']
 
 /** 確保箭頭來源與圖層存在（換外觀重載樣式後會消失，逐幀檢查、缺了重建）。 */
-function ensureTurnArrowLayers(map: maplibregl.Map) {
-  if (!map.getSource(TURN_ARROW_SOURCE)) {
-    map.addSource(TURN_ARROW_SOURCE, { type: 'geojson', data: NO_LINE })
+function ensureArrowLayers(glMap: maplibregl.Map) {
+  if (!glMap.getSource(ARROW_SOURCE_ID)) {
+    glMap.addSource(ARROW_SOURCE_ID, { type: 'geojson', data: EMPTY_LINE_DATA })
   }
   // 純實心白箭頭（Yu 2026-12-21）：不要任何描邊線條，舊版 casing 圖層殘留先移除。
-  for (const legacy of TURN_ARROW_LEGACY_CASING) {
-    if (map.getLayer(legacy)) map.removeLayer(legacy)
+  for (const legacyId of ARROW_LEGACY_CASING_IDS) {
+    if (glMap.getLayer(legacyId)) glMap.removeLayer(legacyId)
   }
-  if (!map.getLayer(TURN_ARROW_SHAFT)) {
-    map.addLayer({
-      id: TURN_ARROW_SHAFT,
+  if (!glMap.getLayer(ARROW_SHAFT_ID)) {
+    glMap.addLayer({
+      id: ARROW_SHAFT_ID,
       type: 'line',
-      source: TURN_ARROW_SOURCE,
+      source: ARROW_SOURCE_ID,
       filter: ['==', ['get', 'part'], 'shaft'],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': '#ffffff', 'line-width': ['*', ['get', 'w'], 21] },
@@ -1045,13 +1144,13 @@ function ensureTurnArrowLayers(map: maplibregl.Map) {
   }
   // 箭頭是實心三角（Yu 款式）：只有白色填色，無描邊。舊版 V 形筆畫同 id 殘留
   // （開發熱更新）類型不同，先移除再以填色重建。
-  const oldHead = map.getLayer(TURN_ARROW_HEAD)
-  if (oldHead && oldHead.type !== 'fill') map.removeLayer(TURN_ARROW_HEAD)
-  if (!map.getLayer(TURN_ARROW_HEAD)) {
-    map.addLayer({
-      id: TURN_ARROW_HEAD,
+  const oldHead = glMap.getLayer(ARROW_HEAD_ID)
+  if (oldHead && oldHead.type !== 'fill') glMap.removeLayer(ARROW_HEAD_ID)
+  if (!glMap.getLayer(ARROW_HEAD_ID)) {
+    glMap.addLayer({
+      id: ARROW_HEAD_ID,
       type: 'fill',
-      source: TURN_ARROW_SOURCE,
+      source: ARROW_SOURCE_ID,
       filter: ['==', ['get', 'part'], 'head'],
       paint: { 'fill-color': '#ffffff' },
     })
@@ -1067,23 +1166,25 @@ function ensureTurnArrowLayers(map: maplibregl.Map) {
  * 線條（Yu 2026-12-21）：無描邊、無 casing，只有白色箭身加白色三角。
  * 無路線／即將到達不顯示。
  */
-function syncTurnArrow(target: LiveMap, route: LiveState['route'], routeNext: number, distanceLeft: number) {
-  const shown = target.routeShown
+function updateTurnArrow(target: MapSession, route: LiveState['route'], routeNext: number, distanceLeft: number) {
+  const drawn = target.drawnRoute
   const guidance = route ? guidanceOf(route.distances, route.maneuvers, routeNext, distanceLeft) : null
   // 縮放越遠箭頭地理尺寸越大（0.25 級量化，避免逐幀重畫），螢幕上保持明顯。
-  const arrowScale = Math.round(Math.min(4, Math.max(1, 2 ** (16.2 - target.map.getZoom()))) * 4) / 4
+  const arrowScale = Math.round(Math.min(4, Math.max(1, 2 ** (16.2 - target.glMap.getZoom()))) * 4) / 4
   const path =
-    guidance?.step.kind === 'turn' && shown ? turnArrowPath(shown.spans, guidance.step.maneuver.node, arrowScale) : null
-  ensureTurnArrowLayers(target.map)
-  const source = target.map.getSource<GeoJSONSource>(TURN_ARROW_SOURCE)
+    guidance?.step.kind === 'turn' && drawn
+      ? turnArrowPath(drawn.segments, guidance.step.maneuver.node, arrowScale)
+      : null
+  ensureArrowLayers(target.glMap)
+  const source = target.glMap.getSource<GeoJSONSource>(ARROW_SOURCE_ID)
   if (!source) return
   const key = path
     ? `${path.line[0][0].toFixed(1)},${path.line[0][1].toFixed(1)},${path.line[path.line.length - 1][0].toFixed(1)},${path.line[path.line.length - 1][1].toFixed(1)},${path.line.length}`
     : ''
-  if (key !== target.turnArrowShown) {
-    target.turnArrowShown = key
+  if (key !== target.arrowKeyShown) {
+    target.arrowKeyShown = key
     if (!path) {
-      source.setData(NO_LINE)
+      source.setData(EMPTY_LINE_DATA)
     } else {
       // 純實心白箭頭：只有白色箭身加白色實心三角，無任何描邊線條。
       const shaft = path.line.map(([x, z]) => toLngLat(x, z))
@@ -1093,179 +1194,186 @@ function syncTurnArrow(target: LiveMap, route: LiveState['route'], routeNext: nu
         { type: 'Feature', properties: { part: 'shaft', w: 1 }, geometry: { type: 'LineString', coordinates: shaft } },
         { type: 'Feature', properties: { part: 'head', w: 1 }, geometry: { type: 'Polygon', coordinates: [closed] } },
       ]
-      source.setData({ type: 'FeatureCollection', features } as LineData)
+      source.setData({ type: 'FeatureCollection', features } as RouteSourceData)
     }
   }
   // 線寬跟路線寬度走（縮放變化 0.25 級才更新，避免逐幀改 paint）。
-  const zoom = Math.round(target.map.getZoom() * 4) / 4
-  if (path && zoom !== target.turnArrowZoom) {
-    target.turnArrowZoom = zoom
+  const zoom = Math.round(target.glMap.getZoom() * 4) / 4
+  if (path && zoom !== target.arrowZoomShown) {
+    target.arrowZoomShown = zoom
     const width = Math.min(44, Math.max(20, routeWidth(zoom) * 1.6))
-    target.map.setPaintProperty(TURN_ARROW_SHAFT, 'line-width', ['*', ['get', 'w'], width])
+    target.glMap.setPaintProperty(ARROW_SHAFT_ID, 'line-width', ['*', ['get', 'w'], width])
   }
 }
 
-/**
- * Draws the game's GPS route (route.ts) as it changes, and the part ahead of the truck as it moves: the
- * rest of the route only when the truck reaches its next span, the head (to the end of the truck's span)
- * every half metre, so a parked truck leaves the map idle. Until the style has loaded, its sources aren't
- * there, and the next frame tries again.
- */
-function syncRoute(target: LiveMap, now: number) {
-  const { map, destination } = target
-  const rest = map.getSource<GeoJSONSource>(ROUTE_SOURCE)
-  const head = map.getSource<GeoJSONSource>(ROUTE_HEAD_SOURCE)
-  target.progress = null
-  if (!rest || !head) return
+// ---------------------------------------------------------------------------
+// 路線繪製
+// ---------------------------------------------------------------------------
+
+/** 畫遊戲 GPS 路線（route.ts）：路線變化時重建分段；貨車前方部分隨移動
+ * 更新——餘段只在貨車進入下一段時重畫，頭段（至貨車所在段末）每半米
+ * 重畫，停車時地圖閒置。樣式未載入完來源不存在，下幀再試。 */
+function updateRouteDrawing(target: MapSession, now: number) {
+  const { glMap, finishMarker } = target
+  const restSource = glMap.getSource<GeoJSONSource>(ROUTE_SOURCE)
+  const headSource = glMap.getSource<GeoJSONSource>(ROUTE_HEAD_SOURCE)
+  target.routeProgress = null
+  if (!restSource || !headSource) return
   const { route, routeNext, telemetry } = useLive.getState()
-  if (target.routeShown?.route !== route) {
-    target.routeShown = {
-      route,
-      spans: route ? routeSpans(route.nodes, route.paths, route.shifts) : [],
-      restAfter: null,
-      headFrom: null,
-      heights: new Map(),
-      heightsFor: null,
-      restRaised: [],
-      headRaised: [],
+  if (target.drawnRoute?.sourceRoute !== route) {
+    target.drawnRoute = {
+      sourceRoute: route,
+      segments: route ? routeSpans(route.nodes, route.paths, route.shifts) : [],
+      restDrawnAfter: null,
+      headDrawnFrom: null,
+      pointHeights: new Map(),
+      heightsTileStamp: null,
+      restRaisedLines: [],
+      headRaisedLines: [],
     }
     const end = route?.nodes.at(-1)
     if (end) {
-      destination.setLngLat(toLngLat(...end.position))
-      if (!destination.getElement().isConnected) destination.addTo(map)
+      finishMarker.setLngLat(toLngLat(...end.position))
+      if (!finishMarker.getElement().isConnected) finishMarker.addTo(glMap)
     } else {
-      rest.setData(NO_LINE)
-      head.setData(NO_LINE)
-      target.raised?.showRoute([])
-      destination.remove()
+      restSource.setData(EMPTY_LINE_DATA)
+      headSource.setData(EMPTY_LINE_DATA)
+      target.raisedRoadLayer?.showRoute([])
+      finishMarker.remove()
     }
   }
-  const shown = target.routeShown
-  syncTurnArrow(target, route, routeNext, telemetry?.navigationDistance ?? 0)
-  // The raised roads the route is on come and go with the tiles round the view.
-  if (route && target.raised && shown.heightsFor !== target.raised.tilesChanged()) {
-    shown.heightsFor = target.raised.tilesChanged()
-    shown.heights = routeHeights(shown.spans, route.heights, target.raised.surfaceAt)
-    shown.restAfter = null
-    shown.headFrom = null
+  const drawn = target.drawnRoute
+  updateTurnArrow(target, route, routeNext, telemetry?.navigationDistance ?? 0)
+  // 路線所經立體道路隨視野磚塊來去，磚塊變化時重算各點高度。
+  if (route && target.raisedRoadLayer && drawn.heightsTileStamp !== target.raisedRoadLayer.tilesChanged()) {
+    drawn.heightsTileStamp = target.raisedRoadLayer.tilesChanged()
+    drawn.pointHeights = routeHeights(drawn.segments, route.heights, target.raisedRoadLayer.surfaceAt)
+    drawn.restDrawnAfter = null
+    drawn.headDrawnFrom = null
   }
-  const truck = truckAt(samples, now - FOLLOW_DELAY_MS)
-  // The way the truck faces, on the ground (x east, z south), from its compass bearing.
-  const facing = truck && along(bearingOf(truck.heading))
-  const found = route && truck ? progressOf(shown.spans, routeNext, [truck.x, truck.z], facing ?? undefined) : null
-  // Short of the route's start, the line runs from the truck to it, and the truck is shown where it is.
-  const approach = found && truck && facing ? approachLine(shown.spans, found, [truck.x, truck.z], facing) : null
-  target.progress = found && truck && approach ? { ...found, at: [truck.x, truck.z], distance: 0 } : found
-  const progress = target.progress
+  const truck = truckAt(truckTrack, now - FOLLOW_DELAY_MS)
+  // 貨車朝向的地面向量（x 東、z 南），由羅盤方位換算。
+  const facing = truck && headingVector(bearingOf(truck.heading))
+  const found = route && truck ? progressOf(drawn.segments, routeNext, [truck.x, truck.z], facing ?? undefined) : null
+  // 未到路線起點：線由貨車連至起點，貨車按實際位置顯示。
+  const approach = found && truck && facing ? approachLine(drawn.segments, found, [truck.x, truck.z], facing) : null
+  target.routeProgress = found && truck && approach ? { ...found, at: [truck.x, truck.z], distance: 0 } : found
+  const progress = target.routeProgress
   if (!progress) return
-  const { heights } = shown
-  if (progress.span !== shown.restAfter) {
-    const { flat, raised } = cutRaised(restLine(shown.spans, progress.span), (point) => heights.get(point) ?? 0)
-    rest.setData(linesOf(flat))
-    shown.restRaised = raised
-    shown.restAfter = progress.span
-    shown.headFrom = null
+  const { pointHeights } = drawn
+  if (progress.span !== drawn.restDrawnAfter) {
+    const { flat, raised } = cutRaised(restLine(drawn.segments, progress.span), (point) => pointHeights.get(point) ?? 0)
+    restSource.setData(multiLineData(flat))
+    drawn.restRaisedLines = raised
+    drawn.restDrawnAfter = progress.span
+    drawn.headDrawnFrom = null
   }
-  const moved = shown.headFrom
-    ? Math.hypot(progress.at[0] - shown.headFrom[0], progress.at[1] - shown.headFrom[1])
+  const movedM = drawn.headDrawnFrom
+    ? Math.hypot(progress.at[0] - drawn.headDrawnFrom[0], progress.at[1] - drawn.headDrawnFrom[1])
     : Infinity
-  if (moved >= ROUTE_HEAD_STEP) {
-    const line = approach ? [...approach, ...shown.spans[0].slice(1)] : headLine(shown.spans, progress)
-    const atHeight = heightOnSpan(shown.spans[progress.span], progress, heights)
-    const { flat, raised } = cutRaised(line, (point) => (point === progress.at ? atHeight : (heights.get(point) ?? 0)))
-    head.setData(linesOf(flat))
-    shown.headRaised = raised
-    shown.headFrom = progress.at
-    target.raised?.showRoute([...shown.headRaised, ...shown.restRaised])
+  if (movedM >= ROUTE_HEAD_REDRAW_M) {
+    const line = approach ? [...approach, ...drawn.segments[0].slice(1)] : headLine(drawn.segments, progress)
+    const atHeight = heightOnSpan(drawn.segments[progress.span], progress, pointHeights)
+    const { flat, raised } = cutRaised(line, (point) =>
+      point === progress.at ? atHeight : (pointHeights.get(point) ?? 0),
+    )
+    headSource.setData(multiLineData(flat))
+    drawn.headRaisedLines = raised
+    drawn.headDrawnFrom = progress.at
+    target.raisedRoadLayer?.showRoute([...drawn.headRaisedLines, ...drawn.restRaisedLines])
   }
 }
 
-function updateCamera(target: LiveMap, now: number, dt: number) {
-  const truck = truckAt(samples, now - FOLLOW_DELAY_MS)
-  const { map, puck } = target
+// ---------------------------------------------------------------------------
+// 鏡頭跟隨與滑翔
+// ---------------------------------------------------------------------------
+
+function stepCamera(target: MapSession, now: number, dt: number) {
+  const truck = truckAt(truckTrack, now - FOLLOW_DELAY_MS)
+  const { glMap, truckMarker } = target
   if (!truck) return
 
-  // The puck goes with the truck whatever the camera does: on the route, in the middle of its road.
-  const shown: Point = target.progress ? snapToRoute(target.progress, [truck.x, truck.z]) : [truck.x, truck.z]
-  const position = toLngLat(...shown)
+  // 貨車標記無論鏡頭如何都跟貨車：在路線上時貼在路中心。
+  const shownAt: Point = target.routeProgress
+    ? snapToRoute(target.routeProgress, [truck.x, truck.z])
+    : [truck.x, truck.z]
+  const position = toLngLat(...shownAt)
   const bearing = bearingOf(truck.heading)
-  puck.setLngLat(position).setRotation(bearing)
-  if (target.raised) {
-    // On a raised road, up there with it. Eased: a point off a road's edge isn't a drop.
-    const surface = target.raised.surfaceAt(shown[0], shown[1], truck.y, TRUCK_ON_SURFACE)
-    target.puckHeight += ((surface?.drawn ?? 0) - target.puckHeight) * Math.min(dt / PUCK_RISE_MS, 1)
-    puck.setOffset(target.raised.screenLift(shown[0], shown[1], target.puckHeight))
-    // The flag at the end of the route too, on the road the route ends on.
-    const end = target.routeShown?.spans.at(-1)?.at(-1)
+  truckMarker.setLngLat(position).setRotation(bearing)
+  if (target.raisedRoadLayer) {
+    // 在立體道路上就升上去，平滑過渡：偏出路邊一點不是墜落。
+    const surface = target.raisedRoadLayer.surfaceAt(shownAt[0], shownAt[1], truck.y, SURFACE_TOLERANCE_M)
+    target.truckLiftM += ((surface?.drawn ?? 0) - target.truckLiftM) * Math.min(dt / TRUCK_LIFT_MS, 1)
+    truckMarker.setOffset(target.raisedRoadLayer.screenLift(shownAt[0], shownAt[1], target.truckLiftM))
+    // 路線終點旗同樣貼在終點路面高度。
+    const end = target.drawnRoute?.segments.at(-1)?.at(-1)
     if (end)
-      target.destination.setOffset(target.raised.screenLift(end[0], end[1], target.routeShown?.heights.get(end) ?? 0))
+      target.finishMarker.setOffset(
+        target.raisedRoadLayer.screenLift(end[0], end[1], target.drawnRoute?.pointHeights.get(end) ?? 0),
+      )
   }
-  if (!puck.getElement().isConnected) puck.addTo(map)
+  if (!truckMarker.getElement().isConnected) truckMarker.addTo(glMap)
 
-  if (target.mode === 'browse') {
-    if (!target.pressed && !target.overview && now - target.touched > AUTO_RECENTRE_MS) recentreLiveMap()
+  if (target.cameraMode === 'browse') {
+    if (!target.pointerDown && !target.showingOffered && now - target.lastTouchedAt > AUTO_RECENTRE_MS)
+      recentreLiveMap()
     return
   }
 
-  const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoomForSpeed(truck.speed) + target.zoomOffset))
-  const height = map.getContainer().clientHeight
-  // Behind the truck: facing its way, tilted, the truck low on the screen. North up: from above, the truck in
-  // the middle.
-  const wanted = target.northUp
+  const zoom = Math.min(ZOOM_CEILING, Math.max(ZOOM_FLOOR, zoomForSpeed(truck.speed) + target.followZoomOffset))
+  const height = glMap.getContainer().clientHeight
+  // 車後追隨：朝貨車方向、傾斜、貨車偏下；北向上：俯視、貨車居中。
+  const wanted = target.northUpMode
     ? { bearing: 0, pitch: 0, top: 0 }
-    : { bearing, pitch: PITCH, top: height * (PUCK_FROM_TOP - 0.5) * 2 }
+    : { bearing, pitch: CHASE_TILT_DEG, top: height * (TRUCK_SCREEN_SHARE - 0.5) * 2 }
   const padding = { top: wanted.top, bottom: 0, left: 0, right: 0 }
 
-  if (target.mode === 'return' && target.glide) {
-    // Towards where the following camera is now (the truck moves on while it glides).
-    const t = (now - target.glide.started) / GLIDE_MS
+  if (target.cameraMode === 'return' && target.returnGlide) {
+    // 朝跟隨鏡頭的當前位置滑翔（滑翔期間貨車繼續行駛）。
+    const t = (now - target.returnGlide.startedAt) / GLIDE_MS
     const eased = easeInOut(t)
     const towards = { center: position, zoom, bearing: wanted.bearing, pitch: wanted.pitch }
-    const top = target.glide.fromTop + (wanted.top - target.glide.fromTop) * eased
-    moveCamera(map, blendPose(target.glide.from, towards, eased), { ...padding, top })
+    const top = target.returnGlide.startTopPadding + (wanted.top - target.returnGlide.startTopPadding) * eased
+    jumpCameraIfMoved(glMap, blendPose(target.returnGlide.startPose, towards, eased), { ...padding, top })
     if (t >= 1) {
-      follow(target)
-      target.camera = { bearing: wanted.bearing, zoom }
+      enterFollow(target)
+      target.dampedCamera = { bearing: wanted.bearing, zoom }
     }
     return
   }
 
-  target.camera = target.camera
+  target.dampedCamera = target.dampedCamera
     ? {
-        bearing: dampBearing(target.camera.bearing, wanted.bearing, dt, BEARING_TAU_MS),
-        zoom: damp(target.camera.zoom, zoom, dt, ZOOM_TAU_MS),
+        bearing: dampBearing(target.dampedCamera.bearing, wanted.bearing, dt, HEADING_DAMP_MS),
+        zoom: damp(target.dampedCamera.zoom, zoom, dt, ZOOM_DAMP_MS),
       }
     : { bearing: wanted.bearing, zoom }
-  // Held still while a button is down, so a drag can start (moving the camera cancels it).
-  if (target.pressed) return
-  const pose = { center: position, bearing: target.camera.bearing, zoom: target.camera.zoom, pitch: wanted.pitch }
-  moveCamera(map, pose, padding)
+  // 按鍵按住時鏡頭不動，讓拖動可以開始（移動鏡頭會取消拖動）。
+  if (target.pointerDown) return
+  const pose = {
+    center: position,
+    bearing: target.dampedCamera.bearing,
+    zoom: target.dampedCamera.zoom,
+    pitch: wanted.pitch,
+  }
+  jumpCameraIfMoved(glMap, pose, padding)
 }
 
-/**
- * Moves the map to `pose`, unless it's there already: every move draws the whole map again, so a parked
- * truck (and a camera that has settled) leaves the map, and the GPU the game shares, idle.
- */
-function moveCamera(
-  map: maplibregl.Map,
+/** 移鏡頭至 pose，已在該處則不動：每次移動都重畫全圖，停車且鏡頭安定時
+ * 地圖（及與遊戲共用的 GPU）保持閒置。 */
+function jumpCameraIfMoved(
+  glMap: maplibregl.Map,
   pose: CameraPose,
   padding: { top: number; bottom: number; left: number; right: number },
 ) {
-  const current = {
-    center: map.getCenter().toArray() as [number, number],
-    zoom: map.getZoom(),
-    bearing: map.getBearing(),
-    pitch: map.getPitch(),
-  }
-  if (samePose(current, pose) && Math.abs((map.getPadding().top ?? 0) - padding.top) < 0.01) return
-  map.jumpTo({ ...pose, padding })
+  if (samePose(currentPose(glMap), pose) && Math.abs((glMap.getPadding().top ?? 0) - padding.top) < 0.01) return
+  glMap.jumpTo({ ...pose, padding })
 }
 
-// Development: when this module is replaced (Vite hot reload), the old map goes with it, so a new one
-// doesn't land on top.
+// 開發熱更新：本模組被替換時舊地圖一併移除，新圖不疊在舊圖上。
 import.meta.hot?.dispose(() => {
-  if (frame !== null) cancelAnimationFrame(frame)
-  stopTextSize?.()
-  live?.element.remove()
-  live?.map.remove()
+  if (frameHandle !== null) cancelAnimationFrame(frameHandle)
+  unsubscribeCabin?.()
+  session?.containerEl.remove()
+  session?.glMap.remove()
 })
