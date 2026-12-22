@@ -1,14 +1,16 @@
-//! TruckersMP's SDK (docs.truckersmp.com/client-sdk, github.com/TruckersMP/GameClientSDK, C layer of SDK
-//! 1.1.0): under TruckersMP, its client loads the plugin a second time as one of its own plugins
-//! (`truckersmp_init`), and through it the plugin passes the players around the player to the app: their
-//! number on the server, where their vehicle is and its heading, every frame (owner 2026-10-21: the map's
-//! trucks around the player move as in the game; further ones come from TruckersMP's map feed, in the cab).
-//! Only the SDK's public modules are used (players, vehicles, network: no intent), nothing of an account but a
-//! player's number on the server.
+//! TruckersMP 聯機環境的周邊玩家橋接。
 //!
-//! As the SDK asks: the players streamed in are taken once at the start (`GetAllPlayers`) and followed through
-//! its stream-in and stream-out events; their vehicles are read in its pre-render event; every call is made on
-//! the game's thread, from inside its callbacks, and each returns at once.
+//! 在 TruckersMP 之下，本插件會被其客戶端以 SDK 插件身分再載入一次
+//! （入口為 `truckersmp_init`）。這條通道只做一件事：把玩家身邊其他
+//! 玩家的伺服器編號、車輛位置與朝向，逐幀送到應用程式的地圖上；
+//! 較遠的玩家則由應用程式那邊的地圖資料補上。只使用 SDK 公開的
+//! players／vehicles／network 模組，不讀取任何帳戶資料，玩家只以
+//! 其在伺服器上的編號出現。
+//!
+//! 依 SDK 的建議做法：啟動時以 `GetAllPlayers` 一次取齊已串流進來
+//! 的玩家，之後靠 stream-in／stream-out 事件追蹤增減；車輛位置在
+//! pre-render 事件中讀取。所有呼叫都在遊戲執行緒、於 SDK 回呼之內
+//! 完成，而且立即返回，不阻塞遊戲。
 
 use std::collections::HashSet;
 use std::ffi::{c_char, c_void};
@@ -19,247 +21,330 @@ use westplay_shared::{NEARBY_MAX, Nearby, NearbyPlayer};
 
 use crate::{bridge, hooks, log};
 
-/// The SDK version the plugin is built against (`TRUCKERSMP_SDK_VERSION`, 1.1.0).
-const SDK_VERSION: u32 = 0x0100_0100;
-/// The SDK's function tables and events, by their ids (`TRUCKERSMP_API_*`, `TRUCKERSMP_EVT_*`).
-const API_CORE: u64 = 0x611c_12f8_a745_65ec;
-const API_PLAYERS: u64 = 0x91bf_40df_ad9c_41eb;
-const API_PLAYER_HANDLE: u64 = 0x8ee2_7b0c_cfae_e795;
-const API_VEHICLE: u64 = 0x246b_095f_1033_3d2f;
-const API_NETWORK: u64 = 0x9c2c_7fb5_0b69_537d;
-const EVT_PLAYER_STREAM_IN: u64 = 0x095c_1192_f5da_21cd;
-const EVT_PLAYER_STREAM_OUT: u64 = 0x702c_3c15_a6df_f3ee;
-const EVT_PRE_RENDER: u64 = 0x62b8_aff3_0797_6b31;
-/// `TruckersMP_Result_Ok`, and `TruckersMP_LogLevel_Info`.
-const RESULT_OK: i32 = 0;
-const LOG_INFO: i32 = 0;
+// 本插件向客戶端申報的 SDK 版本（1.1.0），以及各函數表與事件的識別碼。
+const DECLARED_SDK_VERSION: u32 = 0x0100_0100;
+const TABLE_CORE: u64 = 0x611c_12f8_a745_65ec;
+const TABLE_PLAYERS: u64 = 0x91bf_40df_ad9c_41eb;
+const TABLE_PLAYER_HANDLE: u64 = 0x8ee2_7b0c_cfae_e795;
+const TABLE_VEHICLE: u64 = 0x246b_095f_1033_3d2f;
+const TABLE_NETWORK: u64 = 0x9c2c_7fb5_0b69_537d;
+const EVENT_STREAM_IN: u64 = 0x095c_1192_f5da_21cd;
+const EVENT_STREAM_OUT: u64 = 0x702c_3c15_a6df_f3ee;
+const EVENT_PRE_RENDER: u64 = 0x62b8_aff3_0797_6b31;
+// SDK 的成功碼與資訊級日誌等級。
+const SDK_OK: i32 = 0;
+const SDK_LOG_INFO: i32 = 0;
 
-type Context = *mut c_void;
-type EventFn = unsafe extern "C" fn(user: *mut c_void, event: u64, payload: *mut c_void, size: u32);
+/// 客戶端交給插件的不透明上下文指標。
+type SdkContext = *mut c_void;
+/// SDK 事件回呼的簽名。
+type SdkEventCallback =
+    unsafe extern "C" fn(user: *mut c_void, event: u64, payload: *mut c_void, size: u32);
 
-/// `TruckersMP_Host`: what the client hands the plugin at its start.
+/// 客戶端啟動插件時交出的主機結構（`TruckersMP_Host`）。
 #[repr(C)]
 pub struct Host {
-    size: u32,
-    ctx: Context,
-    declare_version: Option<unsafe extern "C" fn(Context, u32) -> i32>,
-    get_api: Option<unsafe extern "C" fn(Context, u64) -> *const c_void>,
-    free: Option<unsafe extern "C" fn(Context, *mut c_void)>,
+    struct_size: u32,
+    context: SdkContext,
+    declare_fn: Option<unsafe extern "C" fn(SdkContext, u32) -> i32>,
+    lookup_fn: Option<unsafe extern "C" fn(SdkContext, u64) -> *const c_void>,
+    release_fn: Option<unsafe extern "C" fn(SdkContext, *mut c_void)>,
 }
 
-/// `TruckersMP_PluginDesc`: the plugin as the client lists it.
+/// 插件在客戶端清單中的自我介紹（`TruckersMP_PluginDesc`）。
 #[repr(C)]
 pub struct PluginDesc {
-    size: u32,
-    name: [u8; 64],
-    author: [u8; 64],
-    version: [u8; 32],
-    description: [u8; 512],
+    struct_size: u32,
+    title: [u8; 64],
+    maker: [u8; 64],
+    release: [u8; 32],
+    summary: [u8; 512],
 }
 
-/// `TruckersMP_List`: `count` elements of `stride` bytes.
+/// SDK 的清單回傳形狀：`count` 個元素，每個佔 `stride` 位元組。
 #[repr(C)]
-struct List {
-    items: *const c_void,
+struct SdkList {
+    elements: *const c_void,
     count: u32,
     stride: u32,
 }
 
-/// `TruckersMP_String`: borrowed bytes, not nul-terminated.
+/// SDK 的借用字串：位元組加長度，不以 NUL 結尾。
 #[repr(C)]
-struct SdkString {
-    ptr: *const c_char,
-    size: u32,
+struct BorrowedText {
+    bytes: *const c_char,
+    len: u32,
 }
 
-/// `TruckersMP_Core`.
+/// 核心函數表（`TruckersMP_Core`）；用不到的槽位以佔位欄位保留版面。
 #[repr(C)]
-struct Core {
-    add_listener: unsafe extern "C" fn(Context, u64, EventFn, *mut c_void) -> i32,
-    remove_listener: unsafe extern "C" fn(Context, u64, EventFn, *mut c_void) -> i32,
-    _unlock_intent: usize,
-    log_message: unsafe extern "C" fn(Context, i32, SdkString) -> i32,
-    _game_id: usize,
-    _client_version: usize,
+struct CoreTable {
+    subscribe: unsafe extern "C" fn(SdkContext, u64, SdkEventCallback, *mut c_void) -> i32,
+    unsubscribe: unsafe extern "C" fn(SdkContext, u64, SdkEventCallback, *mut c_void) -> i32,
+    _intent_slot: usize,
+    write_log: unsafe extern "C" fn(SdkContext, i32, BorrowedText) -> i32,
+    _game_id_slot: usize,
+    _client_version_slot: usize,
 }
 
-/// `TruckersMP_Players`. A player handle is a `uint64_t` (0: none), passed by value.
+/// 玩家函數表（`TruckersMP_Players`）。玩家句柄是 `uint64_t`（0 代表無），按值傳遞。
 #[repr(C)]
-struct Players {
-    get_local_player: unsafe extern "C" fn(Context, *mut u64) -> bool,
-    _get_player_by_id: usize,
-    get_all_players: unsafe extern "C" fn(Context, *mut List) -> bool,
+struct PlayersTable {
+    local_player: unsafe extern "C" fn(SdkContext, *mut u64) -> bool,
+    _by_id_slot: usize,
+    all_players: unsafe extern "C" fn(SdkContext, *mut SdkList) -> bool,
 }
 
-/// `TruckersMP_PlayerHandle`: its getters in order, those the plugin uses typed.
+/// 玩家句柄函數表（`TruckersMP_PlayerHandle`）：只型別化本插件用到的兩個 getter，
+/// 其餘十二個（帳戶、名稱、標籤、等級、串流狀態、延遲等）一概不讀。
 #[repr(C)]
-struct PlayerHandle {
-    get_player_id: unsafe extern "C" fn(Context, u64, *mut i32) -> bool,
-    /// From GetAccountID to GetNetworkLatency: accounts, names, tags, ranks, streaming, latency (not read).
-    _between: [usize; 12],
-    get_vehicle: unsafe extern "C" fn(Context, u64, *mut u64) -> bool,
+struct HandleTable {
+    player_id: unsafe extern "C" fn(SdkContext, u64, *mut i32) -> bool,
+    _unread_getters: [usize; 12],
+    player_vehicle: unsafe extern "C" fn(SdkContext, u64, *mut u64) -> bool,
 }
 
-/// `TruckersMP_Vehicle`.
+/// 車輛函數表（`TruckersMP_Vehicle`）。
 #[repr(C)]
-struct Vehicle {
-    _get_trailer: usize,
-    get_placement: unsafe extern "C" fn(Context, u64, *mut Placement) -> bool,
+struct VehicleTable {
+    _trailer_slot: usize,
+    vehicle_pose: unsafe extern "C" fn(SdkContext, u64, *mut WorldPose) -> bool,
 }
 
-/// `TruckersMP_Network`.
+/// 網絡函數表（`TruckersMP_Network`）。
 #[repr(C)]
-struct Network {
-    _is_connected: usize,
-    _get_last_ping: usize,
-    get_game_server_id: unsafe extern "C" fn(Context, *mut u64) -> bool,
+struct NetworkTable {
+    _connected_slot: usize,
+    _ping_slot: usize,
+    server_id: unsafe extern "C" fn(SdkContext, *mut u64) -> bool,
 }
 
-/// `TruckersMP_Placement`: a world position (metres) and rotation (`w`, `x`, `y`, `z`).
+/// 車輛在世界中的姿態（`TruckersMP_Placement`）：位置（米）加四元數旋轉。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]
-struct Placement {
-    x: f64,
-    y: f64,
-    z: f64,
-    w: f32,
-    qx: f32,
-    qy: f32,
-    qz: f32,
+struct WorldPose {
+    pos_x: f64,
+    pos_y: f64,
+    pos_z: f64,
+    quat_w: f32,
+    quat_x: f32,
+    quat_y: f32,
+    quat_z: f32,
 }
 
-/// The game's heading (turns, 0..1: 0 north, which is −z, turning west, −x) of a rotation: the angle about
-/// the vertical turning the game's forward (−z) to where it faces.
-fn heading_of(p: &Placement) -> f32 {
-    let yaw = (2.0 * (p.w * p.qy + p.qx * p.qz)).atan2(1.0 - 2.0 * (p.qx * p.qx + p.qy * p.qy));
+/// 把姿態的旋轉換成遊戲的朝向（圈數，0..1：0 為北，即 −z，向西轉）。
+/// 做法是取繞垂直軸的偏航角，看它把遊戲的前方（−z）轉到哪裡。
+fn heading_turns(pose: &WorldPose) -> f32 {
+    let yaw_numerator: f32 = 2.0 * (pose.quat_w * pose.quat_y + pose.quat_x * pose.quat_z);
+    let yaw_denominator: f32 = 1.0 - 2.0 * (pose.quat_x * pose.quat_x + pose.quat_y * pose.quat_y);
+    let yaw: f32 = yaw_numerator.atan2(yaw_denominator);
     (yaw / std::f32::consts::TAU).rem_euclid(1.0)
 }
 
-/// The SDK session: the client's context and tables (alive while the plugin is loaded as TruckersMP's), and
-/// the players streamed in.
-struct Session {
-    ctx: Context,
-    core: &'static Core,
-    players: &'static Players,
-    handle: &'static PlayerHandle,
-    vehicle: &'static Vehicle,
-    network: Option<&'static Network>,
-    streamed: HashSet<u64>,
+/// 一次已開啟的 SDK 工作階段：客戶端的上下文與各函數表（在插件以
+/// TruckersMP 插件身分載入期間有效），加上目前串流進來的玩家集合。
+struct OpenSession {
+    context: SdkContext,
+    core: &'static CoreTable,
+    players: &'static PlayersTable,
+    handle: &'static HandleTable,
+    vehicle: &'static VehicleTable,
+    network: Option<&'static NetworkTable>,
+    streamed_in: HashSet<u64>,
 }
 
-// SAFETY: the context and tables are the client's, used only on the game's thread (every SDK callback runs
-// there); the mutex only hands them from the start to the callbacks.
-unsafe impl Send for Session {}
+// SAFETY: 上下文與函數表屬於客戶端，只在遊戲執行緒上使用（每個 SDK
+// 回呼都在該執行緒運行）；互斥鎖只負責把工作階段由啟動交到回呼手上。
+unsafe impl Send for OpenSession {}
 
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+static CURRENT_SESSION: Mutex<Option<OpenSession>> = Mutex::new(None);
 
-fn session() -> std::sync::MutexGuard<'static, Option<Session>> {
-    SESSION.lock().unwrap_or_else(|e| e.into_inner())
+fn lock_session() -> std::sync::MutexGuard<'static, Option<OpenSession>> {
+    CURRENT_SESSION.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Copies `text` into a fixed field, nul-terminated (cut to fit).
-fn fill(field: &mut [u8], text: &str) {
-    let bytes = &text.as_bytes()[..text.len().min(field.len() - 1)];
-    field[..bytes.len()].copy_from_slice(bytes);
-    field[bytes.len()] = 0;
+/// 把文字寫入固定長度欄位，過長截斷，並以 NUL 結尾。
+fn write_fixed_field(field: &mut [u8], text: &str) {
+    let usable: usize = text.len().min(field.len() - 1);
+    field[..usable].copy_from_slice(&text.as_bytes()[..usable]);
+    field[usable] = 0;
 }
 
-/// The client starting the plugin as one of TruckersMP's. Returns whether it stays loaded; a panic declines.
+/// 把客戶端交回的裸指標看成某張函數表的參照；空指標即缺表。
 ///
 /// # Safety
-/// Called by TruckersMP's client on the game's thread, `host` and `desc` valid through the call.
+/// 指標須由客戶端按 SDK 標頭的版面交回，且在插件載入期間保持有效。
+unsafe fn table_ref<'a, T>(raw: *const c_void) -> Option<&'a T> {
+    // SAFETY: 由呼叫者保證版面與生命期（見上）。
+    unsafe { (raw as *const T).as_ref() }
+}
+
+/// 在描述結構夠大時填入插件的自我介紹。
+fn describe_plugin(desc: *mut PluginDesc) {
+    // SAFETY: `desc` 由客戶端交出，在呼叫期間有效；大小檢查確保欄位都在其範圍內。
+    let Some(desc) = (unsafe { desc.as_mut() }) else { return };
+    if (desc.struct_size as usize) < size_of::<PluginDesc>() {
+        return;
+    }
+    write_fixed_field(&mut desc.title, "WestPlay");
+    write_fixed_field(&mut desc.maker, "WestPlay");
+    write_fixed_field(&mut desc.release, env!("CARGO_PKG_VERSION"));
+    write_fixed_field(
+        &mut desc.summary,
+        "The truck's screen as CarPlay: shows the players around you on its map.",
+    );
+}
+
+/// 訂閱三個事件；中途被拒時把已訂閱的逐一退掉，返回被拒的事件與錯誤碼。
+///
+/// # Safety
+/// 在遊戲執行緒上，以客戶端自己的函數表與上下文呼叫。
+unsafe fn subscribe_events(
+    core: &CoreTable,
+    context: SdkContext,
+) -> Result<(), (u64, i32)> {
+    let wanted: [u64; 3] = [EVENT_STREAM_IN, EVENT_STREAM_OUT, EVENT_PRE_RENDER];
+    for (position, &event) in wanted.iter().enumerate() {
+        // SAFETY: 客戶端自己的函數表與上下文（見上）。
+        let outcome: i32 = unsafe {
+            (core.subscribe)(context, event, dispatch_event, std::ptr::null_mut())
+        };
+        if outcome == SDK_OK {
+            continue;
+        }
+        for &already in &wanted[..position] {
+            // SAFETY: 同上，退掉先前已成功訂閱的事件。
+            unsafe {
+                (core.unsubscribe)(context, already, dispatch_event, std::ptr::null_mut());
+            }
+        }
+        return Err((event, outcome));
+    }
+    Ok(())
+}
+
+/// 啟動時一次取齊已串流進來的玩家句柄；清單用完交回客戶端釋放。
+///
+/// # Safety
+/// 在遊戲執行緒上，以客戶端自己的函數表、上下文與釋放函數呼叫。
+unsafe fn seed_streamed_players(
+    host: &Host,
+    players: &PlayersTable,
+) -> HashSet<u64> {
+    let mut collected: HashSet<u64> = HashSet::new();
+    let mut listing = SdkList { elements: std::ptr::null(), count: 0, stride: 0 };
+    // SAFETY: 客戶端自己的函數表與上下文；清單元素按其 stride 逐個讀取。
+    unsafe {
+        if (players.all_players)(host.context, &mut listing) && !listing.elements.is_null() {
+            for position in 0..listing.count as usize {
+                let element = (listing.elements as *const u8)
+                    .add(position * listing.stride as usize) as *const u64;
+                collected.insert(std::ptr::read_unaligned(element));
+            }
+            if let Some(release) = host.release_fn {
+                release(host.context, listing.elements as *mut c_void);
+            }
+        }
+    }
+    collected.remove(&0);
+    collected
+}
+
+/// 客戶端以 TruckersMP 插件身分啟動本插件。返回是否保持載入；恐慌即拒絕。
+///
+/// # Safety
+/// 由 TruckersMP 客戶端在遊戲執行緒上呼叫，`host` 與 `desc` 在呼叫期間有效。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn truckersmp_init(host: *const Host, desc: *mut PluginDesc) -> bool {
-    // SAFETY: as the client calls this (the contract above).
-    hooks::contained("truckersmp_init", false, || unsafe { init(host, desc) })
+    // SAFETY: 按客戶端的呼叫約定（見上）。
+    hooks::contained("truckersmp_init", false, || unsafe { open_session(host, desc) })
 }
 
 /// # Safety
-/// As [`truckersmp_init`].
-unsafe fn init(host: *const Host, desc: *mut PluginDesc) -> bool {
+/// 與 [`truckersmp_init`] 相同。
+unsafe fn open_session(host: *const Host, desc: *mut PluginDesc) -> bool {
     log::init();
-    // SAFETY: `host` and `desc` are the client's, valid through the call; each table it hands back is the
-    // client's, laid out as the SDK's header declares, alive while the plugin is loaded; only its own
-    // functions are called, with its context.
+    // SAFETY: `host` 與 `desc` 屬於客戶端，在呼叫期間有效；它交回的每張
+    // 函數表都按 SDK 標頭的版面排列，在插件載入期間保持有效；只以它
+    // 自己的上下文呼叫它自己的函數。
     unsafe {
         let Some(host) = host.as_ref() else { return false };
-        let (Some(declare_version), Some(get_api)) = (host.declare_version, host.get_api) else { return false };
-        if (host.size as usize) < size_of::<Host>() {
+        let (Some(declare), Some(lookup)) = (host.declare_fn, host.lookup_fn) else {
+            return false;
+        };
+        if (host.struct_size as usize) < size_of::<Host>() {
             log!("TruckersMP: its client hands a host older than SDK 1.1: not used");
             return false;
         }
-        if let Some(desc) = desc.as_mut()
-            && desc.size as usize >= size_of::<PluginDesc>()
-        {
-            fill(&mut desc.name, "WestPlay");
-            fill(&mut desc.author, "WestPlay");
-            fill(&mut desc.version, env!("CARGO_PKG_VERSION"));
-            fill(&mut desc.description, "The truck's screen as CarPlay: shows the players around you on its map.");
-        }
-        let declared = declare_version(host.ctx, SDK_VERSION);
-        if declared != RESULT_OK {
+        describe_plugin(desc);
+        let declared: i32 = declare(host.context, DECLARED_SDK_VERSION);
+        if declared != SDK_OK {
             log!("TruckersMP: its client refused SDK 1.1.0 ({declared}): not used");
             return false;
         }
-        let table = |id: u64| get_api(host.ctx, id);
-        let (core, players, handle, vehicle, network) = (
-            (table(API_CORE) as *const Core).as_ref(),
-            (table(API_PLAYERS) as *const Players).as_ref(),
-            (table(API_PLAYER_HANDLE) as *const PlayerHandle).as_ref(),
-            (table(API_VEHICLE) as *const Vehicle).as_ref(),
-            (table(API_NETWORK) as *const Network).as_ref(),
-        );
-        let (Some(core), Some(players), Some(handle), Some(vehicle)) = (core, players, handle, vehicle) else {
+        let core: Option<&CoreTable> = table_ref(lookup(host.context, TABLE_CORE));
+        let players: Option<&PlayersTable> = table_ref(lookup(host.context, TABLE_PLAYERS));
+        let handle: Option<&HandleTable> =
+            table_ref(lookup(host.context, TABLE_PLAYER_HANDLE));
+        let vehicle: Option<&VehicleTable> = table_ref(lookup(host.context, TABLE_VEHICLE));
+        let network: Option<&NetworkTable> = table_ref(lookup(host.context, TABLE_NETWORK));
+        let (Some(core), Some(players), Some(handle), Some(vehicle)) =
+            (core, players, handle, vehicle)
+        else {
             log!("TruckersMP: its client has no players or vehicles module: not used");
             return false;
         };
-        let events = [EVT_PLAYER_STREAM_IN, EVT_PLAYER_STREAM_OUT, EVT_PRE_RENDER];
-        for (index, &event) in events.iter().enumerate() {
-            let added = (core.add_listener)(host.ctx, event, on_event, std::ptr::null_mut());
-            if added != RESULT_OK {
-                for &done in &events[..index] {
-                    (core.remove_listener)(host.ctx, done, on_event, std::ptr::null_mut());
-                }
-                log!("TruckersMP: its client refused an event ({event:#x}: {added}): not used");
-                return false;
-            }
+        if let Err((event, added)) = subscribe_events(core, host.context) {
+            log!("TruckersMP: its client refused an event ({event:#x}: {added}): not used");
+            return false;
         }
-        // The players streamed in already, once: the events follow the rest.
-        let mut streamed = HashSet::new();
-        let mut list = List { items: std::ptr::null(), count: 0, stride: 0 };
-        if (players.get_all_players)(host.ctx, &mut list) && !list.items.is_null() {
-            for index in 0..list.count as usize {
-                streamed.insert(std::ptr::read_unaligned(
-                    (list.items as *const u8).add(index * list.stride as usize) as *const u64
-                ));
-            }
-            if let Some(free) = host.free {
-                free(host.ctx, list.items as *mut c_void);
-            }
-        }
-        streamed.remove(&0);
-        let text = format!("WestPlay {}: the players around you go to its map", env!("CARGO_PKG_VERSION"));
-        (core.log_message)(host.ctx, LOG_INFO, SdkString { ptr: text.as_ptr().cast(), size: text.len() as u32 });
-        log!("TruckersMP: SDK session open, {} players streamed in", streamed.len());
-        *session() = Some(Session { ctx: host.ctx, core, players, handle, vehicle, network, streamed });
+        // 已串流進來的玩家先取齊一次，之後由事件追蹤增減。
+        let streamed_in: HashSet<u64> = seed_streamed_players(host, players);
+        let greeting: String = format!(
+            "WestPlay {}: the players around you go to its map",
+            env!("CARGO_PKG_VERSION")
+        );
+        (core.write_log)(
+            host.context,
+            SDK_LOG_INFO,
+            BorrowedText { bytes: greeting.as_ptr().cast(), len: greeting.len() as u32 },
+        );
+        log!("TruckersMP: SDK session open, {} players streamed in", streamed_in.len());
+        *lock_session() = Some(OpenSession {
+            context: host.context,
+            core,
+            players,
+            handle,
+            vehicle,
+            network,
+            streamed_in,
+        });
         true
     }
 }
 
-/// The client unloading the plugin as one of TruckersMP's.
+/// 客戶端卸載以 TruckersMP 插件身分載入的本插件。
 ///
 /// # Safety
-/// Called by TruckersMP's client on the game's thread, after a `truckersmp_init` that returned true.
+/// 由 TruckersMP 客戶端在遊戲執行緒上呼叫，之前有一次返回 true 的
+/// `truckersmp_init`。
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn truckersmp_shutdown() {
     hooks::contained("truckersmp_shutdown", (), || {
-        if let Some(open) = session().take() {
-            for event in [EVT_PLAYER_STREAM_IN, EVT_PLAYER_STREAM_OUT, EVT_PRE_RENDER] {
-                // SAFETY: the client's own table and context, still alive during its shutdown call.
-                unsafe { (open.core.remove_listener)(open.ctx, event, on_event, std::ptr::null_mut()) };
+        if let Some(open) = lock_session().take() {
+            for event in [EVENT_STREAM_IN, EVENT_STREAM_OUT, EVENT_PRE_RENDER] {
+                // SAFETY: 客戶端自己的函數表與上下文，在其關閉呼叫期間仍然有效。
+                unsafe {
+                    (open.core.unsubscribe)(
+                        open.context,
+                        event,
+                        dispatch_event,
+                        std::ptr::null_mut(),
+                    )
+                };
             }
         }
-        // None around any more, as far as the app knows.
+        // 就應用程式所知，周邊再無其他玩家。
         if let Some(bridge) = bridge::get() {
             bridge.plugin.nearby.write(&Nearby::default());
         }
@@ -267,83 +352,130 @@ pub unsafe extern "C" fn truckersmp_shutdown() {
     });
 }
 
-/// Every SDK event the plugin listens to, on the game's thread.
+/// 從串流事件的載荷中取出玩家句柄；載荷不足或句柄為 0 時視為無。
+fn payload_player(payload: *mut c_void, size: u32) -> Option<u64> {
+    if payload.is_null() || (size as usize) < size_of::<u64>() {
+        return None;
+    }
+    // SAFETY: 載荷屬於該事件，在呼叫期間有效，大小已確認至少容納一個句柄。
+    let handle: u64 = unsafe { std::ptr::read_unaligned(payload as *const u64) };
+    (handle != 0).then_some(handle)
+}
+
+/// 本插件訂閱的每個 SDK 事件，都在遊戲執行緒上處理。
 ///
 /// # Safety
-/// Called by TruckersMP's client with the event's payload (`size` bytes) alive through the call.
-unsafe extern "C" fn on_event(_user: *mut c_void, event: u64, payload: *mut c_void, size: u32) {
+/// 由 TruckersMP 客戶端呼叫，事件載荷（`size` 位元組）在呼叫期間有效。
+unsafe extern "C" fn dispatch_event(
+    _user: *mut c_void,
+    event: u64,
+    payload: *mut c_void,
+    size: u32,
+) {
     hooks::contained("a TruckersMP event", (), || {
-        let mut guard = session();
+        let mut guard = lock_session();
         let Some(open) = guard.as_mut() else { return };
-        // A stream event's payload: the player's handle.
-        let player = || {
-            // SAFETY: the payload is the event's, alive through the call, at least a handle when `size` says so.
-            (!payload.is_null() && size as usize >= size_of::<u64>())
-                .then(|| unsafe { std::ptr::read_unaligned(payload as *const u64) })
-                .filter(|&handle| handle != 0)
-        };
         match event {
-            EVT_PLAYER_STREAM_IN => {
-                if let Some(handle) = player() {
-                    open.streamed.insert(handle);
+            EVENT_STREAM_IN => {
+                if let Some(handle) = payload_player(payload, size) {
+                    open.streamed_in.insert(handle);
                 }
             }
-            EVT_PLAYER_STREAM_OUT => {
-                if let Some(handle) = player() {
-                    open.streamed.remove(&handle);
+            EVENT_STREAM_OUT => {
+                if let Some(handle) = payload_player(payload, size) {
+                    open.streamed_in.remove(&handle);
                 }
             }
-            // SAFETY: on the game's thread, inside the client's callback: where the SDK may be called.
-            EVT_PRE_RENDER => unsafe { publish(open) },
+            // SAFETY: 在遊戲執行緒、客戶端回呼之內，正是 SDK 容許呼叫之處。
+            EVENT_PRE_RENDER => unsafe { push_nearby(open) },
             _ => {}
         }
     });
 }
 
-/// The players around the player, to the app: where each one's vehicle is now.
+/// 目前所連伺服器的編號；沒有網絡表或查詢失敗時為 0。
 ///
 /// # Safety
-/// On the game's thread, inside one of the client's callbacks.
-unsafe fn publish(open: &Session) {
-    let Some(bridge) = bridge::get() else { return };
-    let ctx = open.ctx;
-    // SAFETY: the client's tables and context, called as the SDK's header declares, each with its own handles.
+/// 在遊戲執行緒、客戶端回呼之內，以其自己的函數表與上下文呼叫。
+unsafe fn current_server(open: &OpenSession) -> u64 {
+    let Some(network) = open.network else { return 0 };
+    let mut server: u64 = 0;
+    // SAFETY: 客戶端自己的函數表與上下文（見上）。
+    if !unsafe { (network.server_id)(open.context, &mut server) } {
+        server = 0;
+    }
+    server
+}
+
+/// 本地玩家自己的伺服器編號；查不到時為 −1（地圖上不畫自己）。
+///
+/// # Safety
+/// 與 [`current_server`] 相同。
+unsafe fn local_player_id(open: &OpenSession) -> i32 {
+    let mut local: i32 = -1;
+    let mut me: u64 = 0;
+    // SAFETY: 客戶端自己的函數表與上下文（見上）。
     unsafe {
-        let mut server = 0u64;
-        if let Some(network) = open.network
-            && !(network.get_game_server_id)(ctx, &mut server)
-        {
-            server = 0;
-        }
-        let mut local = -1i32;
-        let mut me = 0u64;
-        if (open.players.get_local_player)(ctx, &mut me) && me != 0 && !(open.handle.get_player_id)(ctx, me, &mut local)
+        if (open.players.local_player)(open.context, &mut me)
+            && me != 0
+            && !(open.handle.player_id)(open.context, me, &mut local)
         {
             local = -1;
         }
-        let mut nearby =
-            Nearby { frame: bridge.plugin.heartbeat.load(Ordering::Relaxed), server, local, ..Nearby::default() };
-        for &player in &open.streamed {
-            if nearby.count as usize == NEARBY_MAX {
-                break;
-            }
-            let mut id = -1i32;
-            let mut vehicle = 0u64;
-            let mut placement = Placement::default();
-            if !(open.handle.get_player_id)(ctx, player, &mut id)
-                || id == local
-                || !(open.handle.get_vehicle)(ctx, player, &mut vehicle)
-                || vehicle == 0
-                || !(open.vehicle.get_placement)(ctx, vehicle, &mut placement)
-            {
-                continue;
-            }
-            nearby.players[nearby.count as usize] =
-                NearbyPlayer { id, heading: heading_of(&placement), x: placement.x, z: placement.z };
+    }
+    local
+}
+
+/// 一位周邊玩家此刻的地圖條目；編號查不到、是本地玩家本人、沒有車輛
+/// 或姿態查不到時返回 `None`，該玩家這一幀不畫。
+///
+/// # Safety
+/// 與 [`current_server`] 相同，句柄來自串流集合。
+unsafe fn nearby_entry(open: &OpenSession, player: u64, local: i32) -> Option<NearbyPlayer> {
+    let context: SdkContext = open.context;
+    let mut id: i32 = -1;
+    let mut vehicle: u64 = 0;
+    let mut pose = WorldPose::default();
+    // SAFETY: 客戶端自己的函數表與上下文，每個句柄都按其原意使用（見上）。
+    unsafe {
+        if !(open.handle.player_id)(context, player, &mut id)
+            || id == local
+            || !(open.handle.player_vehicle)(context, player, &mut vehicle)
+            || vehicle == 0
+            || !(open.vehicle.vehicle_pose)(context, vehicle, &mut pose)
+        {
+            return None;
+        }
+    }
+    Some(NearbyPlayer { id, heading: heading_turns(&pose), x: pose.pos_x, z: pose.pos_z })
+}
+
+/// 把玩家周邊其他玩家此刻的車輛位置送到應用程式。
+///
+/// # Safety
+/// 在遊戲執行緒、客戶端回呼之內。
+unsafe fn push_nearby(open: &OpenSession) {
+    let Some(bridge) = bridge::get() else { return };
+    // SAFETY: 在客戶端回呼之內呼叫其函數表（各輔助函數的約定）。
+    let (server, local): (u64, i32) =
+        unsafe { (current_server(open), local_player_id(open)) };
+    let mut nearby = Nearby {
+        frame: bridge.plugin.heartbeat.load(Ordering::Relaxed),
+        server,
+        local,
+        ..Nearby::default()
+    };
+    for &player in &open.streamed_in {
+        if nearby.count as usize == NEARBY_MAX {
+            break;
+        }
+        // SAFETY: 同上。
+        if let Some(entry) = unsafe { nearby_entry(open, player, local) } {
+            nearby.players[nearby.count as usize] = entry;
             nearby.count += 1;
         }
-        bridge.plugin.nearby.write(&nearby);
     }
+    bridge.plugin.nearby.write(&nearby);
 }
 
 #[cfg(test)]
@@ -354,34 +486,41 @@ mod tests {
     fn lays_out_the_sdks_structures_as_its_header_asserts() {
         assert_eq!(size_of::<Host>(), 40);
         assert_eq!(size_of::<PluginDesc>(), 676);
-        assert_eq!(size_of::<List>(), 16);
-        assert_eq!(size_of::<SdkString>(), 16);
-        assert_eq!(size_of::<Placement>(), 40);
-        assert_eq!(std::mem::offset_of!(Placement, w), 24);
-        // The player handle's table: GetVehicle is its fourteenth function.
-        assert_eq!(std::mem::offset_of!(PlayerHandle, get_vehicle), 13 * 8);
-        assert_eq!(std::mem::offset_of!(Core, log_message), 3 * 8);
-        assert_eq!(std::mem::offset_of!(Players, get_all_players), 2 * 8);
-        assert_eq!(std::mem::offset_of!(Vehicle, get_placement), 8);
-        assert_eq!(std::mem::offset_of!(Network, get_game_server_id), 2 * 8);
+        assert_eq!(size_of::<SdkList>(), 16);
+        assert_eq!(size_of::<BorrowedText>(), 16);
+        assert_eq!(size_of::<WorldPose>(), 40);
+        assert_eq!(std::mem::offset_of!(WorldPose, quat_w), 24);
+        // 玩家句柄表：取車輛是第十四個函數。
+        assert_eq!(std::mem::offset_of!(HandleTable, player_vehicle), 13 * 8);
+        assert_eq!(std::mem::offset_of!(CoreTable, write_log), 3 * 8);
+        assert_eq!(std::mem::offset_of!(PlayersTable, all_players), 2 * 8);
+        assert_eq!(std::mem::offset_of!(VehicleTable, vehicle_pose), 8);
+        assert_eq!(std::mem::offset_of!(NetworkTable, server_id), 2 * 8);
     }
 
     #[test]
     fn turns_a_rotation_into_the_games_heading() {
-        // A turn of `turns` about the vertical (y): w = cos(θ/2), y = sin(θ/2).
+        // 繞垂直軸（y）轉 `turns` 圈：w = cos(θ/2)，y = sin(θ/2)。
         let turned = |turns: f32| {
-            let half = turns * std::f32::consts::PI;
-            Placement { w: half.cos(), qy: half.sin(), ..Placement::default() }
+            let half: f32 = turns * std::f32::consts::PI;
+            WorldPose { quat_w: half.cos(), quat_y: half.sin(), ..WorldPose::default() }
         };
         for turns in [0.0, 0.25, 0.5, 0.75, 0.1] {
-            assert!((heading_of(&turned(turns)) - turns).abs() < 1e-5, "{turns}");
+            assert!((heading_turns(&turned(turns)) - turns).abs() < 1e-5, "{turns}");
         }
+        // 接近整圈的朝向仍落在 0..1 之內，不溢出成 1。
+        let almost_full: f32 = heading_turns(&turned(0.999));
+        assert!((0.0..1.0).contains(&almost_full), "{almost_full}");
     }
 
     #[test]
     fn fills_a_descriptors_field_cut_and_terminated() {
         let mut field = [0xffu8; 8];
-        fill(&mut field, "WestPlay plugin");
+        write_fixed_field(&mut field, "WestPlay plugin");
         assert_eq!(&field, b"WestPla\0");
+        // 空文字只寫終止符，其餘原樣保留。
+        let mut blank = [0xffu8; 4];
+        write_fixed_field(&mut blank, "");
+        assert_eq!(&blank, b"\0\xff\xff\xff");
     }
 }

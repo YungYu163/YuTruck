@@ -1,30 +1,30 @@
-//! Screen interaction: DirectInput hooks.
+//! 畫面互動的 DirectInput 攔截層。
 //!
-//! The game reads the mouse through DirectInput 8. While the player holds the interaction key, these hooks
-//! take it away from the game: it sees no mouse movement or buttons, so the head view stays on the screen
-//! (but a button it saw go down still comes up for it: none stays held). The mouse goes to the app through
-//! the bridge's pointer block instead, which drives the WestPlay screen with it. (The keyboard is the
-//! `keyboard` module's when the game reads it from window messages, its profile's `device keyboard
-//! \`sys.keyboard\``. A profile can read it through DirectInput instead, `di8.keyboard` (the owner's ATS one,
-//! 2026-11-04): it's then kept from the same keys here, while the player types into WestPlay, and a key bound to
-//! WestPlay from its press to its release, as the `keyboard` module keeps its messages ([`keybinds::taken`]).
-//! Without that, ATS's Alt+1 still switched its camera: the game read the 1 from DirectInput.)
+//! 遊戲經 DirectInput 8 讀滑鼠。玩家按住互動鍵期間，本模組把滑鼠從遊戲手中接走：
+//! 遊戲看不到移動與按鍵，視角便停留在車機畫面上；但遊戲先前已見到按下的按鈕，
+//! 其放開仍會送達，不會有按鈕被永久卡住。滑鼠改經橋接的指標區塊送往應用程式，
+//! 由它驅動 YestPlay 畫面。鍵盤通常由 `keyboard` 模組處理（遊戲以視窗訊息讀取、
+//! 設定檔寫 `device keyboard \`sys.keyboard\``）；若設定檔改經 DirectInput 讀鍵盤
+//! （`di8.keyboard`，機主的 ATS 設定即如此，2026-11-04），則在本模組攔截：
+//! 玩家在 YestPlay 打字期間遊戲拿不到那些鍵，綁定給 YestPlay 的鍵則由按下到放開
+//! 全程歸 YestPlay，與 `keyboard` 模組扣留訊息的方式一致（[`keybinds::taken`]）。
+//! 少了這一步，ATS 的 Alt+1 仍會切換視角，因為遊戲是從 DirectInput 讀到那個 1。
 //!
-//! Both ways DirectInput reports input are covered: immediate (`GetDeviceState`) and buffered
-//! (`GetDeviceData`). A mouse read both ways reports each movement to both, so while one is read buffered its
-//! movement is taken from there alone (under TruckersMP, which reads ETS2's mouse immediately as the game
-//! reads it buffered, the cursor went twice as far). The functions hooked are those of a mouse and a keyboard
-//! made through the `DirectInput8Create` the game itself gets (a DLL in the game's folder can stand in for
-//! dinput8.dll and hand out devices of its own: Snowy Moon's does), each different one hooked; each device is
-//! classified once by its capabilities. Only the outermost of these calls on a thread is looked at (one device's
-//! function may call another's, all hooked): it's what the game gets. The game reads the mouse in its
-//! own data format, so where each axis and button sits in it is asked from DirectInput rather than assumed
-//! (see [`MouseLayout`]).
+//! DirectInput 兩種回報方式都要覆蓋：即時狀態（`GetDeviceState`）與緩衝事件
+//! （`GetDeviceData`）。同一隻滑鼠若兩種方式都被讀取，每次移動會在兩邊各出現
+//! 一次；因此只要它正被緩衝讀取，移動便只從緩衝那邊取（TruckersMP 以即時方式
+//! 讀 ETS2 的滑鼠、遊戲本身以緩衝方式讀時，游標曾因此走兩倍距離）。攔截對象是
+//! 遊戲自己取得的 `DirectInput8Create` 所造出的滑鼠與鍵盤的函數（遊戲資料夾裏的
+//! DLL 可以冒充 dinput8.dll、交出自家裝置，Snowy Moon 的便是如此），每個不同的
+//! 函數各攔一次；每台裝置只按其能力分類一次。同一執行緒巢狀呼叫時只看最外層
+//! （一台裝置的函數可能呼叫另一台的，兩者都被攔截），因為那才是遊戲最終拿到的
+//! 結果。遊戲以自家資料格式讀滑鼠，各軸與按鈕在格式中的位置一律向 DirectInput
+//! 查詢，不作假設（見 [`PointerLayout`]）。
 
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use westplay_shared::{DEFAULT_INTERACTION_KEY, PointerBlock};
@@ -41,151 +41,181 @@ use windows::core::{GUID, HRESULT, Interface};
 use crate::hooks::{guarded, hook, vtable_entry};
 use crate::{bridge, keybinds, log, typing};
 
-// IDirectInputDevice8 vtable slots (IUnknown = 0..2).
-const VTBL_GET_DEVICE_STATE: usize = 9;
-const VTBL_GET_DEVICE_DATA: usize = 10;
+// ---------------------------------------------------------------------------
+// 常數與型別
+// ---------------------------------------------------------------------------
 
-/// Offsets probed for objects in a mouse's data format. DirectInput's mouse formats are 16 or 20 bytes, but a
-/// game may read its mouse in a bigger one: ETS2 uses a joystick-style format with the buttons past byte 64
-/// (`DIJOYSTATE2` is 272 bytes).
-const MAX_MOUSE_FORMAT_SIZE: u32 = 512;
-/// Mouse buttons WestPlay uses: left, right, middle.
-const MOUSE_BUTTONS: usize = 3;
-/// `DIDFT_PSHBUTTON | DIDFT_TGLBUTTON`: the object is a button.
-const DIDFT_BUTTON: u32 = 0x0c;
+// IDirectInputDevice8 虛擬函數表槽位（IUnknown 佔 0..2）。
+const SLOT_READ_STATE: usize = 9;
+const SLOT_READ_DATA: usize = 10;
 
-/// An object of a data format: its offset, type (`GUID_XAxis`, `GUID_Button`, ...) and `dwType`.
-type FormatObject = (u32, GUID, u32);
-const KEYBOARD_STATE_SIZE: u32 = 256;
+/// 探測滑鼠資料格式時掃描的位移上限。DirectInput 自家滑鼠格式只有 16 或 20 位元組，
+/// 但遊戲可能用更大的格式讀滑鼠：ETS2 用搖桿式格式，按鈕在第 64 位元組之後
+/// （`DIJOYSTATE2` 共 272 位元組）。
+const FORMAT_PROBE_LIMIT: u32 = 512;
+/// YestPlay 使用的滑鼠按鈕數：左、右、中。
+const TRACKED_BUTTONS: usize = 3;
+/// `DIDFT_PSHBUTTON | DIDFT_TGLBUTTON`：該物件是按鈕。
+const BUTTON_TYPE_MASK: u32 = 0x0c;
+/// 鍵盤即時狀態的位元組數（每鍵一位元組）。
+const KEY_STATE_BYTES: u32 = 256;
+/// 緩衝事件中必讀的頭部長度：物件位移與數值，各版本結構都以這兩個欄位開頭
+/// （也可能是 DirectX 3 的較短結構）。
+const EVENT_PREFIX_BYTES: usize = 8;
+/// 緩衝讀取多新之內，即時讀取的移動要讓路（遊戲每幀都會讀）。
+const BUFFERED_FRESHNESS: Duration = Duration::from_millis(500);
 
-type GetDeviceStateFn = unsafe extern "system" fn(*mut c_void, u32, *mut c_void) -> HRESULT;
-type GetDeviceDataFn = unsafe extern "system" fn(*mut c_void, u32, *mut DIDEVICEOBJECTDATA, *mut u32, u32) -> HRESULT;
+/// 資料格式中的一個物件：位移、種類（`GUID_XAxis`、`GUID_Button` 等）與 `dwType`。
+type FormatEntry = (u32, GUID, u32);
+type ReadStateFn = unsafe extern "system" fn(*mut c_void, u32, *mut c_void) -> HRESULT;
+type ReadDataFn =
+    unsafe extern "system" fn(*mut c_void, u32, *mut DIDEVICEOBJECTDATA, *mut u32, u32) -> HRESULT;
 
-/// The different `GetDeviceState`s and `GetDeviceData`s there can be: the ANSI and Unicode interfaces', each a
-/// mouse's and a keyboard's (they may share them or not; each different one gets its own hook).
-const HOOK_SLOTS: usize = 4;
-static ORIG_GET_DEVICE_STATE: [AtomicUsize; HOOK_SLOTS] = [const { AtomicUsize::new(0) }; HOOK_SLOTS];
-static ORIG_GET_DEVICE_DATA: [AtomicUsize; HOOK_SLOTS] = [const { AtomicUsize::new(0) }; HOOK_SLOTS];
-const STATE_DETOURS: [GetDeviceStateFn; HOOK_SLOTS] =
-    [get_device_state_slot::<0>, get_device_state_slot::<1>, get_device_state_slot::<2>, get_device_state_slot::<3>];
-const DATA_DETOURS: [GetDeviceDataFn; HOOK_SLOTS] =
-    [get_device_data_slot::<0>, get_device_data_slot::<1>, get_device_data_slot::<2>, get_device_data_slot::<3>];
+/// 可能出現的不同 `GetDeviceState`／`GetDeviceData` 數量上限：ANSI 與 Unicode
+/// 介面各一隻滑鼠、一隻鍵盤（它們可能共用函數，也可能不共用；每個不同的函數
+/// 各有自己的攔截槽）。
+const HOOK_LANES: usize = 4;
+static STATE_ORIGINALS: [AtomicUsize; HOOK_LANES] = [const { AtomicUsize::new(0) }; HOOK_LANES];
+static DATA_ORIGINALS: [AtomicUsize; HOOK_LANES] = [const { AtomicUsize::new(0) }; HOOK_LANES];
+const STATE_DETOUR_LANES: [ReadStateFn; HOOK_LANES] =
+    [state_lane::<0>, state_lane::<1>, state_lane::<2>, state_lane::<3>];
+const DATA_DETOUR_LANES: [ReadDataFn; HOOK_LANES] =
+    [data_lane::<0>, data_lane::<1>, data_lane::<2>, data_lane::<3>];
 
 thread_local! {
-    /// How deep this thread is in hooked DirectInput calls: only the outermost's result is looked at.
-    static DIRECTINPUT_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// 本執行緒目前巢狀在被攔截的 DirectInput 呼叫裏多深：只看最外層的結果。
+    static CALL_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
-/// Runs `call` (a hooked DirectInput function's original), saying whether it's the outermost on this thread.
-fn outermost<T>(call: impl FnOnce() -> T) -> (T, bool) {
-    let depth = DIRECTINPUT_DEPTH.with(|depth| depth.replace(depth.get() + 1));
-    let result = call();
-    DIRECTINPUT_DEPTH.with(|d| d.set(depth));
-    (result, depth == 0)
+/// 執行 `call`（被攔截函數的原版），並回報它是否為本執行緒的最外層呼叫。
+fn run_tracked<T>(call: impl FnOnce() -> T) -> (T, bool) {
+    let entered_at = CALL_DEPTH.with(|depth| depth.replace(depth.get() + 1));
+    let outcome = call();
+    CALL_DEPTH.with(|depth| depth.set(entered_at));
+    (outcome, entered_at == 0)
 }
 
-/// The DirectInput keyboard's keys (by their `DIK_` code, the offset in its state) whose press the game is kept
-/// from, until their release: down while bound to WestPlay and its binding counting ([`keybinds::taken`]).
-static DIK_TAKEN: [AtomicBool; KEYBOARD_STATE_SIZE as usize] =
-    [const { AtomicBool::new(false) }; KEYBOARD_STATE_SIZE as usize];
+/// 鎖定一個互斥量；若先前持有者 panic 而令鎖中毒，照樣取回裏面的資料繼續用
+/// （輸入路徑不能因為一次 panic 就永久失效）。
+fn grab<'a, T>(cell: &'a Mutex<T>) -> MutexGuard<'a, T> {
+    cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// 位元組／數值是否代表「按下」：DirectInput 以最高位表示按下（0x80）。
+fn is_pressed(value: u32) -> bool {
+    value & 0x80 != 0
+}
+
+/// DirectInput 鍵盤上被遊戲扣留的鍵（以 `DIK_` 代碼索引，即它在狀態中的位移），
+/// 扣留至放開為止：按下時綁定給 YestPlay 且該綁定正生效的鍵（[`keybinds::taken`]）。
+static CAPTURED_DI_KEYS: [AtomicBool; KEY_STATE_BYTES as usize] =
+    [const { AtomicBool::new(false) }; KEY_STATE_BYTES as usize];
+
+// ---------------------------------------------------------------------------
+// 裝置分類與滑鼠格式佈局
+// ---------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum DeviceKind {
-    Mouse(MouseLayout),
+enum DeviceClass {
+    Mouse(PointerLayout),
     Keyboard,
     Other,
 }
 
-/// Where a mouse's objects sit in the data format the game set for it: offsets into its device state, which
-/// are also the `dwOfs` of its buffered events. Axes are 4-byte relative counts, buttons one byte (pressed
-/// = 0x80).
+/// 滑鼠各物件在遊戲所設資料格式中的位置：即時狀態內的位移，同時也是緩衝事件的
+/// `dwOfs`。軸是 4 位元組相對計數，按鈕是 1 位元組（按下 = 0x80）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct MouseLayout {
-    x: Option<u32>,
-    y: Option<u32>,
-    wheel: Option<u32>,
-    buttons: [Option<u32>; MOUSE_BUTTONS],
+struct PointerLayout {
+    axis_x: Option<u32>,
+    axis_y: Option<u32>,
+    wheel_axis: Option<u32>,
+    button_offsets: [Option<u32>; TRACKED_BUTTONS],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum MouseObject {
-    X,
-    Y,
+enum PointerPart {
+    AxisX,
+    AxisY,
     Wheel,
     Button(usize),
 }
 
-impl MouseLayout {
-    /// The object at this offset of the data format, if it's one WestPlay uses.
-    fn object(&self, offset: u32) -> Option<MouseObject> {
-        let at = Some(offset);
-        if at == self.x {
-            Some(MouseObject::X)
-        } else if at == self.y {
-            Some(MouseObject::Y)
-        } else if at == self.wheel {
-            Some(MouseObject::Wheel)
+impl PointerLayout {
+    /// 資料格式中位於 `offset` 的物件（若是 YestPlay 使用的其中一個）。
+    fn part_at(&self, offset: u32) -> Option<PointerPart> {
+        let wanted = Some(offset);
+        if wanted == self.axis_x {
+            Some(PointerPart::AxisX)
+        } else if wanted == self.axis_y {
+            Some(PointerPart::AxisY)
+        } else if wanted == self.wheel_axis {
+            Some(PointerPart::Wheel)
         } else {
-            self.buttons.iter().position(|button| *button == at).map(MouseObject::Button)
+            self.button_offsets
+                .iter()
+                .position(|slot| *slot == wanted)
+                .map(PointerPart::Button)
         }
     }
 
-    /// Asks DirectInput what the device's current data format holds at each offset.
+    /// 向 DirectInput 查詢裝置目前的資料格式在每個位移放了甚麼。
     ///
     /// # Safety
-    /// `device` is a live DirectInput device (the game's, as its own call passed it).
-    unsafe fn probe(device: *mut c_void) -> Self {
-        // SAFETY: a live DirectInput device (the caller's contract).
+    /// `device` 必須是存活的 DirectInput 裝置（遊戲自己的呼叫傳入的那台）。
+    unsafe fn survey(device: *mut c_void) -> Self {
+        // SAFETY: 存活的 DirectInput 裝置（呼叫者的合約）。
         unsafe {
-            let objects: Vec<FormatObject> = (0..MAX_MOUSE_FORMAT_SIZE)
-                .filter_map(|offset| object_at(device, offset).map(|(kind, object_type)| (offset, kind, object_type)))
+            let entries: Vec<FormatEntry> = (0..FORMAT_PROBE_LIMIT)
+                .filter_map(|offset| {
+                    entry_at_offset(device, offset).map(|(kind, object_type)| (offset, kind, object_type))
+                })
                 .collect();
             log!(
                 "mouse data format: {}",
-                objects
+                entries
                     .iter()
                     .map(|(offset, kind, t)| format!("{offset}: {kind:?} {t:#x}"))
                     .collect::<Vec<_>>()
                     .join(", ")
             );
-            Self::from_objects(&objects)
+            Self::build_from_entries(&entries)
         }
     }
 
-    /// The layout of a data format holding these objects. Buttons are told apart by their order: DirectInput
-    /// numbers a mouse's objects in one sequence (the system mouse's buttons come after its three axes), so
-    /// the lowest-numbered button is the left one, then right, then middle.
-    fn from_objects(objects: &[FormatObject]) -> Self {
+    /// 由格式物件清單組出佈局。按鈕靠編號分辨：DirectInput 把滑鼠物件編在同一
+    /// 序列裏（系統滑鼠的按鈕排在三軸之後），編號最小的是左鍵，其次右鍵、中鍵。
+    fn build_from_entries(entries: &[FormatEntry]) -> Self {
         let mut layout = Self::default();
-        let mut buttons = Vec::new();
-        for &(offset, kind, object_type) in objects {
-            match kind {
-                kind if kind == GUID_XAxis => layout.x = Some(offset),
-                kind if kind == GUID_YAxis => layout.y = Some(offset),
-                kind if kind == GUID_ZAxis => layout.wheel = Some(offset),
-                kind if kind == GUID_Button || object_type & DIDFT_BUTTON != 0 => {
-                    // DIDFT_GETINSTANCE: the object's number.
-                    buttons.push(((object_type >> 8) & 0xffff, offset));
-                }
-                _ => {}
+        let mut numbered_buttons: Vec<(u32, u32)> = Vec::new();
+        for &(offset, kind, object_type) in entries {
+            if kind == GUID_XAxis {
+                layout.axis_x = Some(offset);
+            } else if kind == GUID_YAxis {
+                layout.axis_y = Some(offset);
+            } else if kind == GUID_ZAxis {
+                layout.wheel_axis = Some(offset);
+            } else if kind == GUID_Button || object_type & BUTTON_TYPE_MASK != 0 {
+                // DIDFT_GETINSTANCE：物件編號在 dwType 的高位。
+                numbered_buttons.push(((object_type >> 8) & 0xffff, offset));
             }
         }
-        buttons.sort_unstable();
-        for (slot, (_, offset)) in layout.buttons.iter_mut().zip(buttons) {
+        // 以 (編號, 位移) 排序：編號相同時位移小者先，次序穩定可預期。
+        numbered_buttons.sort_unstable();
+        for (slot, (_, offset)) in layout.button_offsets.iter_mut().zip(numbered_buttons) {
             *slot = Some(offset);
         }
         layout
     }
 }
 
-/// The type (`GUID_XAxis`, `GUID_Button`, ...) and `dwType` of the object at `offset` of the device's data
-/// format. The Unicode and ANSI interfaces take differently sized structures; the device is one or the other.
+/// 裝置資料格式在 `offset` 處物件的種類（`GUID_XAxis`、`GUID_Button` 等）與
+/// `dwType`。Unicode 與 ANSI 介面的結構大小不同；裝置只會是其中一種。
 ///
 /// # Safety
-/// As [`MouseLayout::probe`].
-unsafe fn object_at(device: *mut c_void, offset: u32) -> Option<(GUID, u32)> {
-    // SAFETY: a live DirectInput device (the caller's contract); the infos are locals with their sizes set, as
-    // the calls require (all zeros is valid for them).
+/// 與 [`PointerLayout::survey`] 相同。
+unsafe fn entry_at_offset(device: *mut c_void, offset: u32) -> Option<(GUID, u32)> {
+    // SAFETY: 存活的 DirectInput 裝置（呼叫者的合約）；info 是已設定大小的本機
+    // 結構，符合呼叫要求（全零對它們是合法初值）。
     unsafe {
         let unicode = IDirectInputDevice8W::from_raw_borrowed(&device)?;
         let mut info: DIDEVICEOBJECTINSTANCEW = std::mem::zeroed();
@@ -201,28 +231,36 @@ unsafe fn object_at(device: *mut c_void, offset: u32) -> Option<(GUID, u32)> {
     }
 }
 
-static DEVICE_KINDS: LazyLock<Mutex<HashMap<usize, DeviceKind>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-/// The mouse buttons each device's buffered input has told the game are down and not yet up (bits by their
-/// index in the device's [`MouseLayout`]): while the player uses the screen, their releases still reach it.
-static GAME_HELD: LazyLock<Mutex<HashMap<usize, u8>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static ACTIVE: AtomicBool = AtomicBool::new(false);
-/// When each mouse was last read buffered for real (not peeked), by anyone: its movement and wheel are then
-/// taken from those reads alone, its immediate reads giving the screen only its buttons.
-static BUFFERED_READ: LazyLock<Mutex<HashMap<usize, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-/// How recently a buffered read leaves a mouse's immediate movement out (the game reads it every frame).
-const BUFFERED_RECENT: Duration = Duration::from_millis(500);
+/// 每台裝置的分類快取（以裝置指標為鍵），只查一次。
+static CLASS_CACHE: LazyLock<Mutex<HashMap<usize, DeviceClass>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 每台裝置的緩衝輸入已告知遊戲按下、尚未放開的滑鼠按鈕（以佈局中的索引為位元）：
+/// 玩家使用畫面期間，這些按鈕的放開仍要送達遊戲。
+static GAME_BUTTONS_HELD: LazyLock<Mutex<HashMap<usize, u8>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+/// 畫面互動目前是否生效（供偵測變化、發佈給應用程式）。
+static SCREEN_IN_USE: AtomicBool = AtomicBool::new(false);
+/// 每隻滑鼠最近一次被真正緩衝讀取（非 peek）的時刻，不論由誰讀：其移動與滾輪
+/// 之後只從緩衝讀取取，即時讀取只貢獻按鈕。
+static LAST_BUFFERED_AT: LazyLock<Mutex<HashMap<usize, Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Whether a mouse's immediate read moves the screen's cursor: not while it's read buffered too (each way
-/// reports every movement).
-fn immediate_moves(last_buffered: Option<Instant>, now: Instant) -> bool {
-    last_buffered.is_none_or(|at| now.saturating_duration_since(at) >= BUFFERED_RECENT)
+/// 滑鼠的即時讀取是否應移動畫面游標：若它同時被緩衝讀取則否（兩邊都會回報
+/// 每一次移動，取兩邊會走兩倍）。
+fn immediate_may_move(last_buffered: Option<Instant>, now: Instant) -> bool {
+    last_buffered.is_none_or(|at| now.saturating_duration_since(at) >= BUFFERED_FRESHNESS)
 }
 
+// ---------------------------------------------------------------------------
+// 安裝攔截
+// ---------------------------------------------------------------------------
+
 /// # Safety
-/// In the game's process, before the hooks are switched on ([`crate::hooks::enable_all`]).
+/// 在遊戲程序內、攔截啟用之前呼叫（[`crate::hooks::enable_all`]）。
 pub unsafe fn install() -> Result<(), String> {
-    // SAFETY: throwaway DirectInput objects made here, only to read where their functions are: dinput8.dll's
-    // own, hooked with detours of their exact signatures (below), and valid after the objects go.
+    // SAFETY: 這裏造出的是一次性 DirectInput 物件，只為讀取其函數位置：那是
+    // dinput8.dll 自家的函數（或冒充者的），以簽名完全吻合的 detour 攔截（見下），
+    // 物件釋放後函數位置仍然有效。
     unsafe {
         let instance = GetModuleHandleW(None).map_err(|e| format!("GetModuleHandleW: {e}"))?;
         let mut unicode: Option<IDirectInput8W> = None;
@@ -241,35 +279,39 @@ pub unsafe fn install() -> Result<(), String> {
             return Err("DirectInput8Create returned null".into());
         };
 
-        // A mouse and a keyboard of each interface: where their functions are (DirectInput's own, or those of
-        // whatever stands in for it in the game's folder), valid after these throwaway objects are released.
-        let mut found: Vec<(usize, usize, String)> = Vec::new();
-        for (device, name) in [(GUID_SysMouse, "mouse"), (GUID_SysKeyboard, "keyboard")] {
+        // 每種介面各造一隻滑鼠與一隻鍵盤，讀其函數位置（DirectInput 自家的，或
+        // 遊戲資料夾裏冒充者的）；這些一次性物件釋放後位置仍然有效。
+        let mut discovered: Vec<(usize, usize, String)> = Vec::new();
+        for (guid, name) in [(GUID_SysMouse, "mouse"), (GUID_SysKeyboard, "keyboard")] {
             let mut device_w: Option<IDirectInputDevice8W> = None;
-            unicode.CreateDevice(&device, &mut device_w, None).map_err(|e| format!("CreateDevice {name} (W): {e}"))?;
+            unicode.CreateDevice(&guid, &mut device_w, None).map_err(|e| format!("CreateDevice {name} (W): {e}"))?;
             let mut device_a: Option<IDirectInputDevice8A> = None;
-            ansi.CreateDevice(&device, &mut device_a, None).map_err(|e| format!("CreateDevice {name} (A): {e}"))?;
+            ansi.CreateDevice(&guid, &mut device_a, None).map_err(|e| format!("CreateDevice {name} (A): {e}"))?;
             let (Some(device_w), Some(device_a)) = (device_w, device_a) else {
                 return Err(format!("CreateDevice {name} returned null"));
             };
             for (raw, interface) in [(device_w.as_raw(), "W"), (device_a.as_raw(), "A")] {
-                let (state, data) = (vtable_entry(raw, VTBL_GET_DEVICE_STATE), vtable_entry(raw, VTBL_GET_DEVICE_DATA));
-                found.push((state, data, format!("IDirectInputDevice8{interface} ({name})")));
+                let state_addr = vtable_entry(raw, SLOT_READ_STATE);
+                let data_addr = vtable_entry(raw, SLOT_READ_DATA);
+                discovered.push((state_addr, data_addr, format!("IDirectInputDevice8{interface} ({name})")));
             }
         }
-        let (mut states, mut datas): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
-        for (state, data, name) in &found {
-            if !states.contains(state) {
-                let slot = states.len();
-                states.push(*state);
+        // 每個不同的函數只攔一次，依發現次序分配攔截槽；同一裝置先裝即時讀取、
+        // 再裝緩衝讀取，次序與基準一致。
+        let mut hooked_states: Vec<usize> = Vec::new();
+        let mut hooked_datas: Vec<usize> = Vec::new();
+        for (state_addr, data_addr, name) in &discovered {
+            if !hooked_states.contains(state_addr) {
+                let lane = hooked_states.len();
+                hooked_states.push(*state_addr);
                 let name = format!("{name}::GetDeviceState");
-                hook(*state, STATE_DETOURS[slot] as *mut c_void, &ORIG_GET_DEVICE_STATE[slot], &name)?;
+                hook(*state_addr, STATE_DETOUR_LANES[lane] as *mut c_void, &STATE_ORIGINALS[lane], &name)?;
             }
-            if !datas.contains(data) {
-                let slot = datas.len();
-                datas.push(*data);
+            if !hooked_datas.contains(data_addr) {
+                let lane = hooked_datas.len();
+                hooked_datas.push(*data_addr);
                 let name = format!("{name}::GetDeviceData");
-                hook(*data, DATA_DETOURS[slot] as *mut c_void, &ORIG_GET_DEVICE_DATA[slot], &name)?;
+                hook(*data_addr, DATA_DETOUR_LANES[lane] as *mut c_void, &DATA_ORIGINALS[lane], &name)?;
             }
         }
         Ok(())
@@ -277,235 +319,257 @@ pub unsafe fn install() -> Result<(), String> {
 }
 
 /// # Safety
-/// Called in place of the `GetDeviceState` hooked in slot `N`, with its arguments.
-unsafe extern "system" fn get_device_state_slot<const N: usize>(
+/// 代替第 `N` 槽攔截的 `GetDeviceState` 被呼叫，參數與原呼叫相同。
+unsafe extern "system" fn state_lane<const N: usize>(
     device: *mut c_void,
     size: u32,
     data: *mut c_void,
 ) -> HRESULT {
-    // SAFETY: as `get_device_state` asks: its own trampoline, and the game's arguments.
-    unsafe { get_device_state(&ORIG_GET_DEVICE_STATE[N], device, size, data) }
+    // SAFETY: 符合 dispatch_state_read 的要求：本槽的 trampoline 與遊戲的參數。
+    unsafe { dispatch_state_read(&STATE_ORIGINALS[N], device, size, data) }
 }
 
 /// # Safety
-/// Called in place of the `GetDeviceData` hooked in slot `N`, with its arguments.
-unsafe extern "system" fn get_device_data_slot<const N: usize>(
+/// 代替第 `N` 槽攔截的 `GetDeviceData` 被呼叫，參數與原呼叫相同。
+unsafe extern "system" fn data_lane<const N: usize>(
     device: *mut c_void,
     object_size: u32,
     data: *mut DIDEVICEOBJECTDATA,
     count: *mut u32,
     flags: u32,
 ) -> HRESULT {
-    // SAFETY: as `get_device_data` asks: its own trampoline, and the game's arguments.
-    unsafe { get_device_data(&ORIG_GET_DEVICE_DATA[N], device, object_size, data, count, flags) }
+    // SAFETY: 符合 dispatch_data_read 的要求：本槽的 trampoline 與遊戲的參數。
+    unsafe { dispatch_data_read(&DATA_ORIGINALS[N], device, object_size, data, count, flags) }
 }
 
 /// # Safety
-/// `original` holds a `GetDeviceState` trampoline; the rest are the game's arguments to it.
-unsafe fn get_device_state(original: &AtomicUsize, device: *mut c_void, size: u32, data: *mut c_void) -> HRESULT {
-    // SAFETY: the trampoline was stored before the hooks were switched on (`install`, then `enable_all`), so it's
-    // the original function, called with the caller's arguments as they came. The state is looked at only once
-    // it's filled (`data` set).
+/// `trampoline` 存有一個 `GetDeviceState` 的 trampoline；其餘是遊戲傳給它的參數。
+unsafe fn dispatch_state_read(
+    trampoline: &AtomicUsize,
+    device: *mut c_void,
+    size: u32,
+    data: *mut c_void,
+) -> HRESULT {
+    // SAFETY: trampoline 在攔截啟用前已存好（先 install、後 enable_all），即原版
+    // 函數，以呼叫者原封不動的參數呼叫。狀態只在填好後（data 非空）才檢視。
     unsafe {
-        let original: GetDeviceStateFn = std::mem::transmute(original.load(Ordering::Acquire));
-        let (result, outermost) = outermost(|| original(device, size, data));
-        if outermost && result.is_ok() && !data.is_null() {
-            guarded(|| on_device_state(device, size, data as *mut u8));
+        let original: ReadStateFn = std::mem::transmute(trampoline.load(Ordering::Acquire));
+        let (result, was_outermost) = run_tracked(|| original(device, size, data));
+        if was_outermost && result.is_ok() && !data.is_null() {
+            guarded(|| handle_immediate(device, size, data as *mut u8));
         }
         result
     }
 }
 
 /// # Safety
-/// `original` holds a `GetDeviceData` trampoline; the rest are the game's arguments to it.
-unsafe fn get_device_data(
-    original: &AtomicUsize,
+/// `trampoline` 存有一個 `GetDeviceData` 的 trampoline；其餘是遊戲傳給它的參數。
+unsafe fn dispatch_data_read(
+    trampoline: &AtomicUsize,
     device: *mut c_void,
     object_size: u32,
     data: *mut DIDEVICEOBJECTDATA,
     count: *mut u32,
     flags: u32,
 ) -> HRESULT {
-    // SAFETY: the trampoline was stored before the hooks were switched on (`install`, then `enable_all`), so it's
-    // the original function, called with the caller's arguments as they came. The events are looked at only
-    // once counted (`count` set).
+    // SAFETY: trampoline 在攔截啟用前已存好（先 install、後 enable_all），即原版
+    // 函數，以呼叫者原封不動的參數呼叫。事件只在計數後（count 非空）才檢視。
     unsafe {
-        let original: GetDeviceDataFn = std::mem::transmute(original.load(Ordering::Acquire));
-        let (result, outermost) = outermost(|| original(device, object_size, data, count, flags));
-        if outermost && result.is_ok() && !count.is_null() {
-            guarded(|| on_device_data(device, object_size, data, count, flags));
+        let original: ReadDataFn = std::mem::transmute(trampoline.load(Ordering::Acquire));
+        let (result, was_outermost) = run_tracked(|| original(device, object_size, data, count, flags));
+        if was_outermost && result.is_ok() && !count.is_null() {
+            guarded(|| handle_buffered(device, object_size, data, count, flags));
         }
         result
     }
 }
 
-/// Immediate input: the device's whole current state.
+// ---------------------------------------------------------------------------
+// 即時狀態與緩衝事件的處理
+// ---------------------------------------------------------------------------
+
+/// 即時輸入：裝置此刻的完整狀態。
 ///
 /// # Safety
-/// `state` is `size` bytes of `device`'s state, just filled by the original `GetDeviceState`.
-unsafe fn on_device_state(device: *mut c_void, size: u32, state: *mut u8) {
-    // SAFETY: `state` is `size` bytes the original call just filled; every read and write stays within them
-    // (each axis and button checked against `size`).
+/// `state` 是 `device` 的 `size` 位元組狀態，剛由原版 `GetDeviceState` 填好。
+unsafe fn handle_immediate(device: *mut c_void, size: u32, state: *mut u8) {
+    // SAFETY: `state` 是原版呼叫剛填好的 `size` 位元組；所有讀寫都在範圍內
+    // （每軸與每按鈕都先與 `size` 核對）。
     unsafe {
-        let kind = device_kind(device);
-        if kind == DeviceKind::Keyboard && size == KEYBOARD_STATE_SIZE {
-            let typing = typing::typing();
-            for code in 0..KEYBOARD_STATE_SIZE {
-                let key = state.add(code as usize);
-                // While the player types into WestPlay, the keyboard's keys are its (but the game's own); a key
-                // bound to WestPlay is from its press to its release.
-                let typed = typing && !typing::stays_the_games_scancode(code);
-                if typed || dik_taken(code, *key & 0x80 != 0) {
-                    *key = 0;
+        let class = classify_device(device);
+        if class == DeviceClass::Keyboard && size == KEY_STATE_BYTES {
+            let typing_now = typing::typing();
+            for code in 0..KEY_STATE_BYTES {
+                let slot = state.add(code as usize);
+                // 玩家在 YestPlay 打字期間，鍵盤的鍵歸 YestPlay（遊戲自家的除外）；
+                // 綁定給 YestPlay 的鍵則由按下到放開全程歸 YestPlay。打字扣留優先
+                // 短路，不再查綁定扣留，避免無謂的副作用。
+                let swallowed_for_typing = typing_now && !typing::stays_the_games_scancode(code);
+                if swallowed_for_typing || key_is_captured(code, is_pressed(u32::from(*slot))) {
+                    *slot = 0;
                 }
             }
         }
         if !interaction_active() {
             return;
         }
-        if let DeviceKind::Mouse(layout) = kind {
-            let axis = |offset: Option<u32>| match offset {
-                Some(offset) if offset + 4 <= size => (state.add(offset as usize) as *const i32).read_unaligned(),
-                _ => 0,
+        if let DeviceClass::Mouse(layout) = class {
+            // 讀一軸的相對計數；格式沒有該軸、或狀態太短放不下時當作零。
+            let read_axis = |offset: Option<u32>| -> i32 {
+                match offset {
+                    Some(offset) if offset + 4 <= size => {
+                        (state.add(offset as usize) as *const i32).read_unaligned()
+                    }
+                    _ => 0,
+                }
             };
-            let (x, y) = (axis(layout.x), axis(layout.y));
-            let buffered = BUFFERED_READ.lock().unwrap_or_else(|e| e.into_inner()).get(&(device as usize)).copied();
-            let moves = immediate_moves(buffered, Instant::now());
-            SOURCES.state(x, y, moves);
-            if moves {
-                take_mouse(x, y, axis(layout.wheel));
+            let (dx, dy) = (read_axis(layout.axis_x), read_axis(layout.axis_y));
+            let last_buffered = grab(&LAST_BUFFERED_AT).get(&(device as usize)).copied();
+            let may_move = immediate_may_move(last_buffered, Instant::now());
+            TALLY.note_immediate(dx, dy, may_move);
+            if may_move {
+                push_motion(dx, dy, read_axis(layout.wheel_axis));
             }
-            let mut buttons = 0;
-            for (index, offset) in layout.buttons.iter().enumerate() {
+            let mut pressed_bits: u32 = 0;
+            for (index, offset) in layout.button_offsets.iter().enumerate() {
                 if let Some(offset) = *offset
                     && offset < size
-                    && *state.add(offset as usize) & 0x80 != 0
+                    && is_pressed(u32::from(*state.add(offset as usize)))
                 {
-                    buttons |= 1 << index;
+                    pressed_bits |= 1 << index;
                 }
             }
-            set_buttons(buttons);
+            publish_buttons(pressed_bits);
+            // 遊戲那邊甚麼都看不到：整個狀態清零。
             std::ptr::write_bytes(state, 0, size as usize);
         }
     }
 }
 
-/// Buffered input: events since the last read. While interacting, the mouse's go to the screen, and the
-/// game gets none of them but the releases of buttons it saw go down; while the player types into WestPlay, a
-/// keyboard's lose every key but the game's own.
+/// 緩衝輸入：自上次讀取以來的事件。互動期間滑鼠事件改送畫面，遊戲只收到它先前
+/// 見到按下的按鈕的放開；玩家在 YestPlay 打字期間，鍵盤事件只剩遊戲自家的鍵。
 ///
 /// # Safety
-/// The game's arguments after the original `GetDeviceData` filled them: `count` set, and `data` (if
-/// any) holding that many events of `object_size` bytes.
-unsafe fn on_device_data(
+/// 原版 `GetDeviceData` 填好後的遊戲參數：`count` 非空，`data`（若有）放有
+/// 那麼多個各 `object_size` 位元組的事件。
+unsafe fn handle_buffered(
     device: *mut c_void,
     object_size: u32,
     data: *mut DIDEVICEOBJECTDATA,
     count: *mut u32,
     flags: u32,
 ) {
-    // SAFETY: `count` events of `object_size` bytes each are what the original call just wrote into `data`
-    // (their size checked to hold an event's head); only those are read, and fewer kept.
+    // SAFETY: `data` 裏是原版呼叫剛寫入的 `count` 個各 `object_size` 位元組的事件
+    // （大小已核對放得下事件頭部）；只讀那些，並只保留更少。
     unsafe {
-        let kind = device_kind(device);
-        if kind == DeviceKind::Other {
+        let class = classify_device(device);
+        if class == DeviceClass::Other {
             return;
         }
-        if matches!(kind, DeviceKind::Mouse(_)) && flags & DIGDD_PEEK == 0 {
-            BUFFERED_READ.lock().unwrap_or_else(|e| e.into_inner()).insert(device as usize, Instant::now());
+        let peeking = flags & DIGDD_PEEK != 0;
+        if matches!(class, DeviceClass::Mouse(_)) && !peeking {
+            grab(&LAST_BUFFERED_AT).insert(device as usize, Instant::now());
         }
         let interacting = interaction_active();
-        // No events to look at (the game counting or flushing them), or too short to read: none, while
-        // interacting.
-        if data.is_null() || (object_size as usize) < EVENT_HEAD {
+        // 沒有事件可看（遊戲在計數或清空），或事件太短讀不了：互動期間一律報零個。
+        if data.is_null() || (object_size as usize) < EVENT_PREFIX_BYTES {
             if interacting {
                 *count = 0;
             }
             return;
         }
-        let events = std::slice::from_raw_parts_mut(data as *mut u8, *count as usize * object_size as usize);
-        // A peek leaves the events in the buffer: they're taken when the game reads them for real.
-        let peek = flags & DIGDD_PEEK != 0;
-        let kept = match kind {
-            DeviceKind::Mouse(layout) => {
-                let mut held = GAME_HELD.lock().unwrap_or_else(|e| e.into_inner());
-                let held = held.entry(device as usize).or_default();
-                let mut now_held = *held;
-                if interacting && !peek {
-                    SOURCES.buffered_read();
+        let event_bytes =
+            std::slice::from_raw_parts_mut(data as *mut u8, *count as usize * object_size as usize);
+        // peek 只是偷看，事件仍留在緩衝裏：等遊戲真正讀取時才接走。
+        let kept = match class {
+            DeviceClass::Mouse(layout) => {
+                let mut held_map = grab(&GAME_BUTTONS_HELD);
+                let held_entry = held_map.entry(device as usize).or_default();
+                let mut held_now: u8 = *held_entry;
+                if interacting && !peeking {
+                    TALLY.note_buffered_read();
                 }
-                let kept = retain_events(events, object_size as usize, |offset, value| {
-                    let object = layout.object(offset);
-                    if interacting && !peek {
-                        if matches!(object, Some(MouseObject::X | MouseObject::Y)) {
-                            SOURCES.buffered_event(value as i32);
+                let kept = filter_events_in_place(event_bytes, object_size as usize, |offset, value| {
+                    let part = layout.part_at(offset);
+                    if interacting && !peeking {
+                        if matches!(part, Some(PointerPart::AxisX | PointerPart::AxisY)) {
+                            TALLY.note_buffered_motion(value as i32);
                         }
-                        to_screen(object, value);
+                        forward_to_screen(part, value);
                     }
-                    game_gets(object, value & 0x80 != 0, interacting, &mut now_held)
+                    event_reaches_game(part, is_pressed(value), interacting, &mut held_now)
                 });
-                if !peek {
-                    *held = now_held;
+                // peek 期間對 held_now 的推演不落盤：事件還沒真正被讀走。
+                if !peeking {
+                    *held_entry = held_now;
                 }
                 kept
             }
-            DeviceKind::Keyboard => {
-                let typing = typing::typing();
-                retain_events(events, object_size as usize, |offset, value| {
-                    let typed = typing && !typing::stays_the_games_scancode(offset);
-                    // A peek is looked at again when it's read: it doesn't press or release anything yet.
-                    let taken = offset < KEYBOARD_STATE_SIZE
-                        && if peek {
-                            DIK_TAKEN[offset as usize].load(Ordering::Acquire)
-                                || (value & 0x80 != 0 && keybinds::taken(vk_of_dik(offset)))
+            DeviceClass::Keyboard => {
+                let typing_now = typing::typing();
+                filter_events_in_place(event_bytes, object_size as usize, |offset, value| {
+                    let swallowed_for_typing =
+                        typing_now && !typing::stays_the_games_scancode(offset);
+                    // peek 會在真正讀取時再看一次：此刻不算按下也不算放開，只查
+                    // 是否已被扣留、或這一下按下是否屬於 YestPlay。
+                    let captured = offset < KEY_STATE_BYTES
+                        && if peeking {
+                            CAPTURED_DI_KEYS[offset as usize].load(Ordering::Acquire)
+                                || (is_pressed(value) && keybinds::taken(virtual_key_for(offset)))
                         } else {
-                            dik_taken(offset, value & 0x80 != 0)
+                            key_is_captured(offset, is_pressed(value))
                         };
-                    !typed && !taken
+                    !swallowed_for_typing && !captured
                 })
             }
-            DeviceKind::Other => return,
+            DeviceClass::Other => return,
         };
         *count = kept as u32;
     }
 }
 
-/// Whether the game is kept from the DirectInput keyboard's key `code` (a `DIK_` code) now, it being `down` or
-/// not: a press of a key bound to WestPlay while its binding counts is WestPlay's until the key is up again, its
-/// release included (as the `keyboard` module keeps a message's whole press from the game).
-fn dik_taken(code: u32, down: bool) -> bool {
-    let Some(ours) = DIK_TAKEN.get(code as usize) else { return false };
+/// 遊戲此刻是否被扣留 DirectInput 鍵盤的 `code` 鍵（`DIK_` 代碼），該鍵目前
+/// `down` 或否：綁定給 YestPlay 且綁定正生效的鍵，按下後歸 YestPlay 直至放開，
+/// 放開本身也扣留（與 `keyboard` 模組扣留一整下按鍵訊息的方式一致）。
+fn key_is_captured(code: u32, down: bool) -> bool {
+    let Some(flag) = CAPTURED_DI_KEYS.get(code as usize) else { return false };
     if !down {
-        return ours.swap(false, Ordering::AcqRel);
+        // 放開：回報先前是否被扣留，並解除扣留。
+        return flag.swap(false, Ordering::AcqRel);
     }
-    if !ours.load(Ordering::Acquire) && keybinds::taken(vk_of_dik(code)) {
-        ours.store(true, Ordering::Release);
+    if !flag.load(Ordering::Acquire) && keybinds::taken(virtual_key_for(code)) {
+        flag.store(true, Ordering::Release);
     }
-    ours.load(Ordering::Acquire)
+    flag.load(Ordering::Acquire)
 }
 
-/// The virtual-key code of the DirectInput keyboard's key `code`: its scan code (`DIK_` codes are scan codes,
-/// 0x80 set for an extended key), as the keyboard layout maps it, as a key message's `wParam` has it (Shift, Ctrl
-/// and Alt by their side).
-fn vk_of_dik(code: u32) -> u32 {
+/// DirectInput 鍵盤 `code` 鍵的虛擬鍵代碼：其掃描碼（`DIK_` 代碼即掃描碼，
+/// 擴充鍵帶 0x80）經鍵盤佈局映射的結果，與按鍵訊息 `wParam` 的寫法相同
+/// （Shift、Ctrl、Alt 分左右）。
+fn virtual_key_for(code: u32) -> u32 {
     let scancode = (code & 0x7f) | if code & 0x80 != 0 { 0xe000 } else { 0 };
-    // SAFETY: a plain lookup, no pointers.
+    // SAFETY: 純查表，沒有指標。
     unsafe { MapVirtualKeyW(scancode, MAPVK_VSC_TO_VK_EX) }
 }
 
-/// The bytes of a buffered event read: its object's offset and its value, the fields every version of the
-/// struct starts with (it may be DirectX 3's shorter one).
-const EVENT_HEAD: usize = 8;
+/// 由事件位元組讀一個小端 u32。
+fn read_le_u32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+}
 
-/// Keeps the buffered events `keep` says yes to (given each one's object offset and value), packed at the
-/// front of `events` in their order (each `size` bytes, at least [`EVENT_HEAD`]); returns how many.
-fn retain_events(events: &mut [u8], size: usize, mut keep: impl FnMut(u32, u32) -> bool) -> usize {
-    let mut kept = 0;
-    for index in 0..events.len() / size {
+/// 只保留 `keep` 說要的緩衝事件（傳入每件的物件位移與數值），依原次序壓到
+/// `events` 前端（每件 `size` 位元組，至少 [`EVENT_PREFIX_BYTES`]）；回傳保留件數。
+fn filter_events_in_place(
+    events: &mut [u8],
+    size: usize,
+    mut keep: impl FnMut(u32, u32) -> bool,
+) -> usize {
+    let total = events.len() / size;
+    let mut kept: usize = 0;
+    for index in 0..total {
         let at = index * size;
-        let word =
-            |from: usize| u32::from_le_bytes([events[from], events[from + 1], events[from + 2], events[from + 3]]);
-        let (offset, value) = (word(at), word(at + 4));
+        let offset = read_le_u32(events, at);
+        let value = read_le_u32(events, at + 4);
         if keep(offset, value) {
             if kept != index {
                 events.copy_within(at..at + size, kept * size);
@@ -516,17 +580,22 @@ fn retain_events(events: &mut [u8], size: usize, mut keep: impl FnMut(u32, u32) 
     kept
 }
 
-/// Whether a mouse event goes to the game, keeping track in `held` of the buttons it has seen go down: all
-/// of them while the player isn't using the screen; while they are, only the release of a button it holds.
-fn game_gets(object: Option<MouseObject>, pressed: bool, interacting: bool, held: &mut u8) -> bool {
-    match object {
-        Some(MouseObject::Button(index)) => {
-            let bit = 1 << index;
+/// 一件滑鼠事件是否送達遊戲，同時在 `held` 追蹤遊戲已見到按下的按鈕：玩家不在
+/// 用畫面時全部送達；使用畫面期間，只送它正按住的按鈕的放開。
+fn event_reaches_game(
+    part: Option<PointerPart>,
+    pressed: bool,
+    interacting: bool,
+    held: &mut u8,
+) -> bool {
+    match part {
+        Some(PointerPart::Button(index)) => {
+            let bit: u8 = 1 << index;
             if !interacting {
                 if pressed {
-                    *held |= bit
+                    *held |= bit;
                 } else {
-                    *held &= !bit
+                    *held &= !bit;
                 }
                 true
             } else if !pressed && *held & bit != 0 {
@@ -540,77 +609,81 @@ fn game_gets(object: Option<MouseObject>, pressed: bool, interacting: bool, held
     }
 }
 
-/// Where the screen's mouse movement came from while the player used the screen, logged when they stop: the
-/// immediate reads (`GetDeviceState`) and the buffered ones (`GetDeviceData`), how many and how much movement
-/// (mouse counts, x and y added up unsigned), and the immediate movement left out, the mouse being read
-/// buffered too ([`immediate_moves`]).
-struct MouseSources {
-    state_reads: AtomicU64,
-    state_moving: AtomicU64,
-    state_counts: AtomicU64,
-    state_left_out: AtomicU64,
+// ---------------------------------------------------------------------------
+// 移動來源統計（玩家停用畫面時記入日誌）
+// ---------------------------------------------------------------------------
+
+/// 玩家使用畫面期間，畫面滑鼠移動的來源統計：即時讀取（`GetDeviceState`）與
+/// 緩衝讀取（`GetDeviceData`）各多少次、多少移動量（滑鼠計數，x 與 y 以無號
+/// 相加），以及因滑鼠同時被緩衝讀取而被即時讀取捨棄的移動量
+/// （[`immediate_may_move`]）。
+struct MovementTally {
+    immediate_reads: AtomicU64,
+    immediate_moving: AtomicU64,
+    immediate_counts: AtomicU64,
+    immediate_skipped: AtomicU64,
     buffered_reads: AtomicU64,
-    buffered_events: AtomicU64,
+    buffered_motion_events: AtomicU64,
     buffered_counts: AtomicU64,
 }
 
-static SOURCES: MouseSources = MouseSources {
-    state_reads: AtomicU64::new(0),
-    state_moving: AtomicU64::new(0),
-    state_counts: AtomicU64::new(0),
-    state_left_out: AtomicU64::new(0),
+static TALLY: MovementTally = MovementTally {
+    immediate_reads: AtomicU64::new(0),
+    immediate_moving: AtomicU64::new(0),
+    immediate_counts: AtomicU64::new(0),
+    immediate_skipped: AtomicU64::new(0),
     buffered_reads: AtomicU64::new(0),
-    buffered_events: AtomicU64::new(0),
+    buffered_motion_events: AtomicU64::new(0),
     buffered_counts: AtomicU64::new(0),
 };
 
-impl MouseSources {
-    fn state(&self, x: i32, y: i32, taken: bool) {
-        self.state_reads.fetch_add(1, Ordering::Relaxed);
-        if x != 0 || y != 0 {
-            let counts = u64::from(x.unsigned_abs() + y.unsigned_abs());
-            self.state_moving.fetch_add(1, Ordering::Relaxed);
-            self.state_counts.fetch_add(counts, Ordering::Relaxed);
+impl MovementTally {
+    fn note_immediate(&self, dx: i32, dy: i32, taken: bool) {
+        self.immediate_reads.fetch_add(1, Ordering::Relaxed);
+        if dx != 0 || dy != 0 {
+            let counts = u64::from(dx.unsigned_abs() + dy.unsigned_abs());
+            self.immediate_moving.fetch_add(1, Ordering::Relaxed);
+            self.immediate_counts.fetch_add(counts, Ordering::Relaxed);
             if !taken {
-                self.state_left_out.fetch_add(counts, Ordering::Relaxed);
+                self.immediate_skipped.fetch_add(counts, Ordering::Relaxed);
             }
         }
     }
 
-    fn buffered_read(&self) {
+    fn note_buffered_read(&self) {
         self.buffered_reads.fetch_add(1, Ordering::Relaxed);
     }
 
-    fn buffered_event(&self, value: i32) {
-        self.buffered_events.fetch_add(1, Ordering::Relaxed);
+    fn note_buffered_motion(&self, value: i32) {
+        self.buffered_motion_events.fetch_add(1, Ordering::Relaxed);
         self.buffered_counts.fetch_add(u64::from(value.unsigned_abs()), Ordering::Relaxed);
     }
 
-    /// Logs what came since the last time, and starts again.
-    fn log_and_reset(&self) {
+    /// 把自上次以來累積的數字記入日誌，並歸零重新計。
+    fn drain_to_log(&self) {
         let take = |counter: &AtomicU64| counter.swap(0, Ordering::Relaxed);
         log!(
             "mouse while interacting: immediate reads {} ({} with movement, {} counts, {} left out), buffered reads {} ({} movement events, {} counts)",
-            take(&self.state_reads),
-            take(&self.state_moving),
-            take(&self.state_counts),
-            take(&self.state_left_out),
+            take(&self.immediate_reads),
+            take(&self.immediate_moving),
+            take(&self.immediate_counts),
+            take(&self.immediate_skipped),
             take(&self.buffered_reads),
-            take(&self.buffered_events),
+            take(&self.buffered_motion_events),
             take(&self.buffered_counts)
         );
     }
 }
 
-/// A mouse event while the player uses the screen: to the screen.
-fn to_screen(object: Option<MouseObject>, value: u32) {
-    match object {
-        Some(MouseObject::X) => take_mouse(value as i32, 0, 0),
-        Some(MouseObject::Y) => take_mouse(0, value as i32, 0),
-        Some(MouseObject::Wheel) => take_mouse(0, 0, value as i32),
-        Some(MouseObject::Button(index)) => {
-            if let Some(pointer) = pointer_block() {
-                if value & 0x80 != 0 {
+/// 玩家使用畫面期間的一件滑鼠事件：轉送畫面。
+fn forward_to_screen(part: Option<PointerPart>, value: u32) {
+    match part {
+        Some(PointerPart::AxisX) => push_motion(value as i32, 0, 0),
+        Some(PointerPart::AxisY) => push_motion(0, value as i32, 0),
+        Some(PointerPart::Wheel) => push_motion(0, 0, value as i32),
+        Some(PointerPart::Button(index)) => {
+            if let Some(pointer) = shared_pointer() {
+                if is_pressed(value) {
                     pointer.buttons.fetch_or(1 << index, Ordering::AcqRel);
                 } else {
                     pointer.buttons.fetch_and(!(1 << index), Ordering::AcqRel);
@@ -621,19 +694,23 @@ fn to_screen(object: Option<MouseObject>, value: u32) {
     }
 }
 
-/// Whether the player is using the screen: WestPlay is on it and the interaction key (the player's choice,
-/// through the bridge) is held, or toggled on. Publishes changes to the app. Without WestPlay on the screen,
-/// the key takes nothing from the game.
+// ---------------------------------------------------------------------------
+// 互動鍵與畫面使用狀態
+// ---------------------------------------------------------------------------
+
+/// 玩家是否正在使用畫面：YestPlay 在畫面上，且互動鍵（玩家經橋接的選擇）被按住
+/// 或已切換開啟。狀態變化會發佈給應用程式。YestPlay 不在畫面上時，互動鍵不從
+/// 遊戲手上拿走任何東西。
 pub fn interaction_active() -> bool {
-    // Never while the game is paused: its menu and its map are used with the mouse (owner 2026-10-21: toggled
-    // on, the menu couldn't be used).
-    let active = bridge::screen_on() && !crate::telemetry::paused() && interaction_key_held();
-    if ACTIVE.swap(active, Ordering::AcqRel) != active {
+    // 遊戲暫停期間永不生效：它的選單與地圖要用滑鼠（機主 2026-10-21：切換開啟後
+    // 選單用不了）。
+    let active = bridge::screen_on() && !crate::telemetry::paused() && key_says_active();
+    if SCREEN_IN_USE.swap(active, Ordering::AcqRel) != active {
         log!("screen interaction {}", if active { "on" } else { "off" });
         if !active {
-            SOURCES.log_and_reset();
+            TALLY.drain_to_log();
         }
-        if let Some(pointer) = pointer_block() {
+        if let Some(pointer) = shared_pointer() {
             if !active {
                 pointer.buttons.store(0, Ordering::Release);
             }
@@ -643,106 +720,112 @@ pub fn interaction_active() -> bool {
     active
 }
 
-/// Whether the interaction key says the screen is used, whether or not WestPlay is on it: held, or (the
-/// player's choice) toggled on.
-fn interaction_key_held() -> bool {
-    if toggle_mode() { TOGGLED.load(Ordering::Acquire) } else { interaction_key_down() }
+/// 互動鍵是否表示正在使用畫面（不論 YestPlay 是否在畫面上）：被按住，或
+/// （依玩家選擇）已切換開啟。
+fn key_says_active() -> bool {
+    if toggle_enabled() {
+        TOGGLED_ON.load(Ordering::Acquire)
+    } else {
+        interaction_key_is_down()
+    }
 }
 
-/// Whether the interaction key is down.
-fn interaction_key_down() -> bool {
+/// 互動鍵此刻是否被按下。
+fn interaction_key_is_down() -> bool {
     let key = match bridge::get().map(|bridge| bridge.host.interaction_key.load(Ordering::Acquire)) {
         Some(key) if key != 0 => key,
         _ => DEFAULT_INTERACTION_KEY,
     };
-    // SAFETY: a plain query, no pointers.
+    // SAFETY: 純查詢，沒有指標。
     unsafe { GetAsyncKeyState(key as i32) as u16 & 0x8000 != 0 }
 }
 
-/// Whether the interaction key is pressed once to use the screen and again to stop, rather than held.
-fn toggle_mode() -> bool {
+/// 互動鍵是否為「按一下開始用畫面、再按一下停止」的切換模式，而非按住模式。
+fn toggle_enabled() -> bool {
     bridge::get().is_some_and(|bridge| bridge.host.interaction_toggle.load(Ordering::Acquire) == 1)
 }
 
-/// In toggle mode: whether the player has turned using the screen on.
-static TOGGLED: AtomicBool = AtomicBool::new(false);
-/// Whether the interaction key was down at the last frame.
-static KEY_WAS_DOWN: AtomicBool = AtomicBool::new(false);
+/// 切換模式下：玩家是否已開啟畫面使用。
+static TOGGLED_ON: AtomicBool = AtomicBool::new(false);
+/// 上一幀互動鍵是否被按下。
+static PREVIOUS_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 
-/// Once a frame: in toggle mode, each press of the interaction key turns using the screen on or off. It's
-/// off whenever WestPlay isn't on the screen, and as the game pauses.
+/// 每幀呼叫一次：切換模式下，互動鍵每按一下便開／關畫面使用。YestPlay 不在
+/// 畫面上時、以及遊戲暫停時，一律關閉。
 pub fn on_frame() {
-    let pressed = newly_down(&KEY_WAS_DOWN, interaction_key_down());
-    let off = if !toggle_mode() {
+    let pressed = newly_down(&PREVIOUS_KEY_DOWN, interaction_key_is_down());
+    let forced_off = if !toggle_enabled() {
         Some("held mode")
     } else if !bridge::screen_on() {
         Some("WestPlay not on the screen")
     } else if crate::telemetry::paused() {
-        // Its menu wants the mouse; back in the game, a press uses the screen again.
+        // 遊戲選單需要滑鼠；回到遊戲後再按一下便可重新使用畫面。
         Some("the game paused")
     } else {
         None
     };
-    if let Some(why) = off {
-        if TOGGLED.swap(false, Ordering::AcqRel) {
+    if let Some(why) = forced_off {
+        if TOGGLED_ON.swap(false, Ordering::AcqRel) {
             log!("screen use toggled off: {why}");
         }
         return;
     }
     if pressed {
-        TOGGLED.fetch_xor(true, Ordering::AcqRel);
+        TOGGLED_ON.fetch_xor(true, Ordering::AcqRel);
     }
 }
 
-/// Whether a key is down now and wasn't at the last look (`was_down`, which takes `down` for the next). The
-/// last look is kept whatever it was: kept only while the key was down (`down && !was_down.swap(down)`, the
-/// swap skipped while it's up), the first release was never seen, and no press counted after the first
-/// (owner 2026-10-21: toggled on, the key couldn't toggle off).
+/// 一個鍵此刻是否按下、而上次查看時沒有（`was_down` 會記下 `down` 供下次比較）。
+/// 不論上次結果如何都要記下：若只在按下時才記（`down && !was_down.swap(down)`，
+/// 放開時跳過 swap），第一次放開永遠看不到，之後的按下也再數不到
+/// （機主 2026-10-21：切換開啟後，鍵再也切換不回去）。
 pub fn newly_down(was_down: &AtomicBool, down: bool) -> bool {
     let before = was_down.swap(down, Ordering::AcqRel);
     down && !before
 }
 
-fn take_mouse(dx: i32, dy: i32, wheel: i32) {
-    if let Some(pointer) = pointer_block() {
+/// 把滑鼠移動量累加進橋接的指標區塊。
+fn push_motion(dx: i32, dy: i32, wheel: i32) {
+    if let Some(pointer) = shared_pointer() {
         pointer.dx.fetch_add(dx, Ordering::AcqRel);
         pointer.dy.fetch_add(dy, Ordering::AcqRel);
         pointer.wheel.fetch_add(wheel, Ordering::AcqRel);
     }
 }
 
-fn set_buttons(bits: u32) {
-    if let Some(pointer) = pointer_block() {
+/// 把目前按住的按鈕位元發佈到指標區塊（只保留左、右、中三位）。
+fn publish_buttons(bits: u32) {
+    if let Some(pointer) = shared_pointer() {
         pointer
             .buttons
             .store(bits & (PointerBlock::LEFT | PointerBlock::RIGHT | PointerBlock::MIDDLE), Ordering::Release);
     }
 }
 
-fn pointer_block() -> Option<&'static PointerBlock> {
+fn shared_pointer() -> Option<&'static PointerBlock> {
     bridge::get().map(|bridge| &bridge.plugin.pointer)
 }
 
-/// What kind of device this is, from its capabilities (looked up once per device).
+/// 這台裝置是甚麼種類，按其能力判定（每台只查一次，結果快取）。
 ///
 /// # Safety
-/// `device` is a live DirectInput device (the game's, as its own call passed it).
-unsafe fn device_kind(device: *mut c_void) -> DeviceKind {
-    // SAFETY: a live DirectInput device (the caller's contract); `caps` is a local with its size set.
+/// `device` 必須是存活的 DirectInput 裝置（遊戲自己的呼叫傳入的那台）。
+unsafe fn classify_device(device: *mut c_void) -> DeviceClass {
+    // SAFETY: 存活的 DirectInput 裝置（呼叫者的合約）；`caps` 是已設定大小的本機結構。
     unsafe {
-        let mut kinds = DEVICE_KINDS.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(kind) = kinds.get(&(device as usize)) {
-            return *kind;
+        let mut cache = grab(&CLASS_CACHE);
+        if let Some(class) = cache.get(&(device as usize)) {
+            return *class;
         }
-        // GetCapabilities has the same slot and signature on the ANSI and Unicode interfaces.
+        // GetCapabilities 在 ANSI 與 Unicode 介面的槽位與簽名相同。
         let mut caps = DIDEVCAPS { dwSize: size_of::<DIDEVCAPS>() as u32, ..Default::default() };
         let kind = match IDirectInputDevice8W::from_raw_borrowed(&device).map(|d| d.GetCapabilities(&mut caps)) {
             Some(Ok(())) => match caps.dwDevType & 0xff {
-                DI8DEVTYPE_MOUSE => DeviceKind::Mouse(MouseLayout::probe(device)),
-                DI8DEVTYPE_KEYBOARD => DeviceKind::Keyboard,
-                _ => DeviceKind::Other,
+                DI8DEVTYPE_MOUSE => DeviceClass::Mouse(PointerLayout::survey(device)),
+                DI8DEVTYPE_KEYBOARD => DeviceClass::Keyboard,
+                _ => DeviceClass::Other,
             },
-            _ => DeviceKind::Other,
+            _ => DeviceClass::Other,
         };
         log!(
             "dinput device {device:p}: {kind:?} (type {:#x}, {} axes, {} buttons)",
@@ -750,7 +833,7 @@ unsafe fn device_kind(device: *mut c_void) -> DeviceKind {
             caps.dwAxes,
             caps.dwButtons
         );
-        kinds.insert(device as usize, kind);
+        cache.insert(device as usize, kind);
         kind
     }
 }
@@ -759,29 +842,37 @@ unsafe fn device_kind(device: *mut c_void) -> DeviceKind {
 mod tests {
     use super::*;
 
-    /// The DirectInput keyboard's keys by their `DIK_` codes as key messages name them: the 1 (DIK_1), and Alt
-    /// by its side (DIK_LMENU, DIK_RMENU: an extended key, 0x80 set).
+    /// DirectInput 鍵盤的鍵以 `DIK_` 代碼表示，換算成按鍵訊息的命名：數字 1
+    /// （DIK_1），以及分左右的 Alt（DIK_LMENU、DIK_RMENU：擴充鍵，帶 0x80）。
     #[test]
-    fn a_directinput_key_is_the_messages_key() {
-        assert_eq!(vk_of_dik(0x02), 0x31);
-        assert_eq!(vk_of_dik(0x38), 0xa4);
-        assert_eq!(vk_of_dik(0xb8), 0xa5);
+    fn directinput_codes_map_to_message_keys() {
+        assert_eq!(virtual_key_for(0x02), 0x31);
+        assert_eq!(virtual_key_for(0x38), 0xa4);
+        assert_eq!(virtual_key_for(0xb8), 0xa5);
     }
 
-    /// A DirectInput press that's WestPlay's is kept from the game until its release, the release too; then the
-    /// key is the game's again. A key not bound is never kept.
+    /// 屬於 YestPlay 的 DirectInput 按下會被扣留至放開，放開本身也扣留；之後該鍵
+    /// 歸還遊戲。沒有綁定的鍵永不扣留。
     #[test]
-    fn a_directinput_press_of_westplays_is_kept_to_its_release() {
-        assert!(!dik_taken(0x03, true), "not bound, not WestPlay's");
-        assert!(!dik_taken(0x03, false));
-        DIK_TAKEN[0x04].store(true, Ordering::Release);
-        assert!(dik_taken(0x04, true), "held");
-        assert!(dik_taken(0x04, false), "its release kept too");
-        assert!(!dik_taken(0x04, false) && !dik_taken(0x04, true), "the game's again");
+    fn captured_press_is_held_back_until_release() {
+        assert!(!key_is_captured(0x03, true), "not bound, not WestPlay's");
+        assert!(!key_is_captured(0x03, false));
+        CAPTURED_DI_KEYS[0x04].store(true, Ordering::Release);
+        assert!(key_is_captured(0x04, true), "held");
+        assert!(key_is_captured(0x04, false), "its release kept too");
+        assert!(!key_is_captured(0x04, false) && !key_is_captured(0x04, true), "the game's again");
     }
 
     #[test]
-    fn every_press_counts_once_however_many_frames_it_lasts() {
+    fn out_of_range_key_codes_are_never_captured() {
+        assert!(!key_is_captured(KEY_STATE_BYTES, true));
+        assert!(!key_is_captured(KEY_STATE_BYTES, false));
+        assert!(!key_is_captured(u32::MAX, true));
+        assert!(!key_is_captured(u32::MAX, false));
+    }
+
+    #[test]
+    fn each_press_counts_once_regardless_of_frame_count() {
         let was_down = AtomicBool::new(false);
         let frames = [false, true, true, false, false, true, false, true, true, true, false];
         let presses: Vec<bool> = frames.iter().map(|&down| newly_down(&was_down, down)).collect();
@@ -790,21 +881,24 @@ mod tests {
     }
 
     #[test]
-    fn a_mouse_read_buffered_too_moves_the_cursor_from_there_alone() {
+    fn buffered_mouse_moves_cursor_from_buffered_reads_alone() {
         let now = Instant::now();
-        // Never read buffered (a game reading it immediately only): its immediate reads move the cursor.
-        assert!(immediate_moves(None, now));
-        // Read buffered a frame ago (ETS2, while TruckersMP reads it immediately): left out.
-        assert!(!immediate_moves(Some(now - Duration::from_millis(16)), now));
-        // Not read buffered for a while (the game stopped reading it so): taken again.
-        assert!(immediate_moves(Some(now - BUFFERED_RECENT), now));
+        // 從未被緩衝讀取（遊戲只以即時方式讀）：即時讀取移動游標。
+        assert!(immediate_may_move(None, now));
+        // 一幀前剛被緩衝讀取（ETS2，同時 TruckersMP 以即時方式讀）：即時移動捨棄。
+        assert!(!immediate_may_move(Some(now - Duration::from_millis(16)), now));
+        // 一段時間沒有緩衝讀取（遊戲已停用該方式）：重新採用即時移動。
+        assert!(immediate_may_move(Some(now - BUFFERED_FRESHNESS), now));
+        // 邊界：新鮮期未滿仍捨棄，恰好屆滿即採用。
+        assert!(!immediate_may_move(Some(now), now + Duration::from_millis(499)));
+        assert!(immediate_may_move(Some(now), now + BUFFERED_FRESHNESS));
     }
 
     #[test]
-    fn orders_buttons_by_their_number_wherever_numbering_starts() {
-        // ETS2's mouse: axes at 0/4/8 numbered 0-2, buttons in a joystick-style format numbered from 3.
+    fn buttons_are_ordered_by_number_wherever_numbering_starts() {
+        // ETS2 的滑鼠：軸在 0/4/8、編號 0-2，按鈕在搖桿式格式中由 3 起編號。
         let button = |offset, number: u32| (offset, GUID_Button, (number << 8) | 0x04);
-        let objects = [
+        let entries = [
             (0, GUID_XAxis, 0x001),
             (4, GUID_YAxis, 0x101),
             (8, GUID_ZAxis, 0x201),
@@ -813,19 +907,38 @@ mod tests {
             button(50, 5),
             button(51, 6),
         ];
-        let layout = MouseLayout::from_objects(&objects);
-        assert_eq!((layout.x, layout.y, layout.wheel), (Some(0), Some(4), Some(8)));
-        assert_eq!(layout.buttons, [Some(48), Some(49), Some(50)]);
+        let layout = PointerLayout::build_from_entries(&entries);
+        assert_eq!((layout.axis_x, layout.axis_y, layout.wheel_axis), (Some(0), Some(4), Some(8)));
+        assert_eq!(layout.button_offsets, [Some(48), Some(49), Some(50)]);
     }
 
-    /// Buffered events as DirectInput lays them out: offset, value, then (in the full struct) the time, a
-    /// sequence number and app data.
-    fn events(list: &[(u32, u32)], size: usize) -> Vec<u8> {
+    #[test]
+    fn layout_edge_cases_last_axis_wins_and_extra_buttons_drop() {
+        // 同一軸出現兩次：後者覆蓋前者。按鈕多於三個：只取編號最小的三個；
+        // 編號相同時位移小者先。
+        let button = |offset, number: u32| (offset, GUID_Button, (number << 8) | 0x04);
+        let entries = [
+            (0, GUID_XAxis, 0x001),
+            (16, GUID_XAxis, 0x001),
+            button(30, 5),
+            button(20, 5),
+            button(40, 6),
+            button(50, 7),
+        ];
+        let layout = PointerLayout::build_from_entries(&entries);
+        assert_eq!(layout.axis_x, Some(16));
+        assert_eq!(layout.button_offsets, [Some(20), Some(30), Some(40)]);
+        assert_eq!(PointerLayout::build_from_entries(&[]), PointerLayout::default());
+    }
+
+    /// 緩衝事件在 DirectInput 中的佈局：位移、數值，其後（完整結構）是時間、
+    /// 序號與應用程式資料。
+    fn make_event_bytes(list: &[(u32, u32)], size: usize) -> Vec<u8> {
         let mut bytes = vec![0xee; list.len() * size];
         for (index, (offset, value)) in list.iter().enumerate() {
             bytes[index * size..index * size + 4].copy_from_slice(&offset.to_le_bytes());
             bytes[index * size + 4..index * size + 8].copy_from_slice(&value.to_le_bytes());
-            // Tag the rest so a moved event can be checked whole.
+            // 把其餘位元組標記起來，方便核對搬移後的事件是否完整。
             for byte in &mut bytes[index * size + 8..(index + 1) * size] {
                 *byte = index as u8;
             }
@@ -834,55 +947,83 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_events_wanted_packed_in_order_whole() {
+    fn kept_events_pack_to_front_in_order_and_whole() {
         for size in [16, 20, 24] {
-            let mut data = events(&[(0, 5), (12, 0x80), (4, 7), (12, 0)], size);
-            let kept = retain_events(&mut data, size, |offset, _| offset == 12);
+            let mut data = make_event_bytes(&[(0, 5), (12, 0x80), (4, 7), (12, 0)], size);
+            let kept = filter_events_in_place(&mut data, size, |offset, _| offset == 12);
             assert_eq!(kept, 2);
-            // The two button events, moved to the front with the rest of their struct.
+            // 兩件按鈕事件搬到前端，結構其餘部分完整跟隨。
             assert_eq!(&data[0..8], &[12, 0, 0, 0, 0x80, 0, 0, 0]);
             assert!(data[8..size].iter().all(|&byte| byte == 1));
             assert_eq!(&data[size..size + 8], &[12, 0, 0, 0, 0, 0, 0, 0]);
             assert!(data[size + 8..2 * size].iter().all(|&byte| byte == 3));
         }
-        let mut none = events(&[(0, 1)], 16);
-        assert_eq!(retain_events(&mut none, 16, |_, _| false), 0);
-        assert_eq!(retain_events(&mut [], 16, |_, _| true), 0);
+        let mut none = make_event_bytes(&[(0, 1)], 16);
+        assert_eq!(filter_events_in_place(&mut none, 16, |_, _| false), 0);
+        assert_eq!(filter_events_in_place(&mut [], 16, |_, _| true), 0);
     }
 
     #[test]
-    fn a_button_held_before_using_the_screen_still_comes_up_for_the_game() {
-        let left = Some(MouseObject::Button(0));
-        let mut held = 0;
-        // Driving: the game gets everything, and sees the left button go down.
-        assert!(game_gets(Some(MouseObject::X), false, false, &mut held));
-        assert!(game_gets(left, true, false, &mut held));
-        // Then the interaction key: movement and new presses are the screen's...
-        assert!(!game_gets(Some(MouseObject::X), false, true, &mut held));
-        assert!(!game_gets(Some(MouseObject::Button(1)), true, true, &mut held));
-        // ...but the left button's release still reaches the game, once.
-        assert!(game_gets(left, false, true, &mut held));
-        assert!(!game_gets(left, true, true, &mut held));
-        assert!(!game_gets(left, false, true, &mut held));
-        // The right button went down on the screen: its release is the screen's too.
-        assert!(!game_gets(Some(MouseObject::Button(1)), false, true, &mut held));
+    fn filtering_with_minimum_event_size_and_keeping_all() {
+        // 事件恰好只有頭部大小（8 位元組）：全保留時內容原封不動。
+        let mut data = make_event_bytes(&[(0, 5), (4, 0x80)], EVENT_PREFIX_BYTES);
+        let original = data.clone();
+        assert_eq!(filter_events_in_place(&mut data, EVENT_PREFIX_BYTES, |_, _| true), 2);
+        assert_eq!(data, original);
+        // 只保留第二件：它被壓到前端。
+        assert_eq!(filter_events_in_place(&mut data, EVENT_PREFIX_BYTES, |offset, _| offset == 4), 1);
+        assert_eq!(&data[0..8], &[4, 0, 0, 0, 0x80, 0, 0, 0]);
+    }
+
+    #[test]
+    fn button_held_before_screen_use_still_releases_to_game() {
+        let left = Some(PointerPart::Button(0));
+        let mut held: u8 = 0;
+        // 駕駛中：遊戲收到全部事件，並見到左鍵按下。
+        assert!(event_reaches_game(Some(PointerPart::AxisX), false, false, &mut held));
+        assert!(event_reaches_game(left, true, false, &mut held));
+        // 然後按下互動鍵：移動與新的按下歸畫面……
+        assert!(!event_reaches_game(Some(PointerPart::AxisX), false, true, &mut held));
+        assert!(!event_reaches_game(Some(PointerPart::Button(1)), true, true, &mut held));
+        // ……但左鍵的放開仍送達遊戲，且只送一次。
+        assert!(event_reaches_game(left, false, true, &mut held));
+        assert!(!event_reaches_game(left, true, true, &mut held));
+        assert!(!event_reaches_game(left, false, true, &mut held));
+        // 右鍵是在畫面上按下的：它的放開也歸畫面。
+        assert!(!event_reaches_game(Some(PointerPart::Button(1)), false, true, &mut held));
         assert_eq!(held, 0);
     }
 
     #[test]
-    fn recognises_buttons_by_type_when_the_format_names_no_guid() {
-        let layout = MouseLayout::from_objects(&[(12, GUID::zeroed(), 0x0c)]);
-        assert_eq!(layout.buttons, [Some(12), None, None]);
+    fn non_button_events_follow_interaction_state() {
+        let mut held: u8 = 0;
+        for part in [None, Some(PointerPart::AxisY), Some(PointerPart::Wheel)] {
+            assert!(event_reaches_game(part, true, false, &mut held));
+            assert!(!event_reaches_game(part, true, true, &mut held));
+            assert!(!event_reaches_game(part, false, true, &mut held));
+        }
+        assert_eq!(held, 0);
     }
 
     #[test]
-    fn finds_objects_wherever_the_data_format_puts_them() {
-        // A format with the buttons first and the axes after them, unlike DirectInput's own.
-        let layout = MouseLayout { x: Some(8), y: Some(12), wheel: Some(16), buttons: [Some(0), Some(1), None] };
-        assert_eq!(layout.object(8), Some(MouseObject::X));
-        assert_eq!(layout.object(16), Some(MouseObject::Wheel));
-        assert_eq!(layout.object(1), Some(MouseObject::Button(1)));
-        assert_eq!(layout.object(2), None);
-        assert_eq!(MouseLayout::default().object(0), None);
+    fn buttons_recognised_by_type_when_guid_is_absent() {
+        let layout = PointerLayout::build_from_entries(&[(12, GUID::zeroed(), 0x0c)]);
+        assert_eq!(layout.button_offsets, [Some(12), None, None]);
+    }
+
+    #[test]
+    fn parts_found_wherever_format_places_them() {
+        // 按鈕在前、軸在後的格式，與 DirectInput 自家的排法不同。
+        let layout = PointerLayout {
+            axis_x: Some(8),
+            axis_y: Some(12),
+            wheel_axis: Some(16),
+            button_offsets: [Some(0), Some(1), None],
+        };
+        assert_eq!(layout.part_at(8), Some(PointerPart::AxisX));
+        assert_eq!(layout.part_at(16), Some(PointerPart::Wheel));
+        assert_eq!(layout.part_at(1), Some(PointerPart::Button(1)));
+        assert_eq!(layout.part_at(2), None);
+        assert_eq!(PointerLayout::default().part_at(0), None);
     }
 }
