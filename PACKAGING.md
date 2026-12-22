@@ -24,9 +24,9 @@ The script builds, in order:
 
 Expected outputs:
 
-- `target\release\bundle\nsis\YestPlay_2.4.1-yux2004.1_x64-setup.exe`
+- `target\release\bundle\nsis\YestPlay_2.5.0-yux2004_x64-setup.exe`
   (exact Tauri file name may vary slightly by CLI version)
-- `dist\YestPlay-2.4.1-yux2004.1-setup.exe` (stable copy made by the script)
+- `dist\YestPlay-2.5.0-yux2004-setup.exe` (stable copy made by the script)
 
 ## Install and run
 

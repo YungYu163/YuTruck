@@ -24,11 +24,11 @@ function plain(colour: string): string {
 }
 
 /**
- * 內置桌布：Silk（預設）與 Plain（無圖案，深淺各一純色）。
- * 玩家可在同伴程式的自訂頁加入自備桌布。
+ * 內置桌布：只有 Plain（無圖案，深淺各一純色），亦是預設桌布。
+ * 玩家可在同伴程式的自訂頁加入自備桌布。舊設定若存了已移除的
+ * 桌布 id，`findWallpaper` 會退回此預設。
  */
 export const BUILT_IN_WALLPAPERS: Wallpaper[] = [
-  { id: 'silk', name: 'Silk', variants: { dark: '/wallpapers/silk.dark.jpg', light: '/wallpapers/silk.jpg' } },
   { id: 'plain', name: 'Plain', variants: { dark: plain('#0b0b0d'), light: plain('#eceef2') } },
 ]
 

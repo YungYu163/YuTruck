@@ -1,4 +1,4 @@
-//! 遊戲外掛程式（ETS2／ATS 內的 `westplay.dll`）與 WestPlay 應用程式之間的共享協議。
+//! 遊戲外掛程式（ETS2／ATS 內的 `westplay.dll`）與 YestPlay 應用程式之間的共享協議。
 //!
 //! 兩條通道分工如下：
 //! - 畫面幀經一張由應用程式建立、外掛程式按名稱開啟的共享 D3D11 紋理傳遞
@@ -54,7 +54,7 @@ fn bare_model_id(truck_id: &str) -> &str {
 // 螢幕佈局表與頁面幾何
 // ---------------------------------------------------------------------------
 
-/// 一種駕駛室螢幕：mod 為它修補的 GPS UI 腳本（WestPlay 平板沒有，
+/// 一種駕駛室螢幕：mod 為它修補的 GPS UI 腳本（YestPlay 平板沒有，
 /// 其模型直接顯示紋理）。見 `screen_layouts.txt`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenLayout {
@@ -108,10 +108,10 @@ fn decode_layout_table(text: &'static str) -> Vec<ScreenLayout> {
 }
 
 /// 各佈局頁面排版高度對照（寬度一律 [`SCREEN_WIDTH`]）：畫面幀本身的高度，
-/// 但遊戲以另一種形狀顯示畫面幀之處除外。原廠螢幕（`generic`，WestPlay
+/// 但遊戲以另一種形狀顯示畫面幀之處除外。原廠螢幕（`generic`，YestPlay
 /// 只在 Scania S 與 R 的 7 吋顯示屏上）以 1.615:1 顯示（其模型的螢幕件：
 /// PLAN.md C 節），把 16:9 拉伸至該形狀：以 1280 x 793 排版、由應用程式
-/// 擠入畫面幀，頁面便按排版原樣顯示（2026-10-21）。WestPlay 平板是
+/// 擠入畫面幀，頁面便按排版原樣顯示（2026-10-21）。YestPlay 平板是
 /// iPad Air 5（2026-10-27），玻璃 23.16 x 16.25 cm（1.425:1，其模型：
 /// crates/setup tablet.rs），720 行完整顯示：以 1280 x 898 排版。
 /// Oyuncuyusbis 客車的 Gps 件各有形狀，即巴士的玻璃（[`glass`]、
@@ -140,7 +140,7 @@ const PAGE_HEIGHT_BY_LAYOUT: &[(&str, u32)] = &[
     ("man-lions-24", 784),
 ];
 
-/// 索引 `index` 處佈局上 WestPlay 頁面的排版高度（寬度為 [`SCREEN_WIDTH`]）。
+/// 索引 `index` 處佈局上 YestPlay 頁面的排版高度（寬度為 [`SCREEN_WIDTH`]）。
 pub fn page_height(index: usize) -> u32 {
     let Some(id) = layout_id_at(index) else {
         return SCREEN_HEIGHT;
@@ -175,7 +175,7 @@ pub fn page_place(index: usize, truck_id: &str) -> PagePlace {
     }
 }
 
-/// 一塊螢幕在一件「WestPlay 影像完整覆蓋其腳本」的零件上的玻璃：
+/// 一塊螢幕在一件「YestPlay 影像完整覆蓋其腳本」的零件上的玻璃：
 /// 它顯示影像的哪一部分（影像的比例，由左、由上計）及其尺寸
 /// （厘米，來自其模型的螢幕件：角點與紋理座標，`examples/cab_model`
 /// CAB_VERTS；紋理行數由底部計）。
@@ -223,7 +223,7 @@ const COACH_TABLET_GLASS: Glass =
 
 /// Gps 件繪製遊戲玩具 GPS（`ob-gps`）的巴士，及其零件的玻璃
 /// （2026-11-16）：Setra S 531 DT 的「GPS」（`gpskons`；其無名的
-/// `ustgps` 是擋風玻璃上一條 2.3 米長的帶，不是 WestPlay 的），以及
+/// `ustgps` 是擋風玻璃上一條 2.3 米長的帶，不是 YestPlay 的），以及
 /// MAN Lion's Coach 儀表板套裝中遊戲的攜帶式導航器
 /// （`toyglass/gps.dlc_toys.pmd`；角落圓弧）。
 const COACH_GPS_GLASS_TABLE: &[(&str, Glass)] = &[
@@ -239,7 +239,7 @@ const COACH_GPS_GLASS_TABLE: &[(&str, Glass)] = &[
     ),
 ];
 
-/// 索引 `index` 處佈局在貨車 `truck_id` 上的玻璃，前提是 WestPlay 影像
+/// 索引 `index` 處佈局在貨車 `truck_id` 上的玻璃，前提是 YestPlay 影像
 /// 完整覆蓋其零件的腳本、且每輛貨車的零件顯示各自的一部分：
 /// Oyuncuyusbis 客車的 Gps 件（`ob-gps`）。
 pub fn glass(index: usize, truck_id: &str) -> Option<Glass> {
@@ -255,7 +255,7 @@ pub fn glass(index: usize, truck_id: &str) -> Option<Glass> {
     None
 }
 
-/// WestPlay 平板的佈局：任何貨車都可裝的儀表板玩具（WestPlay 在每輛
+/// YestPlay 平板的佈局：任何貨車都可裝的儀表板玩具（YestPlay 在每輛
 /// 貨車上都顯示於其上），其模型直接顯示該佈局的紋理。
 pub const TABLET: &str = "tablet";
 
@@ -285,7 +285,7 @@ pub fn screen_layout_for_texture(width: u32, height: u32) -> Option<usize> {
 // 遊戲檔案與車輛標記
 // ---------------------------------------------------------------------------
 
-/// WestPlay 為遊戲 `game_id`（SDK 的：`eut2`、`ats`）準備的螢幕 mod，
+/// YestPlay 為遊戲 `game_id`（SDK 的：`eut2`、`ats`）準備的螢幕 mod，
 /// 放在 Documents 內 WestPlay 自家資料夾，由外掛程式掛載進該遊戲：
 /// 每個遊戲一份，由其檔案建置（ETS2 的沿用 ATS 之前的名字）。
 pub fn mod_file(game_id: &str) -> &'static str {
@@ -353,7 +353,7 @@ pub fn read_marks(text: &str) -> Vec<u64> {
 
 /// 駕駛室標記：一張完全透明的紋理，mod 把它加進每輛可裝平板的貨車的
 /// 儀表板腳本。遊戲在鏡頭位於駕駛室的每一幀都繪製儀表板腳本，無論玩家
-/// 望向何處；鏡頭在車外則永不繪製，如同 GPS 螢幕（WestPlay 螢幕藉此
+/// 望向何處；鏡頭在車外則永不繪製，如同 GPS 螢幕（YestPlay 螢幕藉此
 /// 得知鏡頭在駕駛室）：平板隨駕駛室模型繪製，玩家望離它時便被略去
 /// （2026-10-25：頭在內飾中轉動時音樂變悶）。其尺寸不屬任何螢幕佈局的紋理。
 pub const CAB_MARK_WIDTH: u32 = SCREEN_WIDTH;
@@ -361,15 +361,15 @@ pub const CAB_MARK_HEIGHT: u32 = 1;
 
 /// 停車鏡頭標記：一張完全透明的紋理，mod 把它加進有停車鏡頭的 GPS
 /// 腳本（Coaches DLC 的客車）的停車鏡頭，只在遊戲顯示鏡頭時繪製，
-/// 蓋在 WestPlay 螢幕之上（2026-11-13：其下螢幕此時不接受點擊）。
+/// 蓋在 YestPlay 螢幕之上（2026-11-13：其下螢幕此時不接受點擊）。
 /// 其尺寸既不屬螢幕佈局，亦不屬駕駛室標記。
 pub const PARKING_MARK_WIDTH: u32 = SCREEN_WIDTH;
 pub const PARKING_MARK_HEIGHT: u32 = 2;
 /// 停車鏡頭標記要在多少遊戲幀內繪製過，才算鏡頭正在顯示（與外掛程式中
-/// WestPlay 螢幕算作「近期繪製」的口徑相同）：60 幀每秒下的半秒。
+/// YestPlay 螢幕算作「近期繪製」的口徑相同）：60 幀每秒下的半秒。
 pub const PARKING_SHOWN_FRAMES: u64 = 30;
 
-/// 遊戲幀 `heartbeat` 時停車鏡頭是否蓋住 WestPlay 螢幕：其標記在
+/// 遊戲幀 `heartbeat` 時停車鏡頭是否蓋住 YestPlay 螢幕：其標記在
 /// `parking_frame` 幀繪製（0：從未），相距不超過 [`PARKING_SHOWN_FRAMES`]。
 pub fn parking_camera_shown(parking_frame: u64, heartbeat: u64) -> bool {
     parking_frame != 0 && heartbeat.saturating_sub(parking_frame) <= PARKING_SHOWN_FRAMES
@@ -389,25 +389,25 @@ pub fn game_number(game_id: &str) -> u32 {
     }
 }
 
-/// [`PluginBlock::truck_supported`]：玩家貨車中繪製了 WestPlay 的螢幕。
+/// [`PluginBlock::truck_supported`]：玩家貨車中繪製了 YestPlay 的螢幕。
 pub const TRUCK_SUPPORTED: u32 = 1;
-/// [`PluginBlock::truck_supported`]：貨車的螢幕不是 WestPlay 的（一塊
-/// 其他貨車共用的螢幕，WestPlay 只在其中一些），或其駕駛室在電氣開啟時
-/// 繪製、卻完全沒有 WestPlay 佈局的螢幕（mod 貨車自家的）。
+/// [`PluginBlock::truck_supported`]：貨車的螢幕不是 YestPlay 的（一塊
+/// 其他貨車共用的螢幕，YestPlay 只在其中一些），或其駕駛室在電氣開啟時
+/// 繪製、卻完全沒有 YestPlay 佈局的螢幕（mod 貨車自家的）。
 pub const TRUCK_UNSUPPORTED: u32 = 2;
 
-/// WestPlay 在「不受支援的貨車亦共用」的佈局上顯示的貨車（SDK 型號 id，
+/// YestPlay 在「不受支援的貨車亦共用」的佈局上顯示的貨車（SDK 型號 id，
 /// 不帶 `vehicle.` 前綴）：大多數貨車的內飾引用原廠 GPS 螢幕
 /// （`generic`、`ui/gps.sii`），其中只有 Scania S、R 與 S BEV
-/// （S 的 7 吋顯示屏）是 WestPlay 的。其他佈局是其貨車自家的腳本。
+/// （S 的 7 吋顯示屏）是 YestPlay 的。其他佈局是其貨車自家的腳本。
 const SHARED_SCREEN_OWNERS: &[(&str, &[&str])] = &[
     ("generic", &["scania.s_2016", "scania.r_2016", "scania.s_2024e"]),
-    // 遊戲的玩具 GPS（Cabin Accessories），WestPlay 只在 Oyuncuyusbis 客車的 Gps 件上（[`COACH_GPS_GLASS_TABLE`]）。
+    // 遊戲的玩具 GPS（Cabin Accessories），YestPlay 只在 Oyuncuyusbis 客車的 Gps 件上（[`COACH_GPS_GLASS_TABLE`]）。
     ("ob-gps", &["setra516hd", "t16shd", "setradt531", "manlions"]),
 ];
 
-/// WestPlay 所在的巴士螢幕（Coaches DLC 自家的、巴士 mod 的 Gps 件）：
-/// 在巴士中，WestPlay 平板一旦繪製便取代它們顯示 WestPlay
+/// YestPlay 所在的巴士螢幕（Coaches DLC 自家的、巴士 mod 的 Gps 件）：
+/// 在巴士中，YestPlay 平板一旦繪製便取代它們顯示 YestPlay
 /// （2026-11-13：玩家覺得巴士螢幕小；「所有巴士，mod 的也算」）。
 const BUS_SCREEN_IDS: &[&str] = &["ob-gps", "scania-touring", "man-lions-24"];
 
@@ -430,13 +430,13 @@ pub fn bus_layout(index: usize) -> bool {
     }
 }
 
-/// WestPlay 在佈局 `id` 上顯示的貨車，若該佈局是其他貨車共用的
+/// YestPlay 在佈局 `id` 上顯示的貨車，若該佈局是其他貨車共用的
 /// （[`SHARED_SCREEN_OWNERS`]）；否則為空（其貨車自家腳本的佈局）。
 pub fn layout_trucks(id: &str) -> &'static [&'static str] {
     owners_of_shared_screen(id).unwrap_or(&[])
 }
 
-/// WestPlay 是否在貨車 `truck_id`（SDK id，可帶或不帶 `vehicle.` 前綴）
+/// YestPlay 是否在貨車 `truck_id`（SDK id，可帶或不帶 `vehicle.` 前綴）
 /// 的索引 `index` 處佈局（在 [`screen_layouts`] 中）上顯示：
 /// 其他貨車保留遊戲自家的螢幕。
 pub fn screen_supported(index: usize, truck_id: &str) -> bool {
@@ -486,17 +486,17 @@ pub struct PluginBlock {
     /// 遊戲渲染所用 GPU 的 LUID；應用程式必須在同一配接器上建立畫面紋理。
     pub adapter_luid_low: AtomicU32,
     pub adapter_luid_high: AtomicI32,
-    /// 最近繪製的 WestPlay 螢幕的佈局：其在 [`screen_layouts`] 中的索引加一，
+    /// 最近繪製的 YestPlay 螢幕的佈局：其在 [`screen_layouts`] 中的索引加一，
     /// 或 0 表示尚未繪製任何螢幕。
     pub screen_layout: AtomicU32,
-    /// WestPlay 螢幕最後繪製的遊戲幀（`heartbeat` 值）。
+    /// YestPlay 螢幕最後繪製的遊戲幀（`heartbeat` 值）。
     pub screen_frame: AtomicU64,
     /// 駕駛室標記（[`CAB_MARK_WIDTH`]）最後繪製的遊戲幀：當時鏡頭在駕駛室。
     pub cab_frame: AtomicU64,
     /// 停車鏡頭標記（[`PARKING_MARK_WIDTH`]）最後繪製的遊戲幀：當時遊戲的
-    /// 停車鏡頭蓋在 WestPlay 螢幕之上（0：遊戲啟動以來未曾）。
+    /// 停車鏡頭蓋在 YestPlay 螢幕之上（0：遊戲啟動以來未曾）。
     pub parking_frame: AtomicU64,
-    /// 玩家所在貨車是否 WestPlay 顯示的貨車，以外掛程式最後所見為準
+    /// 玩家所在貨車是否 YestPlay 顯示的貨車，以外掛程式最後所見為準
     /// （[`TRUCK_SUPPORTED`]、[`TRUCK_UNSUPPORTED`]；0：貨車更換後尚未得知）。
     pub truck_supported: AtomicU32,
     pub telemetry: SeqLock<Telemetry>,
@@ -504,7 +504,7 @@ pub struct PluginBlock {
     pub truck: SeqLock<TruckInfo>,
     /// 玩家的工作（沒有時 `active` 為假）。
     pub job: SeqLock<JobInfo>,
-    /// 玩家按住互動鍵時，給 WestPlay 螢幕的滑鼠輸入。
+    /// 玩家按住互動鍵時，給 YestPlay 螢幕的滑鼠輸入。
     pub pointer: PointerBlock,
     /// TruckersMP 之下：玩家周圍的玩家，來自 TruckersMP 的 SDK（外掛程式的 `truckersmp`）。
     pub nearby: SeqLock<Nearby>,
@@ -609,7 +609,7 @@ impl<const N: usize> KeyQueue<N> {
 /// 玩家按住互動鍵時從遊戲奪走的滑鼠輸入（由外掛程式寫入）。
 #[repr(C)]
 pub struct PointerBlock {
-    /// 互動鍵按住時為 1：遊戲看不到滑鼠或鍵盤輸入，WestPlay 得到滑鼠。
+    /// 互動鍵按住時為 1：遊戲看不到滑鼠或鍵盤輸入，YestPlay 得到滑鼠。
     pub active: AtomicU32,
     /// 自應用程式上次取走以來的移動（DirectInput 計數，x 向右、y 向下）
     /// 與滾輪：外掛程式累加，應用程式以 0 交換取走。
@@ -638,7 +638,7 @@ pub struct HostBlock {
     pub frame_height: AtomicU32,
     /// 每寫入一幀至共享紋理後遞增。
     pub frame_seq: AtomicU64,
-    /// 1 表示 WestPlay 應蓋住貨車螢幕；0 顯示遊戲的原螢幕。
+    /// 1 表示 YestPlay 應蓋住貨車螢幕；0 顯示遊戲的原螢幕。
     pub screen_enabled: AtomicU32,
     /// 玩家按住使用螢幕的鍵（Windows 虛擬鍵碼，來自應用程式設定）；
     /// 應用程式設定前為 0，意指 [`DEFAULT_INTERACTION_KEY`]。
@@ -653,7 +653,7 @@ pub struct HostBlock {
 // 按鍵綁定
 // ---------------------------------------------------------------------------
 
-/// WestPlay 在遊戲中以玩家自選的鍵執行的動作（應用程式設定）。
+/// YestPlay 在遊戲中以玩家自選的鍵執行的動作（應用程式設定）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Keybind {
@@ -698,7 +698,7 @@ pub fn keybind_of(value: u32) -> Option<(u32, bool)> {
     }
 }
 
-/// 以玩家自己的鍵盤打字進所選的 WestPlay 文字欄位：應用程式說明所選
+/// 以玩家自己的鍵盤打字進所選的 YestPlay 文字欄位：應用程式說明所選
 /// （頁面的），外掛程式說明是否打進去及打了甚麼。貨車靜止時、由當時作的
 /// 選擇開始打字；貨車一動，鍵便歸遊戲所有，直至玩家重新選擇欄位
 /// （W 是油門，絕不能在紅燈時打成「w」）。
@@ -800,7 +800,7 @@ pub enum RouteAction {
     Go = 2,
     /// 不再有途徑點：仍往工作的目的地，或完全沒有路線。
     End = 3,
-    /// 經途徑點 `vias`（按次序）往節點的路線，如 WestPlay 所規劃：
+    /// 經途徑點 `vias`（按次序）往節點的路線，如 YestPlay 所規劃：
     /// 玩家挑選的路線，由它們持有。不在工作途中。
     Follow = 4,
 }
@@ -830,7 +830,7 @@ pub enum RouteAnswer {
     Full = -3,
     /// 遊戲沒有該 uid 的節點。
     NoSuchNode = -2,
-    /// 遊戲的代碼不是 WestPlay 認識的版本：甚麼都沒有做。
+    /// 遊戲的代碼不是 YestPlay 認識的版本：甚麼都沒有做。
     Unsupported = -1,
     /// 遊戲的路線不如預期，或請求不合理：甚麼都沒有做。
     Unexpected = -4,

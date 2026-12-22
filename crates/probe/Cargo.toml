@@ -1,6 +1,6 @@
 [package]
 name = "westplay-probe"
-description = "WestPlay's probe: where the DirectX functions the plugin hooks are, found outside the game"
+description = "YestPlay 探測子程序：在遊戲之外找出外掛程式要掛鉤的 DirectX 函數位置"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

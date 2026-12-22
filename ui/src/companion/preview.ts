@@ -507,21 +507,19 @@ const handlers = new Map<string, Handler>([
       return respond(undefined)
     },
   ],
+  // 預覽不開任何外部連結：支援頁與社群連結尚未設定自家位址，
+  // 在此只記錄指令，不導向任何第三方頁面。
   [
     'open_support_page',
     () => {
-      window.open('https://kreosus.com/enes-less', '_blank', 'noopener')
+      console.info('YestPlay 預覽：支援頁連結未設定')
       return respond(undefined)
     },
   ],
   [
     'open_social',
     (args) => {
-      const destinations = new Map<unknown, string>([
-        ['youtube', 'https://www.youtube.com/@tyraness'],
-        ['patreon', 'https://www.patreon.com/c/westmods'],
-      ])
-      window.open(destinations.get(args?.site) ?? 'https://discord.com/invite/Jt34SmwU6', '_blank', 'noopener')
+      console.info('YestPlay 預覽：社群連結未設定', args?.site)
       return respond(undefined)
     },
   ],

@@ -1,6 +1,6 @@
 [package]
 name = "westplay-host"
-description = "Renders the WestPlay UI in an offscreen WebView2 and feeds the frames to the game plugin"
+description = "YestPlay 主機：在離屏 WebView2 渲染駕駛室介面，並把畫面幀送交遊戲外掛程式"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -22,7 +22,7 @@ windows-numerics = "0.3"
 zip = { version = "4", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]
-# Measurements only (src/gpu_contention.rs): a game stand-in's shaders, and the browser's GPU scheduling priority.
+# 只供量測（src/gpu_contention.rs）：遊戲替身的著色器，以及瀏覽器的 GPU 排程優先級。
 windows = { version = "0.62", features = ["Wdk_Graphics_Direct3D", "Win32_Graphics_Direct3D_Fxc"] }
 
 [lints]

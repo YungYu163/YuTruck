@@ -147,12 +147,15 @@ fn apple_music_check(accounts: State<Accounts>) {
 
 // ── 外部連結與雜項命令 ──────────────────────────────────────────────────────
 
-/// 支援開發的頁面地址，固定於此，伴隨視窗不能藉此開啟其他地址。
-const SUPPORT_PAGE_URL: &str = "https://kreosus.com/enes-less";
+/// YestPlay 自家的支援頁地址，固定於此，伴隨視窗不能藉此開啟其他地址。
+/// 自家頁面尚未定址，暫留空字串：空字串時不開啟任何頁面，定址後只改此處。
+const SUPPORT_PAGE_URL: &str = "";
 
 #[tauri::command]
 fn open_support_page() {
-    westplay_host::browser::open(SUPPORT_PAGE_URL);
+    if !SUPPORT_PAGE_URL.is_empty() {
+        westplay_host::browser::open(SUPPORT_PAGE_URL);
+    }
 }
 
 /// 伴隨視窗清單底部的外部頁面種類（小寫字串與介面約定）。
@@ -165,20 +168,24 @@ enum Social {
 }
 
 impl Social {
-    /// 各頁面的固定地址。
+    /// 各頁面的固定地址。YestPlay 自家頻道尚未定址，暫全留空字串：
+    /// 空字串時不開啟任何頁面，定址後逐項填回。
     fn url(&self) -> &'static str {
         match self {
-            Social::YouTube => "https://www.youtube.com/@tyraness",
-            Social::Discord => "https://discord.com/invite/Jt34SmwU6",
-            Social::Patreon => "https://www.patreon.com/c/westmods",
+            Social::YouTube => "",
+            Social::Discord => "",
+            Social::Patreon => "",
         }
     }
 }
 
-/// 以玩家瀏覽器開啟其中一個外部頁面。
+/// 以玩家瀏覽器開啟其中一個外部頁面；地址未定（空字串）時不做任何事。
 #[tauri::command]
 fn open_social(site: Social) {
-    westplay_host::browser::open(site.url());
+    let url = site.url();
+    if !url.is_empty() {
+        westplay_host::browser::open(url);
+    }
 }
 
 /// 本次執行的 `app.log` 所在位置（關於頁面顯示）；建立失敗時回 `None`。
@@ -294,7 +301,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("failed to build the WestPlay app");
+        .expect("failed to build the YestPlay app");
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
@@ -407,7 +414,7 @@ fn launch_host_supervisor(
         "maps: {}",
         map_builder
             .as_ref()
-            .map_or("no map builder: built in WestPlay itself".into(), |file| format!("built by {}", file.display()))
+            .map_or("no map builder: built in YestPlay itself".into(), |file| format!("built by {}", file.display()))
     );
     let stop_flag = Arc::new(AtomicBool::new(false));
     let inputs = HostInputs {
@@ -553,8 +560,10 @@ mod tests {
 
     #[test]
     fn 外部頁面地址固定() {
-        assert_eq!(Social::YouTube.url(), "https://www.youtube.com/@tyraness");
-        assert_eq!(Social::Discord.url(), "https://discord.com/invite/Jt34SmwU6");
-        assert_eq!(Social::Patreon.url(), "https://www.patreon.com/c/westmods");
+        // YestPlay 自家頁面與頻道定址前，地址一律留空，命令不開啟任何頁面。
+        assert_eq!(SUPPORT_PAGE_URL, "");
+        assert_eq!(Social::YouTube.url(), "");
+        assert_eq!(Social::Discord.url(), "");
+        assert_eq!(Social::Patreon.url(), "");
     }
 }

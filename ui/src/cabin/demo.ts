@@ -1,10 +1,9 @@
-// YestPlay preview bridge, written for YestPlay.
+// YestPlay 預覽橋接，為 YestPlay 而寫。
 //
-// When the cabin page is opened with ?demo inside the companion, this
-// module lets the companion drive that preview: power, navigation,
-// taps, map source, language, appearance assets and animation holding.
-// The preview reports readiness, route changes and element positions.
-// In the real truck screen IS_DEMO is false and nothing is installed.
+// 駕駛室頁面在同伴程式內以 ?demo 開啟時，本模組讓同伴程式操控該
+// 預覽：電源、導航、點按、地圖來源、語言、外觀資產與動畫定格。
+// 預覽會回報就緒狀態、路線變化與元素位置。
+// 真正的貨車螢幕上 IS_DEMO 為 false，不會安裝任何東西。
 
 import type { Customizations, IconStyle } from '../shared/customize'
 import { IS_DEMO } from '../shared/host'
@@ -95,7 +94,7 @@ function handle(command: DemoCommand): void {
       document.documentElement.toggleAttribute('data-away', command.away)
       break
     case 'yield':
-      // Lesson banner up: Home icons slide down to clear it (demo.css).
+      // 教學橫幅升起：主畫面圖示下移避讓（demo.css）。
       document.documentElement.toggleAttribute('data-yield', command.on)
       break
     case 'language':

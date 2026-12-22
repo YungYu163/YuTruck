@@ -1,19 +1,20 @@
-//! Reads the map from the player's own copy of the game, for WestPlay's Maps app. Nothing read here is
-//! shipped with WestPlay: every player's map comes from their own game files (and only the map DLCs and
-//! mods they have).
+//! 從玩家自有的遊戲副本讀取地圖，供 YestPlay 的地圖應用使用。本 crate 讀到的
+//! 任何東西都不隨 YestPlay 發佈：每位玩家的地圖都來自其自有遊戲檔案
+//! （且只包括其擁有的地圖 DLC 與模組）。
 //!
-//! The game's files are read straight from its `.scs` archives ([`archive`], mounted by [`files`]).
+//! 遊戲檔案直接從其 `.scs` 封存讀取（[`archive`]，由 [`files`] 掛載）。
 //!
-//! The layouts of the game's archives and binary map files were worked out by the ts-map project
-//! (<https://github.com/dariowouters/ts-map>, MIT licence, © Dario Wouters), whose readers this crate's
-//! follow; see THIRD_PARTY_NOTICES.md. The terrain, `.aux` and `.data` layouts were learned from
-//! TruckLib (<https://github.com/sk-zk/TruckLib>, GPL), as a reference only: none of its code is used.
+//! 遊戲封存與二進位地圖檔案的佈局由 ts-map 專案摸清
+//! （<https://github.com/dariowouters/ts-map>，MIT 授權，© Dario Wouters），
+//! 本 crate 的讀取方式跟隨其做法；見 THIRD_PARTY_NOTICES.md。地形、`.aux`
+//! 與 `.data` 的佈局參考 TruckLib（<https://github.com/sk-zk/TruckLib>，GPL）
+//! 學得，僅作參考：沒有使用其任何程式碼。
 
 pub mod access;
 pub mod archive;
 pub mod area;
 pub mod buildings;
-/// CityHash64, shared with the plugin (which names vehicles by their ids' hashes: `westplay_shared::vehicle_marked`).
+/// CityHash64，與外掛程式共用（外掛程式以車輛 id 的雜湊指名車輛：`westplay_shared::vehicle_marked`）。
 pub use westplay_shared::cityhash;
 pub mod countries;
 pub mod data;

@@ -1,6 +1,6 @@
 [package]
 name = "westplay-plugin"
-description = "WestPlay SCS SDK plugin: takes over in-cabin screens in ETS2/ATS"
+description = "YestPlay SCS SDK 外掛程式：接管 ETS2/ATS 駕駛室內的螢幕"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,7 +17,7 @@ windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Di
 
 
 [dev-dependencies]
-# The tests' stand-in for another tool's inline hook (the Steam overlay's): instructions moved as hookers move them.
+# 測試用的替身，模擬其他工具的 inline hook（例如 Steam overlay）：按掛鉤工具的方式搬移指令。
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "encoder", "block_encoder"] }
 
 [lints]

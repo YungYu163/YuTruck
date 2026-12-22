@@ -1,6 +1,6 @@
 [package]
 name = "westplay-maps"
-description = "WestPlay's map builder: one profile's map built in a process of its own, as WestPlay asks"
+description = "YestPlay 地圖建置子程序：按主程式要求，在獨立程序內建置單一設定檔的地圖"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,7 +11,7 @@ name = "westplay-maps"
 path = "src/main.rs"
 
 [dependencies]
-# The faster build's allocator (map_builder.rs): Windows' heap holds every thread up.
+# 加速建置用的記憶體配置器（map_builder.rs）：Windows 本身的堆會拖慢所有執行緒。
 mimalloc = { version = "=0.1.48", default-features = false }
 serde_json = "1"
 westplay-mapdata = { path = "../mapdata" }

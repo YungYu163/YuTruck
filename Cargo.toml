@@ -8,8 +8,8 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
 
-# Every `unsafe` says why it's sound: a `// SAFETY:` note on each block and impl, a `# Safety` section on each
-# public `unsafe fn`.
+# 每處 `unsafe` 都要交代為何安全：每個區塊與 impl 附 `// SAFETY:` 說明，
+# 每個公開 `unsafe fn` 附 `# Safety` 章節。
 [workspace.lints.clippy]
 undocumented_unsafe_blocks = "warn"
 missing_safety_doc = "warn"
@@ -17,9 +17,9 @@ missing_safety_doc = "warn"
 [profile.release]
 debug = "line-tables-only"
 
-# Debug builds keep line numbers (panics, backtraces) but not full debug symbols: Windows' .pdb files, kept
-# for every kind of build (tauri dev, tests, clippy, examples), grew target/ past 40 GB. Third-party crates
-# get none at all.
+# 除錯建置保留行號（供 panic 與回溯使用），但不保留完整除錯符號：
+# 各類建置（tauri dev、測試、clippy、examples）都留下的 Windows .pdb 檔
+# 曾令 target/ 超過 40 GB。第三方 crate 則完全不產生除錯符號。
 [profile.dev]
 debug = "line-tables-only"
 

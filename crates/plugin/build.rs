@@ -1,10 +1,12 @@
-//! The Visual C++ runtime linked into the plugin, as Tauri links it into the app: a player's PC without the Visual
-//! C++ Redistributable has no `VCRUNTIME140.dll`, and the game couldn't load the plugin at all ("unable to load:
-//! 0000007E" in its game.log, a player's 2026-10-26: no plugin.log, no screens), while the app ran. The C runtime
-//! proper (the UCRT) stays Windows' own, part of Windows 10 and 11.
+//! 把 Visual C++ 執行階段靜態連結進外掛程式，做法與 Tauri 連結主程式相同：
+//! 玩家電腦若未裝 Visual C++ Redistributable，便沒有 `VCRUNTIME140.dll`，
+//! 遊戲根本載入不了外掛程式（game.log 報「unable to load: 0000007E」，
+//! 主程式卻能照常運行）。C 執行階段本體（UCRT）仍用 Windows 自帶的，
+//! 它是 Windows 10 與 11 的一部分。
 //!
-//! Taken from ChrisDenton's `static_vcruntime` (MIT/Apache-2.0, <https://github.com/ChrisDenton/static_vcruntime/>),
-//! as `tauri-build` takes it, for debug builds too.
+//! 做法取自 ChrisDenton 的 `static_vcruntime`
+//! （MIT/Apache-2.0，<https://github.com/ChrisDenton/static_vcruntime/>），
+//! 與 `tauri-build` 所用相同，debug 建置亦然。
 
 use std::fs;
 use std::io::Write;
@@ -15,7 +17,7 @@ fn main() {
         return;
     }
     override_msvcrt_lib();
-    // The libraries Rust doesn't hard-code that would clash.
+    // Rust 未寫死、但會互相衝突的程式庫：一律排除。
     for lib in [
         "libvcruntimed.lib",
         "vcruntime.lib",
@@ -28,13 +30,13 @@ fn main() {
     ] {
         println!("cargo:rustc-link-arg=/NODEFAULTLIB:{lib}");
     }
-    // The ones wanted: the runtime's start-up and the VC runtime static, the UCRT Windows' own.
+    // 要用的：執行階段啟動部分與 VC 執行階段靜態庫，UCRT 用 Windows 自帶的。
     for lib in ["libcmt.lib", "libvcruntime.lib", "ucrt.lib"] {
         println!("cargo:rustc-link-arg=/DEFAULTLIB:{lib}");
     }
 }
 
-/// Rust hard-codes `msvcrt.lib`: an (almost) empty one in its place, found first.
+/// Rust 寫死了 `msvcrt.lib`：放一個近乎空白的同名檔在前面，讓連結器先找到它。
 fn override_msvcrt_lib() {
     let machine: &[u8] = match std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() {
         Ok("x86_64") => &[0x64, 0x86],

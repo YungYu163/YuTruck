@@ -1,42 +1,45 @@
-# In-cabin screen layouts: the game's GPS UI scripts the WestPlay mod patches (a truck interior names one
-# as its `gps_path`). Read by crates/shared (the plugin tells the app which one the game is drawing, and
-# crates/setup's mod builder patches each).
+# 駕駛室螢幕佈局：YestPlay 模組修補的遊戲 GPS UI 腳本清單（貨車內裝以
+# `gps_path` 指名其中一個）。由 crates/shared 讀取（外掛程式據此告知主程式
+# 遊戲正在繪製哪一個），crates/setup 的模組建置亦逐一修補它們。
 #
-# Each layout gets its own screen texture, SCREEN_WIDTH x (SCREEN_HEIGHT + its index in this list), so the
-# plugin can tell them apart by size alone. Keep "generic" first: it is the most common and so gets the exact
-# frame size.
+# 每種佈局有自己的螢幕紋理，尺寸為 SCREEN_WIDTH x (SCREEN_HEIGHT + 其在本
+# 清單的索引)，外掛程式只憑尺寸便能分辨。`generic` 必須排第一：它最常見，
+# 因此取得恰好的畫面尺寸。
 #
-# id              GPS script(s): a layout's scripts draw the same screen (one for km/h, one for mph), so they
-#                 share its texture
-# Most trucks and interiors.
+# id              GPS 腳本：一種佈局的各腳本繪製同一螢幕（km/h 與 mph 各一），
+#                 因此共用同一紋理
+# 大部分貨車與內裝。
 generic           ui/gps.sii
-# DAF XF/XG 2021 (DLC), and the XF Electric (its own script and a UK one) and XD (DLCs: owner 2026-10-26):
-# the same 1280 x 720 screen, the map in the same place, on the same display (their models' screen pieces alike).
+# DAF XF/XG 2021（DLC），以及 XF Electric（自有腳本加英國版）與 XD（DLC）：
+# 同為 1280 x 720 螢幕、地圖位置相同、顯示器相同（其模型的螢幕件相近）。
 daf-2021          ui/dashboard/daf_2021_gps.sii ui/dashboard/daf_xf_electric_gps.sii ui/dashboard/daf_xf_electric_uk_gps.sii ui/dashboard/daf_xd_gps.sii
-# Scania S/R with a Smart Dash interior (through interior/computers_2025.sui).
+# Scania S/R Smart Dash 內裝（經 interior/computers_2025.sui）。
 scania-2025       ui/dashboard/scania_2025_gps.sii
-# Renault T 2024.
+# Renault T 2024。
 renault-t-2024    ui/dashboard/renault_t_2024_gps.sii
-# Iveco S-Way (DLC): its interiors' (interior/computers.sui), and its UK interiors' in mph (computers_uk.sui).
+# Iveco S-Way（DLC）：其內裝（interior/computers.sui），以及英國內裝的 mph 版（computers_uk.sui）。
 iveco-sway        ui/dashboard/iveco_sway_ic10_gps.sii ui/dashboard/iveco_sway_ic10_gps_mph.sii
-# Scania S/R with a Smart Dash Advanced interior (12.9"): the game gives it the 10.1"'s script, so the mod
-# makes it a copy of its own and has its interiors include that (crates/setup game_mod.rs, `OWN_SCREENS`).
+# Scania S/R Smart Dash Advanced 內裝（12.9 吋）：遊戲給它 10.1 吋的腳本，
+# 因此模組為它複製一份自有腳本，並令其內裝引用該份（crates/setup 的
+# game_mod.rs，`OWN_SCREENS`）。
 scania-2025-advanced ui/dashboard/westplay_scania_2025_advanced_gps.sii
-# Volvo FH 2021 and 2024 (DLCs; the real FH has CarPlay with its INFOHIGH package: owner 2026-10-20): every
-# interior's (interior/computers.sui), and the UK interiors' in mph (computers_uk.sui). One screen in both, the
-# whole 1024 x 512 surface shown at 1.75:1 (their models' screen pieces).
+# Volvo FH 2021 與 2024（DLC）：每個內裝一份（interior/computers.sui），
+# 英國內裝另有 mph 版（computers_uk.sui）。兩者共用一塊螢幕，整個
+# 1024 x 512 畫面以 1.75:1 顯示（其模型的螢幕件形狀）。
 volvo-fh          ui/dashboard/volvo_fh_2021_gps.sii ui/dashboard/volvo_fh_2021_mph_gps.sii ui/dashboard/volvo_fh_2024_gps.sii ui/dashboard/volvo_fh_2024_mph_gps.sii
-# WestPlay's tablet (crates/setup tablet.rs): a dashboard toy any truck can have, its model's screen showing
-# this layout's texture itself, so no GPS script draws it (and the truck's own screen keeps the game's).
+# YestPlay 平板（crates/setup 的 tablet.rs）：任何貨車都可裝的儀表板玩具，
+# 其模型的螢幕直接顯示本佈局的紋理，因此沒有 GPS 腳本繪製它
+# （貨車自有螢幕則保留遊戲本身的畫面）。
 tablet
-# Oyuncuyusbis' coaches (mods), WestPlay on their Gps part, not their own screens (owner 2026-11-16: "all four
-# busses get them in their GPS tablet part just like Setra"): the Setra S 516 HD/2's and the Travego 16 SHD's
-# tablet, the Setra S 531 DT's GPS, the MAN Lion's Coach's the game's portable navigator in its dashboard set. Each
-# part draws the game's toy GPS (Cabin Accessories), its own glass showing its own part of it (crates/shared
-# `glass`); WestPlay only in those four (`SHARED_LAYOUT_TRUCKS`), the toy GPS the game's in every other truck.
+# Oyuncuyusbis 客車（模組）：YestPlay 顯示在其 Gps 件上，而非其自有螢幕。
+# Setra S 516 HD/2 與 Travego 16 SHD 用平板件、Setra S 531 DT 用其 GPS、
+# MAN Lion's Coach 用儀表板內的便攜導航。每件繪製的都是遊戲玩具 GPS
+# （Cabin Accessories），其玻璃只顯示自己那一部分（crates/shared 的
+# `glass`）；YestPlay 只在這四款出現（`SHARED_LAYOUT_TRUCKS`），
+# 其餘貨車的玩具 GPS 歸遊戲本身。
 ob-gps            ui/dashboard/gps.dlc_toys.sii
-# The Coaches DLC's Scania Touring and MAN Lion's Coach (2024), whose real ones have CarPlay (owner 2026-11-12;
-# the Volvo 9700's hasn't: the game keeps its screen): each its own script in every interior (computers.sui), on a
-# 512 x 256 surface the mod draws at 1024 x 512, of which their displays show the whole.
+# Coaches DLC 的 Scania Touring 與 MAN Lion's Coach（2024）：每款在每個
+# 內裝都有自有腳本（computers.sui），畫面為 512 x 256、模組以 1024 x 512
+# 繪製，其顯示器顯示整個畫面。（Volvo 9700 沒有此螢幕，保留遊戲本身的。）
 scania-touring    ui/dashboard/scania_touring_23_gps.sii
 man-lions-24      ui/dashboard/man_lions_24_gps.sii

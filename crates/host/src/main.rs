@@ -79,12 +79,12 @@ fn main() {
     let 參數 = 解析參數();
     let (寬度, 高度) = (參數.寬度, 參數.高度);
     let 設定 = 組裝設定(參數);
-    // 同一時間只容許一個 WestPlay（正式程式或這個獨立主機）。
+    // 同一時間只容許一個 YestPlay（正式程式或這個獨立主機）。
     let Some(_實例) = westplay_host::Instance::claim() else {
-        eprintln!("WestPlay is already running; quit it first.");
+        eprintln!("YestPlay is already running; quit it first.");
         std::process::exit(1);
     };
-    println!("WestPlay host {寬度}x{高度}; Ctrl+C to quit");
+    println!("YestPlay host {寬度}x{高度}; Ctrl+C to quit");
     if let Err(錯誤) = run(設定, Arc::new(AtomicBool::new(false))) {
         eprintln!("host failed: {錯誤}");
         std::process::exit(1);

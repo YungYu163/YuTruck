@@ -1,6 +1,6 @@
 [package]
 name = "westplay-mapdata"
-description = "Reads the map of the player's own copy of ETS2/ATS (sectors, prefabs, definitions) for WestPlay's Maps app"
+description = "YestPlay 地圖資料：讀取玩家自有 ETS2/ATS 的地圖（sector、prefab 與定義），供地圖應用使用"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "westplay-shared"
-description = "Bridge between the WestPlay game plugin and the WestPlay app: shared memory layout and names"
+description = "YestPlay 共享協議：遊戲外掛程式與主程式之間的共享記憶體佈局與名稱"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

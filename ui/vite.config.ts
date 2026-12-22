@@ -5,8 +5,8 @@ import react from '@vitejs/plugin-react'
 import { type Plugin, defineConfig } from 'vite'
 
 /**
- * Development-only folders (never shipped): Apple's/YouTube's own icons and wallpapers, and map data
- * exported from the developer's own game (players' maps come from their own games).
+ * 只供開發用的資料夾（永不隨正式版出貨）：開發期間借用的圖示與桌布佔位素材，
+ * 以及由開發者自己遊戲匯出的地圖數據（玩家的地圖來自玩家自己的遊戲）。
  */
 const PLACEHOLDER_FOLDERS = [
   'public/placeholder-icons',
@@ -16,9 +16,9 @@ const PLACEHOLDER_FOLDERS = [
 ]
 
 /**
- * Release builds (WESTPLAY_RELEASE=1, used by `tauri build`) must not contain the development placeholders
- * (see src/shared/icons.ts and src/shared/wallpapers.ts). Vite copies public/ into the build, so those
- * folders must be gone or empty before a release can be built.
+ * 正式建置（WESTPLAY_RELEASE=1，`tauri build` 時設定）不可夾帶開發佔位素材
+ * （見 src/shared/icons.ts 與駕駛室桌布登記表）。Vite 會把 public/ 整份複製進
+ * 建置產物，故上述資料夾必須先清空或移除，正式版才可建置。
  */
 function noPlaceholders(): Plugin {
   return {
@@ -30,7 +30,7 @@ function noPlaceholders(): Plugin {
         const folder = resolve(import.meta.dirname, relative)
         if (existsSync(folder) && readdirSync(folder).length > 0) {
           this.error(
-            `Release build blocked: ${relative} still contains placeholders. Replace them with WestPlay's own assets first.`,
+            `Release build blocked: ${relative} still contains placeholders. Replace them with YestPlay's own assets first.`,
           )
         }
       }
@@ -39,19 +39,17 @@ function noPlaceholders(): Plugin {
 }
 
 /**
- * The development map (public/dev-map, see src/cabin/maps/mapData.ts), served straight from disk: Vite
- * doesn't watch it (see `server.watch`), so it wouldn't know of an export made after it started. A tile
- * the export left out holds nothing (open sea, drawn as the map's ground), so it's answered empty rather
- * than with the page Vite gives unknown addresses.
+ * 開發用地圖（public/dev-map，見 src/cabin/maps/mapData.ts），直接由磁碟供應：Vite 不監看它
+ * （見 `server.watch`），啟動後才匯出的地圖它不會知道。匯出時缺掉的磚塊代表該處無內容
+ * （外海，畫成地圖底色），故回空內容，而不是 Vite 對未知地址的預設頁面。
  */
 function devMap(): Plugin {
   const ROOT = resolve(import.meta.dirname, 'public/dev-map')
-  // Perf v14: in `npx tauri dev` the companion preview / cabin page in a
-  // plain browser asks Vite for /dev-map/map.json, but the prepared map
-  // lives in the app's local data folder (maps/<folder>/map.json), so it
-  // 404'd and the cab screen went white. Fall back to the newest prepared
-  // map there (override with YESTPLAY_MAPS_DIR). Serve-only; release
-  // builds never include this.
+  // 效能修正：`npx tauri dev` 時，伴隨預覽／駕駛室頁在一般瀏覽器會向 Vite 索取
+  // /dev-map/map.json，但準備好的地圖在應用程式的本機數據資料夾
+  // （maps/<folder>/map.json），索取不到便 404、駕駛室畫面變白。故退回該處
+  // 最新一份準備好的地圖（可用 YESTPLAY_MAPS_DIR 指定）。只在開發供應時生效，
+  // 正式建置永不包含此邏輯。
   const preparedRoot = (): string | null => {
     const candidates: string[] = []
     if (process.env.YESTPLAY_MAPS_DIR) candidates.push(process.env.YESTPLAY_MAPS_DIR)
@@ -59,7 +57,7 @@ function devMap(): Plugin {
     if (local) {
       try {
         for (const app of readdirSync(local)) candidates.push(join(local, app, 'maps'))
-      } catch { /* no local app data: dev-map only */ }
+      } catch { /* 沒有本機應用數據：只用 dev-map */ }
     }
     let best: { dir: string; at: number } | null = null
     for (const maps of candidates) {
@@ -72,7 +70,7 @@ function devMap(): Plugin {
             if (!best || at > best.at) best = { dir, at }
           }
         }
-      } catch { /* not a maps folder */ }
+      } catch { /* 不是地圖資料夾 */ }
     }
     return best?.dir ?? null
   }
@@ -104,7 +102,7 @@ function devMap(): Plugin {
           }
         }
         response.setHeader('Content-Type', type)
-        // A new export is a new folder, but the manifest naming it is rewritten in place.
+        // 新匯出是新資料夾，但指名它的清單檔是原地重寫的，故不可快取。
         response.setHeader('Cache-Control', 'no-cache')
         createReadStream(served).pipe(response)
       })
@@ -112,9 +110,9 @@ function devMap(): Plugin {
   }
 }
 
-// Two pages: the companion window (index.html, shown by Tauri) and the in-cabin screen
-// (cabin.html, rendered offscreen by the WestPlay host and streamed onto the truck's GPS screen).
-/** WestPlay's version: the workspace's (Cargo.toml), for the page outside the app (the preview). */
+// 兩個頁面：伴隨視窗（index.html，由 Tauri 顯示）與駕駛室螢幕
+// （cabin.html，由 YestPlay 主機離屏渲染，再串流到貨車的 GPS 螢幕）。
+/** YestPlay 版本號：取工作區的（Cargo.toml），供應用程式外的預覽頁使用。 */
 const VERSION = /^version = "([^"]+)"/m.exec(readFileSync(resolve(import.meta.dirname, '../Cargo.toml'), 'utf8'))?.[1]
 
 export default defineConfig({
@@ -128,8 +126,8 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    // The development map's tiles are tens of thousands of files (and more with each export kept): watching
-    // them only slows the server's start. They're served from disk all the same.
+    // 開發地圖的磚塊有數以萬計的檔案（每保留一份匯出便再多一批）：監看它們只會拖慢
+    // 伺服器啟動；供應時照樣直接讀磁碟。
     watch: { ignored: ['**/public/dev-map/**'] },
   },
   build: {

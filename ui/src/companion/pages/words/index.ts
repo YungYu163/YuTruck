@@ -1,14 +1,13 @@
 /**
- * YestPlay's companion words, past the onboarding: its sections, their pages, the tutorial and the uninstall,
- * in each of the game's 43 languages (by the game's codes, as the onboarding's words), in the game's language
- * as YestPlay speaks it in the cab; English for a language the game doesn't have. Each language says "you"
- * as its onboarding does (informally or not) and names things as it does (the truck, the game's Mod Manager).
- * What the onboarding already says (the keys, the sign-ins, the map's stages, the game's summary) is the
- * onboarding's words.
+ * YestPlay 同伴程式在首次設定之後的文案：各分區、其頁面、教學與解除安裝，
+ * 涵蓋遊戲的 43 種語言（用遊戲的代碼，同首次設定的文案），說遊戲的語言，
+ * 跟駕駛室一致；遊戲沒有的語言用英文。每種語言稱呼「你」的方式（正式與否）
+ * 與事物名稱（貨車、遊戲的模組管理員）都跟首次設定一致。
+ * 首次設定已說過的（按鍵、登入、地圖階段、遊戲摘要）歸首次設定的文案。
  *
- * The translations other than English and Turkish were written without a native speaker's review yet.
+ * 英文與土耳其文以外的譯文尚未經母語者審閱。
  */
-/** The performance mode picker on the map page: its heading and the three modes. */
+/** 地圖頁的效能模式選擇器：標題與三個模式。 */
 export interface PerfWords {
   title: string
   low: { title: string; detail: string }
@@ -18,20 +17,20 @@ export interface PerfWords {
 
 export interface CompanionWords {
   sections: Record<SectionId, string>
-  /** YestPlay's fork identity: tagline, attribution and its native reefer feature. */
+  /** YestPlay 的分支身分：標語、出處說明與原生冷藏功能。 */
   brand: { tagline: string; fork: string; reeferTitle: string; reeferText: string; edition: string }
-  /** The list's line under WestPlay's name: where WestPlay is now. */
+  /** 左欄名稱下的一行：YestPlay 目前的狀態。 */
   state: {
     starting: string
     stopped: string
     noGame: string
-    /** The player's truck isn't one WestPlay shows in. */
+    /** 玩家身處的貨車不支援顯示 YestPlay。 */
     unsupported: string
     notInCab: string
     live: string
     original: string
   }
-  /** This fork's page error boundary. */
+  /** 本分支的頁面錯誤邊界。 */
   pageFailed: { title: string; text: string; retry: string }
   values: {
     on: string
@@ -39,7 +38,7 @@ export interface CompanionWords {
     ready: string
     waiting: string
     failed: string
-    /** `{n}`: a percentage. */
+    /** `{n}`：百分比。 */
     building: string
     signedIn: string
     none: string
@@ -75,18 +74,18 @@ export interface CompanionWords {
     truckScreen: string
     /** `{fps}` */
     screenLive: string
-    /** The truck screen's row, in a truck WestPlay doesn't show in. */
+    /** 貨車螢幕一行，身處不支援顯示 YestPlay 的貨車時。 */
     screenUnsupported: string
     screenNotInView: string
-    /** The graphics card the screen is drawn on (its group is titled with `about.gpu`): WestPlay's pick, or
-     * one the player chose. */
+    /** 繪製螢幕所用的顯示卡（分組標題用 `about.gpu`）：YestPlay 挑選的，
+     * 或玩家自選的。 */
     gpuAuto: string
     gpuAutoDetail: string
     gpuInUse: string
     gpuNote: string
-    /** The coach speakers (owner 2026-11-13): a coach plays through its driver's pair, or through every unit over
-     * the passengers' seats; a choice here, never in the cab, with a word for players with weak processors: the
-     * coach driven's own count (`coachNote`, `{n}`), or none outside a coach (`coachNoteAny`, the group greyed). */
+    /** 客車喇叭：客車經司機的一對喇叭播放，或經乘客座位上方每一個喇叭播放；
+     * 在此選擇、駕駛室內不選，並為處理器較弱的玩家附一句說明：所駕客車的
+     * 喇叭數目（`coachNote`，`{n}`），或不在客車內時（`coachNoteAny`，分組變灰）。 */
     coachSpeakers: string
     coachDriver: string
     coachDriverDetail: string
@@ -94,14 +93,14 @@ export interface CompanionWords {
     coachPassengersDetail: string
     coachNote: string
     coachNoteAny: string
-    /** This fork's frame-rate choice. */
+    /** 本分支的幀率選擇。 */
     frameRate: string
     frameRate30: string
     frameRate30Detail: string
     frameRate60: string
     frameRate60Detail: string
-    /** The game runs as administrator: WestPlay can't read its route, guidance or weather (owner 2026-10-28:
-     * WestPlay doesn't reach into an elevated game; the player is told). */
+    /** 遊戲以系統管理員身分執行：YestPlay 讀不到路線、導航與天氣
+     * （YestPlay 不伸入權限較高的遊戲程序；會告知玩家）。 */
     elevated: { title: string; text: string }
     banners: {
       live: { title: string; text: string }
@@ -120,24 +119,24 @@ export interface CompanionWords {
     speedDetail: string
     strip: string
     stripDetail: string
-    /** The key's title in toggle mode (`key`: held). */
+    /** 切換模式下按鍵的標題（`key` 為長按模式）。 */
     keyToggle: string
     keybinds: string
-    /** The screen's key, as a keybind (and what a key refused is taken for). */
+    /** 螢幕按鍵，作為一個快捷鍵綁定（亦是被拒按鍵所被視作的用途）。 */
     useScreen: string
     toggle: string
-    /** `{key}`: the screen's key. */
+    /** `{key}`：螢幕按鍵。 */
     toggleDetail: string
     volumeUp: string
     volumeDown: string
     playPause: string
     brightnessDown: string
     brightnessUp: string
-    /** A keybind listening for its new key. */
+    /** 正在等候新按鍵的快捷鍵綁定。 */
     pressKey: string
-    /** `{key}`: the screen's key. */
+    /** `{key}`：螢幕按鍵。 */
     keybindsNote: string
-    /** `{action}`: what the key is taken for. */
+    /** `{action}`：該按鍵被視作的用途。 */
     inUse: string
   }
   accounts: {
@@ -147,18 +146,18 @@ export interface CompanionWords {
   map: {
     titles: { ready: string; building: string; waiting: string; failed: string; unknown: string; noGame: string }
     sub: string
-    /** The button that prepares every profile's map again. */
+    /** 重新準備每個玩家檔案地圖的按鈕。 */
     prepareAgain: string
-    /** The sheet picking the maps to prepare again: what it does; its button. */
+    /** 挑選要重新準備的地圖的面板：其作用與按鈕。 */
     pickText: string
     prepare: string
-    /** The switch for the map's raised buildings. */
+    /** 地圖立體建築的開關。 */
     buildings: string
     buildingsDetail: string
-    /** The switch for the map's roads at their real heights. */
+    /** 地圖道路按真實高度顯示的開關。 */
     roads: string
     roadsDetail: string
-    /** The switch for preparing the maps on the whole processor and up to 80% of the memory. */
+    /** 以整個處理器、最多 80% 記憶體準備地圖的開關。 */
     fast: string
     fastDetail: string
     inCab: string
@@ -167,14 +166,13 @@ export interface CompanionWords {
     notBuilt: string
     profiles: string
     checking: string
-    /** The sheet saying a map's preparation stopped: the game started while it was prepared (`GameStoppedSheet`). */
+    /** 說明地圖準備已停止的面板：準備期間遊戲啟動了（`GameStoppedSheet`）。 */
     gameStopped: { title: string; text: string; ok: string }
-    /** Waiting for memory to be free: the page's title, the screen's banner, and the note (`{needed}`,
-     * `{free}`: gigabytes). */
+    /** 等待記憶體釋放：頁面標題、螢幕橫幅與說明（`{needed}`、`{free}`
+     * 以 GB 計）。 */
     memory: { title: string; banner: { title: string; text: string }; note: { title: string; text: string } }
-    /** YestPlay's performance mode picker and the shared base-layer note. Optional in a language file
-     * until it is translated; `companionWords` fills in the English below, so the page never shows
-     * another language's words. */
+    /** YestPlay 的效能模式選擇器與共用基礎層說明。語言檔未翻譯前可省略；
+     * `companionWords` 會以下面的英文補上，頁面不會顯示另一種語言的字。 */
     perf?: PerfWords
     baseLayer?: { title: string; detail: string }
   }
@@ -188,12 +186,12 @@ export interface CompanionWords {
     pluginStates: { current: string; different: string; missing: string }
     reinstall: string
     tutorial: string
-    /** The banner's title; its line is what the plugin does (the onboarding's `pluginDetail`). */
+    /** 橫幅標題；其一行是外掛程式的用途（首次設定的 `pluginDetail`）。 */
     reinstalled: string
     closeGame: { title: string; text: string }
     checking: { title: string; text: string }
     checked: { title: string; text: string }
-    /** The language WestPlay speaks (a row, and its list): one chosen, or Automatic, the game's (`{name}`). */
+    /** YestPlay 使用的語言（一行及其清單）：選定一種，或自動跟隨遊戲（`{name}`）。 */
     language: string
     languageAutomatic: string
     languageAutomaticDetail: string
@@ -216,12 +214,12 @@ export interface CompanionWords {
     webview: string
     waitingForGame: string
     log: string
-    /** The app's own log (app.log), with where it is: Documents, or WestPlay's folder where Documents refused it. */
+    /** 程式自己的記錄檔（app.log）及其位置：文件資料夾，或文件資料夾拒絕時 YestPlay 的資料夾。 */
     appLog: string
     copy: string
     copied: { title: string; text: string }
   }
-  /** Customize: the player's own wallpapers and app icons. `{n}`: a count; `{names}`: names, listed. */
+  /** 自訂：玩家自備的桌布與應用圖示。`{n}` 為數量；`{names}` 為列出的名稱。 */
   customize: {
     title: string
     sub: string
@@ -247,11 +245,13 @@ export interface CompanionWords {
     added: string
     nothingAdded: string
     problems: { notAnImage: string; tooLarge: string; unknownName: string; twice: string; unreadable: string }
-    /** Home app show toggles. Optional until translated; English fills in. */
+    /** 主畫面應用顯示開關。未翻譯前可省略，以英文補上。 */
     appsShow?: { title: string; note: string }
   }
-  /** WestPlay's updates: the About page's row, the list's note, the sheet offering one, and finishing one
-   * (its plugin and mod into the game). `{version}`: the update's. */
+  /** 更新相關文案。程式內沒有更新通道：`finish`、`banners.updated`、
+   * `closeGame` 與 `later` 仍供手動安裝新版後的收尾面板使用；其餘鍵因型別
+   * 要求 43 種語言檔齊備而保留，只作文案、不觸發任何更新流程。
+   * `{version}` 為版本號。 */
   update: {
     row: string
     upToDate: string
@@ -269,14 +269,14 @@ export interface CompanionWords {
     banners: { updating: { title: string; text: string }; updated: { title: string; text: string } }
     finish: { title: string; text: string; button: string }
   }
-  /** Support me: WestPlay's development, supported on its maker's Kreosus page (opened in the browser). */
+  /** 支援頁：支援 YestPlay 開發的說明與按鈕（在瀏覽器開啟）。 */
   support: {
     title: string
     sub: string
     button: string
     note: string
-    /** YestPlay's regional support policy. Optional in a language file until translated;
-     * `companionWords` fills in the English below. */
+    /** YestPlay 的支援地區政策。語言檔未翻譯前可省略；
+     * `companionWords` 會以下面的英文補上。 */
     policy?: { title: string; text: string }
   }
 }
@@ -292,14 +292,14 @@ export interface UninstallWords {
   asAdministrator: string
   closeGame: { title: string; text: string }
   steps: { profiles: string; plugin: string; data: string }
-  /** `{n}`: how many. */
+  /** `{n}`：數量。 */
   profilesFailed: string
   banners: { working: { title: string; text: string }; done: { title: string; text: string } }
   doneTitle: string
   doneSub: string
 }
 
-/** A tutorial step: its words under the screen, and its banner on it. `{key}`: the key the player holds. */
+/** 教學一步：螢幕下的文案與螢幕上的橫幅。`{key}` 為玩家要按住的按鍵。 */
 export interface Lesson {
   title: string
   sub: string
@@ -314,10 +314,10 @@ export interface TutorialWords {
   dashboard: Lesson
   letGo: Lesson
   done: Lesson
-  /** The key let go too soon. */
+  /** 按鍵太早放開。 */
   holdAgain: { title: string; text: string }
   next: string
-  /** Each section, as the tour shows it. */
+  /** 各分區，導覽中所顯示者。 */
   tour: Record<SectionId, string>
   finish: string
 }
@@ -330,7 +330,7 @@ const WORDS: Record<string, CompanionWords> = Object.fromEntries(
   ),
 )
 
-/** English for the map page's YestPlay-only words, for a language that hasn't translated them yet. */
+/** 地圖頁 YestPlay 專有文案的英文版，供尚未翻譯的語言使用。 */
 const PERF_ENGLISH: PerfWords = {
   title: 'Performance mode',
   low: { title: 'Low', detail: 'Fewer threads, 3D buildings off, 30fps — the game stays smooth first' },
@@ -350,7 +350,7 @@ const BASE_LAYER_ENGLISH = {
     'Vanilla and modded profiles share one base layer and their progress moves together. Once it is ready, vanilla profiles are done at once and modded ones only continue with their differences.',
 }
 
-/** Companion words with the map page's YestPlay-only words always present (English where untranslated). */
+/** 同伴程式文案，保證地圖頁專有文案齊備（未翻譯處用英文）。 */
 export type ResolvedCompanionWords = CompanionWords & {
   map: CompanionWords['map'] & { perf: PerfWords; baseLayer: { title: string; detail: string } }
   support: CompanionWords['support'] & { policy: { title: string; text: string } }
@@ -361,7 +361,7 @@ const APPS_SHOW_ENGLISH = {
   note: 'Music, Spotify, YouTube and YouTube Music overlap — show only the ones you use. Maps, Reefer and Settings always show.',
 }
 
-/** The companion's words in the game's language `code` (`tr_tr`), English for one without. */
+/** 遊戲語言 `code`（如 `tr_tr`）的同伴程式文案，沒有該語言便用英文。 */
 const RESOLVED = new Map<string, ResolvedCompanionWords>()
 
 export function companionWords(code: string): ResolvedCompanionWords {
