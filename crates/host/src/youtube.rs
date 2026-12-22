@@ -1901,7 +1901,7 @@ mod tests {
                 parent: v.parentElement?.className, src: !!v.src, paused: v.paused }; }),
             path: location.pathname,
             miniplayer: !!document.querySelector('ytd-miniplayer[active], ytd-miniplayer[enabled]'),
-            // Around the player: what makes `position: fixed` its box's instead of the page's.
+            // 播放器周圍的元素：找出令 `position: fixed` 以其盒子而非頁面為參照者。
             holders: (() => { const out = []; let e = document.getElementById('movie_player')?.parentElement;
                 while (e && e !== document.documentElement) { const c = getComputedStyle(e);
                     if (c.transform !== 'none' || c.contain !== 'none' || c.filter !== 'none' || c.willChange !== 'auto')

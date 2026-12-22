@@ -67,7 +67,7 @@ export interface Hole {
   width: number
   height: number
   radius: number
-  /** 上方兩角的圓角；與 radius 不同時才填（例如 Safari 頁面在工具列下為直角）。 */
+  /** 上方兩角的圓角；與 radius 不同時才填（例如網頁在工具列下為直角）。 */
   top?: number
 }
 

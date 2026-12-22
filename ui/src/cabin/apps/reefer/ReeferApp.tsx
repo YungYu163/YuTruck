@@ -1,6 +1,6 @@
 // Reefer control app (original addition, GPL-3.0-or-later like the rest of this tree).
 // Reads Zasty Reefer's local API and sends its commands, so the reefer is controlled
-// natively on the truck's centre screen instead of through the Safari app.
+// natively on the truck's centre screen.
 import { useEffect, useRef, useState } from 'react'
 import { fetchWithTimeout, nextPollDelay, parseReeferStatus, type ReeferStatus } from './reeferStatus'
 import { useLive } from '../../state/store'

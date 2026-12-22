@@ -636,9 +636,9 @@ mod tests {
 
     #[test]
     fn a_folder_gives_all_its_wallpapers_each_with_its_looks() {
-        let source = scratch_dir("wallpaper-folder").join("Silk");
+        let source = scratch_dir("wallpaper-folder").join("Plain");
         std::fs::create_dir_all(&source).unwrap();
-        for (name, level) in [("silk.jpg", 220), ("silk.dark.jpg", 25), ("Waves.png", 200), ("old.light.png", 240)] {
+        for (name, level) in [("plain.jpg", 220), ("plain.dark.jpg", 25), ("Waves.png", 200), ("old.light.png", 240)] {
             let bytes = if name.ends_with(".jpg") {
                 let mut out = std::io::Cursor::new(Vec::new());
                 image::GrayImage::from_pixel(8, 8, image::Luma([level]))
@@ -657,11 +657,11 @@ mod tests {
         assert!(report.problems.is_empty(), "{:?}", report.problems);
         let listed = list(&dir).wallpapers;
         let names: Vec<_> = listed.iter().map(|w| w.name.as_str()).collect();
-        assert_eq!(names, vec!["old", "silk", "Waves"]);
-        let silk = &listed[1];
+        assert_eq!(names, vec!["old", "plain", "Waves"]);
+        let plain = &listed[1];
         assert_eq!(
-            (silk.light.as_deref(), silk.dark.as_deref()),
-            (Some("wallpapers/silk.jpg"), Some("wallpapers/silk.dark.jpg"))
+            (plain.light.as_deref(), plain.dark.as_deref()),
+            (Some("wallpapers/plain.jpg"), Some("wallpapers/plain.dark.jpg"))
         );
         assert_eq!((listed[0].light.as_deref(), listed[0].dark.as_deref()), (Some("wallpapers/old.light.png"), None));
         let _ = std::fs::remove_dir_all(source.parent().unwrap());
@@ -825,9 +825,9 @@ mod tests {
         assert_eq!(split_extension("a.PNG"), Some(("a", "png".to_owned())));
         assert_eq!(split_extension(".png"), None);
         assert_eq!(split_extension("noext"), None);
-        assert_eq!(classify_wallpaper_stem("silk.dark"), ("silk", Appearance::DarkSide));
-        assert_eq!(classify_wallpaper_stem("silk.LIGHT"), ("silk", Appearance::LightSide));
-        assert_eq!(classify_wallpaper_stem("silk"), ("silk", Appearance::Shared));
+        assert_eq!(classify_wallpaper_stem("plain.dark"), ("plain", Appearance::DarkSide));
+        assert_eq!(classify_wallpaper_stem("plain.LIGHT"), ("plain", Appearance::LightSide));
+        assert_eq!(classify_wallpaper_stem("plain"), ("plain", Appearance::Shared));
         assert_eq!(classify_icon_stem("youtube-music.dark"), Some(("youtubeMusic", Appearance::DarkSide)));
         assert_eq!(classify_icon_stem("unknown"), None);
         assert_eq!(Appearance::Shared.suffix(), "");

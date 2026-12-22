@@ -478,7 +478,7 @@ fn vehicle_is_set_apart(truck: &str) -> bool {
 fn accessory_definition(spot: &Spot, model: &str) -> String {
     let (truck, slot) = (&spot.truck, spot.slot.folder());
     format!(
-        "SiiNunit\n{{\naccessory_addon_data : {UNIT}.{truck}.{slot}\n{{\n\tname: \"WestPlay tablet\"\n\tprice: 1\n\tunlock: 0\n\ticon: \"{NAME}\"\n\tpart_type: aftermarket\n\n\tinterior_model: \"/{DIR}/{model}.pmd\"\n}}\n}}\n"
+        "SiiNunit\n{{\naccessory_addon_data : {UNIT}.{truck}.{slot}\n{{\n\tname: \"YestPlay tablet\"\n\tprice: 1\n\tunlock: 0\n\ticon: \"{NAME}\"\n\tpart_type: aftermarket\n\n\tinterior_model: \"/{DIR}/{model}.pmd\"\n}}\n}}\n"
     )
 }
 
@@ -489,7 +489,7 @@ fn hookup_definition() -> String {
 {{
 accessory_hookup_int_data : {UNIT}.addon_hookup
 {{
-	name: \"WestPlay tablet\"
+	name: \"YestPlay tablet\"
 	price: 1
 	unlock: 0
 	icon: \"{NAME}\"

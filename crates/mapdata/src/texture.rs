@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn reads_bgra_into_rgba_and_crops_to_what_shows() {
-        // 3×2, BGRA: a transparent column on the left; blue and red pixels.
+        // 3×2，BGRA：左邊一欄透明，其餘為藍、紅像素。
         let bgra = [0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 0, 0, 0, 255, 0, 128, 0, 0, 0, 0];
         let texture = Texture::from_pixels(3, 2, 91, &bgra, None).unwrap();
         assert_eq!(&texture.rgba[4..8], &[0, 0, 255, 255]);
@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(&cropped.rgba[..4], &[0, 0, 255, 255]);
         assert_eq!((cropped.width, cropped.height), (2, 2));
         assert!(Texture::from_pixels(3, 2, 71, &bgra, None).is_err(), "block-compressed formats aren't read");
-        // An image of nothing: refused, not a wrap of its rows.
+        // 空無內容的影像：一律拒絕，不讓其列數繞回。
         for (width, height) in [(0, 2), (3, 0), (0, 0)] {
             assert!(Texture::from_pixels(width, height, 91, &bgra, None).is_err(), "{width}×{height}");
         }

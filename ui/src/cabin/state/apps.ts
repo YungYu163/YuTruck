@@ -1,7 +1,7 @@
 import type { AppIconRole } from '../../shared/icons'
 
 // 駕駛室應用清單：次序即主畫面格子的次序。電話、訊息、日曆、天氣、
-// 播放器與 Safari 已於 2026-12-21 移除，車機只留行車真正用得上的。
+// 播放器等裝飾應用已於 2026-12-21 移除，車機只留行車真正用得上的。
 export const APP_IDS = [
   'maps',
   'music',

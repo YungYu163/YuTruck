@@ -55,7 +55,7 @@ pub fn init() {
     let handle = file.as_raw_handle() as isize;
     *lock_log() = Some(file);
     let _ = LOG_PLACE.set(path);
-    write(&format!("WestPlay {}", env!("CARGO_PKG_VERSION")));
+    write(&format!("YestPlay {}", env!("CARGO_PKG_VERSION")));
     if let Some(refused) = refused {
         write(&format!("the log is kept here, as {refused}"));
     }
@@ -95,7 +95,7 @@ unsafe extern "system" fn crash_filter(info: *const EXCEPTION_POINTERS) -> i32 {
         let mut line = crash::Line::new();
         let _ = write!(
             line,
-            "{:02}:{:02}:{:02}.{:03}  WestPlay crashed: ",
+            "{:02}:{:02}:{:02}.{:03}  YestPlay crashed: ",
             now.wHour, now.wMinute, now.wSecond, now.wMilliseconds
         );
         crash::describe(&*(*info).ExceptionRecord, &mut line);
@@ -184,7 +184,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("westplay-log-crash-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let ways = [
-            ("access", "WestPlay crashed: access violation (0xC0000005) at "),
+            ("access", "YestPlay crashed: access violation (0xC0000005) at "),
             ("overflow", "has overflowed its stack"),
             ("memory", "memory allocation of 70368744177664 bytes failed"),
         ];

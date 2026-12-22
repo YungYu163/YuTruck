@@ -664,7 +664,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
                 elevated_checked_pid = pid;
                 runs_elevated = is_elevated(pid);
                 if runs_elevated {
-                    log!("the game runs as administrator: WestPlay can't read its route or guidance");
+                    log!("the game runs as administrator: YestPlay can't read its route or guidance");
                 }
             }
             let under_truckersmp = if !running {
@@ -740,7 +740,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
                 health.game_connected = plugin_block.pid.load(Ordering::Relaxed) != 0 && alive && game_bridge.matches();
 
                 if !game_bridge.matches() && plugin_block.pid.load(Ordering::Relaxed) != 0 {
-                    health.error = Some("the game's WestPlay plugin is another version: restart the game".into());
+                    health.error = Some("the game's YestPlay plugin is another version: restart the game".into());
                 }
                 health.game = health
                     .game_connected
@@ -1737,8 +1737,8 @@ pub fn tell_already_running() {
     unsafe {
         MessageBoxW(
             None,
-            windows::core::w!("WestPlay is already running. Find it in the taskbar or the notification area."),
-            windows::core::w!("WestPlay"),
+            windows::core::w!("YestPlay is already running. Find it in the taskbar or the notification area."),
+            windows::core::w!("YestPlay"),
             MB_OK | MB_ICONINFORMATION,
         );
     }
@@ -2089,7 +2089,7 @@ fn log_startup(game_bridge: &BridgeMapping, frame_pipe: Option<&Pipeline>, scree
     for (reached, stage) in [
         (connected, "game: connected"),
         (captured, "host: first frame captured"),
-        (drawing, "game: drawing WestPlay on the truck's screen"),
+        (drawing, "game: drawing YestPlay on the truck's screen"),
     ] {
         if reached {
             startup::mark(stage);

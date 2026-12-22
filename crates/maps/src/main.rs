@@ -179,7 +179,7 @@ fn describe_build_panic(panic: &Box<dyn std::any::Any + Send>) -> Said {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone()
         .or_else(|| payload_text(&**panic))
-        .unwrap_or_else(|| "an error WestPlay didn't expect".into());
+        .unwrap_or_else(|| "an error YestPlay didn't expect".into());
     Said::Failed(Failure::Error { error: format!("YestPlay couldn't make it ({what})") })
 }
 

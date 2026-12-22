@@ -509,7 +509,7 @@ impl Graph {
         let mut magic = [0u8; 4];
         input.read_exact(&mut magic)?;
         if &magic != FILE_MAGIC || read_word(input)? != FILE_VERSION {
-            return Err(bad("not one this WestPlay reads"));
+            return Err(bad("not one this YestPlay reads"));
         }
         let count = read_word(input)? as usize;
         let mut nodes = Vec::with_capacity(count.min(1 << 24));

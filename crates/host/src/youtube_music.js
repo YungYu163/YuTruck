@@ -71,8 +71,8 @@
     #movie_player .html5-video-container, #movie_player video.html5-main-video { position: absolute !important;
       inset: 0 !important; width: 100vw !important; height: 100vh !important; left: 0 !important; top: 0 !important;
       object-fit: contain !important; }
-    /* The player's page (ytmusic-player-page) carries a transform: any ancestor with one becomes what "fixed" is
-       placed against, and the player sat at its corner (240, 64), the picture shifted and cut. None of them. */
+    /* 播放器頁面（ytmusic-player-page）帶有 transform：任何帶 transform 的祖先都會成為
+       fixed 定位的參照，令播放器縮在角落（240, 64）、畫面移位被裁。全部清除。 */
     body *:has(#movie_player) { transform: none !important; translate: none !important; scale: none !important;
       rotate: none !important; filter: none !important; perspective: none !important; contain: none !important;
       will-change: auto !important; container-type: normal !important; }

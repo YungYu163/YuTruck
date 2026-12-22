@@ -187,17 +187,17 @@
     html, body { background: #000 !important; overflow: hidden !important; }
     body * { visibility: hidden !important; }
     #movie_player, #movie_player .html5-video-container, #movie_player video { visibility: visible !important; }
-    /* And its captions, when they're on: YouTube's own, over the picture. */
+    /* 字幕開啟時一併顯示：用 YouTube 自家字幕，疊在畫面之上。 */
     #movie_player .ytp-caption-window-container, #movie_player .ytp-caption-window-container * {
       visibility: visible !important; }
     #movie_player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important;
       z-index: 2147483647 !important; background: #000 !important; }
-    /* Every video in the player, as every one shows: one YouTube sizes itself (its own box's, from the page's top
-       left) would play small in the corner (players, 2026-10-27: the next video, after the first full). */
+    /* 播放器內每段影片都照全屏顯示：若任由 YouTube 按自身盒子尺寸（自頁面左上起算）
+       播放，會縮在角落（玩家回報，2026-10-27：第一段全屏、下一段變小）。 */
     #movie_player .html5-video-container, #movie_player video { position: absolute !important;
       inset: 0 !important; width: 100vw !important; height: 100vh !important; left: 0 !important; top: 0 !important;
       object-fit: contain !important; }
-    /* Filling a box of another shape (the Dashboard's Now Playing): cropped, no bars. */
+    /* 填入形狀不同的盒子（儀表板的正在播放）：裁切填滿，不留黑邊。 */
     html.westplay-crop #movie_player video { object-fit: cover !important; }
   `
   const insertOnlyVideoStyle = () => {

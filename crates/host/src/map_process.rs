@@ -275,10 +275,10 @@ fn bind_to_job(child: std::os::windows::io::RawHandle) {
         // SAFETY: job 控制代碼一直開著；子程序控制代碼在 `child` 存在期間有效。
         Some(job) => unsafe {
             if let Err(error) = AssignProcessToJobObject(HANDLE(job as *mut _), HANDLE(child)) {
-                log!("map builder: not put in WestPlay's job ({error}): it would outlive WestPlay");
+                log!("map builder: not put in YestPlay's job ({error}): it would outlive YestPlay");
             }
         },
-        None => log!("map builder: WestPlay's job couldn't be made: a builder would outlive WestPlay"),
+        None => log!("map builder: YestPlay's job couldn't be made: a builder would outlive YestPlay"),
     }
 }
 

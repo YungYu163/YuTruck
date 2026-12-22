@@ -186,12 +186,12 @@ fn describe_plugin(desc: *mut PluginDesc) {
     if (desc.struct_size as usize) < size_of::<PluginDesc>() {
         return;
     }
-    write_fixed_field(&mut desc.title, "WestPlay");
-    write_fixed_field(&mut desc.maker, "WestPlay");
+    write_fixed_field(&mut desc.title, "YestPlay");
+    write_fixed_field(&mut desc.maker, "YestPlay");
     write_fixed_field(&mut desc.release, env!("CARGO_PKG_VERSION"));
     write_fixed_field(
         &mut desc.summary,
-        "The truck's screen as CarPlay: shows the players around you on its map.",
+        "YestPlay centre screen: shows the players around you on its map.",
     );
 }
 
@@ -301,7 +301,7 @@ unsafe fn open_session(host: *const Host, desc: *mut PluginDesc) -> bool {
         // 已串流進來的玩家先取齊一次，之後由事件追蹤增減。
         let streamed_in: HashSet<u64> = seed_streamed_players(host, players);
         let greeting: String = format!(
-            "WestPlay {}: the players around you go to its map",
+            "YestPlay {}: the players around you go to its map",
             env!("CARGO_PKG_VERSION")
         );
         (core.write_log)(
@@ -516,8 +516,8 @@ mod tests {
     #[test]
     fn fills_a_descriptors_field_cut_and_terminated() {
         let mut field = [0xffu8; 8];
-        write_fixed_field(&mut field, "WestPlay plugin");
-        assert_eq!(&field, b"WestPla\0");
+        write_fixed_field(&mut field, "YestPlay plugin");
+        assert_eq!(&field, b"YestPla\0");
         // 空文字只寫終止符，其餘原樣保留。
         let mut blank = [0xffu8; 4];
         write_fixed_field(&mut blank, "");

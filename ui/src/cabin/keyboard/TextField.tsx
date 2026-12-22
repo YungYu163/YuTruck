@@ -17,7 +17,7 @@ interface TextFieldProps {
   label: string
   /** 文字前的符號（搜尋的放大鏡）。 */
   icon?: ReactNode
-  /** 一出現即選取（Safari 地址欄被按：立即輸入、鍵盤升起）。 */
+  /** 一出現即選取（如地址欄被按：立即輸入、鍵盤升起）。 */
   autoSelect?: boolean
 }
 

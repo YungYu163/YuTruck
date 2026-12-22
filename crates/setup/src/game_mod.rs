@@ -167,7 +167,7 @@ pub fn build(
 ) -> Result<(Vec<u8>, Built), BuildError> {
     let mut files: Vec<(String, Vec<u8>)> = vec![
         ("manifest.sii".into(), mod_manifest_text().into_bytes()),
-        ("description.txt".into(), b"WestPlay screens. Requires the WestPlay app and plugin.\n".to_vec()),
+        ("description.txt".into(), b"YestPlay screens. Requires the YestPlay app and plugin.\n".to_vec()),
     ];
     let mut built = Built::default();
     for (index, layout) in screen_layouts().iter().enumerate() {
@@ -400,7 +400,7 @@ pub fn patch_window_script(text: &str, texture: &str, shown: &ShownPart, rows: u
 /// 有無此模組的玩家仍可互相加入。
 fn mod_manifest_text() -> String {
     format!(
-        "SiiNunit\n{{\nmod_package : .package_name\n{{\n\tpackage_version: \"{}\"\n\tdisplay_name: \"WestPlay\"\n\tauthor: \"Western\"\n\tcategory[]: \"ui\"\n\tdescription_file: \"description.txt\"\n\tmp_mod_optional: true\n}}\n}}\n",
+        "SiiNunit\n{{\nmod_package : .package_name\n{{\n\tpackage_version: \"{}\"\n\tdisplay_name: \"YestPlay\"\n\tauthor: \"YUX2004\"\n\tcategory[]: \"ui\"\n\tdescription_file: \"description.txt\"\n\tmp_mod_optional: true\n}}\n}}\n",
         env!("CARGO_PKG_VERSION")
     )
 }

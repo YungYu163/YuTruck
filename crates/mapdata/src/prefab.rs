@@ -239,7 +239,7 @@ impl fmt::Display for PrefabError {
             Self::UnsupportedVersion(v) => {
                 write!(f, "prefab version {v} (only {OLDEST_VERSION} to {SUPPORTED_VERSION} are supported)")
             }
-            Self::OtherLayout(v) => write!(f, "prefab version {v} laid out in a way WestPlay doesn't read"),
+            Self::OtherLayout(v) => write!(f, "prefab version {v} laid out in a way YestPlay doesn't read"),
             Self::OutOfBounds(error) => error.fmt(f),
             Self::BadNeighbour { point, neighbour } => write!(f, "map point {point} has neighbour {neighbour}"),
             Self::BadLength { curve, length } => write!(f, "lane {curve} is {length} m long"),
@@ -1146,7 +1146,7 @@ mod tests {
         );
         assert_eq!(
             PrefabError::OtherLayout(22).to_string(),
-            "prefab version 22 laid out in a way WestPlay doesn't read"
+            "prefab version 22 laid out in a way YestPlay doesn't read"
         );
         assert_eq!(
             PrefabError::BadNeighbour { point: 3, neighbour: -2 }.to_string(),

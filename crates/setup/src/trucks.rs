@@ -63,7 +63,7 @@ const fn awaiting_screen(id: &'static str, name: &'static str, vehicle: &'static
 /// 任何車輛加平板這一項，兩款遊戲共用同一條目。
 const TABLET_FOR_ANY: Truck = Truck {
     id: "any-truck-tablet",
-    name: "Any truck – with the WestPlay tablet",
+    name: "Any truck – with the YestPlay tablet",
     source: Source::Any,
     layout: Some("tablet"),
 };

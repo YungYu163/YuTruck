@@ -338,7 +338,7 @@ pub fn truck_changed(id: &str) {
     }
     reset_per_truck_state();
     if TRUCK_HAS_OUR_SCREEN.swap(false, Ordering::AcqRel) {
-        log!("screen: another truck, WestPlay's screen not seen in it yet");
+        log!("screen: another truck, YestPlay's screen not seen in it yet");
     }
 }
 
@@ -670,9 +670,9 @@ unsafe fn refresh_one_screen(context: &ID3D11DeviceContext, texture: ID3D11Textu
         if layout_supported && !is_tablet && !OWN_SCREEN_SHOWN.swap(true, Ordering::AcqRel) {
             let id = screen_layouts()[layout].id;
             if is_bus {
-                log!("screen: {id} shows WestPlay in this bus, until a WestPlay tablet in it is drawn");
+                log!("screen: {id} shows YestPlay in this bus, until a YestPlay tablet in it is drawn");
             } else {
-                log!("screen: {id} shows WestPlay in this truck: the tablet kept blank in it");
+                log!("screen: {id} shows YestPlay in this truck: the tablet kept blank in it");
             }
         }
         let tablet_took_over = TABLET_TOOK_OVER_BUS.load(Ordering::Acquire);
@@ -685,7 +685,7 @@ unsafe fn refresh_one_screen(context: &ID3D11DeviceContext, texture: ID3D11Textu
             tablet_took_over,
         });
         if is_tablet && shows_here && is_bus && !TABLET_TOOK_OVER_BUS.swap(true, Ordering::AcqRel) {
-            log!("tablet: shows WestPlay in this bus, the bus's own screen the game's again");
+            log!("tablet: shows YestPlay in this bus, the bus's own screen the game's again");
             // 巴士螢幕曾顯示的泊車相機，不再覆蓋在我們的畫面之上。
             if let Some(bridge) = bridge::get() {
                 bridge.plugin.parking_frame.store(0, Ordering::Release);
@@ -708,7 +708,7 @@ unsafe fn refresh_one_screen(context: &ID3D11DeviceContext, texture: ID3D11Textu
         // 日誌從未說明為何沒有顯示）。
         if !truck_supported_now && (was_supported || !UNSUPPORTED_LOGGED.swap(true, Ordering::AcqRel)) {
             let truck_name = truck.map(|truck| truck.id.as_str().to_owned()).unwrap_or_default();
-            log!("screen: {} isn't WestPlay's in {}, the game's own shows", screen_layouts()[layout].id, truck_name);
+            log!("screen: {} isn't YestPlay's in {}, the game's own shows", screen_layouts()[layout].id, truck_name);
         }
         // 這塊螢幕本身是否顯示我們的畫面：平板旁邊的自身螢幕保持遊戲原樣。
         let enabled = shows_here && bridge::get().is_some_and(|b| b.host.screen_enabled.load(Ordering::Acquire) == 1);
@@ -813,7 +813,7 @@ fn note_parking_mark() {
     let frame = plugin.heartbeat.load(Ordering::Relaxed);
     let last = plugin.parking_frame.swap(frame, Ordering::AcqRel);
     if !westplay_shared::parking_camera_shown(last, frame) {
-        log!("screen: the parking camera shown over WestPlay's screen");
+        log!("screen: the parking camera shown over YestPlay's screen");
     }
 }
 
@@ -844,7 +844,7 @@ fn note_cab_mark() {
     } else if frame.saturating_sub(since) > NO_SCREEN_GRACE_FRAMES
         && plugin.truck_supported.swap(TRUCK_UNSUPPORTED, Ordering::AcqRel) != TRUCK_UNSUPPORTED
     {
-        log!("screen: no screen of WestPlay's layouts in this truck: not WestPlay's");
+        log!("screen: no screen of YestPlay's layouts in this truck: not YestPlay's");
     }
 }
 

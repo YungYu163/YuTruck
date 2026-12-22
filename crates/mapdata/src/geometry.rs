@@ -561,7 +561,7 @@ mod tests {
         const SAME: f32 = 0.01;
         let cell = snap.max(SAME);
         let cell_of = |p: Point| ((p[0] / cell).floor() as i64, (p[1] / cell).floor() as i64);
-        // Each line end, by the cell it's in: which line, and whether it's the line's start.
+        // 每條線的兩端按所在格子歸檔：記下線的編號，以及該端是否為起點。
         let mut cells: HashMap<(i64, i64), Vec<(usize, bool)>> = HashMap::new();
         for (index, line) in lines.iter().enumerate().filter(|(_, line)| line.len() >= 2) {
             cells.entry(cell_of(line[0])).or_default().push((index, true));
@@ -581,12 +581,11 @@ mod tests {
             near.sort_unstable();
             near
         };
-        // A piece starting from `end`, oriented away from it.
+        // 由 `end` 出發的一段，方向朝外離開該端。
         let from_end = |(index, start): (usize, bool)| -> Vec<Point> {
             if start { lines[index].clone() } else { lines[index].iter().rev().copied().collect() }
         };
-        // Where a line heading `heading` into `p` goes on: the one other end there, or at a junction the
-        // straightest way on.
+        // 以 `heading` 方向進入 `p` 後往何處續行：取該處另一端，路口則取最直的去向。
         let way_on = |p: Point, heading: Point, used: &[bool]| -> Option<(usize, bool)> {
             let ends = ends_near(p);
             let free = ends.iter().copied().filter(|&(index, _)| !used[index]);
@@ -611,7 +610,7 @@ mod tests {
             used[first] = true;
             let mut points = lines[first].clone();
             let mut pieces = vec![first];
-            // On from its end, then back from its start.
+            // 先由尾端向前接，再回頭由起點向後接。
             loop {
                 let (tail, before) = (points[points.len() - 1], points[points.len() - 2]);
                 let Some(end) = way_on(tail, [tail[0] - before[0], tail[1] - before[1]], &used) else { break };

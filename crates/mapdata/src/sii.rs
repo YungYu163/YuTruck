@@ -303,8 +303,8 @@ mod tests {
         (GameFiles::new(vec![Mount::Folder(dir.path.clone())]), dir)
     }
 
-    /// A family's files written otherwise than as text are read as the game reads them (a scrambled one here); one
-    /// that can't be read is noted, its units left out, the rest read.
+    /// 同族檔案若非以純文字寫成，照遊戲的方式讀取（此處用混碼一份驗證）；
+    /// 讀不了的會被記錄、其單位略過，其餘照常讀取。
     #[test]
     fn reads_a_family_however_its_written_and_notes_what_it_cant() {
         let (files, dir) = files_with(&[("def/world/road_look.sii", "SiiNunit\n{\nroad_look : road.a\n{\n}\n}\n")]);

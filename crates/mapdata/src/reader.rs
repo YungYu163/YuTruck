@@ -169,7 +169,7 @@ mod tests {
         assert_eq!(read(&[0, 1, 2, 3, 4, 5, 6, 7]), Ok(7));
         let error = read(&[0, 1]).unwrap_err();
         assert!(error.starts_with("panicked: index out of bounds"), "{error}");
-        // And with a message of its own.
+        // 再驗證自帶訊息的 panic。
         let own = guarded(|| -> std::result::Result<(), String> { panic!("record 3 lies") }, |said| said);
         assert_eq!(own, Err("record 3 lies".into()));
     }

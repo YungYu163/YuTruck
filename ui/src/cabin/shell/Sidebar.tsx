@@ -27,7 +27,7 @@ function StatusBlock({ timeLabel }: { timeLabel: string }) {
 function SidebarActions({ tablet, homeTarget }: { tablet: boolean; homeTarget: 'home' | 'dashboard' }) {
   return (
     <div className="sidebar-actions">
-      {/* WestPlay 平板版不顯示：它不是任何貨車的畫面，沒有可交還的對象（車主 2026-11-11）。 */}
+      {/* YestPlay 平板版不顯示：它不是任何貨車的畫面，沒有可交還的對象。 */}
       {!tablet && (
         <button
           type="button"

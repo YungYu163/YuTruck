@@ -476,9 +476,9 @@ const PATCH_EVERY: Duration = Duration::from_millis(50);
 const DARKEN_ABOVE: f32 = 0.6;
 const BRIGHTEN_BELOW: f32 = 0.45;
 
-/// 游標底下是光是暗，取自頁面幀原樣（owner 2026-11-09: "it shouldn't care
-/// what lies under it, app or not. if light cursor is not visible on whatever is in background, it will go dark.
-/// vice versa"）：把游標周圍一小塊複製到可讀紋理，一圈或更久之後不等 GPU
+/// 游標底下是光是暗，取自頁面幀原樣：游標不應理會底下是甚麼（不論是否
+/// 應用畫面），淺色游標在背景上看不清便轉深，反之亦然。做法是把游標
+/// 周圍一小塊複製到可讀紋理，一圈或更久之後不等 GPU
 /// 就讀（幀永遠不必等它），然後按游標當時位置再複製一塊。
 struct BackdropProbe {
     readback: ID3D11Texture2D,

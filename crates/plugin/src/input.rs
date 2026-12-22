@@ -757,7 +757,7 @@ pub fn on_frame() {
     let forced_off = if !toggle_enabled() {
         Some("held mode")
     } else if !bridge::screen_on() {
-        Some("WestPlay not on the screen")
+        Some("YestPlay not on the screen")
     } else if crate::telemetry::paused() {
         // 遊戲選單需要滑鼠；回到遊戲後再按一下便可重新使用畫面。
         Some("the game paused")
@@ -855,7 +855,7 @@ mod tests {
     /// 歸還遊戲。沒有綁定的鍵永不扣留。
     #[test]
     fn captured_press_is_held_back_until_release() {
-        assert!(!key_is_captured(0x03, true), "not bound, not WestPlay's");
+        assert!(!key_is_captured(0x03, true), "not bound, not YestPlay's");
         assert!(!key_is_captured(0x03, false));
         CAPTURED_DI_KEYS[0x04].store(true, Ordering::Release);
         assert!(key_is_captured(0x04, true), "held");

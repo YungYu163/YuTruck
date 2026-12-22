@@ -1130,7 +1130,7 @@ impl ProgressReporter<'_> {
             self.last_logged_stage = Some(progress.stage);
             let folder = &self.folder_label;
             log!(
-                "map {folder}: {:?} {:.0}% at {:.0} s, WestPlay using {}",
+                "map {folder}: {:?} {:.0}% at {:.0} s, YestPlay using {}",
                 progress.stage,
                 progress.done * 100.0,
                 self.started.elapsed().as_secs_f32(),
@@ -1167,7 +1167,7 @@ fn log_build_start(requirement: &MapRequirement, folder: &str, mods: &[&str], fa
         match (builder.is_some(), fast) {
             (true, true) => "in the map builder, mimalloc its allocator",
             (true, false) => "in the map builder",
-            (false, _) => "in WestPlay itself (no map builder)",
+            (false, _) => "in YestPlay itself (no map builder)",
         },
         physical_memory()
             .map_or("?".into(), |(free, total)| format!("{} of {}", format_gibibytes(free), format_gibibytes(total)))

@@ -305,7 +305,7 @@ fn cheapest_gap(
 }
 
 /// 經 `vias`（依序）到 `node` 的路線，每個都是遊戲地圖上看得見的途經點，即玩家在
-/// WestPlay 挑的那條路線：不在任務中（任務目的地由遊戲保留）。
+/// YestPlay 挑的那條路線：不在任務中（任務目的地由遊戲保留）。
 fn draft_follow(mode: u32, vias: &[NavTarget], node: Option<NavTarget>) -> Result<RouteDraft, RouteAnswer> {
     if is_job_mode(mode) {
         return Err(RouteAnswer::OnJob);
@@ -356,7 +356,7 @@ unsafe fn locate_pieces() -> Option<Located> {
     // SAFETY: 在遊戲程序內（本函數的約定）。
     let found = unsafe { search_pieces() };
     if found.is_none() {
-        log!("waypoint: the game's waypoint code isn't the version WestPlay knows; waypoints can't be added");
+        log!("waypoint: the game's waypoint code isn't the version YestPlay knows; waypoints can't be added");
     }
     found
 }
