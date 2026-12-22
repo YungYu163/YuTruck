@@ -1,179 +1,219 @@
-//! The game's GPS navigator as its own code lays it out: where its fields are, read from the instructions that
-//! use them, so a game version that moves them (ATS 1.62 moved everything from `+0x118` up by 0x10 against
-//! 1.61) is read as it is. Two of the navigator's functions keep their shape across versions, only their
-//! offsets change; each is found by its shape with the offsets left open, and the offsets are read from it:
+//! 遊戲 GPS 導航器的欄位佈局，由使用它們的指令本身讀出：某版本把欄位搬了
+//! （ATS 1.62 把 `+0x118` 起全部上移 0x10，相對 1.61），就照那一版的實際
+//! 佈局讀，不寫死偏移。導航器有兩個函數跨版本形狀不變、只有偏移不同；
+//! 各自以「形狀固定、偏移留空」的樣板找到，再從指令裏讀出偏移：
 //!
-//! - its "set targets" (`navigator, mode, four lists`): `mov [rcx+mode], edx`, `add rcx, first list`, then
-//!   `lea rcx, [rdi+list]` for each of the other three, in order: the lists are the one it plans into, the
-//!   route's targets, the places to avoid and the waypoints (1.61: `+0x1C8`; `+0x1D0`, `+0x1F8`, `+0x220`,
-//!   `+0x248`);
-//! - its "next node" getter: `cmp eax, [rbx+id]`, then `mov rax, [rbx+next]`: the node of the route ahead
-//!   of the truck and the route id it's for (1.61: `+0x198`, `+0x190`);
-//! - its walk back along a route's nodes, stepping by a node's size (1.61: 0x30; ATS 1.62: 0x38, measured on a
-//!   route in the running game too: each node's kind at `+0`, its map node at `+0x08`, its distance left at
-//!   `+0x24`, as before).
+//! - 「設定目標」(`navigator, mode, four lists`)：`mov [rcx+mode], edx`、
+//!   `add rcx, first list`，其後逐個 `lea rcx, [rdi+list]` 載入其餘三個
+//!   清單，次序依次是規劃用清單、路線目標、避開地點、途徑點
+//!   （1.61：`+0x1C8`；`+0x1D0`、`+0x1F8`、`+0x220`、`+0x248`）；
+//! - 「下一個節點」getter：`cmp eax, [rbx+id]` 後 `mov rax, [rbx+next]`，
+//!   即貨車前方路線節點與它所屬的路線 id（1.61：`+0x198`、`+0x190`）；
+//! - 沿路線節點向後走的迴圈，以節點大小為步距（1.61：0x30；ATS 1.62：
+//!   0x38，運行中的遊戲裏實測亦然：節點種類在 `+0`、地圖節點在 `+0x08`、
+//!   剩餘距離在 `+0x24`，與舊版相同）。
 //!
-//! Used by the plugin in the game (crates/plugin navigation.rs) and by the app reading the game's file
-//! (crates/host route.rs): one reading of the game's code for both.
+//! 插件在遊戲內（crates/plugin navigation.rs）與主程式讀遊戲檔案
+//! （crates/host route.rs）共用這一份讀法。
 
-/// The start of "set targets": `mov [rsp+8], rbx; mov [rsp+10h], rsi; push rdi; sub rsp, 20h; mov rdi, rcx;
-/// mov [rcx+mode], edx; add rcx, first` (`None`: an offset, read from it).
-#[rustfmt::skip]
-pub const SET_TARGETS: [Option<u8>; 31] = [
-    Some(0x48), Some(0x89), Some(0x5c), Some(0x24), Some(0x08), // mov [rsp+8], rbx
-    Some(0x48), Some(0x89), Some(0x74), Some(0x24), Some(0x10), // mov [rsp+10h], rsi
-    Some(0x57), // push rdi
-    Some(0x48), Some(0x83), Some(0xec), Some(0x20), // sub rsp, 20h
-    Some(0x48), Some(0x8b), Some(0xf9), // mov rdi, rcx
-    Some(0x89), Some(0x91), None, None, Some(0x00), Some(0x00), // mov [rcx+mode], edx
-    Some(0x48), Some(0x81), Some(0xc1), None, None, Some(0x00), Some(0x00), // add rcx, first
-];
-
-/// The "next node" getter: `push rbx; sub rsp, 20h; mov rax, [rcx+8]; mov rbx, rcx; add rcx, 8; call [rax+30h]`
-/// (the route's id), `cmp eax, [rbx+id]; jne …; mov rax, [rbx+next]`.
-#[rustfmt::skip]
-pub const NEXT_NODE: [Option<u8>; 35] = [
-    Some(0x40), Some(0x53), // push rbx
-    Some(0x48), Some(0x83), Some(0xec), Some(0x20), // sub rsp, 20h
-    Some(0x48), Some(0x8b), Some(0x41), Some(0x08), // mov rax, [rcx+8]
-    Some(0x48), Some(0x8b), Some(0xd9), // mov rbx, rcx
-    Some(0x48), Some(0x83), Some(0xc1), Some(0x08), // add rcx, 8
-    Some(0xff), Some(0x50), Some(0x30), // call [rax+30h]
-    Some(0x3b), Some(0x83), None, None, Some(0x00), Some(0x00), // cmp eax, [rbx+id]
-    Some(0x75), None, // jne short
-    Some(0x48), Some(0x8b), Some(0x83), None, None, Some(0x00), Some(0x00), // mov rax, [rbx+next]
-];
-
-/// A walk back along a route's nodes from its end (the navigator's, checking each node's kind, 0 or 1, and
-/// what it points to): `mov r13, [r11+8]` (the nodes), `lea rbx, [r13-size]`, … `sub reg, size`, the size of a
-/// route node twice (1.61: 0x30; ATS 1.62: 0x38). Its registers and the size are left open.
-#[rustfmt::skip]
-pub const ROUTE_WALK: [Option<u8>; 59] = [
-    Some(0x4d), Some(0x8b), Some(0x6b), Some(0x08), // mov r13, [r11+8]
-    Some(0x49), Some(0x8d), Some(0x5d), None, // lea rbx, [r13-size]
-    Some(0x4c), Some(0x3b), Some(0xe3), // cmp r12, rbx
-    Some(0x74), None, // je short
-    Some(0x49), Some(0x83), Some(0xfa), Some(0x02), // cmp r10, 2
-    Some(0x73), None, // jae short
-    Some(0x44), Some(0x8b), None, // mov r9d, [node]
-    Some(0x45), Some(0x85), Some(0xc9), // test r9d, r9d
-    Some(0x74), None, // je short
-    Some(0x41), Some(0x83), Some(0xf9), Some(0x01), // cmp r9d, 1
-    Some(0x75), None, // jne short
-    Some(0x48), Some(0x39), None, Some(0x08), // cmp [node+8], rdi
-    Some(0xeb), None, // jmp short
-    Some(0x48), Some(0x8b), None, Some(0x08), // mov rax, [node+8]
-    Some(0x48), Some(0x39), Some(0x78), Some(0x28), // cmp [rax+28h], rdi
-    Some(0x74), None, // je short
-    Some(0x48), Some(0x39), Some(0x78), Some(0x20), // cmp [rax+20h], rdi
-    Some(0x74), None, // je short
-    Some(0x48), Some(0x83), None, None, // sub node, size
-];
-
-/// A route node's size, from the walk along a route's nodes ([`ROUTE_WALK`], `code` starting at it); `None`
-/// unless it's shaped so and both places say the same size (a whole number of 8 bytes, at least 0x20).
-pub fn read_route_walk(code: &[u8]) -> Option<usize> {
-    if !fits(code, &ROUTE_WALK) {
-        return None;
-    }
-    let before = usize::from(code[7].wrapping_neg());
-    let step = usize::from(code[58]);
-    let adds_up = (code[57] & 0xf8) == 0xe8 && before == step && step >= 0x20 && step.is_multiple_of(8);
-    adds_up.then_some(step)
+/// 樣板裏一個固定位元組。
+const fn fixed(byte: u8) -> Option<u8> {
+    Some(byte)
 }
 
-/// The navigator's fields "set targets" sets, as its code reads them (offsets into the navigator).
+/// 樣板裏留空的位置：偏移或暫存器編碼，讀取時才定。
+const OPEN: Option<u8> = None;
+
+/// 「設定目標」的開頭：`mov [rsp+8], rbx; mov [rsp+10h], rsi; push rdi;
+/// sub rsp, 20h; mov rdi, rcx; mov [rcx+mode], edx; add rcx, first`
+/// （留空處是偏移，由指令讀出）。
+#[rustfmt::skip]
+pub const SET_TARGETS: [Option<u8>; 31] = [
+    fixed(0x48), fixed(0x89), fixed(0x5c), fixed(0x24), fixed(0x08), // mov [rsp+8], rbx
+    fixed(0x48), fixed(0x89), fixed(0x74), fixed(0x24), fixed(0x10), // mov [rsp+10h], rsi
+    fixed(0x57), // push rdi
+    fixed(0x48), fixed(0x83), fixed(0xec), fixed(0x20), // sub rsp, 20h
+    fixed(0x48), fixed(0x8b), fixed(0xf9), // mov rdi, rcx
+    fixed(0x89), fixed(0x91), OPEN, OPEN, fixed(0x00), fixed(0x00), // mov [rcx+mode], edx
+    fixed(0x48), fixed(0x81), fixed(0xc1), OPEN, OPEN, fixed(0x00), fixed(0x00), // add rcx, first
+];
+
+/// 「下一個節點」getter：`push rbx; sub rsp, 20h; mov rax, [rcx+8];
+/// mov rbx, rcx; add rcx, 8; call [rax+30h]`（取路線 id），
+/// `cmp eax, [rbx+id]; jne …; mov rax, [rbx+next]`。
+#[rustfmt::skip]
+pub const NEXT_NODE: [Option<u8>; 35] = [
+    fixed(0x40), fixed(0x53), // push rbx
+    fixed(0x48), fixed(0x83), fixed(0xec), fixed(0x20), // sub rsp, 20h
+    fixed(0x48), fixed(0x8b), fixed(0x41), fixed(0x08), // mov rax, [rcx+8]
+    fixed(0x48), fixed(0x8b), fixed(0xd9), // mov rbx, rcx
+    fixed(0x48), fixed(0x83), fixed(0xc1), fixed(0x08), // add rcx, 8
+    fixed(0xff), fixed(0x50), fixed(0x30), // call [rax+30h]
+    fixed(0x3b), fixed(0x83), OPEN, OPEN, fixed(0x00), fixed(0x00), // cmp eax, [rbx+id]
+    fixed(0x75), OPEN, // jne short
+    fixed(0x48), fixed(0x8b), fixed(0x83), OPEN, OPEN, fixed(0x00), fixed(0x00), // mov rax, [rbx+next]
+];
+
+/// 沿路線節點由尾向後走的一段（導航器的，逐個檢查節點種類 0 或 1 及其
+/// 指向）：`mov r13, [r11+8]`（節點陣列）、`lea rbx, [r13-size]`、…
+/// `sub reg, size`，節點大小出現兩次（1.61：0x30；ATS 1.62：0x38）。
+/// 暫存器編碼與大小都留空。
+#[rustfmt::skip]
+pub const ROUTE_WALK: [Option<u8>; 59] = [
+    fixed(0x4d), fixed(0x8b), fixed(0x6b), fixed(0x08), // mov r13, [r11+8]
+    fixed(0x49), fixed(0x8d), fixed(0x5d), OPEN, // lea rbx, [r13-size]
+    fixed(0x4c), fixed(0x3b), fixed(0xe3), // cmp r12, rbx
+    fixed(0x74), OPEN, // je short
+    fixed(0x49), fixed(0x83), fixed(0xfa), fixed(0x02), // cmp r10, 2
+    fixed(0x73), OPEN, // jae short
+    fixed(0x44), fixed(0x8b), OPEN, // mov r9d, [node]
+    fixed(0x45), fixed(0x85), fixed(0xc9), // test r9d, r9d
+    fixed(0x74), OPEN, // je short
+    fixed(0x41), fixed(0x83), fixed(0xf9), fixed(0x01), // cmp r9d, 1
+    fixed(0x75), OPEN, // jne short
+    fixed(0x48), fixed(0x39), OPEN, fixed(0x08), // cmp [node+8], rdi
+    fixed(0xeb), OPEN, // jmp short
+    fixed(0x48), fixed(0x8b), OPEN, fixed(0x08), // mov rax, [node+8]
+    fixed(0x48), fixed(0x39), fixed(0x78), fixed(0x28), // cmp [rax+28h], rdi
+    fixed(0x74), OPEN, // je short
+    fixed(0x48), fixed(0x39), fixed(0x78), fixed(0x20), // cmp [rax+20h], rdi
+    fixed(0x74), OPEN, // je short
+    fixed(0x48), fixed(0x83), OPEN, OPEN, // sub node, size
+];
+
+/// `code` 開頭是否符合 `pattern` 的形狀（留空處任何位元組皆可）；
+/// `code` 比樣板短則不符合。
+fn shape_matches(code: &[u8], pattern: &[Option<u8>]) -> bool {
+    code.len() >= pattern.len()
+        && code
+            .iter()
+            .zip(pattern)
+            .all(|(byte, wanted)| wanted.is_none_or(|expected| *byte == expected))
+}
+
+/// 由 `at` 起讀一個小端序 32 位元偏移；越界回傳 `None`。
+fn disp32_at(code: &[u8], at: usize) -> Option<usize> {
+    let bytes: [u8; 4] = code.get(at..at + 4)?.try_into().ok()?;
+    Some(u32::from_le_bytes(bytes) as usize)
+}
+
+/// 路線節點的大小，由沿節點向後走的那段讀出（[`ROUTE_WALK`]，`code` 以它
+/// 開頭）；形狀不符、兩處大小不一致、或大小不是 8 的倍數且至少 0x20，
+/// 一律回傳 `None`。
+pub fn read_route_walk(code: &[u8]) -> Option<usize> {
+    if !shape_matches(code, &ROUTE_WALK) {
+        return None;
+    }
+    // lea 的負偏移與 sub 的立即數，兩處都應等於節點大小。
+    let lea_size = usize::from(code[7].wrapping_neg());
+    let sub_size = usize::from(code[58]);
+    let sub_is_sub = (code[57] & 0xf8) == 0xe8;
+    let plausible = sub_size >= 0x20 && sub_size.is_multiple_of(8);
+    (sub_is_sub && lea_size == sub_size && plausible).then_some(sub_size)
+}
+
+/// 「設定目標」所設的導航器欄位偏移（相對導航器起點），由其指令讀出。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Targets {
-    /// The routing mode (a u32).
+    /// 規劃模式（u32）。
     pub mode: usize,
-    /// The list the game plans into (given empty).
+    /// 遊戲規劃進去的清單（傳入時為空）。
     pub planned: usize,
-    /// The route's targets in route order (then, on a job, its destination).
+    /// 路線目標，按路線次序（接了任務時其後是目的地）。
     pub route: usize,
-    /// The places to avoid.
+    /// 要避開的地點。
     pub avoid: usize,
-    /// The waypoints in the order they were added.
+    /// 途徑點，按加入次序。
     pub waypoints: usize,
 }
 
-/// The navigator's node of the route ahead, as its getter reads it: the route id it's for (a u32) and the
-/// node's pointer (offsets into the navigator).
+/// 「下一個節點」getter 所讀的欄位偏移：所屬路線 id（u32）與節點指標，
+/// 兩者相對導航器起點。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NextNode {
     pub id: usize,
     pub node: usize,
 }
 
-/// Where `pattern` starts in `code`, if exactly once (`None` in it: any byte).
+/// `pattern` 在 `code` 中唯一出現的起點（留空處任何位元組皆可）；
+/// 出現零次或多於一次都回傳 `None`。
 pub fn find_unique(code: &[u8], pattern: &[Option<u8>]) -> Option<usize> {
-    let fits = |window: &[u8]| window.iter().zip(pattern).all(|(byte, wanted)| wanted.is_none_or(|w| *byte == w));
-    let mut found = code.windows(pattern.len()).enumerate().filter(|(_, window)| fits(window));
-    let (at, _) = found.next()?;
-    found.next().is_none().then_some(at)
+    let mut only: Option<usize> = None;
+    for (at, window) in code.windows(pattern.len()).enumerate() {
+        if shape_matches(window, pattern) {
+            if only.is_some() {
+                return None;
+            }
+            only = Some(at);
+        }
+    }
+    only
 }
 
-fn u32_at(code: &[u8], at: usize) -> Option<usize> {
-    Some(u32::from_le_bytes(code.get(at..at + 4)?.try_into().ok()?) as usize)
-}
-
-/// The fields "set targets" sets, from its code (`code` starting at the function's start): its mode and first
-/// list from its first instructions, then its other lists in the order it loads them (`lea rcx, [rdi+list]`,
-/// `48 8D 8F disp32`); `None` unless it's shaped so and adds up (the mode just before the first list, the
-/// four lists one size apart).
+/// 由「設定目標」的指令讀出它所設的欄位（`code` 以函數開頭起）：模式與
+/// 第一個清單在頭幾條指令，其餘清單按它載入的次序（`lea rcx, [rdi+list]`，
+/// `48 8D 8F disp32`）在函數體前段逐個找。形狀不符或數字對不上
+/// （模式應緊貼第一個清單之前、四個清單等距排列）則回傳 `None`。
 pub fn read_set_targets(code: &[u8]) -> Option<Targets> {
-    if !fits(code, &SET_TARGETS) {
+    if !shape_matches(code, &SET_TARGETS) {
         return None;
     }
-    let (mode, planned) = (u32_at(code, 20)?, u32_at(code, 27)?);
-    let body = code.get(SET_TARGETS.len()..(SET_TARGETS.len() + 0x80).min(code.len()))?;
-    let mut lists = (0..body.len().saturating_sub(6))
-        .filter(|&at| body[at..at + 3] == [0x48, 0x8d, 0x8f])
-        .filter_map(|at| u32_at(body, at + 3));
-    let (route, avoid, waypoints) = (lists.next()?, lists.next()?, lists.next()?);
-    let size = route.checked_sub(planned)?;
+    let mode = disp32_at(code, 20)?;
+    let planned = disp32_at(code, 27)?;
+    let (route, avoid, waypoints) = following_lists(code)?;
+    let list_size = route.checked_sub(planned)?;
     let adds_up = mode + 8 == planned
-        && (8..=0x100).contains(&size)
-        && avoid.checked_sub(route) == Some(size)
-        && waypoints.checked_sub(avoid) == Some(size);
+        && (8..=0x100).contains(&list_size)
+        && avoid.checked_sub(route) == Some(list_size)
+        && waypoints.checked_sub(avoid) == Some(list_size);
     adds_up.then_some(Targets { mode, planned, route, avoid, waypoints })
 }
 
-/// The next node's fields, from its getter's code (`code` starting at the function's start); `None` unless
-/// it's shaped so and adds up (the pointer just after the id it's for).
-pub fn read_next_node(code: &[u8]) -> Option<NextNode> {
-    if !fits(code, &NEXT_NODE) {
-        return None;
-    }
-    let (id, node) = (u32_at(code, 22)?, u32_at(code, 31)?);
-    (id + 8 == node).then_some(NextNode { id, node })
+/// 「設定目標」開頭之後，函數體前 0x80 位元組內頭三個
+/// `lea rcx, [rdi+list]` 的偏移，按出現次序；不足三個回傳 `None`。
+fn following_lists(code: &[u8]) -> Option<(usize, usize, usize)> {
+    let head = SET_TARGETS.len();
+    let body = code.get(head..(head + 0x80).min(code.len()))?;
+    let mut found = body
+        .windows(7)
+        .enumerate()
+        .filter(|(_, window)| window[..3] == [0x48, 0x8d, 0x8f])
+        .filter_map(|(at, _)| disp32_at(body, at + 3));
+    Some((found.next()?, found.next()?, found.next()?))
 }
 
-fn fits(code: &[u8], pattern: &[Option<u8>]) -> bool {
-    code.len() >= pattern.len() && code.iter().zip(pattern).all(|(byte, wanted)| wanted.is_none_or(|w| *byte == w))
+/// 由「下一個節點」getter 的指令讀出欄位（`code` 以函數開頭起）；
+/// 形狀不符或指標不在 id 之後緊貼的位置，回傳 `None`。
+pub fn read_next_node(code: &[u8]) -> Option<NextNode> {
+    if !shape_matches(code, &NEXT_NODE) {
+        return None;
+    }
+    let id = disp32_at(code, 22)?;
+    let node = disp32_at(code, 31)?;
+    (id + 8 == node).then_some(NextNode { id, node })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// "Set targets" as ETS2 1.61.1.9 has it (its first 0x73 bytes, from the game's executable).
+    /// ETS2 1.61.1.9 的「設定目標」（頭 0x73 位元組，取自遊戲執行檔）。
     const SET_TARGETS_1_61: &str = "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 20 48 8b f9 89 91 c8 01 00 00 48 81 c1 \
         d0 01 00 00 33 f6 49 8b d9 4c 3b c1 74 0c 49 8b d0 48 89 71 10 e8 db 3a 00 00 48 8d 8f f8 01 00 00 48 3b d9 \
         74 0c 48 8b d3 48 89 71 10 e8 c3 3a 00 00 48 8b 54 24 50 48 8d 8f 20 02 00 00 48 3b d1 74 09 48 89 71 10 e8 \
         a9 3a 00 00 48 8b 54 24 58 48 8d 8f 48 02 00 00";
-    /// The same in ATS 1.62.1.1.
+    /// ATS 1.62.1.1 的同一函數。
     const SET_TARGETS_1_62: &str = "48 89 5c 24 08 48 89 74 24 10 57 48 83 ec 20 48 8b f9 89 91 d8 01 00 00 48 81 c1 \
         e0 01 00 00 33 f6 49 8b d9 4c 3b c1 74 0c 49 8b d0 48 89 71 10 e8 2b 3c 00 00 48 8d 8f 08 02 00 00 48 3b d9 \
         74 0c 48 8b d3 48 89 71 10 e8 13 3c 00 00 48 8b 54 24 50 48 8d 8f 30 02 00 00 48 3b d1 74 09 48 89 71 10 e8 \
         f9 3b 00 00 48 8b 54 24 58 48 8d 8f 58 02 00 00";
-    /// The "next node" getter in ETS2 1.61.1.9 and ATS 1.62.1.1.
+    /// ETS2 1.61.1.9 與 ATS 1.62.1.1 的「下一個節點」getter。
     const NEXT_NODE_1_61: &str = "40 53 48 83 ec 20 48 8b 41 08 48 8b d9 48 83 c1 08 ff 50 30 3b 83 90 01 00 00 75 \
         0d 48 8b 83 98 01 00 00 48 83 c4 20 5b c3";
     const NEXT_NODE_1_62: &str = "40 53 48 83 ec 20 48 8b 41 08 48 8b d9 48 83 c1 08 ff 50 30 3b 83 a0 01 00 00 75 \
         0d 48 8b 83 a8 01 00 00 48 83 c4 20 5b c3";
 
-    /// The walk back along a route's nodes in ETS2 1.61.1.9 and ATS 1.62.1.1.
+    /// ETS2 1.61.1.9 與 ATS 1.62.1.1 沿路線節點向後走的一段。
     const ROUTE_WALK_1_61: &str = "4d 8b 6b 08 49 8d 5d d0 4c 3b e3 74 41 49 83 fa 02 73 3b 44 8b 09 45 85 c9 74 0c \
         41 83 f9 01 75 16 48 39 79 08 eb 0e 48 8b 41 08 48 39 78 28 74 51 48 39 78 20 74 4b 48 83 e9 30";
     const ROUTE_WALK_1_62: &str = "4d 8b 6b 08 49 8d 5d c8 4c 3b e3 74 41 49 83 fa 02 73 3b 44 8b 0a 45 85 c9 74 0c \
@@ -183,7 +223,7 @@ mod tests {
     fn reads_a_route_nodes_size_in_each_version() {
         assert_eq!(read_route_walk(&bytes(ROUTE_WALK_1_61)), Some(0x30));
         assert_eq!(read_route_walk(&bytes(ROUTE_WALK_1_62)), Some(0x38));
-        // The two places saying different sizes: not taken.
+        // 兩處大小不一致：不取。
         let mut apart = bytes(ROUTE_WALK_1_62);
         apart[58] = 0x40;
         assert_eq!(read_route_walk(&apart), None);
@@ -213,12 +253,12 @@ mod tests {
 
     #[test]
     fn reads_nothing_that_does_not_add_up() {
-        // A list one size off: not taken.
+        // 一個清單偏了一個大小：不取。
         let mut skewed = bytes(SET_TARGETS_1_62);
         let at = skewed.len() - 4;
         skewed[at] = 0x60;
         assert_eq!(read_set_targets(&skewed), None);
-        // Another function's start.
+        // 別的函數的開頭。
         assert_eq!(read_set_targets(&bytes(NEXT_NODE_1_62)), None);
         let mut node_apart = bytes(NEXT_NODE_1_62);
         node_apart[31] = 0xb0;
@@ -232,5 +272,15 @@ mod tests {
         assert_eq!(find_unique(&code, &NEXT_NODE), Some(16));
         code.extend(bytes(NEXT_NODE_1_61));
         assert_eq!(find_unique(&code, &NEXT_NODE), None);
+    }
+
+    /// 邊界：空輸入、截短輸入、樣板比程式碼長，都只回傳 `None`，不慌。
+    #[test]
+    fn truncated_code_reads_as_nothing() {
+        assert_eq!(read_route_walk(&[]), None);
+        assert_eq!(read_set_targets(&[]), None);
+        assert_eq!(read_next_node(&bytes(NEXT_NODE_1_62)[..20]), None);
+        assert_eq!(find_unique(&[0x40, 0x53], &NEXT_NODE), None);
+        assert_eq!(find_unique(&[], &NEXT_NODE), None);
     }
 }

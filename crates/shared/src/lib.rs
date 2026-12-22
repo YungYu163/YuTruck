@@ -1,12 +1,13 @@
-//! Bridge between the game plugin (`westplay.dll`, inside ETS2/ATS) and the WestPlay app.
+//! 遊戲外掛程式（ETS2／ATS 內的 `westplay.dll`）與 WestPlay 應用程式之間的共享協議。
 //!
-//! - **Frames** travel through a shared D3D11 texture created by the app and opened by the plugin by
-//!   name ([`frame_texture_name`]). Its keyed mutex is used as a plain lock (both sides use
-//!   [`FRAME_KEY`]): the app overwrites it with every new frame, the plugin copies it whenever
-//!   `frame_seq` changed. Each side holds it only for one copy and acquires with a zero timeout, so
-//!   neither the game nor the app ever waits; on contention the frame is simply picked up next time.
-//! - **Everything else** lives in one shared-memory block, [`Bridge`], mapped by both processes. All
-//!   fields are atomics or plain data guarded by a [`SeqLock`], so either side may start first.
+//! 兩條通道分工如下：
+//! - 畫面幀經一張由應用程式建立、外掛程式按名稱開啟的共享 D3D11 紋理傳遞
+//!   （名稱見 [`frame_texture_name`]）。紋理的 keyed mutex 只當普通鎖使用，
+//!   兩邊都用 [`FRAME_KEY`]；應用程式每幀覆寫，外掛程式在 `frame_seq` 變化時
+//!   複製。雙方都只在複製期間持鎖、且以零逾時取得，遊戲與應用程式永不互等，
+//!   撞鎖時該幀留待下一次再取。
+//! - 其餘全部資料放在一塊共享記憶體 [`Bridge`]，由兩個程序共同映射。
+//!   欄位不是原子型別，就是由 [`SeqLock`] 守護的純資料，因此哪一邊先啟動都可以。
 
 pub mod cityhash;
 pub mod crash;
@@ -23,82 +24,138 @@ use windows::Win32::System::Memory::{
 };
 use windows::core::HSTRING;
 
-/// The bridge's name: its version in it, so an app and a plugin of different versions never share one (a
-/// bridge is laid out as whichever opened it first; one of another version, still held by a game or an app,
-/// would keep its layout until both are gone). [`BridgeMapping::matches`] still guards it.
+// ---------------------------------------------------------------------------
+// 橋的識別與畫面尺寸
+// ---------------------------------------------------------------------------
+
+/// 橋的名稱，內含版本號：不同版本的應用程式與外掛程式永不共用同一座橋
+/// （橋的佈局以先開啟它的一方為準；另一版本的橋只要仍被遊戲或應用程式
+/// 持有，佈局便一直不變）。另有 [`BridgeMapping::matches`] 作第二重把關。
 pub fn bridge_name() -> String {
     format!("Local\\WestPlay.Bridge.v{BRIDGE_VERSION}")
 }
 pub const BRIDGE_MAGIC: u32 = u32::from_le_bytes(*b"WPB7");
 pub const BRIDGE_VERSION: u32 = 29;
 
-/// Size of the app's frames, and the base size of the screen textures in the mod (`westplay_setup::game_mod`
-/// builds them from these).
+/// 應用程式畫面幀的尺寸，亦是 mod 內螢幕紋理的基準尺寸
+/// （`westplay_setup::game_mod` 以此建置）。
 pub const SCREEN_WIDTH: u32 = 1280;
 pub const SCREEN_HEIGHT: u32 = 720;
 
-/// One kind of in-cabin screen: the GPS UI scripts the mod patches for it (none for WestPlay's tablet, whose
-/// model shows the texture itself). See `screen_layouts.txt`.
+/// 去掉 SDK 車輛 id 的 `vehicle.` 前綴（沒有前綴時原樣傳回）。
+fn bare_model_id(truck_id: &str) -> &str {
+    match truck_id.strip_prefix("vehicle.") {
+        Some(rest) => rest,
+        None => truck_id,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 螢幕佈局表與頁面幾何
+// ---------------------------------------------------------------------------
+
+/// 一種駕駛室螢幕：mod 為它修補的 GPS UI 腳本（WestPlay 平板沒有，
+/// 其模型直接顯示紋理）。見 `screen_layouts.txt`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenLayout {
-    /// Stable identifier the UI picks its screen profile by, e.g. `scania-2025`.
+    /// UI 挑選螢幕設定檔所用的穩定識別碼，例如 `scania-2025`。
     pub id: &'static str,
-    /// The game's scripts, e.g. `ui/dashboard/scania_2025_gps.sii`: usually one, or the same screen's in
-    /// km/h and in mph (the Iveco S-Way's), sharing the layout's texture.
+    /// 遊戲腳本，例如 `ui/dashboard/scania_2025_gps.sii`：通常一份，
+    /// 或同一螢幕的 km/h 與 mph 兩份（Iveco S-Way），共用該佈局的紋理。
     pub gps_scripts: &'static [&'static str],
 }
 
 impl ScreenLayout {
-    /// Height of the screen texture of the layout at `index`: `SCREEN_HEIGHT` plus the index, so each
-    /// layout's texture can be recognised by its size. The extra rows repeat the frame's bottom row.
+    /// 索引 `index` 處佈局的螢幕紋理高度：`SCREEN_HEIGHT` 加索引，
+    /// 令每種佈局的紋理可憑尺寸辨認。多出的行重複畫面幀的底行。
     pub fn texture_height(index: usize) -> u32 {
         SCREEN_HEIGHT + index as u32
     }
 }
 
-/// All screen layouts, in `screen_layouts.txt` order (the order defines the texture sizes).
+/// 全部螢幕佈局，按 `screen_layouts.txt` 的次序（次序決定紋理尺寸）。
 pub fn screen_layouts() -> &'static [ScreenLayout] {
-    static LAYOUTS: LazyLock<Vec<ScreenLayout>> =
-        LazyLock::new(|| parse_screen_layouts(include_str!("../screen_layouts.txt")));
-    &LAYOUTS
+    static CACHED_LAYOUTS: LazyLock<Vec<ScreenLayout>> =
+        LazyLock::new(|| decode_layout_table(include_str!("../screen_layouts.txt")));
+    &CACHED_LAYOUTS
 }
 
-/// The height WestPlay's page is laid out at on the layout at `index` (in [`screen_layouts`]), its width
-/// [`SCREEN_WIDTH`]: the frame's own, but where the game shows the frame in another shape. The stock screen
-/// (`generic`, WestPlay's only in the Scania S and R's 7" display) shows it on a display of 1.615:1 (its model's
-/// screen piece: PLAN.md section C), stretching 16:9 to that: laid out at 1280 x 793, of that shape, and
-/// squeezed into the frame by the app, the page shows as laid out (owner 2026-10-21). WestPlay's tablet, an iPad
-/// Air 5 (owner 2026-10-27), shows the frame's 720 rows whole on its glass, 23.16 x 16.25 cm (1.425:1, its
-/// model's: crates/setup tablet.rs): laid out at 1280 x 898. Oyuncuyusbis' coaches' Gps parts each its own shape, the
-/// bus's glass ([`glass`], [`page_place`]); here the Setra S 516 HD/2's and the Travego's tablet's, for a bus not
-/// known yet. The trucks' own screens likewise, each the shape of the part of it
-/// its display shows (its model's `gps.tobj` piece: its corners and their texture coordinates, 2026-11-03; the
-/// image goes on that part alone, crates/setup game_mod.rs `SHOWN_PARTS`), the UI laid out to fit it, not
-/// stretched to it (owner 2026-11-03): the Scania Smart Dash's 23.44 x 14.35 cm (1.633:1), the Smart Dash
-/// Advanced's 31.51 x 17.49 cm (1.801:1), the Iveco S-Way's 22.25 x 12.46 cm (1.786:1), the Volvo FH's (2021 and
-/// 2024) 19.87 x 11.35 cm (1.750:1); the DAF 2021's 22.37 x 12.58 cm and the Renault T 2024's 19.93 x 11.21 cm,
-/// 16:9, the frame's own. The Coaches DLC's (2026-11-12, their interiors' models' `gps.tobj` pieces, each showing
-/// its script's whole screen): the Scania Touring's 19.43 x 11.08 cm (1.754:1, its corners rounded), the MAN Lion's
-/// Coach 2024's 15.69 x 9.61 cm (1.633:1).
-pub fn page_height(index: usize) -> u32 {
-    match screen_layouts().get(index).map(|layout| layout.id) {
-        Some("generic") => 793,
-        Some("scania-2025") => 784,
-        Some("scania-2025-advanced") => 711,
-        Some("iveco-sway") => 717,
-        Some("volvo-fh") => 731,
-        Some("tablet") => 898,
-        // Oyuncuyusbis' tablet's glass (`OB_TABLET`), each bus's its own in `page_place`.
-        Some("ob-gps") => 744,
-        Some("scania-touring") => 730,
-        Some("man-lions-24") => 784,
-        _ => SCREEN_HEIGHT,
+/// 索引處佈局的 id（超出範圍時為 `None`）。
+fn layout_id_at(index: usize) -> Option<&'static str> {
+    screen_layouts().get(index).map(|layout| layout.id)
+}
+
+/// 解碼佈局表文字：每行「id 腳本…」，空行與 `#` 開頭的行略過。
+fn decode_layout_table(text: &'static str) -> Vec<ScreenLayout> {
+    let mut layouts = Vec::new();
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let mut fields = line.split_whitespace();
+        let id = fields.next().unwrap_or_default();
+        let scripts: Vec<&'static str> = fields.collect();
+        // 只有平板不由任何腳本繪製：其他行沒有腳本即屬錯誤。
+        assert!(
+            !scripts.is_empty() || id == TABLET,
+            "screen_layouts.txt: expected `id gps-script...`, got {line:?}"
+        );
+        // 只讀一次，存活至程序結束。
+        layouts.push(ScreenLayout { id, gps_scripts: Box::leak(scripts.into_boxed_slice()) });
     }
+    layouts
 }
 
-/// Where the page goes on the frame for a screen: the part of the frame it covers (frame pixels: from its left and
-/// top, its width and rows), and the height it's laid out at (its width the part's): the page squeezed into those
-/// rows, as the game stretches them back.
+/// 各佈局頁面排版高度對照（寬度一律 [`SCREEN_WIDTH`]）：畫面幀本身的高度，
+/// 但遊戲以另一種形狀顯示畫面幀之處除外。原廠螢幕（`generic`，WestPlay
+/// 只在 Scania S 與 R 的 7 吋顯示屏上）以 1.615:1 顯示（其模型的螢幕件：
+/// PLAN.md C 節），把 16:9 拉伸至該形狀：以 1280 x 793 排版、由應用程式
+/// 擠入畫面幀，頁面便按排版原樣顯示（2026-10-21）。WestPlay 平板是
+/// iPad Air 5（2026-10-27），玻璃 23.16 x 16.25 cm（1.425:1，其模型：
+/// crates/setup tablet.rs），720 行完整顯示：以 1280 x 898 排版。
+/// Oyuncuyusbis 客車的 Gps 件各有形狀，即巴士的玻璃（[`glass`]、
+/// [`page_place`]）；此處是 Setra S 516 HD/2 與 Travego 平板的值，
+/// 供未知巴士使用。貨車自家螢幕同理，各按其顯示部分形狀（其模型
+/// `gps.tobj` 件的角點與紋理座標，2026-11-03；影像只落在該部分，
+/// crates/setup game_mod.rs `SHOWN_PARTS`），UI 排版去遷就而非拉伸
+/// （2026-11-03）：Scania Smart Dash 23.44 x 14.35 cm（1.633:1）、
+/// Smart Dash Advanced 31.51 x 17.49 cm（1.801:1）、Iveco S-Way
+/// 22.25 x 12.46 cm（1.786:1）、Volvo FH（2021 與 2024）19.87 x
+/// 11.35 cm（1.750:1）；DAF 2021 的 22.37 x 12.58 cm 與 Renault T
+/// 2024 的 19.93 x 11.21 cm 皆 16:9，即畫面幀本身。Coaches DLC
+/// （2026-11-12，其內飾模型的 `gps.tobj` 件，各顯示其腳本整個螢幕）：
+/// Scania Touring 19.43 x 11.08 cm（1.754:1，角落圓弧）、MAN Lion's
+/// Coach 2024 15.69 x 9.61 cm（1.633:1）。
+const PAGE_HEIGHT_BY_LAYOUT: &[(&str, u32)] = &[
+    ("generic", 793),
+    ("scania-2025", 784),
+    ("scania-2025-advanced", 711),
+    ("iveco-sway", 717),
+    ("volvo-fh", 731),
+    ("tablet", 898),
+    // Oyuncuyusbis 平板的玻璃（`COACH_TABLET_GLASS`）；每輛巴士各自的值在 `page_place`。
+    ("ob-gps", 744),
+    ("scania-touring", 730),
+    ("man-lions-24", 784),
+];
+
+/// 索引 `index` 處佈局上 WestPlay 頁面的排版高度（寬度為 [`SCREEN_WIDTH`]）。
+pub fn page_height(index: usize) -> u32 {
+    let Some(id) = layout_id_at(index) else {
+        return SCREEN_HEIGHT;
+    };
+    for &(known_id, height) in PAGE_HEIGHT_BY_LAYOUT {
+        if known_id == id {
+            return height;
+        }
+    }
+    SCREEN_HEIGHT
+}
+
+/// 頁面在畫面幀上的位置：它覆蓋畫面幀的哪一部分（畫面幀像素：左、上、
+/// 寬度與行數），以及它的排版高度（寬度即該部分的寬度）：頁面擠入那些行，
+/// 遊戲再把它們拉回。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PagePlace {
     pub left: u32,
@@ -108,18 +165,20 @@ pub struct PagePlace {
     pub height: u32,
 }
 
-/// The page's place on the layout at `index` in the truck `truck_id` (the SDK's id, with or without its `vehicle.`
-/// prefix): the whole frame laid out [`page_height`] tall, but on a bus's Gps part ([`glass`]) just its glass.
+/// 索引 `index` 處佈局在貨車 `truck_id`（SDK id，可帶或不帶 `vehicle.`
+/// 前綴）上的頁面位置：整個畫面幀以 [`page_height`] 高排版，
+/// 但在巴士的 Gps 件上（[`glass`]）只佔其玻璃。
 pub fn page_place(index: usize, truck_id: &str) -> PagePlace {
     match glass(index, truck_id) {
-        Some(glass) => glass.place(),
+        Some(pane) => pane.place(),
         None => PagePlace { left: 0, top: 0, width: SCREEN_WIDTH, rows: SCREEN_HEIGHT, height: page_height(index) },
     }
 }
 
-/// A screen's glass on a part whose script WestPlay's image covers whole: the part of the image it shows (fractions
-/// of it, from its left and its top) and its size (centimetres, from its model's screen piece: its corners and their
-/// texture coordinates, `examples/cab_model` CAB_VERTS; the texture's rows counted from its bottom).
+/// 一塊螢幕在一件「WestPlay 影像完整覆蓋其腳本」的零件上的玻璃：
+/// 它顯示影像的哪一部分（影像的比例，由左、由上計）及其尺寸
+/// （厘米，來自其模型的螢幕件：角點與紋理座標，`examples/cab_model`
+/// CAB_VERTS；紋理行數由底部計）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Glass {
     pub left: f64,
@@ -130,37 +189,46 @@ pub struct Glass {
     pub height_cm: f64,
 }
 
+/// 把一對比例邊界換算成像素邊界，兩邊向外取整。
+fn outward_edges(start_fraction: f64, end_fraction: f64, extent: f64) -> (f64, f64) {
+    ((start_fraction * extent).floor(), (end_fraction * extent).ceil())
+}
+
 impl Glass {
-    /// The page on this glass: the frame's pixels it shows, each edge rounded outward (none of what's under the page
-    /// shows at the glass's edge: the toy GPS's map showed a pixel's line at the Setra's tablet's edge, owner
-    /// 2026-10-26), laid out at the glass's shape.
+    /// 頁面在這塊玻璃上的位置：它顯示的畫面幀像素，每邊向外取整
+    /// （玻璃邊緣不露出頁面底下的東西：Setra 平板邊緣曾露出玩具 GPS
+    /// 地圖一像素的線，2026-10-26），以玻璃的形狀排版。
     pub fn place(&self) -> PagePlace {
-        let (width, rows) = (f64::from(SCREEN_WIDTH), f64::from(SCREEN_HEIGHT));
-        let (left, right) = ((self.left * width).floor(), (self.right * width).ceil());
-        let (top, bottom) = ((self.top * rows).floor(), (self.bottom * rows).ceil());
-        let width = right - left;
-        let height = (width * self.height_cm / self.width_cm).round();
+        let frame_width = f64::from(SCREEN_WIDTH);
+        let frame_rows = f64::from(SCREEN_HEIGHT);
+        let (left_edge, right_edge) = outward_edges(self.left, self.right, frame_width);
+        let (top_edge, bottom_edge) = outward_edges(self.top, self.bottom, frame_rows);
+        let covered_width = right_edge - left_edge;
+        let laid_out_height = (covered_width * self.height_cm / self.width_cm).round();
         PagePlace {
-            left: left as u32,
-            top: top as u32,
-            width: width as u32,
-            rows: (bottom - top) as u32,
-            height: height as u32,
+            left: left_edge as u32,
+            top: top_edge as u32,
+            width: covered_width as u32,
+            rows: (bottom_edge - top_edge) as u32,
+            height: laid_out_height as u32,
         }
     }
 }
 
-/// Oyuncuyusbis' tablet part ("Gps", `knsgps` and `knsgps2`), the Setra S 516 HD/2's and the Travego 16 SHD's alike
-/// (2026-11-16: the same screen piece in all three models): 20.12 x 12.21 cm.
-const OB_TABLET: Glass =
+/// Oyuncuyusbis 的平板件（「Gps」，`knsgps` 與 `knsgps2`），Setra S 516
+/// HD/2 與 Travego 16 SHD 相同（2026-11-16：三個模型同一螢幕件）：
+/// 20.12 x 12.21 cm。
+const COACH_TABLET_GLASS: Glass =
     Glass { left: 0.0214, right: 0.9786, top: 0.0214, bottom: 0.9786, width_cm: 20.12, height_cm: 12.21 };
 
-/// The bus whose Gps part draws the game's toy GPS (`ob-gps`), and its part's glass (2026-11-16): the Setra S 531 DT's
-/// "GPS" (`gpskons`; its unnamed `ustgps`, a strip 2.3 m long across the windscreen, isn't WestPlay's), and the MAN
-/// Lion's Coach's the game's portable navigator in its dashboard set (`toyglass/gps.dlc_toys.pmd`; its corners round).
-const OB_GPS_GLASS: &[(&str, Glass)] = &[
-    ("setra516hd", OB_TABLET),
-    ("t16shd", OB_TABLET),
+/// Gps 件繪製遊戲玩具 GPS（`ob-gps`）的巴士，及其零件的玻璃
+/// （2026-11-16）：Setra S 531 DT 的「GPS」（`gpskons`；其無名的
+/// `ustgps` 是擋風玻璃上一條 2.3 米長的帶，不是 WestPlay 的），以及
+/// MAN Lion's Coach 儀表板套裝中遊戲的攜帶式導航器
+/// （`toyglass/gps.dlc_toys.pmd`；角落圓弧）。
+const COACH_GPS_GLASS_TABLE: &[(&str, Glass)] = &[
+    ("setra516hd", COACH_TABLET_GLASS),
+    ("t16shd", COACH_TABLET_GLASS),
     (
         "setradt531",
         Glass { left: 0.0123, right: 0.9877, top: 0.0123, bottom: 0.9877, width_cm: 17.55, height_cm: 10.80 },
@@ -171,106 +239,148 @@ const OB_GPS_GLASS: &[(&str, Glass)] = &[
     ),
 ];
 
-/// The glass of the screen at layout `index` in the truck `truck_id`, where WestPlay's image covers its part's
-/// script whole and each truck's part shows its own part of it: Oyuncuyusbis' coaches' Gps parts (`ob-gps`).
+/// 索引 `index` 處佈局在貨車 `truck_id` 上的玻璃，前提是 WestPlay 影像
+/// 完整覆蓋其零件的腳本、且每輛貨車的零件顯示各自的一部分：
+/// Oyuncuyusbis 客車的 Gps 件（`ob-gps`）。
 pub fn glass(index: usize, truck_id: &str) -> Option<Glass> {
-    if screen_layouts().get(index)?.id != "ob-gps" {
+    if layout_id_at(index)? != "ob-gps" {
         return None;
     }
-    let model = truck_id.strip_prefix("vehicle.").unwrap_or(truck_id);
-    OB_GPS_GLASS.iter().find(|(id, _)| *id == model).map(|(_, glass)| *glass)
+    let model = bare_model_id(truck_id);
+    for &(known_model, pane) in COACH_GPS_GLASS_TABLE {
+        if known_model == model {
+            return Some(pane);
+        }
+    }
+    None
 }
 
-/// WestPlay's tablet's layout: a dashboard toy any truck can have (WestPlay shows on it in every truck), its
-/// model showing the layout's texture itself.
+/// WestPlay 平板的佈局：任何貨車都可裝的儀表板玩具（WestPlay 在每輛
+/// 貨車上都顯示於其上），其模型直接顯示該佈局的紋理。
 pub const TABLET: &str = "tablet";
 
-/// The tablet's layout's index in [`screen_layouts`] (layouts are added after it: not the last).
+/// 平板佈局在 [`screen_layouts`] 中的索引（其後仍有新增佈局：不是最後一個）。
 pub fn tablet_layout() -> usize {
-    screen_layouts().iter().position(|layout| layout.id == TABLET).expect("screen_layouts.txt has the tablet")
-}
-
-/// WestPlay's screens mod for the game `game_id` (the SDK's: `eut2`, `ats`), in WestPlay's own folder in Documents,
-/// which the plugin mounts into that game: each game's own, built from its files (ETS2's named as it was before
-/// ATS).
-pub fn mod_file(game_id: &str) -> &'static str {
-    match game_id {
-        "ats" => "westplay_ats.scs",
-        _ => "westplay.scs",
+    let mut position = None;
+    for (index, layout) in screen_layouts().iter().enumerate() {
+        if layout.id == TABLET {
+            position = Some(index);
+            break;
+        }
     }
+    position.expect("screen_layouts.txt has the tablet")
 }
 
-/// The file in WestPlay's own folder, beside the game `game_id`'s mod ([`mod_file`]), of the vehicles WestPlay's
-/// tablet shows nothing in there (owner 2026-10-26: the tablet a hookup any vehicle's dashboard set takes, so blank
-/// where it mustn't show): their ids' hashes ([`cityhash::city_hash64`]), each in hex on a line of its own. Written
-/// by setup with the mod, read by the plugin as the truck changes.
-pub fn tablet_apart_file(game_id: &str) -> &'static str {
-    match game_id {
-        "ats" => "tablet_apart_ats.txt",
-        _ => "tablet_apart.txt",
-    }
-}
-
-/// The vehicle `id` (the SDK's, with or without `vehicle.`) among `marks`: its id's hash is, or one of its parts'
-/// (each between dots).
-pub fn vehicle_marked(id: &str, marks: &[u64]) -> bool {
-    let id = id.strip_prefix("vehicle.").unwrap_or(id);
-    std::iter::once(id).chain(id.split('.')).any(|part| marks.contains(&cityhash::city_hash64(part.as_bytes())))
-}
-
-/// [`tablet_apart_file`]'s text for `marks`.
-pub fn write_marks(marks: &[u64]) -> String {
-    marks
-        .iter()
-        .map(|mark| {
-            format!(
-                "{mark:016x}
-"
-            )
-        })
-        .collect()
-}
-
-/// The marks in [`tablet_apart_file`]'s `text`; a line that isn't one is passed over.
-pub fn read_marks(text: &str) -> Vec<u64> {
-    text.lines().filter_map(|line| u64::from_str_radix(line.trim(), 16).ok()).collect()
-}
-
-/// Index (in [`screen_layouts`]) of the layout whose screen texture has this size.
+/// 憑紋理尺寸辨認佈局：索引（在 [`screen_layouts`] 中）。
 pub fn screen_layout_for_texture(width: u32, height: u32) -> Option<usize> {
     let index = height.checked_sub(SCREEN_HEIGHT)? as usize;
-    (width == SCREEN_WIDTH && index < screen_layouts().len()).then_some(index)
+    if width == SCREEN_WIDTH && index < screen_layouts().len() {
+        Some(index)
+    } else {
+        None
+    }
 }
 
-/// The cab's mark: a fully transparent texture the mod adds to the dashboard scripts of every truck the tablet goes
-/// in. The game draws a dashboard's script every frame the camera is in the cab, wherever the player looks, and
-/// never from outside, as it draws the GPS screens' (whose WestPlay screen tells the camera in the cab): the tablet
-/// is drawn with the cab's models, left out as the player looks away from it (owner 2026-10-25: the music muffled
-/// as the head turned in the interior). Its size, no screen layout's texture's.
+// ---------------------------------------------------------------------------
+// 遊戲檔案與車輛標記
+// ---------------------------------------------------------------------------
+
+/// WestPlay 為遊戲 `game_id`（SDK 的：`eut2`、`ats`）準備的螢幕 mod，
+/// 放在 Documents 內 WestPlay 自家資料夾，由外掛程式掛載進該遊戲：
+/// 每個遊戲一份，由其檔案建置（ETS2 的沿用 ATS 之前的名字）。
+pub fn mod_file(game_id: &str) -> &'static str {
+    if game_id == "ats" {
+        "westplay_ats.scs"
+    } else {
+        "westplay.scs"
+    }
+}
+
+/// WestPlay 自家資料夾中、與遊戲 `game_id` 的 mod（[`mod_file`]）並排的
+/// 檔案，列出平板在該遊戲中不顯示任何東西的車輛（2026-10-26：平板是
+/// 任何車輛儀表板套裝都接受的掛件，因此在不應顯示之處留白）：其 id 的
+/// 雜湊（[`cityhash::city_hash64`]），每行一個十六進位數。由 setup 連同
+/// mod 一起寫入，外掛程式在貨車更換時讀取。
+pub fn tablet_apart_file(game_id: &str) -> &'static str {
+    if game_id == "ats" {
+        "tablet_apart_ats.txt"
+    } else {
+        "tablet_apart.txt"
+    }
+}
+
+/// 車輛 `id`（SDK 的，可帶或不帶 `vehicle.`）是否在 `marks` 之中：
+/// 其 id 的雜湊在，或其任一部分（點與點之間）的雜湊在。
+pub fn vehicle_marked(id: &str, marks: &[u64]) -> bool {
+    let stripped = bare_model_id(id);
+    if marks.contains(&cityhash::city_hash64(stripped.as_bytes())) {
+        return true;
+    }
+    for part in stripped.split('.') {
+        if marks.contains(&cityhash::city_hash64(part.as_bytes())) {
+            return true;
+        }
+    }
+    false
+}
+
+/// `marks` 寫成 [`tablet_apart_file`] 的文字。
+pub fn write_marks(marks: &[u64]) -> String {
+    let mut text = String::new();
+    for mark in marks {
+        text.push_str(&format!(
+            "{mark:016x}
+"
+        ));
+    }
+    text
+}
+
+/// [`tablet_apart_file`] 的 `text` 中的標記；不是標記的行略過。
+pub fn read_marks(text: &str) -> Vec<u64> {
+    let mut marks = Vec::new();
+    for line in text.lines() {
+        if let Ok(mark) = u64::from_str_radix(line.trim(), 16) {
+            marks.push(mark);
+        }
+    }
+    marks
+}
+
+// ---------------------------------------------------------------------------
+// 駕駛室／停車鏡頭標記與支援判定
+// ---------------------------------------------------------------------------
+
+/// 駕駛室標記：一張完全透明的紋理，mod 把它加進每輛可裝平板的貨車的
+/// 儀表板腳本。遊戲在鏡頭位於駕駛室的每一幀都繪製儀表板腳本，無論玩家
+/// 望向何處；鏡頭在車外則永不繪製，如同 GPS 螢幕（WestPlay 螢幕藉此
+/// 得知鏡頭在駕駛室）：平板隨駕駛室模型繪製，玩家望離它時便被略去
+/// （2026-10-25：頭在內飾中轉動時音樂變悶）。其尺寸不屬任何螢幕佈局的紋理。
 pub const CAB_MARK_WIDTH: u32 = SCREEN_WIDTH;
 pub const CAB_MARK_HEIGHT: u32 = 1;
 
-/// The parking camera's mark: a fully transparent texture the mod adds to the parking camera of the GPS scripts that
-/// have one (the Coaches DLC's coaches), drawn only while the game shows the camera, over WestPlay's screen (owner
-/// 2026-11-13: the screen under it takes no clicks then). Its size, neither a screen layout's nor the cab's mark's.
+/// 停車鏡頭標記：一張完全透明的紋理，mod 把它加進有停車鏡頭的 GPS
+/// 腳本（Coaches DLC 的客車）的停車鏡頭，只在遊戲顯示鏡頭時繪製，
+/// 蓋在 WestPlay 螢幕之上（2026-11-13：其下螢幕此時不接受點擊）。
+/// 其尺寸既不屬螢幕佈局，亦不屬駕駛室標記。
 pub const PARKING_MARK_WIDTH: u32 = SCREEN_WIDTH;
 pub const PARKING_MARK_HEIGHT: u32 = 2;
-/// How lately (game frames) the parking camera's mark was drawn for the camera to count as shown (as a screen of
-/// WestPlay's counts as drawn lately in the plugin): half a second at 60 frames a second.
+/// 停車鏡頭標記要在多少遊戲幀內繪製過，才算鏡頭正在顯示（與外掛程式中
+/// WestPlay 螢幕算作「近期繪製」的口徑相同）：60 幀每秒下的半秒。
 pub const PARKING_SHOWN_FRAMES: u64 = 30;
 
-/// Whether the parking camera covers WestPlay's screen at game frame `heartbeat`: its mark drawn in frame
-/// `parking_frame` (0: never), at most [`PARKING_SHOWN_FRAMES`] before.
+/// 遊戲幀 `heartbeat` 時停車鏡頭是否蓋住 WestPlay 螢幕：其標記在
+/// `parking_frame` 幀繪製（0：從未），相距不超過 [`PARKING_SHOWN_FRAMES`]。
 pub fn parking_camera_shown(parking_frame: u64, heartbeat: u64) -> bool {
     parking_frame != 0 && heartbeat.saturating_sub(parking_frame) <= PARKING_SHOWN_FRAMES
 }
 
-/// [`PluginBlock::game`]: Euro Truck Simulator 2 (the SDK's `eut2`).
+/// [`PluginBlock::game`]：Euro Truck Simulator 2（SDK 的 `eut2`）。
 pub const GAME_ETS2: u32 = 1;
-/// [`PluginBlock::game`]: American Truck Simulator (the SDK's `ats`).
+/// [`PluginBlock::game`]：American Truck Simulator（SDK 的 `ats`）。
 pub const GAME_ATS: u32 = 2;
 
-/// The [`PluginBlock::game`] of the SDK's game id (0: neither).
+/// SDK 遊戲 id 對應的 [`PluginBlock::game`]（0：兩者皆非）。
 pub fn game_number(game_id: &str) -> u32 {
     match game_id {
         "eut2" => GAME_ETS2,
@@ -279,72 +389,81 @@ pub fn game_number(game_id: &str) -> u32 {
     }
 }
 
-/// [`PluginBlock::truck_supported`]: a screen of WestPlay's drawn in the player's truck.
+/// [`PluginBlock::truck_supported`]：玩家貨車中繪製了 WestPlay 的螢幕。
 pub const TRUCK_SUPPORTED: u32 = 1;
-/// [`PluginBlock::truck_supported`]: the truck's screen isn't WestPlay's (one other trucks share, WestPlay's only in
-/// some), or its cab is drawn with the electrics on and no screen of WestPlay's layouts at all (a mod truck's own).
+/// [`PluginBlock::truck_supported`]：貨車的螢幕不是 WestPlay 的（一塊
+/// 其他貨車共用的螢幕，WestPlay 只在其中一些），或其駕駛室在電氣開啟時
+/// 繪製、卻完全沒有 WestPlay 佈局的螢幕（mod 貨車自家的）。
 pub const TRUCK_UNSUPPORTED: u32 = 2;
 
-/// The trucks WestPlay shows in on a layout that trucks it doesn't support share (SDK model ids, without the
-/// `vehicle.` prefix): most trucks' interiors name the stock GPS screen (`generic`, `ui/gps.sii`), and of
-/// those only the Scania S and R's and the S BEV's (the S's 7" display) are WestPlay's. The other layouts are
-/// their own trucks' scripts.
-const SHARED_LAYOUT_TRUCKS: &[(&str, &[&str])] = &[
+/// WestPlay 在「不受支援的貨車亦共用」的佈局上顯示的貨車（SDK 型號 id，
+/// 不帶 `vehicle.` 前綴）：大多數貨車的內飾引用原廠 GPS 螢幕
+/// （`generic`、`ui/gps.sii`），其中只有 Scania S、R 與 S BEV
+/// （S 的 7 吋顯示屏）是 WestPlay 的。其他佈局是其貨車自家的腳本。
+const SHARED_SCREEN_OWNERS: &[(&str, &[&str])] = &[
     ("generic", &["scania.s_2016", "scania.r_2016", "scania.s_2024e"]),
-    // The game's toy GPS (Cabin Accessories), WestPlay's only on Oyuncuyusbis' coaches' Gps parts ([`OB_GPS_GLASS`]).
+    // 遊戲的玩具 GPS（Cabin Accessories），WestPlay 只在 Oyuncuyusbis 客車的 Gps 件上（[`COACH_GPS_GLASS_TABLE`]）。
     ("ob-gps", &["setra516hd", "t16shd", "setradt531", "manlions"]),
 ];
 
-/// The buses' screens WestPlay is on (the Coaches DLC's own, the bus mods' Gps parts): in a bus the WestPlay tablet,
-/// once it's drawn, shows WestPlay instead of them (owner 2026-11-13: players find the buses' screens small; "all
-/// buses, mod ones too").
-const BUS_LAYOUTS: &[&str] = &["ob-gps", "scania-touring", "man-lions-24"];
+/// WestPlay 所在的巴士螢幕（Coaches DLC 自家的、巴士 mod 的 Gps 件）：
+/// 在巴士中，WestPlay 平板一旦繪製便取代它們顯示 WestPlay
+/// （2026-11-13：玩家覺得巴士螢幕小；「所有巴士，mod 的也算」）。
+const BUS_SCREEN_IDS: &[&str] = &["ob-gps", "scania-touring", "man-lions-24"];
 
-/// Whether the layout at `index` (in [`screen_layouts`]) is a bus's own screen ([`BUS_LAYOUTS`]).
+/// 佈局 `id` 若是其他貨車共用的，其擁有者名單；否則 `None`。
+fn owners_of_shared_screen(id: &str) -> Option<&'static [&'static str]> {
+    for &(layout_id, trucks) in SHARED_SCREEN_OWNERS {
+        if layout_id == id {
+            return Some(trucks);
+        }
+    }
+    None
+}
+
+/// 索引 `index` 處佈局（在 [`screen_layouts`] 中）是否巴士自家的螢幕
+/// （[`BUS_SCREEN_IDS`]）。
 pub fn bus_layout(index: usize) -> bool {
-    screen_layouts().get(index).is_some_and(|layout| BUS_LAYOUTS.contains(&layout.id))
+    match layout_id_at(index) {
+        Some(id) => BUS_SCREEN_IDS.contains(&id),
+        None => false,
+    }
 }
 
-/// The trucks WestPlay shows in on the layout `id`, if it's one other trucks share ([`SHARED_LAYOUT_TRUCKS`]); none
-/// otherwise (a layout of its own trucks' scripts).
+/// WestPlay 在佈局 `id` 上顯示的貨車，若該佈局是其他貨車共用的
+/// （[`SHARED_SCREEN_OWNERS`]）；否則為空（其貨車自家腳本的佈局）。
 pub fn layout_trucks(id: &str) -> &'static [&'static str] {
-    SHARED_LAYOUT_TRUCKS.iter().find(|(layout, _)| *layout == id).map_or(&[], |(_, trucks)| *trucks)
+    owners_of_shared_screen(id).unwrap_or(&[])
 }
 
-/// Whether WestPlay shows on the layout at `index` (in [`screen_layouts`]) in the truck `truck_id` (the SDK's
-/// id, with or without its `vehicle.` prefix): every other truck keeps the game's own screen.
+/// WestPlay 是否在貨車 `truck_id`（SDK id，可帶或不帶 `vehicle.` 前綴）
+/// 的索引 `index` 處佈局（在 [`screen_layouts`] 中）上顯示：
+/// 其他貨車保留遊戲自家的螢幕。
 pub fn screen_supported(index: usize, truck_id: &str) -> bool {
-    let Some(layout) = screen_layouts().get(index) else { return false };
-    let model = truck_id.strip_prefix("vehicle.").unwrap_or(truck_id);
-    SHARED_LAYOUT_TRUCKS.iter().find(|(id, _)| *id == layout.id).is_none_or(|(_, trucks)| trucks.contains(&model))
+    let Some(id) = layout_id_at(index) else {
+        return false;
+    };
+    match owners_of_shared_screen(id) {
+        Some(trucks) => trucks.contains(&bare_model_id(truck_id)),
+        None => true,
+    }
 }
 
-fn parse_screen_layouts(text: &'static str) -> Vec<ScreenLayout> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
-        .map(|line| {
-            let mut fields = line.split_whitespace();
-            let id = fields.next().unwrap_or_default();
-            let gps_scripts: Vec<&'static str> = fields.collect();
-            // Only the tablet is drawn by no script: any other line without one is a mistake.
-            assert!(
-                !gps_scripts.is_empty() || id == TABLET,
-                "screen_layouts.txt: expected `id gps-script...`, got {line:?}"
-            );
-            // Read once, for the program's life.
-            ScreenLayout { id, gps_scripts: Box::leak(gps_scripts.into_boxed_slice()) }
-        })
-        .collect()
-}
+// ---------------------------------------------------------------------------
+// 共享畫面紋理
+// ---------------------------------------------------------------------------
 
-/// Keyed-mutex key of the shared frame texture (the same for both sides: the mutex is a plain lock).
+/// 共享畫面紋理的 keyed-mutex 鍵（兩邊相同：mutex 只當普通鎖）。
 pub const FRAME_KEY: u64 = 0;
 
-/// Name of the shared frame texture. The generation changes whenever the app recreates the texture.
+/// 共享畫面紋理的名稱。應用程式重建紋理時，世代隨之改變。
 pub fn frame_texture_name(generation: u32) -> String {
     format!("Local\\WestPlay.Frame.v8.{generation}")
 }
+
+// ---------------------------------------------------------------------------
+// 共享記憶體佈局：橋與其區塊
+// ---------------------------------------------------------------------------
 
 #[repr(C)]
 pub struct Bridge {
@@ -356,56 +475,56 @@ pub struct Bridge {
     pub typing: TypingBlock,
 }
 
-/// Written by the game plugin.
+/// 由遊戲外掛程式寫入。
 #[repr(C)]
 pub struct PluginBlock {
     pub pid: AtomicU32,
-    /// Which game the plugin is in ([`GAME_ETS2`], [`GAME_ATS`]; 0: none, or not known), written before `pid`.
+    /// 外掛程式所在遊戲（[`GAME_ETS2`]、[`GAME_ATS`]；0：無或未知），在 `pid` 之前寫入。
     pub game: AtomicU32,
-    /// Incremented on every presented game frame.
+    /// 每呈現一幀遊戲畫面便遞增。
     pub heartbeat: AtomicU64,
-    /// LUID of the GPU the game renders on; the app must create its frame texture on the same adapter.
+    /// 遊戲渲染所用 GPU 的 LUID；應用程式必須在同一配接器上建立畫面紋理。
     pub adapter_luid_low: AtomicU32,
     pub adapter_luid_high: AtomicI32,
-    /// Layout of the most recently drawn WestPlay screen: its index in [`screen_layouts`] plus one, or 0
-    /// when none has been drawn yet.
+    /// 最近繪製的 WestPlay 螢幕的佈局：其在 [`screen_layouts`] 中的索引加一，
+    /// 或 0 表示尚未繪製任何螢幕。
     pub screen_layout: AtomicU32,
-    /// Game frame (`heartbeat` value) in which a WestPlay screen was last drawn.
+    /// WestPlay 螢幕最後繪製的遊戲幀（`heartbeat` 值）。
     pub screen_frame: AtomicU64,
-    /// Game frame in which the cab's mark ([`CAB_MARK_WIDTH`]) was last drawn: the camera in the cab then.
+    /// 駕駛室標記（[`CAB_MARK_WIDTH`]）最後繪製的遊戲幀：當時鏡頭在駕駛室。
     pub cab_frame: AtomicU64,
-    /// Game frame in which the parking camera's mark ([`PARKING_MARK_WIDTH`]) was last drawn: the game's parking
-    /// camera over WestPlay's screen then (0: not since the game started).
+    /// 停車鏡頭標記（[`PARKING_MARK_WIDTH`]）最後繪製的遊戲幀：當時遊戲的
+    /// 停車鏡頭蓋在 WestPlay 螢幕之上（0：遊戲啟動以來未曾）。
     pub parking_frame: AtomicU64,
-    /// Whether the truck the player is in is one WestPlay shows in, as the plugin last saw ([`TRUCK_SUPPORTED`],
-    /// [`TRUCK_UNSUPPORTED`]; 0: not known yet, since the truck changed).
+    /// 玩家所在貨車是否 WestPlay 顯示的貨車，以外掛程式最後所見為準
+    /// （[`TRUCK_SUPPORTED`]、[`TRUCK_UNSUPPORTED`]；0：貨車更換後尚未得知）。
     pub truck_supported: AtomicU32,
     pub telemetry: SeqLock<Telemetry>,
-    /// The truck the player is driving (empty strings when there is none).
+    /// 玩家駕駛的貨車（沒有時為空字串）。
     pub truck: SeqLock<TruckInfo>,
-    /// The player's job (`active` false when there is none).
+    /// 玩家的工作（沒有時 `active` 為假）。
     pub job: SeqLock<JobInfo>,
-    /// Mouse input for the WestPlay screen while the player holds the interaction key.
+    /// 玩家按住互動鍵時，給 WestPlay 螢幕的滑鼠輸入。
     pub pointer: PointerBlock,
-    /// Under TruckersMP: the players around the player, from TruckersMP's SDK (the plugin's `truckersmp`).
+    /// TruckersMP 之下：玩家周圍的玩家，來自 TruckersMP 的 SDK（外掛程式的 `truckersmp`）。
     pub nearby: SeqLock<Nearby>,
-    /// Each [`Keybind`]'s presses so far: the plugin counts them, the app acts on each new one.
+    /// 每個 [`Keybind`] 至今的按下次數：外掛程式計數，應用程式對每次新的作出反應。
     pub keybind_presses: [AtomicU32; KEYBIND_COUNT],
-    /// Each [`Keybind`]'s holds so far ([`KEYBIND_HOLD_MS`]: the volume keys held change the song), counted as
-    /// its presses are. A held key's press isn't counted: it's a hold.
+    /// 每個 [`Keybind`] 至今的長按次數（[`KEYBIND_HOLD_MS`]：長按音量鍵
+    /// 換歌），計數方式與按下相同。長按的鍵不計作按下：它是一次長按。
     pub keybind_holds: [AtomicU32; KEYBIND_COUNT],
 }
 
-/// How long (ms) a volume key held is a hold, not a press (owner 2026-11-13: one second, it was two): Volume up's the
-/// next song, Volume down's the one before (or the song's start, past its first seconds).
+/// 音量鍵按住多久（毫秒）算長按而非按下（2026-11-13：一秒，原為兩秒）：
+/// 音量加是下一首，音量減是上一首（或在歌曲開頭數秒後回到歌首）。
 pub const KEYBIND_HOLD_MS: u64 = 1000;
 
-/// The most of TruckersMP's players around the player the bridge carries (its streaming range holds far fewer).
+/// 橋能攜帶的、玩家周圍 TruckersMP 玩家的上限（其串流範圍遠少於此）。
 pub const NEARBY_MAX: usize = 128;
 
-/// A TruckersMP player around the player, as TruckersMP's SDK gives them: their number on the server (the
-/// same as its map feed's `PlayerId`), where their vehicle is (world x and z, metres) and its heading (the
-/// game's, in turns, 0..1).
+/// 玩家周圍的一名 TruckersMP 玩家，如 TruckersMP SDK 所給：其在伺服器上
+/// 的編號（與其地圖 feed 的 `PlayerId` 相同）、其車輛所在（世界 x 與 z，
+/// 米）及其朝向（遊戲的，以圈計，0..1）。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NearbyPlayer {
@@ -415,10 +534,10 @@ pub struct NearbyPlayer {
     pub z: f64,
 }
 
-/// The players around the player under TruckersMP, written each few frames by the plugin: the game server's
-/// id (TruckersMP's; 0: not connected), the player's own number on it (`-1`: not known), and the first
-/// `count` of `players`. `frame` is the game frame it was written in (the plugin's heartbeat): one standing
-/// still is from a game gone, or not under TruckersMP.
+/// TruckersMP 之下玩家周圍的玩家，外掛程式每數幀寫入：遊戲伺服器 id
+/// （TruckersMP 的；0：未連接）、玩家自己在伺服器上的編號（`-1`：未知），
+/// 以及 `players` 的首 `count` 個。`frame` 是寫入時的遊戲幀（外掛程式的
+/// heartbeat）：靜止不動的一份來自已消失的遊戲，或不在 TruckersMP 之下。
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
 pub struct Nearby {
@@ -436,61 +555,68 @@ impl Default for Nearby {
 }
 
 impl Nearby {
-    /// The players it holds.
+    /// 它所載的玩家。
     pub fn players(&self) -> &[NearbyPlayer] {
-        &self.players[..(self.count as usize).min(NEARBY_MAX)]
+        let held = (self.count as usize).min(NEARBY_MAX);
+        &self.players[..held]
     }
 }
 
-/// Single-producer, single-consumer queue of `N` key codes in shared memory (`N` a power of two, so the
-/// counters wrap cleanly). When full, new keys are dropped.
+/// 共享記憶體中 `N` 個鍵碼的單生產者單消費者佇列（`N` 為二的冪，
+/// 計數器因此乾淨地回繞）。滿時新的鍵被丟棄。
 #[repr(C)]
 pub struct KeyQueue<const N: usize = 16> {
-    head: AtomicU32,
-    tail: AtomicU32,
-    keys: [AtomicU32; N],
+    read_cursor: AtomicU32,
+    write_cursor: AtomicU32,
+    slots: [AtomicU32; N],
 }
 
 impl<const N: usize> KeyQueue<N> {
-    const LEN: u32 = {
+    const CAPACITY: u32 = {
         assert!(N.is_power_of_two() && N <= 1 << 16);
         N as u32
     };
 
-    /// Must only be called from one writer at a time. Returns false if the queue was full.
+    /// 游標對應的槽位索引。
+    fn slot_of(cursor: u32) -> usize {
+        (cursor % Self::CAPACITY) as usize
+    }
+
+    /// 同一時間只可由一個寫入者呼叫。佇列滿時傳回假。
     pub fn push(&self, key: u32) -> bool {
-        let tail = self.tail.load(Ordering::Relaxed);
-        if tail.wrapping_sub(self.head.load(Ordering::Acquire)) >= Self::LEN {
+        let write_at = self.write_cursor.load(Ordering::Relaxed);
+        let unread = write_at.wrapping_sub(self.read_cursor.load(Ordering::Acquire));
+        if unread >= Self::CAPACITY {
             return false;
         }
-        self.keys[(tail % Self::LEN) as usize].store(key, Ordering::Relaxed);
-        self.tail.store(tail.wrapping_add(1), Ordering::Release);
+        self.slots[Self::slot_of(write_at)].store(key, Ordering::Relaxed);
+        self.write_cursor.store(write_at.wrapping_add(1), Ordering::Release);
         true
     }
 
-    /// Must only be called from one reader at a time.
+    /// 同一時間只可由一個讀取者呼叫。
     pub fn pop(&self) -> Option<u32> {
-        let head = self.head.load(Ordering::Relaxed);
-        if head == self.tail.load(Ordering::Acquire) {
+        let read_at = self.read_cursor.load(Ordering::Relaxed);
+        if read_at == self.write_cursor.load(Ordering::Acquire) {
             return None;
         }
-        let key = self.keys[(head % Self::LEN) as usize].load(Ordering::Relaxed);
-        self.head.store(head.wrapping_add(1), Ordering::Release);
+        let key = self.slots[Self::slot_of(read_at)].load(Ordering::Relaxed);
+        self.read_cursor.store(read_at.wrapping_add(1), Ordering::Release);
         Some(key)
     }
 }
 
-/// Mouse input taken away from the game while the player holds the interaction key (written by the plugin).
+/// 玩家按住互動鍵時從遊戲奪走的滑鼠輸入（由外掛程式寫入）。
 #[repr(C)]
 pub struct PointerBlock {
-    /// 1 while the interaction key is held: the game sees no mouse or keyboard input, WestPlay gets the mouse.
+    /// 互動鍵按住時為 1：遊戲看不到滑鼠或鍵盤輸入，WestPlay 得到滑鼠。
     pub active: AtomicU32,
-    /// Movement (DirectInput counts, x right, y down) and wheel since the app last took them: the plugin
-    /// adds, the app swaps them with 0.
+    /// 自應用程式上次取走以來的移動（DirectInput 計數，x 向右、y 向下）
+    /// 與滾輪：外掛程式累加，應用程式以 0 交換取走。
     pub dx: AtomicI32,
     pub dy: AtomicI32,
     pub wheel: AtomicI32,
-    /// Held mouse buttons: bit 0 left, bit 1 right, bit 2 middle.
+    /// 按住的滑鼠按鈕：位 0 左、位 1 右、位 2 中。
     pub buttons: AtomicU32,
 }
 
@@ -500,37 +626,41 @@ impl PointerBlock {
     pub const MIDDLE: u32 = 4;
 }
 
-/// Written by the app.
+/// 由應用程式寫入。
 #[repr(C)]
 pub struct HostBlock {
     pub pid: AtomicU32,
-    /// Incremented regularly while the app runs.
+    /// 應用程式運行期間定期遞增。
     pub heartbeat: AtomicU64,
-    /// Generation of the shared frame texture ([`frame_texture_name`]); 0 when there is none.
+    /// 共享畫面紋理的世代（[`frame_texture_name`]）；沒有時為 0。
     pub frame_generation: AtomicU32,
     pub frame_width: AtomicU32,
     pub frame_height: AtomicU32,
-    /// Incremented after each frame written to the shared texture.
+    /// 每寫入一幀至共享紋理後遞增。
     pub frame_seq: AtomicU64,
-    /// 1 while WestPlay should cover the truck's screen; 0 shows the game's original screen.
+    /// 1 表示 WestPlay 應蓋住貨車螢幕；0 顯示遊戲的原螢幕。
     pub screen_enabled: AtomicU32,
-    /// The key the player holds to use the screen (a Windows virtual-key code, from the app's settings);
-    /// 0 until the app has set it, meaning [`DEFAULT_INTERACTION_KEY`].
+    /// 玩家按住使用螢幕的鍵（Windows 虛擬鍵碼，來自應用程式設定）；
+    /// 應用程式設定前為 0，意指 [`DEFAULT_INTERACTION_KEY`]。
     pub interaction_key: AtomicU32,
-    /// 1: the interaction key is pressed once to use the screen and again to stop (toggled), not held.
+    /// 1：互動鍵按一次開始使用螢幕、再按一次停止（切換），而非按住。
     pub interaction_toggle: AtomicU32,
-    /// Each [`Keybind`]'s key ([`keybind_value`]): 0 until the app has set them, meaning none.
+    /// 每個 [`Keybind`] 的鍵（[`keybind_value`]）：應用程式設定前為 0，意指未設定。
     pub keybinds: [AtomicU32; KEYBIND_COUNT],
 }
 
-/// What WestPlay does from the game by a key of the player's choosing (the app's settings).
+// ---------------------------------------------------------------------------
+// 按鍵綁定
+// ---------------------------------------------------------------------------
+
+/// WestPlay 在遊戲中以玩家自選的鍵執行的動作（應用程式設定）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub enum Keybind {
     VolumeUp = 0,
     VolumeDown = 1,
     PlayPause = 2,
-    /// The screen's brightness a step down and up (owner 2026-11-13: Alt+4 and Alt+5, shown as the volume is).
+    /// 螢幕亮度減一級與加一級（2026-11-13：Alt+4 與 Alt+5，顯示方式如音量）。
     BrightnessDown = 3,
     BrightnessUp = 4,
 }
@@ -539,50 +669,58 @@ impl Keybind {
     pub const ALL: [Keybind; KEYBIND_COUNT] =
         [Keybind::VolumeUp, Keybind::VolumeDown, Keybind::PlayPause, Keybind::BrightnessDown, Keybind::BrightnessUp];
 
-    /// Whether it can be held ([`KEYBIND_HOLD_MS`]): the volume keys, whose press then counts as they're let go.
+    /// 是否可長按（[`KEYBIND_HOLD_MS`]）：音量鍵，其按下屆時在放開時計。
     pub fn holds(self) -> bool {
-        matches!(self, Keybind::VolumeUp | Keybind::VolumeDown)
+        match self {
+            Keybind::VolumeUp | Keybind::VolumeDown => true,
+            Keybind::PlayPause | Keybind::BrightnessDown | Keybind::BrightnessUp => false,
+        }
     }
 }
 
 pub const KEYBIND_COUNT: usize = 5;
 
-/// A keybind as the bridge carries it: its key's virtual-key code, and whether it's pressed while holding the
-/// interaction key (using the screen) rather than alone.
+/// 按鍵綁定在橋上的攜帶方式：其鍵的虛擬鍵碼，以及它是按住互動鍵
+/// （使用螢幕）時按下、還是單獨按下。
 pub fn keybind_value(key: u32, with_interaction_key: bool) -> u32 {
-    (key & 0xffff) | (u32::from(with_interaction_key) << 16)
+    let flag = if with_interaction_key { 1u32 << 16 } else { 0 };
+    (key & 0xffff) | flag
 }
 
-/// A keybind's key and whether it's with the interaction key, from [`keybind_value`] (`None`: none set).
+/// 由 [`keybind_value`] 還原按鍵綁定的鍵與是否連同互動鍵
+/// （`None`：未設定）。
 pub fn keybind_of(value: u32) -> Option<(u32, bool)> {
     let key = value & 0xffff;
-    (key != 0).then_some((key, value & (1 << 16) != 0))
+    if key == 0 {
+        None
+    } else {
+        Some((key, value & (1 << 16) != 0))
+    }
 }
 
-/// Typing on the player's own keyboard into the WestPlay text field selected: the app says which selection
-/// (the page's), the plugin whether it types into it and what was typed. It types while the truck stands
-/// still, from a selection made then; once the truck moves the keys are the game's again until the player
-/// selects a field anew (W, the throttle, must never type a "w" at a red light).
+/// 以玩家自己的鍵盤打字進所選的 WestPlay 文字欄位：應用程式說明所選
+/// （頁面的），外掛程式說明是否打進去及打了甚麼。貨車靜止時、由當時作的
+/// 選擇開始打字；貨車一動，鍵便歸遊戲所有，直至玩家重新選擇欄位
+/// （W 是油門，絕不能在紅燈時打成「w」）。
 #[repr(C)]
 pub struct TypingBlock {
-    /// The app: the field selection, a number that changes with every selection (0: no field selected).
+    /// 應用程式：欄位選擇，每次選擇都變的數字（0：沒有選擇欄位）。
     pub selection: AtomicU32,
-    /// The plugin: a [`TypingState`] code.
+    /// 外掛程式：一個 [`TypingState`] 代碼。
     pub state: AtomicU32,
-    /// The plugin: what was typed, oldest first: characters (Unicode scalar values) and [`TypedKey`] codes.
+    /// 外掛程式：打了甚麼，最舊在先：字元（Unicode 純量值）與 [`TypedKey`] 代碼。
     pub keys: KeyQueue<64>,
 }
 
-/// Whether the player's keyboard types into the selected field.
+/// 玩家鍵盤是否打進所選欄位。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum TypingState {
-    /// No field selected: the keys are the game's.
+    /// 沒有選擇欄位：鍵歸遊戲。
     Off = 0,
-    /// The keys type into the field (none reach the game but the few that stay its own: F-keys, Print
-    /// Screen, Windows).
+    /// 鍵打進欄位（除少數仍歸遊戲的外，無一到達遊戲：F 鍵、Print Screen、Windows）。
     Typing = 1,
-    /// A field is selected but the keys are the game's: the truck moved, or it was selected while moving.
+    /// 已選擇欄位但鍵歸遊戲：貨車動了，或在行駛中選擇。
     Paused = 2,
 }
 
@@ -596,135 +734,162 @@ impl TypingState {
     }
 }
 
-/// Keys typed that aren't characters, as queued (above any Unicode scalar value).
+/// 打出的非字元鍵，排隊方式（在任何 Unicode 純量值之上）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum TypedKey {
     Backspace = 0x8000_0001,
-    /// Ctrl+Backspace: the word before.
+    /// Ctrl+Backspace：刪去前一個詞。
     WordBackspace = 0x8000_0002,
     Enter = 0x8000_0003,
     Escape = 0x8000_0004,
-    /// Ctrl+V: the app pastes what the PC's clipboard holds.
+    /// Ctrl+V：應用程式貼上 PC 剪貼簿的內容。
     Paste = 0x8000_0005,
 }
 
 impl TypedKey {
     pub fn from_code(code: u32) -> Option<Self> {
-        [Self::Backspace, Self::WordBackspace, Self::Enter, Self::Escape, Self::Paste]
-            .into_iter()
-            .find(|key| *key as u32 == code)
+        match code {
+            0x8000_0001 => Some(Self::Backspace),
+            0x8000_0002 => Some(Self::WordBackspace),
+            0x8000_0003 => Some(Self::Enter),
+            0x8000_0004 => Some(Self::Escape),
+            0x8000_0005 => Some(Self::Paste),
+            _ => None,
+        }
     }
 }
 
-/// A change to the game's GPS route the app asks for (Maps' search: go, add a stop, end the route): the app
-/// writes the request, the plugin the answer. The game's own route: its waypoints, on its map, planned by
-/// its GPS, changed there as any other.
+// ---------------------------------------------------------------------------
+// 路線請求
+// ---------------------------------------------------------------------------
+
+/// 應用程式要求更改遊戲的 GPS 路線（地圖搜尋：前往、加一站、結束路線）：
+/// 應用程式寫請求，外掛程式寫答覆。遊戲自家的路線：其途徑點、在其地圖上、
+/// 由其 GPS 規劃、在那裏如常更改。
 #[repr(C)]
 pub struct RouteBlock {
-    /// What to do (a [`RouteAction`] code) and at which map node (its uid, as in the map's files), both
-    /// written before `request` changes.
+    /// 做甚麼（一個 [`RouteAction`] 代碼）及在哪個地圖節點（其 uid，如地圖
+    /// 檔案中），兩者都在 `request` 變化之前寫入。
     pub action: AtomicU32,
     pub node: AtomicU64,
-    /// Incremented by the app for each new request.
+    /// 應用程式每提出新請求便遞增。
     pub request: AtomicU32,
-    /// The plugin: the `request` it last answered, and how (a [`RouteAnswer`] code), `answer` written first.
+    /// 外掛程式：它最後答覆的 `request`，及如何答覆（一個 [`RouteAnswer`]
+    /// 代碼），`answer` 先寫。
     pub answered: AtomicU32,
     pub answer: AtomicI32,
-    /// [`RouteAction::Follow`]'s waypoints (map node uids), in route order: the first `via_count`, written
-    /// before `request` changes.
+    /// [`RouteAction::Follow`] 的途徑點（地圖節點 uid），按路線次序：
+    /// 首 `via_count` 個，在 `request` 變化之前寫入。
     pub vias: [AtomicU64; MAX_VIAS],
     pub via_count: AtomicU32,
 }
 
-/// The most waypoints a [`RouteAction::Follow`] holds a route with: the game takes ten, the destination one of
-/// them.
+/// 一次 [`RouteAction::Follow`] 持有路線的途徑點上限：遊戲接受十個，
+/// 目的地是其中之一。
 pub const MAX_VIAS: usize = 9;
 
-/// What the app asks of the game's route.
+/// 應用程式對遊戲路線的要求。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum RouteAction {
-    /// A waypoint at the node, before a job's destination.
+    /// 在節點加一個途徑點，在工作的目的地之前。
     AddStop = 1,
-    /// The route to the node alone (as the game's map with a single waypoint); not while on a job, whose
-    /// destination the game keeps.
+    /// 只往節點的路線（如遊戲地圖只有一個途徑點）；不在工作途中，
+    /// 工作的目的地由遊戲保留。
     Go = 2,
-    /// No more waypoints: to a job's destination still, or no route at all.
+    /// 不再有途徑點：仍往工作的目的地，或完全沒有路線。
     End = 3,
-    /// The route to the node through the waypoints `vias` (in order), as WestPlay planned it: the route the
-    /// player picked, held by them. Not while on a job.
+    /// 經途徑點 `vias`（按次序）往節點的路線，如 WestPlay 所規劃：
+    /// 玩家挑選的路線，由它們持有。不在工作途中。
     Follow = 4,
 }
 
 impl RouteAction {
     pub fn from_code(code: u32) -> Option<Self> {
-        [Self::AddStop, Self::Go, Self::End, Self::Follow].into_iter().find(|action| *action as u32 == code)
+        match code {
+            1 => Some(Self::AddStop),
+            2 => Some(Self::Go),
+            3 => Some(Self::End),
+            4 => Some(Self::Follow),
+            _ => None,
+        }
     }
 }
 
-/// How the plugin answered a route request.
+/// 外掛程式如何答覆路線請求。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i32)]
 pub enum RouteAnswer {
     Done = 1,
-    /// Already one of the route's waypoints.
+    /// 已是路線的途徑點之一。
     AlreadyThere = 2,
-    /// On a job, whose destination the game keeps: only stops can be added.
+    /// 在工作途中，其目的地由遊戲保留：只能加站。
     OnJob = -5,
-    /// The route has as many waypoints as the game allows.
+    /// 路線的途徑點已達遊戲允許的上限。
     Full = -3,
-    /// The game has no node with that uid.
+    /// 遊戲沒有該 uid 的節點。
     NoSuchNode = -2,
-    /// The game's code isn't the version WestPlay knows: nothing was done.
+    /// 遊戲的代碼不是 WestPlay 認識的版本：甚麼都沒有做。
     Unsupported = -1,
-    /// The game's route wasn't as expected, or the request made no sense: nothing was done.
+    /// 遊戲的路線不如預期，或請求不合理：甚麼都沒有做。
     Unexpected = -4,
 }
 
 impl RouteAnswer {
     pub fn from_code(code: i32) -> Option<Self> {
-        [Self::Done, Self::AlreadyThere, Self::OnJob, Self::Full, Self::NoSuchNode, Self::Unsupported, Self::Unexpected]
-            .into_iter()
-            .find(|answer| *answer as i32 == code)
+        match code {
+            1 => Some(Self::Done),
+            2 => Some(Self::AlreadyThere),
+            -5 => Some(Self::OnJob),
+            -3 => Some(Self::Full),
+            -2 => Some(Self::NoSuchNode),
+            -1 => Some(Self::Unsupported),
+            -4 => Some(Self::Unexpected),
+            _ => None,
+        }
     }
 }
 
-/// Left Alt (`VK_LMENU`): the interaction key until the app says otherwise. The game binds no Alt by default.
+/// 左 Alt（`VK_LMENU`）：應用程式另有指示前的互動鍵。遊戲預設不綁定 Alt。
 pub const DEFAULT_INTERACTION_KEY: u32 = 0xa4;
 
-/// Snapshot of the game state the UI needs. Plain data, published once per game frame.
+// ---------------------------------------------------------------------------
+// 遙測快照：車輛、工作與定長字串
+// ---------------------------------------------------------------------------
+
+/// UI 所需的遊戲狀態快照。純資料，每幀遊戲畫面發佈一次。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct Telemetry {
-    /// World position (metres) and orientation (heading/pitch/roll in turns, 0..1).
+    /// 世界位置（米）與姿態（heading/pitch/roll 以圈計，0..1）。
     pub x: f64,
     pub y: f64,
     pub z: f64,
     pub heading: f32,
     pub pitch: f32,
     pub roll: f32,
-    /// Metres per second; negative when reversing.
+    /// 米每秒；倒車時為負。
     pub speed: f32,
     pub engine_rpm: f32,
     pub gear: i32,
     pub displayed_gear: i32,
     pub cruise_control_speed: f32,
-    /// Litres.
+    /// 公升。
     pub fuel: f32,
-    /// Kilometres.
+    /// 公里。
     pub fuel_range: f32,
-    /// Navigation: metres and seconds to the route target, speed limit in m/s (0 = none).
+    /// 導航：至路線目標的米與秒，限速以 m/s 計（0 = 無）。
     pub navigation_distance: f32,
     pub navigation_time: f32,
     pub navigation_speed_limit: f32,
-    /// Minutes since the start of the game world (day 0, 00:00).
+    /// 自遊戲世界開始（第 0 天 00:00）以來的分鐘。
     pub game_time: u32,
-    /// Time/distance scale of the current area (see the SDK readme).
+    /// 當前區域的時間／距離比例（見 SDK readme）。
     pub local_scale: f32,
-    /// 0..1, follows the dashboard backlight setting.
+    /// 0..1，跟隨儀表板背光設定。
     pub dashboard_backlight: f32,
     pub electric_enabled: bool,
     pub engine_enabled: bool,
@@ -734,114 +899,119 @@ pub struct Telemetry {
     pub left_blinker: bool,
     pub right_blinker: bool,
     pub paused: bool,
-    /// The driver's head in the cab, in the game's cab space (metres: x right, y up, z back; the interior
-    /// model's own space): where it is by default plus where the player moved it, and which way it faces
-    /// (turns, as `heading` and `pitch` above: heading to the left, pitch up).
+    /// 駕駛員的頭在駕駛室中，以遊戲的駕駛室空間計（米：x 向右、y 向上、
+    /// z 向後；內飾模型自家的空間）：其預設位置加玩家移動的量，及其朝向
+    /// （以圈計，如上面的 `heading` 與 `pitch`：heading 向左、pitch 向上）。
     pub head_x: f32,
     pub head_y: f32,
     pub head_z: f32,
     pub head_heading: f32,
     pub head_pitch: f32,
-    /// Where the game's camera is in the world (metres, as `x`, `y`, `z`), when the plugin knows (it reads
-    /// it from the game: plugin/src/camera.rs).
+    /// 遊戲的鏡頭在世界何處（米，如 `x`、`y`、`z`），當外掛程式得知時
+    /// （它由遊戲讀取：plugin/src/camera.rs）。
     pub camera_known: bool,
     pub camera_x: f32,
     pub camera_y: f32,
     pub camera_z: f32,
-    /// Where the cab turns in the truck (metres, the truck's own space from `x`/`y`/`z`: x right, y up, z
-    /// back): the cab's space starts there (the SDK's `cabin.position`), so the head in the truck is this plus
-    /// `head_*`.
+    /// 駕駛室在貨車中轉動之處（米，貨車自家空間，由 `x`/`y`/`z` 起：
+    /// x 向右、y 向上、z 向後）：駕駛室空間由此開始（SDK 的
+    /// `cabin.position`），故頭在貨車中的位置是此加 `head_*`。
     pub cabin_x: f32,
     pub cabin_y: f32,
     pub cabin_z: f32,
-    /// The steering as the truck has it (-1 to 1, counterclockwise: left positive): the game turns the camera
-    /// with it (its "steering-follow camera rotation").
+    /// 貨車的轉向（-1 至 1，逆時針：左為正）：遊戲隨之轉動鏡頭
+    /// （其「steering-follow camera rotation」）。
     pub steering: f32,
-    /// In a Convoy session, the session's time less the player's own (`game_time`), in-game minutes (the
-    /// SDK's `multiplayer.time.offset`; 0 out of one): the cab's clock shows `game_time` plus this. A job's
-    /// times are the player's own.
+    /// 在 Convoy 會話中，會話時間減玩家自己的（`game_time`），以遊戲內
+    /// 分鐘計（SDK 的 `multiplayer.time.offset`；不在會話中為 0）：
+    /// 駕駛室時鐘顯示 `game_time` 加此。工作的時間是玩家自己的。
     pub multiplayer_time_offset: i32,
 }
 
-/// Identity of the current truck, from the SDK's "truck" configuration.
+/// 當前貨車的身分，來自 SDK 的「truck」設定。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct TruckInfo {
-    /// Brand for configuration purposes, e.g. `daf` (C-identifier characters).
+    /// 設定用途的品牌，例如 `daf`（C 識別碼字元）。
     pub brand_id: FixedStr<32>,
-    /// Brand for display, localized by the game, e.g. `DAF`.
+    /// 顯示用的品牌，由遊戲本地化，例如 `DAF`。
     pub brand: FixedStr<64>,
-    /// Truck model id, e.g. `vehicle.daf.2021` (C-identifier characters and dots).
+    /// 貨車型號 id，例如 `vehicle.daf.2021`（C 識別碼字元與點）。
     pub id: FixedStr<64>,
-    /// Model name for display, localized by the game, e.g. `XG+`.
+    /// 顯示用的型號名，由遊戲本地化，例如 `XG+`。
     pub name: FixedStr<64>,
-    /// Where the driver's head is by default (the SDK's `head.position`, cab space, metres): the interior
-    /// model's origin, which the speakers of a truck's parts are placed from (the host's speakers.rs).
+    /// 駕駛員的頭預設所在（SDK 的 `head.position`，駕駛室空間，米）：
+    /// 內飾模型的原點，貨車零件的揚聲器由此放置（host 的 speakers.rs）。
     #[cfg_attr(feature = "serde", serde(skip))]
     pub head: [f32; 3],
-    /// How many axles it stands on: its wheels' places along it (`wheel.position`'s z), told apart. A coach's body
-    /// goes by it (each of the Coaches DLC's chassis fits one body only: two axles the short, three the long).
+    /// 它站立的車軸數：其車輪沿車身的位置（`wheel.position` 的 z），
+    /// 逐一分辨。客車車身以此而定（Coaches DLC 每種底盤只合一種車身：
+    /// 兩軸短身、三軸長身）。
     #[cfg_attr(feature = "serde", serde(skip))]
     pub axles: u32,
-    /// Its licence plate as the game shows it (`license.plate`), to find it among the save's vehicles.
+    /// 其車牌，如遊戲所顯示（`license.plate`），用以在存檔的車輛中找它。
     #[cfg_attr(feature = "serde", serde(skip))]
     pub plate: FixedStr<32>,
-    /// The plate's country (`license.plate.country.id`, e.g. `italy`).
+    /// 車牌的國家（`license.plate.country.id`，例如 `italy`）。
     #[cfg_attr(feature = "serde", serde(skip))]
     pub plate_country: FixedStr<32>,
 }
 
-/// The player's current job, from the SDK's "job" configuration. Names come localized by the game.
+/// 玩家當前的工作，來自 SDK 的「job」設定。名稱由遊戲本地化。
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "camelCase"))]
 pub struct JobInfo {
-    /// There is a job (the game sends no attributes when there isn't).
+    /// 有工作（沒有時遊戲不送任何屬性）。
     pub active: bool,
-    /// The cargo is on: on the way to the destination (otherwise to the source, to pick it up).
+    /// 貨物已上車：前往目的地途中（否則前往來源取貨）。
     pub cargo_loaded: bool,
-    /// A special transport (no companies, only cities).
+    /// 特殊運輸（沒有公司，只有城市）。
     pub special: bool,
-    /// The cargo, for display, e.g. "Tomatoes".
+    /// 貨物，顯示用，例如「Tomatoes」。
     pub cargo: FixedStr<64>,
-    /// kg.
+    /// kg。
     pub cargo_mass: f32,
     pub source_city: FixedStr<64>,
     pub source_company: FixedStr<64>,
     pub destination_city: FixedStr<64>,
     pub destination_company: FixedStr<64>,
-    /// When the delivery window ends: minutes since day 0, 00:00 (as the telemetry's game time).
+    /// 交貨窗口結束之時：自第 0 天 00:00 以來的分鐘（如遙測的遊戲時間）。
     pub delivery_time: u32,
-    /// The job's planned distance, simulated km.
+    /// 工作的計劃距離，模擬公里。
     pub planned_distance_km: u32,
-    /// The expected income, without penalties, in the game's currency.
+    /// 預期收入，未扣罰款，以遊戲貨幣計。
     pub income: u64,
 }
 
-/// A UTF-8 string stored inline in shared memory: NUL-padded, truncated at a character boundary.
+/// 在共享記憶體中內嵌儲存的 UTF-8 字串：以 NUL 填充，在字元邊界截斷。
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct FixedStr<const N: usize>([u8; N]);
 
 impl<const N: usize> FixedStr<N> {
     pub fn new(value: &str) -> Self {
-        let mut end = value.len().min(N);
-        while !value.is_char_boundary(end) {
-            end -= 1;
+        // 退到不超過容量、且落在字元邊界的長度。
+        let mut kept = value.len().min(N);
+        while !value.is_char_boundary(kept) {
+            kept -= 1;
         }
         let mut bytes = [0u8; N];
-        bytes[..end].copy_from_slice(&value.as_bytes()[..end]);
+        bytes[..kept].copy_from_slice(&value.as_bytes()[..kept]);
         Self(bytes)
     }
 
     pub fn as_str(&self) -> &str {
-        let len = self.0.iter().position(|&b| b == 0).unwrap_or(N);
-        // Bytes always come from a &str cut at a character boundary, but shared memory is written by
-        // another process; fall back to the longest valid prefix rather than trusting it.
-        match std::str::from_utf8(&self.0[..len]) {
+        let stored_len = match self.0.iter().position(|&byte| byte == 0) {
+            Some(end) => end,
+            None => N,
+        };
+        // 位元組本應來自在字元邊界截斷的 &str，但共享記憶體由另一程序
+        // 寫入；不信任它，退而取最長的有效前綴。
+        match std::str::from_utf8(&self.0[..stored_len]) {
             Ok(text) => text,
             Err(error) => std::str::from_utf8(&self.0[..error.valid_up_to()]).unwrap_or_default(),
         }
@@ -867,90 +1037,99 @@ impl<const N: usize> serde::Serialize for FixedStr<N> {
     }
 }
 
-/// Single-writer sequence lock for plain data shared across processes. The writer's process may die in the
-/// middle of a write (the game crashing), leaving the sequence odd: readers then give up rather than wait
-/// for ever ([`SeqLock::read`]), and the next writer starts from an even sequence again.
+// ---------------------------------------------------------------------------
+// 序列鎖與共享記憶體映射
+// ---------------------------------------------------------------------------
+
+/// 跨程序共享純資料的單寫入者序列鎖。寫入者的程序可能在寫入中途死去
+/// （遊戲崩潰），令序號停在奇數：讀取者屆時放棄而非永遠等待
+/// （[`SeqLock::read`]），下一位寫入者再由偶數序號開始。
 #[repr(C)]
 pub struct SeqLock<T: Plain> {
-    sequence: AtomicU32,
-    value: UnsafeCell<T>,
+    counter: AtomicU32,
+    cell: UnsafeCell<T>,
 }
 
-/// Plain data a [`SeqLock`] may hold: a read that overlapped a write (thrown away after) still makes a valid
-/// value, each of its bytes taken whole from one of two valid values. Integers, floats, `bool`s (a byte each)
-/// and byte strings, in `#[repr(C)]` structs, qualify; enums, references and pointers don't.
+/// [`SeqLock`] 可載的純資料：一次與寫入重疊的讀取（其後丟棄）仍構成
+/// 有效值，其每個位元組完整取自兩個有效值之一。整數、浮點、`bool`
+/// （各一字節）與字節字串，在 `#[repr(C)]` 結構中，合資格；列舉、
+/// 參照與指標不合資格。
 ///
 /// # Safety
-/// Any mix of the bytes of two valid values, byte by byte, must be a valid value.
+/// 兩個有效值的位元組逐字節任意混合，必須仍是有效值。
 pub unsafe trait Plain: Copy {}
 
-// SAFETY: integers, floats and `bool`s only (see `Plain`).
+// SAFETY: 只有整數、浮點與 `bool`（見 `Plain`）。
 unsafe impl Plain for Telemetry {}
-// SAFETY: byte strings only (see `Plain`).
+// SAFETY: 只有字節字串（見 `Plain`）。
 unsafe impl Plain for TruckInfo {}
-// SAFETY: byte strings, integers, floats and `bool`s only (see `Plain`).
+// SAFETY: 只有字節字串、整數、浮點與 `bool`（見 `Plain`）。
 unsafe impl Plain for JobInfo {}
-// SAFETY: integers and floats only (see `Plain`); a count read torn is bounded by `Nearby::players`.
+// SAFETY: 只有整數與浮點（見 `Plain`）；撕裂讀到的 count 由 `Nearby::players` 限界。
 unsafe impl Plain for Nearby {}
 
-// SAFETY: the value is only ever written by one writer at a time (`write`'s contract) and read whole, a
-// read that overlapped a write being thrown away (`read`).
+// SAFETY: 值同一時間只由一位寫入者寫入（`write` 的合約），並完整讀出，
+// 與寫入重疊的讀取會被丟棄（`read`）。
 unsafe impl<T: Plain> Sync for SeqLock<T> {}
 
-/// How many times [`SeqLock::read`] tries before deciding a write will never finish.
+/// [`SeqLock::read`] 試多少次後判定寫入永不完成。
 pub const SEQLOCK_READ_TRIES: u32 = 100_000;
 
 impl<T: Plain> SeqLock<T> {
-    /// Must only be called from one writer at a time.
+    /// 同一時間只可由一位寫入者呼叫。
     pub fn write(&self, value: &T) {
-        // Even, whatever a writer that died mid-write left (odd), so odd means "being written" again.
-        let sequence = self.sequence.load(Ordering::Relaxed) & !1;
-        self.sequence.store(sequence.wrapping_add(1), Ordering::Relaxed);
+        // 無論中途死去的寫入者留下甚麼（奇數），先取偶數，
+        // 令奇數再次意指「正在寫入」。
+        let even_base = self.counter.load(Ordering::Relaxed) & !1;
+        self.counter.store(even_base.wrapping_add(1), Ordering::Relaxed);
         fence(Ordering::Release);
-        // SAFETY: the cell is ours to write: one writer at a time, readers only copying it out.
-        unsafe { std::ptr::write_volatile(self.value.get(), *value) };
+        // SAFETY: 格子歸我們寫：同一時間一位寫入者，讀取者只複製出去。
+        unsafe { std::ptr::write_volatile(self.cell.get(), *value) };
         fence(Ordering::Release);
-        self.sequence.store(sequence.wrapping_add(2), Ordering::Release);
+        self.counter.store(even_base.wrapping_add(2), Ordering::Release);
     }
 
-    /// A consistent snapshot, retrying while a write is in progress; `None` if one never finishes (its
-    /// writer died in the middle of it), after [`SEQLOCK_READ_TRIES`] tries (a write takes well under a
-    /// microsecond).
+    /// 一份一致的快照，寫入進行中時重試；若寫入永不完成（寫入者在中途
+    /// 死去），在 [`SEQLOCK_READ_TRIES`] 次嘗試後傳回 `None`
+    /// （一次寫入遠少於一微秒）。
     pub fn read(&self) -> Option<T> {
-        for _ in 0..SEQLOCK_READ_TRIES {
-            let before = self.sequence.load(Ordering::Acquire);
-            if before % 2 == 1 {
+        let mut remaining = SEQLOCK_READ_TRIES;
+        while remaining > 0 {
+            remaining -= 1;
+            let seen = self.counter.load(Ordering::Acquire);
+            if seen % 2 == 1 {
                 std::hint::spin_loop();
                 continue;
             }
-            // SAFETY: a copy of plain data (`Plain`): valid even if a write overlapped it, and then thrown away.
-            let value = unsafe { std::ptr::read_volatile(self.value.get()) };
+            // SAFETY: 純資料的複本（`Plain`）：即使寫入與之重疊仍有效，
+            // 而那種情況會被丟棄。
+            let snapshot = unsafe { std::ptr::read_volatile(self.cell.get()) };
             fence(Ordering::Acquire);
-            if self.sequence.load(Ordering::Relaxed) == before {
-                return Some(value);
+            if self.counter.load(Ordering::Relaxed) == seen {
+                return Some(snapshot);
             }
         }
         None
     }
 }
 
-/// A mapping of the [`Bridge`] shared memory. Whichever process maps it first creates it (zeroed).
+/// [`Bridge`] 共享記憶體的一份映射。哪個程序先映射它，便由它建立（清零）。
 pub struct BridgeMapping {
-    handle: HANDLE,
-    view: MEMORY_MAPPED_VIEW_ADDRESS,
+    mapping_handle: HANDLE,
+    mapped_view: MEMORY_MAPPED_VIEW_ADDRESS,
 }
 
-// SAFETY: the mapping's handle and view may be used from any thread; what's in it is shared through atomics
-// and `SeqLock`s.
+// SAFETY: 映射的 handle 與 view 可由任何執行緒使用；其中內容經原子與
+// `SeqLock` 共享。
 unsafe impl Send for BridgeMapping {}
-// SAFETY: as for `Send`: the bridge's fields are atomics and `SeqLock`s, made to be shared.
+// SAFETY: 如 `Send`：橋的欄位是原子與 `SeqLock`，本為共享而設。
 unsafe impl Sync for BridgeMapping {}
 
 impl BridgeMapping {
     pub fn open() -> windows::core::Result<Self> {
         let size = size_of::<Bridge>();
-        // SAFETY: the mapping is the bridge's size, so the view holds one `Bridge`, zeroed when new (a valid
-        // `Bridge`: atomics and plain data); it's closed if it can't be viewed.
+        // SAFETY: 映射為橋的尺寸，故 view 載一份 `Bridge`，新建時清零
+        // （有效的 `Bridge`：原子與純資料）；無法檢視時關閉它。
         unsafe {
             let handle = CreateFileMappingW(
                 INVALID_HANDLE_VALUE,
@@ -966,7 +1145,7 @@ impl BridgeMapping {
                 let _ = CloseHandle(handle);
                 return Err(error);
             }
-            let mapping = Self { handle, view };
+            let mapping = Self { mapping_handle: handle, mapped_view: view };
             let bridge = mapping.bridge();
             if bridge.magic.load(Ordering::Acquire) != BRIDGE_MAGIC {
                 bridge.version.store(BRIDGE_VERSION, Ordering::Relaxed);
@@ -977,15 +1156,15 @@ impl BridgeMapping {
     }
 
     pub fn bridge(&self) -> &Bridge {
-        // SAFETY: the view holds a `Bridge` (see `open`), mapped as long as `self`, which the borrow can't
-        // outlive; it's shared only through atomics and `SeqLock`s.
-        unsafe { &*(self.view.Value as *const Bridge) }
+        // SAFETY: view 載一份 `Bridge`（見 `open`），映射存活至 `self`
+        // 為止，借用不能比它長命；只經原子與 `SeqLock` 共享。
+        unsafe { &*(self.mapped_view.Value as *const Bridge) }
     }
 
-    /// Whether the bridge is laid out as this build's ([`BRIDGE_VERSION`]): whichever side opened it first set
-    /// its own version, and a plugin and an app of different versions read each other's blocks at the wrong
-    /// places (a dev plugin with an older app took the driving keys for typing). Neither uses one that
-    /// doesn't match.
+    /// 橋的佈局是否與此建置的相同（[`BRIDGE_VERSION`]）：哪一邊先開啟它，
+    /// 便設定自己的版本，不同版本的外掛程式與應用程式會在錯誤位置讀對方
+    /// 的區塊（開發版外掛程式配舊版應用程式，曾把駕駛鍵當打字）。
+    /// 兩邊都不用不相符的橋。
     pub fn matches(&self) -> bool {
         self.bridge().version.load(Ordering::Acquire) == BRIDGE_VERSION
     }
@@ -993,10 +1172,10 @@ impl BridgeMapping {
 
 impl Drop for BridgeMapping {
     fn drop(&mut self) {
-        // SAFETY: the view and the handle are this mapping's own, unmapped and closed once, as it goes.
+        // SAFETY: view 與 handle 是此映射自家的，在它消失時解除映射並關閉一次。
         unsafe {
-            let _ = UnmapViewOfFile(self.view);
-            let _ = CloseHandle(self.handle);
+            let _ = UnmapViewOfFile(self.mapped_view);
+            let _ = CloseHandle(self.mapping_handle);
         }
     }
 }
@@ -1005,7 +1184,7 @@ impl Drop for BridgeMapping {
 mod tests {
     #[test]
     fn each_game_has_its_own_mod_and_tablet_list() {
-        // ETS2's named as before ATS: setups made before it keep theirs.
+        // ETS2 的沿用 ATS 之前的名字：之前作的 setup 保留其檔案。
         assert_eq!(super::mod_file("eut2"), "westplay.scs");
         assert_eq!(super::tablet_apart_file("eut2"), "tablet_apart.txt");
         assert_eq!(super::mod_file("ats"), "westplay_ats.scs");
@@ -1039,19 +1218,20 @@ mod tests {
     #[test]
     fn the_7_inch_screens_page_takes_its_displays_shape() {
         let index = |id: &str| screen_layouts().iter().position(|layout| layout.id == id).unwrap();
-        // 1280 x 793: 1.614, the display's 1.615.
+        // 1280 x 793：1.614，顯示屏的 1.615。
         assert_eq!(page_height(index("generic")), 793);
-        // Oyuncuyusbis' coaches' Gps parts, a bus not known yet: the tablet's (`page_place` has each one's).
+        // Oyuncuyusbis 客車的 Gps 件，未知巴士時：平板的（`page_place` 有每輛的值）。
         assert_eq!(page_height(index("ob-gps")), 744);
-        assert_eq!(page_height(index("ob-gps")), OB_TABLET.place().height);
-        // The trucks' own screens, each its display's shape: 1280 x 784 is 1.633:1, 711 1.800 (1.801), 717 1.785
-        // (1.786), 731 1.751 (1.750).
+        assert_eq!(page_height(index("ob-gps")), COACH_TABLET_GLASS.place().height);
+        // 貨車自家螢幕，各按顯示屏形狀：1280 x 784 是 1.633:1、711 是
+        // 1.800（1.801）、717 是 1.785（1.786）、731 是 1.751（1.750）。
         for (layout, height) in
             [("scania-2025", 784), ("scania-2025-advanced", 711), ("iveco-sway", 717), ("volvo-fh", 731)]
         {
             assert_eq!(page_height(index(layout)), height, "{layout}");
         }
-        // The Coaches DLC's: 1280 x 730 is 1.753:1 (the Scania Touring's 1.754), 784 1.633 (the MAN Lion's Coach's).
+        // Coaches DLC 的：1280 x 730 是 1.753:1（Scania Touring 的 1.754）、
+        // 784 是 1.633（MAN Lion's Coach 的）。
         assert_eq!(page_height(index("scania-touring")), 730);
         assert_eq!(page_height(index("man-lions-24")), 784);
         assert_eq!(page_height(index("daf-2021")), SCREEN_HEIGHT);
@@ -1063,18 +1243,18 @@ mod tests {
     fn a_keybind_carries_its_key_and_whether_its_with_the_interaction_key() {
         assert_eq!(keybind_of(keybind_value(0x31, true)), Some((0x31, true)));
         assert_eq!(keybind_of(keybind_value(0x05, false)), Some((0x05, false)));
-        // Nothing set yet: none.
+        // 尚未設定：無。
         assert_eq!(keybind_of(0), None);
     }
 
-    // SAFETY: integers only (see `Plain`).
+    // SAFETY: 只有整數（見 `Plain`）。
     unsafe impl Plain for [u64; 8] {}
-    // SAFETY: an integer (see `Plain`).
+    // SAFETY: 一個整數（見 `Plain`）。
     unsafe impl Plain for u32 {}
 
     #[test]
     fn seqlock_round_trip() {
-        let lock = SeqLock { sequence: AtomicU32::new(0), value: UnsafeCell::new(Telemetry::default()) };
+        let lock = SeqLock { counter: AtomicU32::new(0), cell: UnsafeCell::new(Telemetry::default()) };
         let value = Telemetry { speed: 22.5, game_time: 600, electric_enabled: true, ..Default::default() };
         lock.write(&value);
         assert_eq!(lock.read(), Some(value));
@@ -1082,8 +1262,8 @@ mod tests {
 
     #[test]
     fn readers_never_see_a_write_half_done() {
-        // A value whose halves always match when written whole.
-        let lock = std::sync::Arc::new(SeqLock { sequence: AtomicU32::new(0), value: UnsafeCell::new([0u64; 8]) });
+        // 一個整份寫入時各半永遠相符的值。
+        let lock = std::sync::Arc::new(SeqLock { counter: AtomicU32::new(0), cell: UnsafeCell::new([0u64; 8]) });
         let writer = {
             let lock = lock.clone();
             std::thread::spawn(move || {
@@ -1106,19 +1286,19 @@ mod tests {
 
     #[test]
     fn a_writer_dying_mid_write_neither_hangs_readers_nor_breaks_the_next_writer() {
-        let lock = SeqLock { sequence: AtomicU32::new(0), value: UnsafeCell::new(7u32) };
+        let lock = SeqLock { counter: AtomicU32::new(0), cell: UnsafeCell::new(7u32) };
         lock.write(&1);
-        // The game crashed between the two sequence stores: odd, and never finished.
-        lock.sequence.fetch_add(1, Ordering::Relaxed);
+        // 遊戲在兩次序號儲存之間崩潰：奇數，且永不完成。
+        lock.counter.fetch_add(1, Ordering::Relaxed);
         let started = std::time::Instant::now();
         assert_eq!(lock.read(), None);
         assert!(started.elapsed() < std::time::Duration::from_secs(1));
-        // The next session writes: readers get its value, and stay right for the writes after.
+        // 下一個會話寫入：讀取者得到其值，其後寫入亦保持正確。
         lock.write(&2);
         assert_eq!(lock.read(), Some(2));
         lock.write(&3);
         assert_eq!(lock.read(), Some(3));
-        assert_eq!(lock.sequence.load(Ordering::Relaxed) % 2, 0);
+        assert_eq!(lock.counter.load(Ordering::Relaxed) % 2, 0);
     }
 
     #[test]
@@ -1130,7 +1310,7 @@ mod tests {
 
     #[test]
     fn fixed_str_truncates_at_char_boundary() {
-        // "ö" is two bytes; a 4-byte buffer cannot hold "Kröl" (5 bytes) and must not split the "ö".
+        // 「ö」是兩字節；4 字節緩衝區載不下「Kröl」（5 字節），不得切開「ö」。
         assert_eq!(FixedStr::<4>::new("Kröl").as_str(), "Krö");
         assert_eq!(FixedStr::<3>::new("Kröl").as_str(), "Kr");
     }
@@ -1144,7 +1324,7 @@ mod tests {
 
     #[test]
     fn truck_info_through_seqlock() {
-        let lock = SeqLock { sequence: AtomicU32::new(0), value: UnsafeCell::new(TruckInfo::default()) };
+        let lock = SeqLock { counter: AtomicU32::new(0), cell: UnsafeCell::new(TruckInfo::default()) };
         let truck = TruckInfo {
             brand_id: FixedStr::new("daf"),
             brand: FixedStr::new("DAF"),
@@ -1172,8 +1352,8 @@ mod tests {
     #[test]
     fn the_buses_screens_are_known_and_only_theirs() {
         let index = |id: &str| screen_layouts().iter().position(|layout| layout.id == id).expect(id);
-        // Every bus layout is one of the layouts (none mistyped).
-        for id in BUS_LAYOUTS {
+        // 每個巴士佈局都是佈局之一（沒有打錯）。
+        for id in BUS_SCREEN_IDS {
             assert!(bus_layout(index(id)), "{id}");
         }
         for id in ["generic", "daf-2021", "scania-2025", "scania-2025-advanced", "volvo-fh", TABLET] {
@@ -1200,11 +1380,11 @@ mod tests {
         assert!(screen_supported(generic, "vehicle.scania.s_2016"));
         assert!(screen_supported(generic, "scania.r_2016"));
         assert!(screen_supported(generic, "vehicle.scania.s_2024e"));
-        // The Actros MP4 (and the game's other trucks) name the same stock screen.
+        // Actros MP4（及遊戲其他貨車）引用同一原廠螢幕。
         assert!(!screen_supported(generic, "vehicle.mercedes.actros2014"));
         assert!(!screen_supported(generic, "vehicle.volvo.fh16_2012"));
         assert!(!screen_supported(generic, ""));
-        // A truck's own layout is its own.
+        // 貨車自家的佈局是它自己的。
         assert!(screen_supported(layout("daf-2021"), "vehicle.daf.2021"));
         assert!(screen_supported(layout("iveco-sway"), "vehicle.iveco.sway"));
         assert!(!screen_supported(screen_layouts().len(), "vehicle.scania.s_2016"));
@@ -1213,15 +1393,15 @@ mod tests {
     #[test]
     fn the_tablet_is_westplays_in_every_truck() {
         let tablet = tablet_layout();
-        // Where it was first put (its texture 1280 x 727, the size the plugin knows it by); layouts added since
-        // come after it, so it and those before it keep their textures' sizes.
+        // 它最初放置之處（其紋理 1280 x 727，外掛程式憑此認識它）；其後新增的
+        // 佈局排在它之後，故它與它之前的佈局保持其紋理尺寸。
         assert_eq!(tablet, 7);
         assert_eq!(screen_layouts()[tablet].id, TABLET);
         assert!(screen_layouts()[tablet].gps_scripts.is_empty());
         for truck in ["vehicle.mercedes.actros2014", "vehicle.volvo.fh16_2012", "scania.s_2016", "vehicle.daf.2021"] {
             assert!(screen_supported(tablet, truck), "{truck}");
         }
-        // Laid out in its glass's shape (the iPad's).
+        // 以其玻璃的形狀排版（iPad 的）。
         assert_eq!(page_height(tablet), 898);
     }
 
@@ -1233,7 +1413,7 @@ mod tests {
             assert!(screen_supported(gps, truck), "{truck}");
             assert!(glass(gps, truck).is_some(), "{truck}");
         }
-        // Any other truck with the toy GPS keeps the game's own.
+        // 任何其他有玩具 GPS 的貨車保留遊戲自家的。
         for truck in ["vehicle.daf.2021", "vehicle.scania.s_2016", "vehicle.man.lions_24"] {
             assert!(!screen_supported(gps, truck), "{truck}");
             assert_eq!(glass(gps, truck), None, "{truck}");
@@ -1247,27 +1427,27 @@ mod tests {
         let index = |id: &str| screen_layouts().iter().position(|layout| layout.id == id).unwrap();
         let gps = index("ob-gps");
         let place = |left, top, width, rows, height| PagePlace { left, top, width, rows, height };
-        // Oyuncuyusbis' tablet (the Setra S 516 HD/2's and the Travego's): 2.14%-97.86% each way, 20.12 x 12.21 cm.
+        // Oyuncuyusbis 平板（Setra S 516 HD/2 與 Travego 的）：兩向皆 2.14%-97.86%，20.12 x 12.21 cm。
         let tablet = place(27, 15, 1226, 690, 744);
         assert_eq!(page_place(gps, "vehicle.setra516hd"), tablet);
         assert_eq!(page_place(gps, "vehicle.t16shd"), tablet);
-        // The Setra S 531 DT's GPS: 1.23%-98.77%, 17.55 x 10.80 cm.
+        // Setra S 531 DT 的 GPS：1.23%-98.77%，17.55 x 10.80 cm。
         assert_eq!(page_place(gps, "vehicle.setradt531"), place(15, 8, 1250, 704, 769));
-        // The game's portable navigator in the MAN Lion's Coach: 0.47%-99.65% across, 0.47%-99.64% down, 13.14 x 7.32.
+        // MAN Lion's Coach 中的遊戲攜帶式導航器：橫 0.47%-99.65%、直 0.47%-99.64%，13.14 x 7.32。
         assert_eq!(page_place(gps, "vehicle.manlions"), place(6, 3, 1270, 715, 707));
-        for (truck, glass) in OB_GPS_GLASS {
+        for (truck, glass) in COACH_GPS_GLASS_TABLE {
             let placed = page_place(gps, truck);
-            // The page's shape is the glass's, within a thousandth.
+            // 頁面的形狀是玻璃的，誤差在千分之一內。
             let shape = f64::from(placed.width) / f64::from(placed.height);
             assert!((shape / (glass.width_cm / glass.height_cm) - 1.0).abs() < 0.001, "{truck}");
-            // Over the whole glass, each edge rounded outward, and within the frame.
+            // 蓋住整塊玻璃，每邊向外取整，且在畫面幀之內。
             assert!(f64::from(placed.left) <= glass.left * f64::from(SCREEN_WIDTH), "{truck}");
             assert!(f64::from(placed.left + placed.width) >= glass.right * f64::from(SCREEN_WIDTH), "{truck}");
             assert!(f64::from(placed.top) <= glass.top * f64::from(SCREEN_HEIGHT), "{truck}");
             assert!(f64::from(placed.top + placed.rows) >= glass.bottom * f64::from(SCREEN_HEIGHT), "{truck}");
             assert!(placed.left + placed.width <= SCREEN_WIDTH && placed.top + placed.rows <= SCREEN_HEIGHT);
         }
-        // Every other screen: the whole frame, at its page height.
+        // 每塊其他螢幕：整個畫面幀，以其頁面高度。
         let daf = index("daf-2021");
         assert_eq!(page_place(daf, "vehicle.daf.2021"), place(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, SCREEN_HEIGHT));
         let generic = index("generic");
@@ -1276,7 +1456,7 @@ mod tests {
 
     #[test]
     fn key_queue_keeps_order_and_drops_when_full() {
-        // SAFETY: a key queue is atomics only: all zeros is a valid, empty queue.
+        // SAFETY: 鍵佇列只有原子：全零是有效的空佇列。
         let queue: KeyQueue = unsafe { std::mem::zeroed() };
         assert_eq!(queue.pop(), None);
         for key in 0..16 {
@@ -1289,18 +1469,18 @@ mod tests {
         assert_eq!(rest.first(), Some(&1));
         assert_eq!(rest.last(), Some(&100));
         assert_eq!(rest.len(), 16);
-        // A longer one holds as many.
-        // SAFETY: a key queue is atomics only: all zeros is a valid, empty queue.
+        // 較長的一條載得更多。
+        // SAFETY: 鍵佇列只有原子：全零是有效的空佇列。
         let typed: KeyQueue<64> = unsafe { std::mem::zeroed() };
         assert_eq!((0..100).filter(|&key| typed.push(key)).count(), 64);
     }
 
     #[test]
     fn key_queue_survives_counter_wraparound() {
-        // SAFETY: a key queue is atomics only: all zeros is a valid, empty queue.
+        // SAFETY: 鍵佇列只有原子：全零是有效的空佇列。
         let queue: KeyQueue = unsafe { std::mem::zeroed() };
-        queue.head.store(u32::MAX - 1, Ordering::Relaxed);
-        queue.tail.store(u32::MAX - 1, Ordering::Relaxed);
+        queue.read_cursor.store(u32::MAX - 1, Ordering::Relaxed);
+        queue.write_cursor.store(u32::MAX - 1, Ordering::Relaxed);
         for key in 1..=4 {
             assert!(queue.push(key));
         }
@@ -1314,5 +1494,56 @@ mod tests {
         a.bridge().host.frame_seq.store(42, Ordering::Release);
         assert_eq!(b.bridge().host.frame_seq.load(Ordering::Acquire), 42);
         assert_eq!(b.bridge().magic.load(Ordering::Acquire), BRIDGE_MAGIC);
+    }
+
+    // ---- 補充邊界測試（不引入新字串字面量）----
+
+    #[test]
+    fn parking_camera_window_edges() {
+        assert!(!parking_camera_shown(0, 0));
+        assert!(!parking_camera_shown(0, 10_000));
+        assert!(parking_camera_shown(100, 100));
+        assert!(parking_camera_shown(100, 100 + PARKING_SHOWN_FRAMES));
+        assert!(!parking_camera_shown(100, 100 + PARKING_SHOWN_FRAMES + 1));
+        // heartbeat 落後於標記幀（飽和減法）仍算顯示中，與原行為相同。
+        assert!(parking_camera_shown(100, 50));
+    }
+
+    #[test]
+    fn code_lookups_reject_unknown_codes() {
+        assert_eq!(TypingState::from_code(0), TypingState::Off);
+        assert_eq!(TypingState::from_code(1), TypingState::Typing);
+        assert_eq!(TypingState::from_code(2), TypingState::Paused);
+        assert_eq!(TypingState::from_code(3), TypingState::Off);
+        assert_eq!(TypingState::from_code(u32::MAX), TypingState::Off);
+        assert_eq!(TypedKey::from_code(0), None);
+        assert_eq!(TypedKey::from_code(0x8000_0000), None);
+        assert_eq!(TypedKey::from_code(0x8000_0006), None);
+        assert_eq!(RouteAction::from_code(0), None);
+        assert_eq!(RouteAction::from_code(5), None);
+        assert_eq!(RouteAnswer::from_code(0), None);
+        assert_eq!(RouteAnswer::from_code(-6), None);
+        assert_eq!(RouteAnswer::from_code(3), None);
+    }
+
+    #[test]
+    fn keybind_value_masks_to_sixteen_bits() {
+        assert_eq!(keybind_of(keybind_value(0x1_0005, false)), Some((0x0005, false)));
+        assert_eq!(keybind_of(1 << 16), None);
+        assert_eq!(keybind_of((1 << 16) | 0x31), Some((0x31, true)));
+        assert!(Keybind::VolumeUp.holds() && Keybind::VolumeDown.holds());
+        assert!(!Keybind::PlayPause.holds());
+        assert!(!Keybind::BrightnessDown.holds() && !Keybind::BrightnessUp.holds());
+        assert_eq!(Keybind::ALL.len(), KEYBIND_COUNT);
+    }
+
+    #[test]
+    fn nearby_players_clamps_count() {
+        let mut nearby = Nearby::default();
+        assert_eq!(nearby.players().len(), 0);
+        nearby.count = 3;
+        assert_eq!(nearby.players().len(), 3);
+        nearby.count = u32::MAX;
+        assert_eq!(nearby.players().len(), NEARBY_MAX);
     }
 }
