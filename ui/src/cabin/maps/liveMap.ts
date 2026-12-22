@@ -831,9 +831,9 @@ export function showLiveMap(
     // 開發用：由瀏覽器主控台檢查地圖。
     if (import.meta.env.DEV)
       Object.assign(window, {
-        westplayMap: session.glMap,
-        westplayRaised: session.raisedRoadLayer,
-        westplayMeshes: session.buildingMeshLayer,
+        yestplayMap: session.glMap,
+        yestplayRaised: session.raisedRoadLayer,
+        yestplayMeshes: session.buildingMeshLayer,
       })
   }
   session.wantedAppearance = appearance

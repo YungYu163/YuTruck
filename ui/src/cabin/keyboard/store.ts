@@ -83,6 +83,8 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => ({
     const { field, flash } = get()
     if (!field) return
     if ('text' in event) {
+      // 實體鍵盤文字直接上字：中文經 Windows 輸入法組字選字後，
+      // 選定的字由外掛程式直接送到這裏（拼音、倉頡、注音皆可）。
       field.write(field.read() + event.text)
       set({ flash: { char: event.text.slice(-1), id: (flash?.id ?? 0) + 1 } })
       return

@@ -29,7 +29,7 @@ const SERVICES: Record<Service, ServiceSpec> = {
 const SERVICE_IDS = Object.keys(SERVICES) as Service[]
 
 // 儲存鍵沿用舊名，玩家已記下的狀態不會因重寫而遺失。
-const STORAGE_KEY = 'westplay.companion.signedIn'
+const STORAGE_KEY = 'yestplay.companion.signedIn'
 
 const UNKNOWN: SignedIn = { youtube: null, spotify: null, appleMusic: null }
 

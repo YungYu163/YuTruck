@@ -14,8 +14,8 @@ pub mod access;
 pub mod archive;
 pub mod area;
 pub mod buildings;
-/// CityHash64，與外掛程式共用（外掛程式以車輛 id 的雜湊指名車輛：`westplay_shared::vehicle_marked`）。
-pub use westplay_shared::cityhash;
+/// CityHash64，與外掛程式共用（外掛程式以車輛 id 的雜湊指名車輛：`yestplay_shared::vehicle_marked`）。
+pub use yestplay_shared::cityhash;
 pub mod countries;
 pub mod data;
 pub mod dlc;

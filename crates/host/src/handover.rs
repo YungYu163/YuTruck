@@ -12,11 +12,11 @@
 use std::collections::HashSet;
 
 /// 為拉住遊戲最多放的中途點數目：即遊戲容許的上限，連目的地共十個（owner 2026-10-21）。
-pub const MOST_VIAS: usize = westplay_shared::MAX_VIAS;
+pub const MOST_VIAS: usize = yestplay_shared::MAX_VIAS;
 /// 被避開的路段內沒有可用道路片段時，向路段之後最多再找多少個節點放中途點。
 const FALLBACK_LOOKAHEAD_NODES: usize = 12;
 
-/// 路線節點是否只落在道路片段上（`westplay_mapdata::routing::Graph::road_piece`：
+/// 路線節點是否只落在道路片段上（`yestplay_mapdata::routing::Graph::road_piece`：
 /// 進出它的每條路都是玩家看得見的道路）。只有這類節點可放中途點，
 /// 也只有這類節點參與與遊戲路線的比對；其餘（路口邊緣或內部、隱形道路）一律 `No`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

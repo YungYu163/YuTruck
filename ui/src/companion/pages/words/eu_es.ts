@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     setup: 'Konfigurazioa',
     about: 'Honi buruz',
     customize: 'Pertsonalizatu',
-    support: 'Jatorrizko egilea',
+    support: 'Laguntza',
   },
   brand: {
     tagline: 'Bide berri kabinara',
-    fork: 'WestPlay 2.4.1-en gainean eraikitako GPL deribazio ez-ofiziala · Jatorrizko copyright eta lizentzia oharrak gordetzen dira',
+    fork: 'YestPlay YUX2004-ren proiektu independentea da.',
     reeferTitle: 'Hozkailuaren kontrol integratua',
     reeferText:
       'Kontsultatu tenperaturak eta kontsignak eta erabili elikadura, modua, desizoztea eta aurrehoztea Hasieratik, kabinan integratuta.',
@@ -265,7 +265,7 @@ export const words: CompanionWords = {
       map: 'Zure jokotik sortutako mapa, jokoa edo mapa-modak aldatzen diren bakoitzean eguneratuta.',
       setup: 'Ikusi non instalatuta dagoen YestPlay, eta Berriro instalatu eta Desinstalatu behar dituzunean.',
       about: 'Bertsioaren xehetasunak eta txosten kopiagarri bat zerbait arraroa dirudienean.',
-      support: 'Babestu WestPlay-ren jatorrizko egilea, haren GPL lanaren gainean eraikitzen baita YestPlay.',
+      support: 'Babestu YestPlay eta jarraitu haren garapena.',
     },
     finish: 'Eginda',
   },
@@ -323,7 +323,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Edozein irudik balio du. Horma-paper batek Argia eta Iluna jarrai ditzan, gorde kopia ilun bat ondoan izenean .dark gehituta: harbour.jpg harbour.dark.jpg-ren ondoan, adibidez. Bat gehitzeak biak ekartzen ditu.',
     icons: 'Aplikazio-ikonoak',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '8 ikonoetatik {n}',
     addFolder: 'Gehitu karpeta batetik',
     addZip: 'Gehitu .zip batetik',
@@ -377,9 +377,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Babestu jatorrizko egilea',
-    sub: 'YestPlay GPL deribazio ez-ofiziala da. Botoi honen bidezko dohaintzak WestPlay-ren jatorrizko egilearengana doaz Kreosus-en, ez YUX2004-rengana.',
-    button: 'Babestu WestPlay Kreosus-en',
-    note: 'Kreosus nabigatzailean irekitzen da.',
+    title: 'Babestu YestPlay',
+    sub: 'YestPlay YUX2004-ren proiektu independentea da. Zure laguntzak garapena aurrera eramaten laguntzen du.',
+    button: 'Ezagutu YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

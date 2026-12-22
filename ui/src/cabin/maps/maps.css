@@ -40,7 +40,7 @@
   letter-spacing: 0.01em;
   color: #3a3d42;
   paint-order: stroke fill;
-  -webkit-text-stroke: 4px rgb(244 241 235 / 0.9);
+  -webkit-text-stroke: 4px rgb(221 216 204 / 0.92);
 }
 
 .map-label-city {

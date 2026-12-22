@@ -153,8 +153,8 @@ fn homedir_argument(options: &str) -> Option<PathBuf> {
 
 /// YestPlay 在「文件」內的自家資料夾（以 Windows 所報的「文件」為準，
 /// 與插件尋找的位置一致）：放日誌與畫面模組，後者由插件掛入遊戲。
-pub fn westplay_documents() -> Option<PathBuf> {
-    documents().map(|folder| folder.join("WestPlay"))
+pub fn yestplay_documents() -> Option<PathBuf> {
+    documents().map(|folder| folder.join("YestPlay"))
 }
 
 /// 遊戲 `kind` 在「文件」內的自家資料夾：存檔、模組與設定都在裡面。
@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn finds_the_game_folder_the_game_uses_wherever_documents_is() {
-        let root = std::env::temp_dir().join(format!("westplay-places-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-places-{}", std::process::id()));
         let (windows, onedrive, empty) =
             (root.join("Documents"), root.join("OneDrive").join("Belgeler"), root.join("x"));
         for folder in [&windows, &onedrive] {
@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn a_home_given_as_the_game_folder_or_the_one_holding_it_is_found() {
-        let root = std::env::temp_dir().join(format!("westplay-homedir-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-homedir-{}", std::process::id()));
         let (documents, home) = (root.join("Documents"), root.join("ETS2"));
         std::fs::create_dir_all(documents.join(GAME_FOLDER)).unwrap();
         std::fs::create_dir_all(home.join(GAME_FOLDER)).unwrap();

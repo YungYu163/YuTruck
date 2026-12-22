@@ -1,12 +1,12 @@
-//! 開發用獨立主機：`westplay-host [url] [--size WxH]`。
+//! 開發用獨立主機：`yestplay-host [url] [--size WxH]`。
 //! 未給網址時，顯示內建測試頁。
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use westplay_host::settings::SharedSettings;
-use westplay_host::{Config, Content, SCREEN_HEIGHT, SCREEN_WIDTH, TEST_PAGE, run};
+use yestplay_host::settings::SharedSettings;
+use yestplay_host::{Config, Content, SCREEN_HEIGHT, SCREEN_WIDTH, TEST_PAGE, run};
 
 /// 命令列整理後的結果：畫面尺寸，以及可選的起始網址。
 struct 啟動參數 {
@@ -36,12 +36,12 @@ fn 解析參數() -> 啟動參數 {
 /// 資料目錄：優先放在 LOCALAPPDATA 之下，取不到時退回系統暫存目錄。
 fn 資料目錄() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
-        .map(|目錄| PathBuf::from(目錄).join("WestPlay"))
-        .unwrap_or_else(|| std::env::temp_dir().join("WestPlay"))
+        .map(|目錄| PathBuf::from(目錄).join("YestPlay"))
+        .unwrap_or_else(|| std::env::temp_dir().join("YestPlay"))
 }
 
 /// 把主機回報的狀態印成一行，方便開發時在主控台觀察。
-fn 印出狀態(狀態: &westplay_host::Status) {
+fn 印出狀態(狀態: &yestplay_host::Status) {
     println!(
         "frames/s {:>3} (dropped total {}), game {}, screen {}{}",
         狀態.frames_per_second,
@@ -80,7 +80,7 @@ fn main() {
     let (寬度, 高度) = (參數.寬度, 參數.高度);
     let 設定 = 組裝設定(參數);
     // 同一時間只容許一個 YestPlay（正式程式或這個獨立主機）。
-    let Some(_實例) = westplay_host::Instance::claim() else {
+    let Some(_實例) = yestplay_host::Instance::claim() else {
         eprintln!("YestPlay is already running; quit it first.");
         std::process::exit(1);
     };

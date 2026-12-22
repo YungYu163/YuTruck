@@ -1,9 +1,9 @@
 # YestPlay Windows packaging
 
-YestPlay is an unofficial GPL-3.0-or-later fork of WestPlay 2.4.1 by
-YUX2004. The installer includes the GPL `LICENSE`, third-party notices and
-third-party licences. The upstream updater is disabled: YestPlay must never
-replace itself with an official WestPlay build.
+YestPlay is developed by YUX2004. The installer includes the YestPlay
+`LICENSE`, third-party notices and third-party licences. Updater artifacts
+are disabled: YestPlay never updates itself automatically, it only notifies
+the player when the official website publishes a newer version.
 
 ## Build the installer
 
@@ -16,17 +16,17 @@ npm run build
 
 The script builds, in order:
 
-1. `westplay-plugin` (`westplay.dll`)
-2. `westplay-maps` (`westplay-maps.exe`)
-3. `westplay-probe` (`westplay-probe.exe`)
+1. `yestplay-plugin` (`yestplay.dll`)
+2. `yestplay-maps` (`yestplay-maps.exe`)
+3. `yestplay-probe` (`yestplay-probe.exe`)
 4. the release UI, including the native Reefer app
 5. the Tauri NSIS installer using `app/tauri.release.conf.json`
 
 Expected outputs:
 
-- `target\release\bundle\nsis\YestPlay_2.5.0-yux2004_x64-setup.exe`
+- `target\release\bundle\nsis\YestPlay_2.6.0_x64-setup.exe`
   (exact Tauri file name may vary slightly by CLI version)
-- `dist\YestPlay-2.5.0-yux2004-setup.exe` (stable copy made by the script)
+- `dist\YestPlay-2.6.0-setup.exe` (stable copy made by the script)
 
 ## Install and run
 
@@ -35,7 +35,18 @@ open **YestPlay** from the Start menu or desktop shortcut. No shell, Node.js
 or Rust is needed after installation. Microsoft Edge WebView2 Runtime is
 required; the installer checks for a working runtime before installing.
 
-Internal `westplay.*` file names and the `app.westplay` identifier are kept
-for compatibility with existing settings, prepared maps, sign-ins and the
-game plugin. They do not imply affiliation with or endorsement by the
-original WestPlay author.
+All internal identifiers (crate names, the `app.yestplay` identifier, URI
+schemes, storage keys, the game plugin and mod file names) were renamed to
+YestPlay. The first launch after the rename therefore starts with fresh
+settings, prepared maps and sign-ins, and the old plugin and mod files are
+removed automatically on the next install.
+
+## Update notifications
+
+The app periodically reads `version.json` from the official website and
+prompts the player when a newer version is published. To enable it:
+
+1. Publish `website/version.json` at the website root, keeping `version`
+   equal to the released version and `url` pointing at the installer.
+2. Set `UPDATE_VERSION_URL` in `app/src/main.rs` to the full https address
+   of that file, then rebuild. Leaving it empty disables the check.

@@ -121,9 +121,9 @@ impl Kind {
 
     /// 插件所報身處的遊戲是哪一款（若是這兩款之一）。
     pub fn of_bridge(number: u32) -> Option<Kind> {
-        if number == westplay_shared::GAME_ETS2 {
+        if number == yestplay_shared::GAME_ETS2 {
             Some(Kind::Ets2)
-        } else if number == westplay_shared::GAME_ATS {
+        } else if number == yestplay_shared::GAME_ATS {
             Some(Kind::Ats)
         } else {
             None
@@ -375,7 +375,7 @@ fn any_process_running(names: &[&str]) -> bool {
 /// 安裝資料夾 `dir` 的封存檔內放的是哪一款遊戲的基礎地圖
 /// （兩幅都有或都沒有、或讀不到時為 `None`）。
 fn kind_by_base_map(dir: &Path) -> Option<Kind> {
-    let files = westplay_mapdata::files::GameFiles::open(dir).ok()?;
+    let files = yestplay_mapdata::files::GameFiles::open(dir).ok()?;
     let carries_map = |kind: Kind| {
         files.read(&format!("map/{}.mbd", kind.base_map())).ok().flatten().is_some()
     };
@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn finds_the_workshop_of_the_steam_library_the_game_is_in() {
-        let root = std::env::temp_dir().join(format!("westplay-workshop-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-workshop-{}", std::process::id()));
         let library = root.join("SteamLibrary").join("steamapps");
         let workshop = library.join("workshop").join("content").join("227300");
         std::fs::create_dir_all(&workshop).unwrap();
@@ -462,7 +462,7 @@ mod tests {
     /// 否則看在場的執行檔；兩款都在又無清單依據時，看封存檔內的基礎地圖。
     #[test]
     fn tells_which_game_a_folder_is_with_both_executables() {
-        let root = std::env::temp_dir().join(format!("westplay-game-kind-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-game-kind-{}", std::process::id()));
         let install = |name: &str, executables: &[Kind], map: Option<&str>| {
             let dir = root.join(name);
             std::fs::create_dir_all(dir.join("bin").join("win_x64")).unwrap();
@@ -520,7 +520,7 @@ mod tests {
     #[test]
     fn knows_the_game_the_plugin_says() {
         for kind in Kind::ALL {
-            assert_eq!(Kind::of_bridge(westplay_shared::game_number(kind.sdk_id())), Some(kind));
+            assert_eq!(Kind::of_bridge(yestplay_shared::game_number(kind.sdk_id())), Some(kind));
         }
         assert_eq!(Kind::of_bridge(0), None);
     }
@@ -562,7 +562,7 @@ mod tests {
     }
 
     /// 真實環境：印出這部電腦上找到的安裝。
-    /// `cargo test -p westplay-setup -- --ignored --nocapture`
+    /// `cargo test -p yestplay-setup -- --ignored --nocapture`
     #[test]
     #[ignore = "looks at the PC's installs"]
     fn finds_the_game_on_this_pc() {

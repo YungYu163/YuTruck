@@ -54,7 +54,7 @@ export interface SetupState {
   gameRunning: boolean
   /**
    * 引導流程使用的語言代碼（如 `tr_tr`）：取自遊戲本身，
-   * 或試用時以 WESTPLAY_LANGUAGE 指定；遊戲從未啟動過時為 null，
+   * 或試用時以 YESTPLAY_LANGUAGE 指定；遊戲從未啟動過時為 null，
    * 此時改用 Windows 的語言。
    */
   language: string | null
@@ -166,8 +166,8 @@ export const finishSetup = () => call<void>('finish_setup')
 
 // ── 地圖位址 ──────────────────────────────────────────────────────
 
-/** companion 提供玩家地圖的本機來源（主程式 main.rs 的 westplay-maps）。 */
-const MAP_ORIGIN = 'http://westplay-maps.localhost'
+/** companion 提供玩家地圖的本機來源（主程式 main.rs 的 yestplay-maps）。 */
+const MAP_ORIGIN = 'http://yestplay-maps.localhost'
 
 /** 由主機狀態組出目前地圖的位址與建立時間；未有地圖資料夾時為 null。 */
 export function defaultMapAddress(status: HostStatus | null): { base: string; built: number | null } | null {

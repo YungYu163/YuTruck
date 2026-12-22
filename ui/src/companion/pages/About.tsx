@@ -14,11 +14,11 @@ const COPIED_NOTICE_MS = 3200
 
 /**
  * YestPlay companion 重寫第三頁：關於。
- * 版本、GPL 非官方聲明與原作者署名、冷藏中控說明，
+ * 版本、製作署名、冷藏中控說明，
  * 以及出問題時查看的即時診斷資料與一鍵複製報告。
  * 版本顯示面分工（與左欄黃色卡核對一致）：
- * 本頁大字版本來自程式本身（appVersion，現行 2.5.0），
- * 製作版本行顯示 BRAND.version（現行 2.5.0-yux2004，與黃色卡同一來源）。
+ * 本頁大字版本來自程式本身（appVersion，現行 2.6.0），
+ * 製作版本行顯示 BRAND.version（現行 2.6.0-yux2004，與黃色卡同一來源）。
  * 預覽房間螢幕維持 Dashboard，與原頁一致。
  */
 export function About({ status, setup, settings, cw }: PageProps) {
@@ -72,7 +72,7 @@ export function About({ status, setup, settings, cw }: PageProps) {
     { label: w.cabGpu, value: status?.cabAdapter ?? '—' },
     { label: w.gameGpu, value: status?.gameAdapter ?? w.waitingForGame },
     { label: w.webview, value: status?.webviewVersion || '—' },
-    { label: w.log, value: 'Documents\\WestPlay\\logs\\plugin.log', mono: true },
+    { label: w.log, value: 'Documents\\YestPlay\\logs\\plugin.log', mono: true },
     { label: w.appLog, value: appLog ?? '—', mono: true },
   ]
 
@@ -105,7 +105,6 @@ export function About({ status, setup, settings, cw }: PageProps) {
         <section className="cp-about-card cp-about-edition" aria-label={cw.brand.edition}>
           <div className="cp-about-edition-head">
             <h3>{cw.brand.edition}</h3>
-            <span className="cp-about-badge">GPL-3.0-or-later</span>
           </div>
           <p className="cp-about-build">{BRAND.version}</p>
           <p>{cw.brand.fork}</p>

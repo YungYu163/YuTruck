@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'マップ',
     setup: 'セットアップ',
     about: '情報',
-    support: '原作者',
+    support: 'サポート',
   },
   brand: {
     tagline: 'キャビンへの新しい道',
-    fork: 'WestPlay 2.4.1を基にした非公式GPLフォーク · 原著作権とライセンス表示を保持',
+    fork: 'YestPlayはYUX2004による独立したプロジェクトです。',
     reeferTitle: '冷凍機制御、内蔵',
     reeferText:
       '温度と設定値を確認し、電源、モード、除霜、予冷をホームから直接操作できます — キャビン画面に内蔵。',
@@ -257,7 +257,7 @@ export const words: CompanionWords = {
       map: 'ゲームから作られたマップで、ゲームやマップMODが変わるたびに更新されます。',
       setup: 'YestPlayがどこにインストールされているか、必要なときの再インストールとアンインストールを見ます。',
       about: 'バージョン詳細と、何かがおかしいとき用のコピーできるレポート。',
-      support: 'YestPlayが基にしているGPL作品の原作者、WestPlayの作者を支援します。',
+      support: 'YestPlayを支援し、開発の進捗を見守りましょう。',
     },
     finish: '完了',
   },
@@ -312,7 +312,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'どんな画像でも使えます。壁紙にライトとダークを追わせるには、名前に.darkを付けたダークコピーを横に置いてください — 例えばharbour.jpgの横にharbour.dark.jpg。どちらか一方を追加すると両方入ります。',
     icons: 'アプリアイコン',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: 'アイコン8個中{n}個',
     addFolder: 'フォルダから追加',
     addZip: '.zipから追加',
@@ -363,9 +363,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: '原作者を支援',
-    sub: 'YestPlayは非公式GPLフォークです。このボタン経由の寄付はKreosus上のWestPlay原作者へ行き、YUX2004へは行きません。',
-    button: 'KreosusでWestPlayを支援',
-    note: 'Kreosusはブラウザで開きます。',
+    title: 'YestPlayを支援',
+    sub: 'YestPlayはYUX2004による独立したプロジェクトです。あなたの支援が開発の継続を支えます。',
+    button: 'YestPlayについて詳しく見る',
+    note: 'YestPlay by YUX2004.',
   },
 }

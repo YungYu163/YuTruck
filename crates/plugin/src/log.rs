@@ -1,4 +1,4 @@
-//! 外掛程式自己的檔案日誌，落在 `Documents\WestPlay\logs`。
+//! 外掛程式自己的檔案日誌，落在 `Documents\YestPlay\logs`。
 //!
 //! SCS 的日誌回呼只能在遊戲主執行緒、SDK 回呼期間使用，渲染執行緒等其他位置
 //! 產生的訊息因此一律走這裏。遊戲執行緒只負責把一行文字排進佇列，真正碰
@@ -22,7 +22,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
-use westplay_shared::crash;
+use yestplay_shared::crash;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{FlushFileBuffers, WriteFile};
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -85,7 +85,7 @@ struct WriterThread {
 fn spawn_writer(dir: PathBuf, file: File) -> std::io::Result<WriterThread> {
     let (sender, inbox) = mpsc::channel::<WorkItem>();
     let handle = std::thread::Builder::new()
-        .name("westplay-log".into())
+        .name("yestplay-log".into())
         .spawn(move || writer_loop(file, dir, inbox))?;
     Ok(WriterThread { sender, handle })
 }
@@ -387,9 +387,9 @@ unsafe extern "system" fn unhandled_exception_entry(info: *const EXCEPTION_POINT
 // 日誌目錄
 // ---------------------------------------------------------------------------
 
-/// 日誌目錄（`Documents\WestPlay\logs`），首次呼叫時解析並快取。
+/// 日誌目錄（`Documents\YestPlay\logs`），首次呼叫時解析並快取。
 pub fn log_dir() -> &'static PathBuf {
-    CACHED_LOG_DIR.get_or_init(|| documents_dir().join("WestPlay").join("logs"))
+    CACHED_LOG_DIR.get_or_init(|| documents_dir().join("YestPlay").join("logs"))
 }
 
 /// 玩家的「文件」資料夾（以 Windows 的記錄為準，不論它被搬到哪裏）。
@@ -420,24 +420,24 @@ mod tests {
     /// 本測試的完整名稱，供以獨立程序重跑它來製造崩潰時指定。
     const CRASH_TEST: &str = "log::tests::writes_a_crash_into_the_log_as_it_happens_and_lets_it_go_on";
 
-    /// 在獨立程序（以 `WESTPLAY_CRASH_LOG` 告知而重跑的本測試）裏做一次
+    /// 在獨立程序（以 `YESTPLAY_CRASH_LOG` 告知而重跑的本測試）裏做一次
     /// 壞記憶體存取：日誌寫明那是甚麼、在哪裏發生，程序仍如常結束。
     /// 移除之後，處理常式確實不在。
     #[test]
     fn writes_a_crash_into_the_log_as_it_happens_and_lets_it_go_on() {
-        if let Ok(path) = std::env::var("WESTPLAY_CRASH_LOG") {
+        if let Ok(path) = std::env::var("YESTPLAY_CRASH_LOG") {
             let file = File::create(path).unwrap();
             install_crash_reporting(&file);
             // SAFETY: 沒有安全可言：故意寫入一個甚麼也沒有的位址。
             unsafe { std::ptr::without_provenance_mut::<u8>(0x10).write_volatile(1) };
             unreachable!("the bad access didn't end the process");
         }
-        let dir = std::env::temp_dir().join(format!("westplay-plugin-crash-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-plugin-crash-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("plugin.log");
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", CRASH_TEST, "--nocapture", "--test-threads=1"])
-            .env("WESTPLAY_CRASH_LOG", &path)
+            .env("YESTPLAY_CRASH_LOG", &path)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .status()
@@ -462,7 +462,7 @@ mod tests {
         assert_eq!(text.matches(", writing 0x0000000000000010").count(), 2, "{text}");
         let _ = fs::remove_dir_all(&dir);
         // 在本程序內：只註冊一次，shutdown 時移除。
-        let file = File::create(std::env::temp_dir().join(format!("westplay-plugin-crash-{}.log", std::process::id())))
+        let file = File::create(std::env::temp_dir().join(format!("yestplay-plugin-crash-{}.log", std::process::id())))
             .unwrap();
         install_crash_reporting(&file);
         let first = VECTORED_HANDLER.load(Ordering::Acquire);
@@ -485,7 +485,7 @@ mod tests {
 
     #[test]
     fn writes_off_the_callers_thread_in_order_and_finishes_before_handing_the_file_back() {
-        let dir = std::env::temp_dir().join(format!("westplay-log-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-log-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let file = File::create(dir.join("plugin.log")).unwrap();
         let writer = spawn_writer(dir.clone(), file).unwrap();
@@ -530,7 +530,7 @@ mod tests {
     /// 直接執行工作時，行寫入日誌檔、延後檔案寫入指定目錄，互不干擾。
     #[test]
     fn executes_a_line_and_a_file_side_by_side() {
-        let dir = std::env::temp_dir().join(format!("westplay-log-execute-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-log-execute-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let mut file = File::create(dir.join("plugin.log")).unwrap();
         execute_work(&mut file, &dir, WorkItem::Line("first".to_string()));

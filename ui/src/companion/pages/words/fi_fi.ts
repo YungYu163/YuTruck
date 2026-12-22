@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Kartta',
     setup: 'Asennus',
     about: 'Tietoja',
-    support: 'Alkuperäinen tekijä',
+    support: 'Tuki',
   },
   brand: {
     tagline: 'Uusi tie ohjaamoon',
-    fork: 'Epävirallinen GPL-haara rakennettu WestPlay 2.4.1:n päälle · Alkuperäiset tekijänoikeus- ja lisenssi-ilmoitukset säilytetty',
+    fork: 'YestPlay on YUX2004:n itsenäinen projekti.',
     reeferTitle: 'Kylmäohjaus, sisäänrakennettu',
     reeferText:
       'Tarkista lämpötilat ja asetusarvot ja käytä virtaa, tilaa, sulatusta ja esijäähdytystä suoraan Kodista — ohjaamoon rakennettuna.',
@@ -257,7 +257,7 @@ export const words: CompanionWords = {
       map: 'Pelistäsi rakennettu kartta, päivitetty aina pelin tai karttamodiesi muuttuessa.',
       setup: 'Näe, minne YestPlay on asennettu, sekä Asenna uudelleen ja Poista asennus tarvittaessa.',
       about: 'Versiotiedot ja kopioitava raportti, kun jokin näyttää vialliselta.',
-      support: 'Tue alkuperäistä WestPlay-tekijää, jonka GPL-työn päälle YestPlay on rakennettu.',
+      support: 'Tue YestPlayta ja seuraa sen kehitystä.',
     },
     finish: 'Valmis',
   },
@@ -312,7 +312,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Mikä tahansa kuva käy. Saadaksesi taustakuvan seuraamaan Vaaleaa ja Tummaa, pidä tumma kopio sen vieressä .dark lisättynä nimeen — esimerkiksi harbour.jpg harbour.dark.jpg:n rinnalla. Kumman tahansa lisääminen tuo molemmat sisään.',
     icons: 'Sovelluskuvakkeet',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} / 8 kuvaketta',
     addFolder: 'Lisää kansiosta',
     addZip: 'Lisää .zip-tiedostosta',
@@ -363,9 +363,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Tue alkuperäistä tekijää',
-    sub: 'YestPlay on epävirallinen GPL-haara. Tämän painikkeen kautta tehdyt lahjoitukset menevät alkuperäiselle WestPlay-tekijälle Kreosuksessa, eivät YUX2004:lle.',
-    button: 'Tue WestPlayta Kreosuksessa',
-    note: 'Kreosus avautuu selaimessasi.',
+    title: 'Tue YestPlayta',
+    sub: 'YestPlay on YUX2004:n itsenäinen projekti. Tukesi auttaa jatkamaan kehitystä.',
+    button: 'Tutustu YestPlayhin',
+    note: 'YestPlay by YUX2004.',
   },
 }

@@ -21,7 +21,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON, COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE,
     COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON,
 };
-use westplay_shared::PointerBlock;
+use yestplay_shared::PointerBlock;
 use windows::Win32::Foundation::POINT;
 
 use crate::cursor::Mouse;
@@ -387,7 +387,7 @@ mod tests {
 
     #[test]
     fn the_parking_camera_shown_lately_covers_the_screen() {
-        use westplay_shared::{PARKING_SHOWN_FRAMES, parking_camera_shown};
+        use yestplay_shared::{PARKING_SHOWN_FRAMES, parking_camera_shown};
         assert!(!parking_camera_shown(0, 500), "never drawn");
         assert!(parking_camera_shown(500, 500));
         assert!(parking_camera_shown(500, 500 + PARKING_SHOWN_FRAMES));

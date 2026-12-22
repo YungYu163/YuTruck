@@ -11,7 +11,7 @@ import { addSeaProtocol } from './seaTiles'
 /**
  * 開發專用的地圖頁（dev-map.html），用來查看某個地點：
  * 網址參數如 `?at=<x>,<z>&zoom=17&look=dark&pitch=0&bearing=0`，
- * x、z 為遊戲米數。地圖本體掛在 `window.westplayMap`，方便在主控台查看。
+ * x、z 為遊戲米數。地圖本體掛在 `window.yestplayMap`，方便在主控台查看。
  */
 
 const params = new URLSearchParams(location.search)
@@ -58,12 +58,12 @@ void loadMapData().then((data) => {
   if (data.raised) {
     const look = requestedLook()
     const raised = data.raised
-    attachOverlay(map, () => raisedRoads(map, raised, () => look), 'westplayRaised')
+    attachOverlay(map, () => raisedRoads(map, raised, () => look), 'yestplayRaised')
   }
   if (data.meshes) {
     const look = requestedLook()
     const meshes = data.meshes
-    attachOverlay(map, () => buildingMeshes(map, meshes, () => look), 'westplayMeshes')
+    attachOverlay(map, () => buildingMeshes(map, meshes, () => look), 'yestplayMeshes')
   }
 
   // 禁行標誌圖示按需即時繪製補上（按裝置像素比，免得模糊）。
@@ -83,5 +83,5 @@ void loadMapData().then((data) => {
     }
     map.redraw()
   }
-  Object.assign(window, { westplayMap: map, westplayGo: go })
+  Object.assign(window, { yestplayMap: map, yestplayGo: go })
 })

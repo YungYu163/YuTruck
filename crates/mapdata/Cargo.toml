@@ -1,13 +1,12 @@
 [package]
-name = "westplay-mapdata"
+name = "yestplay-mapdata"
 description = "YestPlay 地圖資料：讀取玩家自有 ETS2/ATS 的地圖（sector、prefab 與定義），供地圖應用使用"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 publish.workspace = true
 
 [dependencies]
-westplay-shared = { path = "../shared" }
+yestplay-shared = { path = "../shared" }
 aes = "0.8"
 cbc = "0.1"
 flate2 = "1"

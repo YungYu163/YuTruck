@@ -19,7 +19,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use westplay_shared::{KEYBIND_COUNT, KEYBIND_HOLD_MS, Keybind, keybind_of};
+use yestplay_shared::{KEYBIND_COUNT, KEYBIND_HOLD_MS, Keybind, keybind_of};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_MENU,
     VK_RCONTROL, VK_RMENU, VK_RSHIFT, VK_SHIFT, VK_XBUTTON2,
@@ -307,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn a_press_of_westplays_is_kept_from_the_game_to_its_release() {
+    fn a_press_of_yestplays_is_kept_from_the_game_to_its_release() {
         // 這裡沒有橋接，沒有綁定生效：按 2 不歸畫面，遊戲照收。
         assert!(!take_message(0x32, true) && !take_message(0x32, false));
         // 按 1 時已歸畫面：其重複訊息、狀態與放開都擋下，不論

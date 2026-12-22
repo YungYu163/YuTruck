@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     setup: 'Setup',
     about: 'About',
     customize: 'Customize',
-    support: 'Original Author',
+    support: 'Support',
   },
   brand: {
     tagline: 'A new way into the cab',
-    fork: 'Unofficial GPL fork built on WestPlay 2.4.1 · Original copyright and license notices kept',
+    fork: 'YestPlay is an independent project by YUX2004.',
     reeferTitle: 'Reefer control, built in',
     reeferText:
       'Reefer control is native to the cab screen: check temperatures and setpoints and run power, mode, defrost and pre-cool right from Home, without leaving the drive.',
@@ -257,7 +257,7 @@ export const words: CompanionWords = {
       map: 'A map built from your game, refreshed whenever the game or your map mods change.',
       setup: 'See where YestPlay is installed, plus Reinstall and Uninstall when you need them.',
       about: 'Version details and a copyable report for when something looks off.',
-      support: 'Back the original WestPlay author, whose GPL work YestPlay is built on.',
+      support: 'Support YestPlay and follow its development.',
     },
     finish: 'Done',
   },
@@ -312,7 +312,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Any image works. To have a wallpaper follow Light and Dark, keep a dark copy beside it with .dark added to the name — harbour.jpg alongside harbour.dark.jpg, for example. Adding either one brings in both.',
     icons: 'App Icons',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} of 8 icons',
     addFolder: 'Add from Folder',
     addZip: 'Add from .zip',
@@ -364,10 +364,10 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Support the Original Author',
-    sub: 'YestPlay is an unofficial GPL fork. Donations through this button go to the original WestPlay author on Kreosus, not to YUX2004.',
-    button: 'Support WestPlay on Kreosus',
-    note: 'Kreosus opens in your browser.',
+    title: 'Support YestPlay',
+    sub: 'YestPlay is an independent project by YUX2004. Your support helps keep development going.',
+    button: 'Learn more about YestPlay',
+    note: 'YestPlay by YUX2004.',
     policy: {
       title: 'Support regions',
       text: 'Support is currently available in Hong Kong, Macau and overseas regions. Support services are not currently available in mainland China.',

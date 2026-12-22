@@ -46,7 +46,7 @@ export const useRecents = create<RecentsState>()(
         }),
     }),
     {
-      name: 'westplay.recents',
+      name: 'yestplay.recents',
       version: 1,
       storage: createJSONStorage(() => localStorage),
       partialize: (state) => ({ places: state.places }),

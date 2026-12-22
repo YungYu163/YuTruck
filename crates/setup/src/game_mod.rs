@@ -14,9 +14,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use westplay_mapdata::archive::Archive;
-use westplay_mapdata::files::{GameFiles, Mount};
-use westplay_shared::{
+use yestplay_mapdata::archive::Archive;
+use yestplay_mapdata::files::{GameFiles, Mount};
+use yestplay_shared::{
     CAB_MARK_HEIGHT, CAB_MARK_WIDTH, PARKING_MARK_HEIGHT, PARKING_MARK_WIDTH, SCREEN_HEIGHT, SCREEN_WIDTH,
     ScreenLayout, TABLET, screen_layouts,
 };
@@ -68,7 +68,7 @@ impl std::error::Error for BuildError {}
 // ===== 常數與規格表 =====
 
 /// 模組內畫面材質與紋理在遊戲檔案系統中的目錄。
-const SCREEN_DIR: &str = "material/ui/westplay";
+const SCREEN_DIR: &str = "material/ui/yestplay";
 
 /// YestPlay 畫面的繪製層級，壓在遊戲元素之上、停車鏡頭之下。
 const SCREEN_LAYER: u32 = 100;
@@ -98,7 +98,7 @@ const OWN_SCREENS: &[DedicatedScreenSpec] = &[DedicatedScreenSpec {
     layout_id: "scania-2025-advanced",
     source_script: "ui/dashboard/scania_2025_gps.sii",
     screens_file: "computers_2025.sui",
-    dedicated_screens_file: "westplay_computers_2025_advanced.sui",
+    dedicated_screens_file: "yestplay_computers_2025_advanced.sui",
     interior_dirs: &["def/vehicle/truck/scania.s_2016/interior", "def/vehicle/truck/scania.r_2016/interior"],
     name_marker: "smartdash_advanced",
 }];
@@ -155,7 +155,7 @@ const MARK_SHARE: f64 = 64.0;
 
 /// 指定遊戲種類的模組檔名，寫入 YestPlay 自家資料夾。
 pub fn file_name(kind: Kind) -> &'static str {
-    westplay_shared::mod_file(kind.sdk_id())
+    yestplay_shared::mod_file(kind.sdk_id())
 }
 
 /// 由已掛載的遊戲檔案組裝完整模組，回傳 `.scs` 位元組與組裝結果。
@@ -294,6 +294,10 @@ pub fn install(bytes: &[u8], mod_dir: &Path, kind: Kind) -> std::io::Result<Path
     std::fs::write(&partial, bytes).map_err(step("writing", &partial))?;
     // 暫存檔完整寫好後才改名覆蓋，插件不會讀到半成品。
     std::fs::rename(&partial, &path).map_err(step("moving it over", &path))?;
+    // 舊版清理：改名前的模組檔留著會與新模組同時載入，順手移除。 rename-legacy
+    for legacy in ["westplay.scs", "westplay_ats.scs"] { // rename-legacy
+        let _ = std::fs::remove_file(mod_dir.join(legacy)); // rename-legacy
+    }
     Ok(path)
 }
 
@@ -327,7 +331,7 @@ pub fn patch_gps_script(text: &str, texture: &str, shown: Option<&ShownPart>, ro
     let bottom = top - (top - bottom) * f64::from(rows) / f64::from(SCREEN_HEIGHT);
     let at = |value: f64| format!("{}", value.round() as i64);
     let (left, right, top, bottom) = (at(l + (r - l) * part.left), at(l + (r - l) * part.right), at(top), at(bottom));
-    let element = "_nameless.westplay.screen";
+    let element = "_nameless.yestplay.screen";
 
     let body = child_list_body(&lines, group, count, element);
     let screen = [
@@ -352,7 +356,7 @@ pub fn patch_gps_script(text: &str, texture: &str, shown: Option<&ShownPart>, ro
     let patched = splice_with_image(&lines, &scanned_blocks, group, body, screen.into(), newline)?;
 
     match find_parking_camera(&lines, &scanned_blocks) {
-        Some(camera) => append_image_to_block(&patched, camera.unit_name, "_nameless.westplay.parking", PARKING_MARK, corner_mark_rect),
+        Some(camera) => append_image_to_block(&patched, camera.unit_name, "_nameless.yestplay.parking", PARKING_MARK, corner_mark_rect),
         None => Ok(patched),
     }
 }
@@ -360,12 +364,12 @@ pub fn patch_gps_script(text: &str, texture: &str, shown: Option<&ShownPart>, ro
 /// 在儀表腳本的視窗與全幅顯示群組角落加入駕駛室標記。
 /// 已有標記的腳本會被拒絕，避免重複加入。
 pub fn patch_dashboard_script(text: &str, texture: &str) -> Result<String, String> {
-    if text.contains("_nameless.westplay.cab") {
+    if text.contains("_nameless.yestplay.cab") {
         return Err("has the mark already".into());
     }
-    let mut patched = append_image_to_window(text, "_nameless.westplay.cab", texture, corner_mark_rect)?;
+    let mut patched = append_image_to_window(text, "_nameless.yestplay.cab", texture, corner_mark_rect)?;
     for (index, group) in full_cover_groups(text)?.into_iter().enumerate() {
-        patched = append_image_to_block(&patched, &group, &format!("_nameless.westplay.cab{index}"), texture, corner_mark_rect)?;
+        patched = append_image_to_block(&patched, &group, &format!("_nameless.yestplay.cab{index}"), texture, corner_mark_rect)?;
     }
     Ok(patched)
 }
@@ -373,11 +377,11 @@ pub fn patch_dashboard_script(text: &str, texture: &str) -> Result<String, Strin
 /// 在裸視窗腳本上加入 YestPlay 畫面圖層，
 /// 邊界向外取整並多留一單位，避免露出底層畫面。
 pub fn patch_window_script(text: &str, texture: &str, shown: &ShownPart, rows: u32) -> Result<String, String> {
-    if text.contains("_nameless.westplay.screen") {
+    if text.contains("_nameless.yestplay.screen") {
         return Err("has the screen already".into());
     }
 
-    append_image_to_window(text, "_nameless.westplay.screen", texture, |[l, r, t, b]| {
+    append_image_to_window(text, "_nameless.yestplay.screen", texture, |[l, r, t, b]| {
         let outward = |inside: f64, outside: f64, value: f64| {
             if outside >= inside { value.ceil() + 1.0 } else { value.floor() - 1.0 }
         };
@@ -680,7 +684,7 @@ fn bare_window_script() -> String {
     [
         "SiiNunit",
         "{",
-        "ui::window : _nameless.westplay.window {",
+        "ui::window : _nameless.yestplay.window {",
         " window_handler: null",
         " clip_children: true",
         " keep_aspect: none",
@@ -941,15 +945,15 @@ mod tests {
 
     #[test]
     fn installs_the_mod_whole_and_says_which_step_failed_where() {
-        let root = std::env::temp_dir().join(format!("westplay-install-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-install-{}", std::process::id()));
         let mod_dir = root.join("Euro Truck Simulator 2").join("mod");
         let path = install(b"mod", &mod_dir, Kind::Ets2).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"mod");
-        assert_eq!(path.file_name().unwrap(), "westplay.scs");
-        assert!(!mod_dir.join("westplay.scs.partial").exists());
+        assert_eq!(path.file_name().unwrap(), "yestplay.scs");
+        assert!(!mod_dir.join("yestplay.scs.partial").exists());
 
         let ats = install(b"ats mod", &mod_dir, Kind::Ats).unwrap();
-        assert_eq!(ats.file_name().unwrap(), "westplay_ats.scs");
+        assert_eq!(ats.file_name().unwrap(), "yestplay_ats.scs");
         assert_eq!(std::fs::read(&path).unwrap(), b"mod");
 
         let blocked = root.join("blocked");
@@ -961,7 +965,7 @@ mod tests {
 
     #[test]
     fn the_mod_is_optional_in_convoys() {
-        let units = westplay_mapdata::sii::parse(&mod_manifest_text());
+        let units = yestplay_mapdata::sii::parse(&mod_manifest_text());
         let package = units.iter().find(|unit| unit.class == "mod_package").expect("a mod_package");
         assert_eq!(package.get("mp_mod_optional"), Some("true"));
     }
@@ -971,8 +975,8 @@ mod tests {
     #[test]
     fn adds_the_screen_on_top_of_the_screen_on_group() {
         let patched = patch_gps_script(SCRIPT, "screen_generic", None, SCREEN_HEIGHT).unwrap();
-        assert!(patched.contains(" my_children: 3\n my_children[0]: _nameless.3\n my_children[1]: _nameless.4\n my_children[2]: _nameless.westplay.screen\n"));
-        assert!(patched.contains("ui::text : _nameless.westplay.screen {\n text: \"<img src=/material/ui/westplay/screen_generic.mat xscale=stretch yscale=stretch>\"\n coords_l: 0\n coords_r: 1279\n coords_t: 719\n coords_b: 0\n"));
+        assert!(patched.contains(" my_children: 3\n my_children[0]: _nameless.3\n my_children[1]: _nameless.4\n my_children[2]: _nameless.yestplay.screen\n"));
+        assert!(patched.contains("ui::text : _nameless.yestplay.screen {\n text: \"<img src=/material/ui/yestplay/screen_generic.mat xscale=stretch yscale=stretch>\"\n coords_l: 0\n coords_r: 1279\n coords_t: 719\n coords_b: 0\n"));
         assert!(patched.contains(" layer: 100\n tab: -1\n pointer: -1\n my_parent: _nameless.2\n}\n\n}\n"));
 
         assert!(patched.starts_with("SiiNunit\n{\nui::window : _nameless.1 {\n my_children: 1\n"));
@@ -988,7 +992,7 @@ mod tests {
             let line = block.lines().find(|line| line.trim().starts_with("layer:")).unwrap();
             line.trim()["layer:".len()..].trim().parse::<u32>().unwrap()
         };
-        let screen = layer("_nameless.westplay.screen");
+        let screen = layer("_nameless.yestplay.screen");
         assert_eq!(screen, SCREEN_LAYER);
 
         assert_eq!((layer("_nameless.on"), layer("_nameless.map"), layer("_nameless.1")), (1, 2, 0));
@@ -998,16 +1002,16 @@ mod tests {
         assert!(camera.iter().all(|&layer| layer > screen), "{camera:?}");
         assert!(layer("_nameless.bg") < layer("_nameless.pic") && layer("_nameless.pic") < layer("_nameless.arrows"));
 
-        assert!(patched.contains(" my_children[1]: _nameless.westplay.screen\n"));
+        assert!(patched.contains(" my_children[1]: _nameless.yestplay.screen\n"));
 
         assert!(patched.contains(" my_children: 4\n my_children[0]: _nameless.bg\n"), "{patched}");
-        assert!(patched.contains(" my_children[3]: _nameless.westplay.parking\n"));
-        let mark = patched.split("ui::text : _nameless.westplay.parking {").nth(1).unwrap();
-        assert!(mark.contains("<img src=/material/ui/westplay/parking_mark.mat"));
+        assert!(patched.contains(" my_children[3]: _nameless.yestplay.parking\n"));
+        let mark = patched.split("ui::text : _nameless.yestplay.parking {").nth(1).unwrap();
+        assert!(mark.contains("<img src=/material/ui/yestplay/parking_mark.mat"));
         assert!(mark.contains(" my_parent: _nameless.cam\n"));
 
         let plain = patch_gps_script(SCRIPT, "screen_generic", None, SCREEN_HEIGHT).unwrap();
-        assert!(!plain.contains("westplay.parking"));
+        assert!(!plain.contains("yestplay.parking"));
 
         let lifted = raise_parking_camera_layers(CAMERA_SCRIPT).unwrap();
         let changed: Vec<(&str, &str)> =
@@ -1056,10 +1060,10 @@ mod tests {
 
     #[test]
     fn the_s_bevs_screens_file_gets_the_sharp_size() {
-        let root = std::env::temp_dir().join(format!("westplay-sharp-bev-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-sharp-bev-{}", std::process::id()));
         let dir = root.join("def/vehicle/truck/scania.s_2024e/interior");
         std::fs::create_dir_all(&dir).unwrap();
-        let files = GameFiles::new(vec![westplay_mapdata::files::Mount::Folder(root.clone())]);
+        let files = GameFiles::new(vec![yestplay_mapdata::files::Mount::Folder(root.clone())]);
         let path = SHARP_SCREENS[0];
 
         assert_eq!(sharp_stock_screens_file(&files, path), Ok(None));
@@ -1076,8 +1080,8 @@ mod tests {
 
     #[test]
     fn the_coaches_screens_files_draw_their_screens_at_the_volvo_fhs_size() {
-        let root = std::env::temp_dir().join(format!("westplay-sharp-coaches-{}", std::process::id()));
-        let files = GameFiles::new(vec![westplay_mapdata::files::Mount::Folder(root.clone())]);
+        let root = std::env::temp_dir().join(format!("yestplay-sharp-coaches-{}", std::process::id()));
+        let files = GameFiles::new(vec![yestplay_mapdata::files::Mount::Folder(root.clone())]);
 
         let scania = "	gps_path: \"/ui/dashboard/scania_touring_23_gps.sii\"
 	gps_drawable_size: (512, 256)
@@ -1127,12 +1131,12 @@ mod tests {
             let text = "SiiNunit\r\n{\r\naccessory_interior_data: v8\r\n{\r\n\tdashboard_path: \"/ui/dashboard/scania_2016_exc.sii\"\r\n\tgps_path: \"/ui/gps.sii\"\r\n}\r\n}\r\n";
             std::fs::write(exclusive, text).unwrap();
         }
-        let files = GameFiles::new(vec![westplay_mapdata::files::Mount::Folder(root.clone())]);
+        let files = GameFiles::new(vec![yestplay_mapdata::files::Mount::Folder(root.clone())]);
         let (bytes, built) = build(&files, &[], &cab_mark::Marks::default()).unwrap();
         assert_eq!(built.not_sharp, None);
-        let out = root.join("westplay.scs");
+        let out = root.join("yestplay.scs");
         std::fs::write(&out, bytes).unwrap();
-        let archive = westplay_mapdata::archive::Archive::open(&out).unwrap();
+        let archive = yestplay_mapdata::archive::Archive::open(&out).unwrap();
         let text = |path: &str| archive.read(path).unwrap().map(|bytes| String::from_utf8(bytes).unwrap());
         for truck in ["s", "r"] {
             let dir = format!("def/vehicle/truck/scania.{truck}_2016/interior");
@@ -1153,7 +1157,7 @@ mod tests {
     fn marks_a_dashboard_in_its_windows_corner_once() {
         let script = "SiiNunit\r\n{\r\nui::window : _nameless.w {\r\n my_children: 0\r\n coords_l: 10\r\n coords_r: 500\r\n coords_t: 0\r\n coords_b: 300\r\n my_parent: null\r\n}\r\n\r\n}\r\n";
         let patched = patch_dashboard_script(script, "cab_mark").unwrap();
-        assert!(patched.contains(" my_children: 1\r\n my_children[0]: _nameless.westplay.cab\r\n"), "{patched}");
+        assert!(patched.contains(" my_children: 1\r\n my_children[0]: _nameless.yestplay.cab\r\n"), "{patched}");
 
         assert!(
             patched.contains(" coords_l: 10\r\n coords_r: 18\r\n coords_t: 295\r\n coords_b: 300\r\n"),
@@ -1173,11 +1177,11 @@ mod tests {
     fn marks_each_display_of_a_dashboard_that_has_them() {
         let script = "SiiNunit\n{\nui::window : _nameless.wnd {\n my_children: 2\n my_children[0]: _nameless.d1\n my_children[1]: _nameless.small\n coords_l: 0\n coords_r: 1440\n coords_t: 540\n coords_b: 0\n my_parent: null\n}\n\nui::group : _nameless.d1 {\n my_children: 0\n coords_l: 0\n coords_r: 1440\n coords_t: 540\n coords_b: 0\n my_parent: _nameless.wnd\n}\n\nui::group : _nameless.small {\n my_children: 0\n coords_l: 0\n coords_r: 100\n coords_t: 540\n coords_b: 0\n my_parent: _nameless.wnd\n}\n\n}\n";
         let patched = patch_dashboard_script(script, "cab_mark").unwrap();
-        assert!(patched.contains("ui::group : _nameless.d1 {\n my_children: 1\n my_children[0]: _nameless.westplay.cab0\n"), "{patched}");
+        assert!(patched.contains("ui::group : _nameless.d1 {\n my_children: 1\n my_children[0]: _nameless.yestplay.cab0\n"), "{patched}");
         assert!(patched.contains("my_parent: _nameless.d1\n"), "{patched}");
 
         assert!(!patched.contains("my_parent: _nameless.small\n}\n\nui::text"), "{patched}");
-        assert_eq!(patched.matches("<img src=/material/ui/westplay/cab_mark.mat").count(), 2, "{patched}");
+        assert_eq!(patched.matches("<img src=/material/ui/yestplay/cab_mark.mat").count(), 2, "{patched}");
 
         assert!(patched.contains(" coords_l: 0\n coords_r: 23\n coords_t: 9\n coords_b: 0\n"), "{patched}");
     }
@@ -1185,7 +1189,7 @@ mod tests {
     #[test]
     fn keeps_a_scripts_windows_line_endings() {
         let patched = patch_gps_script(&SCRIPT.replace('\n', "\r\n"), "screen_generic", None, SCREEN_HEIGHT).unwrap();
-        assert!(patched.contains(" my_children[2]: _nameless.westplay.screen\r\n") && !patched.contains("\r\r"));
+        assert!(patched.contains(" my_children[2]: _nameless.yestplay.screen\r\n") && !patched.contains("\r\r"));
     }
 
     #[test]
@@ -1215,22 +1219,22 @@ mod tests {
         let out = std::env::temp_dir().join(file_name(game.kind));
         std::fs::write(&out, &bytes).unwrap();
         println!("{} bytes, patched {:?}, missing {:?}: {}", bytes.len(), built.patched, built.missing, out.display());
-        let archive = westplay_mapdata::archive::Archive::open(&out).unwrap();
+        let archive = yestplay_mapdata::archive::Archive::open(&out).unwrap();
         for layout in screen_layouts().iter().filter(|layout| built.patched.contains(&layout.id)) {
             for script in layout.gps_scripts.iter().filter_map(|script| archive.read(script).unwrap()) {
                 let script = String::from_utf8(script).unwrap();
-                assert!(script.contains("_nameless.westplay.screen"), "{}", layout.id);
+                assert!(script.contains("_nameless.yestplay.screen"), "{}", layout.id);
             }
         }
 
         assert!(built.patched.contains(&TABLET));
-        let actros = "def/vehicle/truck/mercedes.actros2014/accessory/toyhang/westplay_tablet.sii";
+        let actros = "def/vehicle/truck/mercedes.actros2014/accessory/toyhang/yestplay_tablet.sii";
         assert!(archive.read(actros).unwrap().is_some());
-        assert!(archive.read("vehicle/truck/upgrade/westplay_tablet/westplay_tablet_hang.pmg").unwrap().is_some());
+        assert!(archive.read("vehicle/truck/upgrade/yestplay_tablet/yestplay_tablet_hang.pmg").unwrap().is_some());
     }
 
     fn make_smart_dash_fixture(name: &str, gps_path: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("westplay-own-screen-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-own-screen-{name}-{}", std::process::id()));
         let write = |path: &str, text: &str| {
             let path = root.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1257,8 +1261,8 @@ mod tests {
     #[test]
     fn a_dlc_installed_after_the_mod_was_made_has_it_made_again() {
         let root = make_smart_dash_fixture("dlc-later", "/ui/dashboard/scania_2025_gps.sii");
-        let files = GameFiles::new(vec![westplay_mapdata::files::Mount::Folder(root.clone())]);
-        let out = root.join("westplay.scs");
+        let files = GameFiles::new(vec![yestplay_mapdata::files::Mount::Folder(root.clone())]);
+        let out = root.join("yestplay.scs");
         let make = || {
             let (bytes, built) = build(&files, &[], &cab_mark::Marks::default()).unwrap();
             std::fs::write(&out, bytes).unwrap();
@@ -1283,7 +1287,7 @@ mod tests {
 
         assert!(make().patched.contains(&"man-lions-24"));
         assert!(game_screens_current(&files, &out));
-        let archive = westplay_mapdata::archive::Archive::open(&out).unwrap();
+        let archive = yestplay_mapdata::archive::Archive::open(&out).unwrap();
         let sized = String::from_utf8(archive.read(screens).unwrap().unwrap()).unwrap();
         assert!(sized.contains(BUS_SIZE), "{sized}");
 
@@ -1301,27 +1305,27 @@ mod tests {
     #[test]
     fn the_smart_dash_advanced_gets_a_screen_of_its_own() {
         let root = make_smart_dash_fixture("whole", "/ui/dashboard/scania_2025_gps.sii");
-        let files = GameFiles::new(vec![westplay_mapdata::files::Mount::Folder(root.clone())]);
+        let files = GameFiles::new(vec![yestplay_mapdata::files::Mount::Folder(root.clone())]);
         let (bytes, built) = build(&files, &[], &cab_mark::Marks::default()).unwrap();
         assert!(built.patched.contains(&"scania-2025") && built.patched.contains(&"scania-2025-advanced"));
 
         assert_eq!(built.not_sharp.as_deref(), Some("no 7\" interiors"));
-        let out = root.join("westplay.scs");
+        let out = root.join("yestplay.scs");
         std::fs::write(&out, bytes).unwrap();
-        let archive = westplay_mapdata::archive::Archive::open(&out).unwrap();
+        let archive = yestplay_mapdata::archive::Archive::open(&out).unwrap();
         let text = |path: &str| archive.read(path).unwrap().map(|bytes| String::from_utf8(bytes).unwrap());
 
-        let script = text("ui/dashboard/westplay_scania_2025_advanced_gps.sii").unwrap();
-        assert!(script.contains("/material/ui/westplay/screen_scania_2025_advanced.mat"), "{script}");
+        let script = text("ui/dashboard/yestplay_scania_2025_advanced_gps.sii").unwrap();
+        assert!(script.contains("/material/ui/yestplay/screen_scania_2025_advanced.mat"), "{script}");
         for truck in ["s", "r"] {
             let dir = format!("def/vehicle/truck/scania.{truck}_2016/interior");
-            let screens = text(&format!("{dir}/westplay_computers_2025_advanced.sui")).unwrap();
+            let screens = text(&format!("{dir}/yestplay_computers_2025_advanced.sui")).unwrap();
             assert_eq!(
                 screens,
-                "\tgps_path:\"/ui/dashboard/westplay_scania_2025_advanced_gps.sii\"\r\n\tgps_drawable_size: (1024, 512)\r\n"
+                "\tgps_path:\"/ui/dashboard/yestplay_scania_2025_advanced_gps.sii\"\r\n\tgps_drawable_size: (1024, 512)\r\n"
             );
             let advanced = text(&format!("{dir}/cab_{truck}_high_smartdash_advanced_dark.sii")).unwrap();
-            assert!(advanced.contains("@include \"westplay_computers_2025_advanced.sui\"\r\n"), "{advanced}");
+            assert!(advanced.contains("@include \"yestplay_computers_2025_advanced.sui\"\r\n"), "{advanced}");
             assert!(advanced.contains("accessory_interior_data: a_sda_drk\r\n"));
 
             assert_eq!(text(&format!("{dir}/cab_{truck}_high_smartdash_dark.sii")), None);
@@ -1334,13 +1338,13 @@ mod tests {
     fn an_own_screen_not_as_read_is_left_out_whole() {
 
         let root = make_smart_dash_fixture("unlike", "/ui/dashboard/scania_2026_gps.sii");
-        let files = GameFiles::new(vec![westplay_mapdata::files::Mount::Folder(root.clone())]);
+        let files = GameFiles::new(vec![yestplay_mapdata::files::Mount::Folder(root.clone())]);
         let (bytes, built) = build(&files, &[], &cab_mark::Marks::default()).unwrap();
         assert!(built.patched.contains(&"scania-2025") && built.missing.contains(&"scania-2025-advanced"));
-        let out = root.join("westplay.scs");
+        let out = root.join("yestplay.scs");
         std::fs::write(&out, bytes).unwrap();
-        let archive = westplay_mapdata::archive::Archive::open(&out).unwrap();
-        assert_eq!(archive.read("ui/dashboard/westplay_scania_2025_advanced_gps.sii").unwrap(), None);
+        let archive = yestplay_mapdata::archive::Archive::open(&out).unwrap();
+        assert_eq!(archive.read("ui/dashboard/yestplay_scania_2025_advanced_gps.sii").unwrap(), None);
         let interior = "def/vehicle/truck/scania.s_2016/interior/cab_s_high_smartdash_advanced_dark.sii";
         assert_eq!(archive.read(interior).unwrap(), None);
         drop(archive);
@@ -1349,7 +1353,7 @@ mod tests {
 
     #[test]
     fn the_coaches_gps_parts_screen_is_the_games_toy_gps_the_bus_mods_untouched() {
-        let root = std::env::temp_dir().join(format!("westplay-mod-ob-gps-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-mod-ob-gps-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
 
         let game = root.join("game");
@@ -1373,14 +1377,14 @@ ui::text : _nameless._.map {
 }
 ";
         std::fs::write(game.join("ui/dashboard/gps.dlc_toys.sii"), toy).unwrap();
-        let with_toy = GameFiles::new(vec![westplay_mapdata::files::Mount::Folder(game.clone())]);
+        let with_toy = GameFiles::new(vec![yestplay_mapdata::files::Mount::Folder(game.clone())]);
         let script = "ui/dashboard/gps.dlc_toys.sii";
         let built_script = |game: &GameFiles| {
             let (bytes, built) = build(game, &[], &cab_mark::Marks::default()).unwrap();
             assert!(built.patched.contains(&"ob-gps"), "{built:?}");
-            let out = root.join("westplay.scs");
+            let out = root.join("yestplay.scs");
             std::fs::write(&out, bytes).unwrap();
-            let archive = westplay_mapdata::archive::Archive::open(&out).unwrap();
+            let archive = yestplay_mapdata::archive::Archive::open(&out).unwrap();
 
             for truck in ["setra516hd", "t16shd", "setradt531", "manlions"] {
                 let dir = format!("def/vehicle/truck/{truck}");
@@ -1398,7 +1402,7 @@ ui::text : _nameless._.map {
             patched.contains(
                 " my_children: 2
  my_children[0]: _nameless._.map
- my_children[1]: _nameless.westplay.screen
+ my_children[1]: _nameless.yestplay.screen
 "
             ),
             "{patched}"
@@ -1422,9 +1426,9 @@ ui::text : _nameless._.map {
     #[test]
     fn its_zip_reads_back() {
         let files = vec![("a/b.txt".to_owned(), b"hello".to_vec()), ("c.txt".to_owned(), vec![7u8; 5000])];
-        let path = std::env::temp_dir().join(format!("westplay-mod-zip-{}.scs", std::process::id()));
+        let path = std::env::temp_dir().join(format!("yestplay-mod-zip-{}.scs", std::process::id()));
         std::fs::write(&path, zip(&files)).unwrap();
-        let archive = westplay_mapdata::archive::Archive::open(&path).unwrap();
+        let archive = yestplay_mapdata::archive::Archive::open(&path).unwrap();
         assert_eq!(archive.read("a/b.txt").unwrap().as_deref(), Some(&b"hello"[..]));
         assert_eq!(archive.read("c.txt").unwrap(), Some(vec![7u8; 5000]));
         drop(archive);
@@ -1442,8 +1446,8 @@ ui::text : _nameless._.map {
         let blank = blank_screen_dds(1, 1);
         assert_eq!(blank.len(), 152);
         assert!(blank[148..].iter().all(|&byte| byte == 0));
-        assert_eq!(file_name(Kind::Ets2), "westplay.scs");
-        assert_eq!(file_name(Kind::Ats), "westplay_ats.scs");
+        assert_eq!(file_name(Kind::Ets2), "yestplay.scs");
+        assert_eq!(file_name(Kind::Ats), "yestplay_ats.scs");
     }
 
     #[test]
@@ -1483,7 +1487,7 @@ ui::text : _nameless._.map {
     fn boundary_patch_refusals() {
         let shown = ShownPart { left: 0.0, right: 1.0, top: 0.0, bottom: 1.0 };
         assert_eq!(
-            patch_window_script("_nameless.westplay.screen", "x", &shown, SCREEN_HEIGHT),
+            patch_window_script("_nameless.yestplay.screen", "x", &shown, SCREEN_HEIGHT),
             Err("has the screen already".into())
         );
         assert_eq!(

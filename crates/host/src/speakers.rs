@@ -1236,7 +1236,7 @@ fn head_angle_plausible(value: f32) -> bool {
 
 impl Head {
     /// 由遙測資料取出頭部位置與朝向。
-    pub fn of(telemetry: &westplay_shared::Telemetry) -> Self {
+    pub fn of(telemetry: &yestplay_shared::Telemetry) -> Self {
         Self {
             x: telemetry.head_x,
             y: telemetry.head_y,

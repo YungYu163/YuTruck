@@ -248,12 +248,12 @@ mod tests {
         assert_eq!(read_guards(b"\0dlc_nv\0other\0"), None, "one name is no list");
     }
 
-    /// 已安裝遊戲的清單本身（`WESTPLAY_ATS_EXE`：其 `amtrucks.exe`），
+    /// 已安裝遊戲的清單本身（`YESTPLAY_ATS_EXE`：其 `amtrucks.exe`），
     /// 於 1.61.3.18 與 1.62.1.1 量度所得。
     #[test]
-    #[ignore = "needs the game: WESTPLAY_ATS_EXE"]
+    #[ignore = "needs the game: YESTPLAY_ATS_EXE"]
     fn reads_the_games_own_list() {
-        let exe = std::fs::read(std::env::var("WESTPLAY_ATS_EXE").expect("WESTPLAY_ATS_EXE")).unwrap();
+        let exe = std::fs::read(std::env::var("YESTPLAY_ATS_EXE").expect("YESTPLAY_ATS_EXE")).unwrap();
         let guards = read_guards(&exe).expect("a list");
         assert_eq!((guards.len(), guards[0].as_str(), guards[21].as_str()), (57, "dlc_nv", "dlc_mt"));
         assert_eq!(guards[56], "dlc_sd_and_wy");

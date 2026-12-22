@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Bản đồ',
     setup: 'Thiết lập',
     about: 'Giới thiệu',
-    support: 'Tác giả gốc',
+    support: 'Hỗ trợ',
   },
   brand: {
     tagline: 'Lối mới vào cabin',
-    fork: 'Bản fork GPL không chính thức dựng trên WestPlay 2.4.1 · Giữ thông báo bản quyền và giấy phép gốc',
+    fork: 'YestPlay là dự án độc lập của YUX2004.',
     reeferTitle: 'Điều khiển lạnh, tích hợp sẵn',
     reeferText:
       'Kiểm tra nhiệt độ và điểm đặt rồi chạy nguồn, chế độ, rã đông và làm lạnh trước ngay từ Trang chủ — tích hợp trong cabin.',
@@ -257,7 +257,7 @@ export const words: CompanionWords = {
       map: 'Một bản đồ dựng từ trò chơi của bạn, làm mới mỗi khi trò chơi hoặc mod bản đồ của bạn thay đổi.',
       setup: 'Xem YestPlay được cài ở đâu, cộng Cài lại và Gỡ cài đặt khi bạn cần.',
       about: 'Chi tiết phiên bản và báo cáo sao chép được cho khi có gì trông sai.',
-      support: 'Ủng hộ tác giả WestPlay gốc, người có tác phẩm GPL mà YestPlay dựng trên đó.',
+      support: 'Ủng hộ YestPlay và theo dõi quá trình phát triển.',
     },
     finish: 'Xong',
   },
@@ -312,7 +312,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Bất kỳ ảnh nào cũng được. Để hình nền theo Sáng và Tối, giữ bản sao tối bên cạnh nó với .dark thêm vào tên — harbour.jpg bên cạnh harbour.dark.jpg, chẳng hạn. Thêm bất kỳ cái nào cũng mang cả hai vào.',
     icons: 'Biểu tượng ứng dụng',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} trong 8 biểu tượng',
     addFolder: 'Thêm từ thư mục',
     addZip: 'Thêm từ .zip',
@@ -363,9 +363,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Ủng hộ tác giả gốc',
-    sub: 'YestPlay là bản fork GPL không chính thức. Quyên góp qua nút này đến tác giả WestPlay gốc trên Kreosus, không đến YUX2004.',
-    button: 'Ủng hộ WestPlay trên Kreosus',
-    note: 'Kreosus mở trong trình duyệt của bạn.',
+    title: 'Ủng hộ YestPlay',
+    sub: 'YestPlay là dự án độc lập của YUX2004. Sự ủng hộ của bạn giúp việc phát triển tiếp tục.',
+    button: 'Tìm hiểu về YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

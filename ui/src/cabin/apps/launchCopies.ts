@@ -15,7 +15,7 @@ export function isCopied(app: AppId): boolean {
 
 // 版式版本：快照製作或呈現方式改變時遞增，舊版自然失效並於載入時清除。
 const VERSION = 3
-const KEY_PREFIX = 'westplay.launchCopy.'
+const KEY_PREFIX = 'yestplay.launchCopy.'
 const CURRENT_PREFIX = `${KEY_PREFIX}v${VERSION}.`
 
 // 載入時清走舊版快照，免得白佔儲存空間；儲存被封鎖則無事可清，吞掉例外。

@@ -194,7 +194,7 @@ export function Customize({ cw, settings, custom, refreshCustom }: PageProps) {
           <h2 className="cp-customize-heading">{w.icons}</h2>
           <div className="cp-customize-sets">
             <IconSetChoice
-              name={w.westplay}
+              name={w.yestplay}
               set={null}
               active={!look?.iconSet}
               shownLook={shownLook}

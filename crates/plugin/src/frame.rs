@@ -1,13 +1,13 @@
 //! 接收主程式送來的畫面幀。
 //!
-//! 主程式把每一幀發佈在一張共享紋理裏（格式見 `westplay-shared`）。插件按名稱
+//! 主程式把每一幀發佈在一張共享紋理裏（格式見 `yestplay-shared`）。插件按名稱
 //! 開啟那張紋理，在它的鍵控互斥鎖保護下把新幀複製到一張本地紋理；螢幕實際
 //! 用的是本地副本，所以某一幀來不及取（互斥鎖被佔用）只是繼續顯示上一幀，
 //! 不會令遊戲的渲染執行緒停下來等。
 
 use std::sync::atomic::Ordering;
 
-use westplay_shared::{FRAME_KEY, SCREEN_HEIGHT, SCREEN_WIDTH, frame_texture_name};
+use yestplay_shared::{FRAME_KEY, SCREEN_HEIGHT, SCREEN_WIDTH, frame_texture_name};
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT, ID3D11Device, ID3D11Device1,

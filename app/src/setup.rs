@@ -18,14 +18,14 @@ use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, WebviewWindow};
-use westplay_host::log;
-use westplay_host::maps::SetUpGame;
-use westplay_mapdata::files::GameFiles;
-use westplay_setup::game::{self, FoundBy, Game, Kind};
-use westplay_setup::plugin::{self, InstallError};
-use westplay_setup::record::Record;
-use westplay_setup::trucks::{self, Fit};
-use westplay_setup::{cab_mark, dlc, game_mod, pick, places, profiles, tablet};
+use yestplay_host::log;
+use yestplay_host::maps::SetUpGame;
+use yestplay_mapdata::files::GameFiles;
+use yestplay_setup::game::{self, FoundBy, Game, Kind};
+use yestplay_setup::plugin::{self, InstallError};
+use yestplay_setup::record::Record;
+use yestplay_setup::trucks::{self, Fit};
+use yestplay_setup::{cab_mark, dlc, game_mod, pick, places, profiles, tablet};
 
 // ── 安裝記錄與共享狀態 ──────────────────────────────────────────────────────
 
@@ -106,7 +106,7 @@ fn locate_plugin(app: &AppHandle) -> Option<PathBuf> {
 /// 地圖建置器：隨應用程式附帶（與執行檔同目錄——開發建置建好後亦在此——
 /// 或資源目錄）；`None` 表示地圖在 YestPlay 本身程序內建置。
 pub fn map_builder_file(app: &AppHandle) -> Option<PathBuf> {
-    let name = westplay_setup::map_builder::FILE_NAME;
+    let name = yestplay_setup::map_builder::FILE_NAME;
     first_existing(beside_executable(name).into_iter().chain(resource_file(app, name)))
 }
 
@@ -199,10 +199,10 @@ pub async fn setup_state(store: State<'_, SetupStore>) -> Result<SetupState, Str
 }
 
 /// 引導使用遊戲語言，如駕駛室內一樣（文字與地圖地名皆然）：取兩款遊戲中
-/// 最後寫入的 `config.cfg` 所設語言，或試用覆寫（`WESTPLAY_LANGUAGE`）。
+/// 最後寫入的 `config.cfg` 所設語言，或試用覆寫（`YESTPLAY_LANGUAGE`）。
 /// 從未啟動過遊戲者兩者皆無，引導便跟隨 Windows。
 fn detect_onboarding_language() -> Option<String> {
-    let forced = std::env::var("WESTPLAY_LANGUAGE").ok().filter(|code| !code.is_empty());
+    let forced = std::env::var("YESTPLAY_LANGUAGE").ok().filter(|code| !code.is_empty());
     forced.or_else(|| {
         let newest_config = Kind::ALL
             .into_iter()
@@ -210,7 +210,7 @@ fn detect_onboarding_language() -> Option<String> {
             .filter_map(|config| Some((std::fs::metadata(&config).ok()?.modified().ok()?, config)))
             .max_by_key(|(written, _)| *written)?
             .1;
-        westplay_mapdata::locale::game_language(&std::fs::read_to_string(newest_config).ok()?)
+        yestplay_mapdata::locale::game_language(&std::fs::read_to_string(newest_config).ok()?)
     })
 }
 
@@ -430,7 +430,7 @@ pub fn watch_installed_mods(store: &SetupStore) {
             std::thread::sleep(MODS_POLL_INTERVAL);
         }
     };
-    if let Err(error) = std::thread::Builder::new().name("westplay-mods".into()).spawn(watch) {
+    if let Err(error) = std::thread::Builder::new().name("yestplay-mods".into()).spawn(watch) {
         log!("setup: can't watch the installed mods for WestPlay's mod: {error}");
     }
 }
@@ -484,7 +484,7 @@ fn current_stamp(game: &Game) -> (Vec<PathBuf>, ModsStamp) {
 
 /// 檢查單一遊戲的已安裝模組，必要時重新建置遊戲模組。
 fn poll_one_game(game: &Game, settled: &mut HashMap<PathBuf, ModsStamp>) {
-    let Some(ours) = places::westplay_documents().map(|dir| dir.join(game_mod::file_name(game.kind))) else { return };
+    let Some(ours) = places::yestplay_documents().map(|dir| dir.join(game_mod::file_name(game.kind))) else { return };
     // 尚未設定好（安裝流程會建置），或遊戲正開著模組檔案。
     if !ours.is_file() || game::running() {
         return;
@@ -633,16 +633,16 @@ fn install_game_mod(game: &Game) -> Result<(), String> {
     if let Some(why) = &built.not_sharp {
         log!("setup: the 7\" Scania screen stays at the game's size: {why}");
     }
-    let ours = places::westplay_documents().ok_or("noDocuments")?;
+    let ours = places::yestplay_documents().ok_or("noDocuments")?;
     log!("setup: the mod: written into {}", ours.display());
     game_mod::install(&bytes, &ours, game.kind).map_err(|e| format!("Couldn't write the mod: {e}"))?;
     tablet::write_apart(&apart, &ours, game.kind).map_err(|e| format!("Couldn't write the mod: {e}"))?;
     if let Some(documents) = places::game_documents(game.kind) {
         log!("setup: the mod: WestPlay 1.2's old copy taken out of the game's mods and profiles");
-        westplay_setup::uninstall::remove_mod(&documents)
+        yestplay_setup::uninstall::remove_mod(&documents)
             .map_err(|e| format!("Couldn't take the old mod out of the game's mod folder: {e}"))?;
         let users = places::steam_users();
-        let profiles = westplay_setup::uninstall::remove_from_profiles(game.kind, &documents, &users);
+        let profiles = yestplay_setup::uninstall::remove_from_profiles(game.kind, &documents, &users);
         for (file, error) in &profiles.failed {
             log!("setup: WestPlay's old mod left in {}: {error}", file.display());
         }
@@ -718,12 +718,12 @@ pub async fn uninstall_from_game(administrator: bool, store: State<'_, SetupStor
         let (mut profiles_changed, mut profiles_failed, mut mod_error) = (0, 0, None);
         for kind in kinds {
             let documents = places::game_documents(kind).ok_or("noDocuments")?;
-            let profiles = westplay_setup::uninstall::remove_from_profiles(kind, &documents, &users);
+            let profiles = yestplay_setup::uninstall::remove_from_profiles(kind, &documents, &users);
             profiles_changed += profiles.changed;
             profiles_failed += profiles.failed.len();
             let removed =
-                westplay_setup::uninstall::remove_mod(&documents).and_then(|()| match places::westplay_documents() {
-                    Some(ours) => westplay_setup::uninstall::remove_mod_from(&ours, kind),
+                yestplay_setup::uninstall::remove_mod(&documents).and_then(|()| match places::yestplay_documents() {
+                    Some(ours) => yestplay_setup::uninstall::remove_mod_from(&ours, kind),
                     None => Ok(()),
                 });
             if let Err(error) = removed {
@@ -766,7 +766,7 @@ pub async fn remove_data(keep: bool, app: AppHandle, store: State<'_, SetupStore
         let until = std::time::Instant::now() + REMOVE_RETRY_WINDOW;
         let kept = |path: &Path| {
             path.file_name().is_some_and(|name| {
-                name == COMPANION_BROWSER_DIR || (keep && (name == "maps" || name == westplay_host::customize::FOLDER))
+                name == COMPANION_BROWSER_DIR || (keep && (name == "maps" || name == yestplay_host::customize::FOLDER))
             })
         };
         let mut left = Vec::new();
@@ -775,7 +775,7 @@ pub async fn remove_data(keep: bool, app: AppHandle, store: State<'_, SetupStore
                 left.push(path);
             }
         }
-        let settings = if keep { config.join(westplay_setup::record::FILE_NAME) } else { config };
+        let settings = if keep { config.join(yestplay_setup::record::FILE_NAME) } else { config };
         if !remove_with_retries(&settings, until) {
             left.push(settings);
         }
@@ -816,15 +816,15 @@ pub fn leave_pc(keep: bool, app: AppHandle, store: State<SetupStore>) -> Result<
             .flatten()
             .map(|entry| entry.path())
             .filter(|path| {
-                path.file_name().is_none_or(|name| name != "maps" && name != westplay_host::customize::FOLDER)
+                path.file_name().is_none_or(|name| name != "maps" && name != yestplay_host::customize::FOLDER)
             })
-            .chain([config.join(westplay_setup::record::FILE_NAME)])
+            .chain([config.join(yestplay_setup::record::FILE_NAME)])
             .collect()
     } else {
         vec![data, config]
     };
     if let Some(documents) = places::documents() {
-        paths.push(documents.join("WestPlay"));
+        paths.push(documents.join("YestPlay"));
     }
     let uninstaller = beside_executable("uninstall.exe");
     spawn_after_exit_step(&paths, uninstaller.filter(|path| path.is_file()).as_deref())?;
@@ -859,8 +859,8 @@ fn build_after_exit_script(pid: u32, paths: &[PathBuf]) -> String {
     let list: Vec<String> = paths.iter().map(|path| ps_quote(path)).collect();
     [
         "$ErrorActionPreference = 'SilentlyContinue'".to_owned(),
-        format!("$westplay = Get-Process -Id {pid}"),
-        "if ($westplay) { $westplay.WaitForExit(60000) | Out-Null }".to_owned(),
+        format!("$yestplay = Get-Process -Id {pid}"),
+        "if ($yestplay) { $yestplay.WaitForExit(60000) | Out-Null }".to_owned(),
         format!("foreach ($path in @({})) {{", list.join(", ")),
         "  for ($try = 0; $try -lt 60 -and (Test-Path -LiteralPath $path); $try++) {".to_owned(),
         "    Remove-Item -LiteralPath $path -Recurse -Force".to_owned(),
@@ -926,7 +926,7 @@ mod tests {
     fn 隱藏步驟在程序結束後移除資料夾() {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let folder = std::env::temp_dir().join(format!("westplay-after-exit-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("yestplay-after-exit-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("inside")).unwrap();
         std::fs::write(folder.join("inside").join("file.txt"), "x").unwrap();
         let mut waiting = std::process::Command::new("ping")

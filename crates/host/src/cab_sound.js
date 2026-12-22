@@ -1,9 +1,9 @@
 // 駕駛室喇叭音效：供頁面聲音（YouTube 影片、Apple Music 音樂）經貨車自身的
-// 喇叭播放。在頁面自身腳本之前載入；頁面以 `window.westplayCabSound(media, say)`
+// 喇叭播放。在頁面自身腳本之前載入；頁面以 `window.yestplayCabSound(media, say)`
 // 建立一個（`media` 為目前聲音來源元素或無，`say` 為向主機回報頻譜的通道），
 // 再把主機告知的喇叭、司機頭部與鏡頭位置告訴它。在有喇叭可播（且有頭部可聽）、
 // 或有駕駛室牆壁要穿過之前，聲音維持頁面原樣。
-window.westplayCabSound = (media, say) => {
+window.yestplayCabSound = (media, say) => {
   // 貨車自身的喇叭：把聲音按車載音響方式分頻（每側高音喇叭負責高頻、
   // 門低音負責低音以上的其餘部分、低音單元負責兩側的低音），各自從其在
   // 駕駛室的位置播放，由司機頭部聆聽（瀏覽器的 HRTF 三維音效）。駕駛室座標

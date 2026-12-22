@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Karta',
     setup: 'Installation',
     about: 'Om',
-    support: 'Originalförfattare',
+    support: 'Stöd',
   },
   brand: {
     tagline: 'Ny väg in i hytten',
-    fork: 'Inofficiell GPL-fork byggd på WestPlay 2.4.1 · Ursprungliga upphovsrätts- och licensmeddelanden behållna',
+    fork: 'YestPlay är ett oberoende projekt av YUX2004.',
     reeferTitle: 'Kylstyrning, inbyggd',
     reeferText:
       'Kontrollera temperaturer och börvärden och styr ström, läge, avfrostning och förkylning direkt från Hem — inbyggt i hytten.',
@@ -257,7 +257,7 @@ export const words: CompanionWords = {
       map: 'En karta byggd från ditt spel, uppdaterad varje gång spelet eller dina kartmoddar ändras.',
       setup: 'Se var YestPlay är installerat, plus Installera om och Avinstallera när du behöver dem.',
       about: 'Versionsdetaljer och en kopierbar rapport för när något ser fel ut.',
-      support: 'Stötta den ursprungliga WestPlay-författaren, vars GPL-arbete YestPlay är byggd på.',
+      support: 'Stötta YestPlay och följ utvecklingen.',
     },
     finish: 'Klar',
   },
@@ -312,7 +312,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Vilken bild som helst fungerar. För att en bakgrund ska följa Ljust och Mörkt, behåll en mörk kopia bredvid den med .dark tillagt i namnet — harbour.jpg bredvid harbour.dark.jpg, till exempel. Att lägga till någon av dem tar in båda.',
     icons: 'Appikoner',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} av 8 ikoner',
     addFolder: 'Lägg till från mapp',
     addZip: 'Lägg till från .zip',
@@ -363,9 +363,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Stötta originalförfattaren',
-    sub: 'YestPlay är en inofficiell GPL-fork. Donationer via den här knappen går till den ursprungliga WestPlay-författaren på Kreosus, inte till YUX2004.',
-    button: 'Stötta WestPlay på Kreosus',
-    note: 'Kreosus öppnas i webbläsaren.',
+    title: 'Stötta YestPlay',
+    sub: 'YestPlay är ett oberoende projekt av YUX2004. Ditt stöd hjälper utvecklingen att fortsätta.',
+    button: 'Lär känna YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

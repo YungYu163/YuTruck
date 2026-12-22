@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde_json::json;
-use westplay_mapdata::archive::Archive;
-use westplay_mapdata::export::{self, ExportError, Options, Progress, Summary};
-use westplay_mapdata::files::{FileError, GameFiles, Mount};
-use westplay_mapdata::world::MapError;
+use yestplay_mapdata::archive::Archive;
+use yestplay_mapdata::export::{self, ExportError, Options, Progress, Summary};
+use yestplay_mapdata::files::{FileError, GameFiles, Mount};
+use yestplay_mapdata::world::MapError;
 
 use crate::game::{self, Game};
 use crate::profiles::{Mod, Profile};
@@ -265,7 +265,7 @@ fn export_options(
         dlc_guards: (game.kind == game::Kind::Ats)
             .then(|| std::fs::read(game.dir.join(game.kind.executable())).ok())
             .flatten()
-            .and_then(|exe| westplay_mapdata::dlc::read_guards(&exe)),
+            .and_then(|exe| yestplay_mapdata::dlc::read_guards(&exe)),
         left_out: None,
         water_held: false,
     }
@@ -403,7 +403,7 @@ mod tests {
     fn mounts_the_mod_managers_top_over_those_below() {
         // 兩個模組帶同一檔案；檔案由模組管理器底部列到頂部，
         // 頂部者應覆蓋下方者。
-        let root = std::env::temp_dir().join(format!("westplay-mount-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-mount-{}", std::process::id()));
         let with_city = |name: &str| {
             let dir = root.join(name);
             std::fs::create_dir_all(dir.join("def")).unwrap();
@@ -425,7 +425,7 @@ mod tests {
     /// 資料夾模組深處的檔案改變（先大小、後時間），印記都要跟著變。
     #[test]
     fn a_folder_mods_stamp_changes_with_a_file_deep_in_it() {
-        let dir = std::env::temp_dir().join(format!("westplay-stamp-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-stamp-{}", std::process::id()));
         let deep = dir.join("map").join("europe");
         std::fs::create_dir_all(&deep).unwrap();
         std::fs::write(deep.join("sec+0000+0000.base"), b"12345").unwrap();
@@ -444,7 +444,7 @@ mod tests {
 
     #[test]
     fn the_mods_left_out_are_the_manifests_or_an_older_maps_file() {
-        let dir = std::env::temp_dir().join(format!("westplay-left-out-read-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-left-out-read-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let left = vec![LeftOut { name: "broken".into(), error: "a damaged archive".into() }];
         let write = |name: &str, value: serde_json::Value| std::fs::write(dir.join(name), value.to_string()).unwrap();
@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn a_mod_that_cant_be_read_is_named_and_left_out() {
         // 一個完好模組，加一個封存損壞的「模組」。
-        let root = std::env::temp_dir().join(format!("westplay-left-out-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-left-out-{}", std::process::id()));
         let good = root.join("good");
         std::fs::create_dir_all(good.join("def")).unwrap();
         std::fs::write(good.join("def").join("city.sii"), b"good").unwrap();
@@ -523,7 +523,7 @@ mod tests {
         assert_eq!(source["mods"].as_array().unwrap().len(), 1);
         assert_eq!(source["game"], "1.61.1.9");
         // 資料夾沒有地圖，或是別人的：要建。
-        let dir = std::env::temp_dir().join(format!("westplay-map-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-map-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(needs_building(&dir, &source));
         std::fs::write(dir.join("map.json"), json!({ "source": source }).to_string()).unwrap();
@@ -561,7 +561,7 @@ mod tests {
 
         let profile = make_profile("europe", vec![make_mod("sud", &["europe"], true)]);
         let source = source(&make_game(), &profile, Some("en_us"));
-        let dir = std::env::temp_dir().join(format!("westplay-map-left-out-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-map-left-out-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let built_by = |builder: u32| {
             let mut built = source.clone();
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn stamp_and_left_out_of_missing_paths_are_empty() {
-        let missing = std::env::temp_dir().join(format!("westplay-map-missing-{}", std::process::id()));
+        let missing = std::env::temp_dir().join(format!("yestplay-map-missing-{}", std::process::id()));
         assert_eq!(file_stamp(&missing), (0, 0));
         assert!(left_out(&missing).is_empty());
     }

@@ -1,4 +1,4 @@
-//! 遊戲外掛程式（ETS2／ATS 內的 `westplay.dll`）與 YestPlay 應用程式之間的共享協議。
+//! 遊戲外掛程式（ETS2／ATS 內的 `yestplay.dll`）與 YestPlay 應用程式之間的共享協議。
 //!
 //! 兩條通道分工如下：
 //! - 畫面幀經一張由應用程式建立、外掛程式按名稱開啟的共享 D3D11 紋理傳遞
@@ -32,13 +32,13 @@ use windows::core::HSTRING;
 /// （橋的佈局以先開啟它的一方為準；另一版本的橋只要仍被遊戲或應用程式
 /// 持有，佈局便一直不變）。另有 [`BridgeMapping::matches`] 作第二重把關。
 pub fn bridge_name() -> String {
-    format!("Local\\WestPlay.Bridge.v{BRIDGE_VERSION}")
+    format!("Local\\YestPlay.Bridge.v{BRIDGE_VERSION}")
 }
 pub const BRIDGE_MAGIC: u32 = u32::from_le_bytes(*b"WPB7");
 pub const BRIDGE_VERSION: u32 = 29;
 
 /// 應用程式畫面幀的尺寸，亦是 mod 內螢幕紋理的基準尺寸
-/// （`westplay_setup::game_mod` 以此建置）。
+/// （`yestplay_setup::game_mod` 以此建置）。
 pub const SCREEN_WIDTH: u32 = 1280;
 pub const SCREEN_HEIGHT: u32 = 720;
 
@@ -286,17 +286,17 @@ pub fn screen_layout_for_texture(width: u32, height: u32) -> Option<usize> {
 // ---------------------------------------------------------------------------
 
 /// YestPlay 為遊戲 `game_id`（SDK 的：`eut2`、`ats`）準備的螢幕 mod，
-/// 放在 Documents 內 WestPlay 自家資料夾，由外掛程式掛載進該遊戲：
+/// 放在 Documents 內 YestPlay 自家資料夾，由外掛程式掛載進該遊戲：
 /// 每個遊戲一份，由其檔案建置（ETS2 的沿用 ATS 之前的名字）。
 pub fn mod_file(game_id: &str) -> &'static str {
     if game_id == "ats" {
-        "westplay_ats.scs"
+        "yestplay_ats.scs"
     } else {
-        "westplay.scs"
+        "yestplay.scs"
     }
 }
 
-/// WestPlay 自家資料夾中、與遊戲 `game_id` 的 mod（[`mod_file`]）並排的
+/// YestPlay 自家資料夾中、與遊戲 `game_id` 的 mod（[`mod_file`]）並排的
 /// 檔案，列出平板在該遊戲中不顯示任何東西的車輛（2026-10-26：平板是
 /// 任何車輛儀表板套裝都接受的掛件，因此在不應顯示之處留白）：其 id 的
 /// 雜湊（[`cityhash::city_hash64`]），每行一個十六進位數。由 setup 連同
@@ -458,7 +458,7 @@ pub const FRAME_KEY: u64 = 0;
 
 /// 共享畫面紋理的名稱。應用程式重建紋理時，世代隨之改變。
 pub fn frame_texture_name(generation: u32) -> String {
-    format!("Local\\WestPlay.Frame.v8.{generation}")
+    format!("Local\\YestPlay.Frame.v8.{generation}")
 }
 
 // ---------------------------------------------------------------------------
@@ -1185,9 +1185,9 @@ mod tests {
     #[test]
     fn each_game_has_its_own_mod_and_tablet_list() {
         // ETS2 的沿用 ATS 之前的名字：之前作的 setup 保留其檔案。
-        assert_eq!(super::mod_file("eut2"), "westplay.scs");
+        assert_eq!(super::mod_file("eut2"), "yestplay.scs");
         assert_eq!(super::tablet_apart_file("eut2"), "tablet_apart.txt");
-        assert_eq!(super::mod_file("ats"), "westplay_ats.scs");
+        assert_eq!(super::mod_file("ats"), "yestplay_ats.scs");
         assert_eq!(super::tablet_apart_file("ats"), "tablet_apart_ats.txt");
     }
 
@@ -1210,7 +1210,7 @@ mod tests {
 
     #[test]
     fn the_bridges_name_carries_its_version() {
-        assert_eq!(super::bridge_name(), format!("Local\\WestPlay.Bridge.v{}", super::BRIDGE_VERSION));
+        assert_eq!(super::bridge_name(), format!("Local\\YestPlay.Bridge.v{}", super::BRIDGE_VERSION));
     }
 
     use super::*;
@@ -1374,7 +1374,7 @@ mod tests {
     }
 
     #[test]
-    fn the_stock_screen_is_westplays_only_in_the_scania_s_and_r() {
+    fn the_stock_screen_is_yestplays_only_in_the_scania_s_and_r() {
         let layout = |id: &str| screen_layouts().iter().position(|layout| layout.id == id).unwrap();
         let generic = layout("generic");
         assert!(screen_supported(generic, "vehicle.scania.s_2016"));
@@ -1391,7 +1391,7 @@ mod tests {
     }
 
     #[test]
-    fn the_tablet_is_westplays_in_every_truck() {
+    fn the_tablet_is_yestplays_in_every_truck() {
         let tablet = tablet_layout();
         // 它最初放置之處（其紋理 1280 x 727，外掛程式憑此認識它）；其後新增的
         // 佈局排在它之後，故它與它之前的佈局保持其紋理尺寸。
@@ -1406,7 +1406,7 @@ mod tests {
     }
 
     #[test]
-    fn the_games_toy_gps_is_westplays_only_on_the_oyuncuyusbis_coaches_gps_parts() {
+    fn the_games_toy_gps_is_yestplays_only_on_the_oyuncuyusbis_coaches_gps_parts() {
         let gps = screen_layouts().iter().position(|layout| layout.id == "ob-gps").unwrap();
         assert_eq!(screen_layouts()[gps].gps_scripts, ["ui/dashboard/gps.dlc_toys.sii"]);
         for truck in ["vehicle.setra516hd", "t16shd", "vehicle.setradt531", "vehicle.manlions"] {

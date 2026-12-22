@@ -3,8 +3,8 @@ import { diagnosticReport, redactPrivatePaths } from './diagnostics'
 
 describe('diagnostics report', () => {
   it('redacts the Windows account folder', () => {
-    expect(redactPrivatePaths(String.raw`C:\Users\ricky\Documents\WestPlay\logs\app.log`)).toBe(
-      String.raw`%USERPROFILE%\Documents\WestPlay\logs\app.log`,
+    expect(redactPrivatePaths(String.raw`C:\Users\ricky\Documents\YestPlay\logs\app.log`)).toBe(
+      String.raw`%USERPROFILE%\Documents\YestPlay\logs\app.log`,
     )
   })
 
@@ -24,7 +24,7 @@ describe('diagnostics report', () => {
         },
       ],
       settings: null,
-      appLog: String.raw`C:\Users\ricky\Documents\WestPlay\logs\app.log`,
+      appLog: String.raw`C:\Users\ricky\Documents\YestPlay\logs\app.log`,
       userAgent: 'Windows test',
       now: new Date('2026-12-17T12:00:00Z'),
       errors: [{ at: '2026-12-17T11:59:00Z', message: 'Error: page failed' }],

@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Térkép',
     setup: 'Beállítás',
     about: 'Névjegy',
-    support: 'Eredeti szerző',
+    support: 'Támogatás',
   },
   brand: {
     tagline: 'Új út a fülkébe',
-    fork: 'Nem hivatalos GPL-fork a WestPlay 2.4.1 alapján · Az eredeti szerzői jogi és licencértesítések megőrizve',
+    fork: 'A YestPlay YUX2004 független projektje.',
     reeferTitle: 'Hűtővezérlés, beépítve',
     reeferText:
       'Ellenőrizze a hőmérsékleteket és alapértékeket, és kezelje a tápellátást, üzemmódot, leolvasztást és előhűtést közvetlenül a Kezdőlapról — a fülkébe építve.',
@@ -257,7 +257,7 @@ export const words: CompanionWords = {
       map: 'Játékából felépített térkép, frissítve valahányszor a játék vagy térképmodjai változnak.',
       setup: 'Nézze meg, hová van telepítve a YestPlay, plusz Újratelepítés és Eltávolítás szükség esetén.',
       about: 'Verziórészletek és másolható jelentés, amikor valami hibásnak tűnik.',
-      support: 'Támogassa az eredeti WestPlay-szerzőt, akinek GPL-munkájára a YestPlay épül.',
+      support: 'Támogassa a YestPlayt, és kövesse a fejlesztését.',
     },
     finish: 'Kész',
   },
@@ -312,7 +312,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Bármely kép működik. Ahhoz, hogy egy háttérkép kövesse a Világost és Sötétet, tartson sötét másolatot mellette .dark hozzáadásával a névhez — például harbour.jpg a harbour.dark.jpg mellett. Bármelyik hozzáadása mindkettőt behozza.',
     icons: 'Alkalmazásikonok',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} / 8 ikon',
     addFolder: 'Hozzáadás mappából',
     addZip: 'Hozzáadás .zip fájlból',
@@ -363,9 +363,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Az eredeti szerző támogatása',
-    sub: 'A YestPlay nem hivatalos GPL-fork. Az ezen a gombon keresztüli adományok az eredeti WestPlay-szerzőhöz mennek a Kreosuson, nem YUX2004-hez.',
-    button: 'WestPlay támogatása a Kreosuson',
-    note: 'A Kreosus megnyílik a böngészőjében.',
+    title: 'A YestPlay támogatása',
+    sub: 'A YestPlay YUX2004 független projektje. Az Ön támogatása segít folytatni a fejlesztést.',
+    button: 'Ismerje meg a YestPlayt',
+    note: 'YestPlay by YUX2004.',
   },
 }

@@ -115,7 +115,7 @@ fn press_amount(pressed: bool) -> f32 {
 
 /// 頁面在幀上的位置：左與上（幀像素），以及它向下被壓的程度（每頁面像素
 /// 佔多少幀行）：整幀、排版較高被壓、或巴士 Gps 部分的玻璃
-/// （`westplay_shared::page_place`）。
+/// （`yestplay_shared::page_place`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placement {
     pub left: f32,
@@ -625,7 +625,7 @@ mod tests {
         // 整幀，排版 1280 x 793（壓成 720 / 793）：直落，壓縮。
         let whole = Placement { left: 0.0, top: 0.0, squeeze: 720.0 / 793.0 };
         assert_eq!(whole.frame_point(100.0, 793.0), (100.0, 720.0));
-        // Oyuncuyusbis 的平板玻璃（`westplay_shared::page_place`）：頁面角落在幀上 (27, 15)，
+        // Oyuncuyusbis 的平板玻璃（`yestplay_shared::page_place`）：頁面角落在幀上 (27, 15)，
         // 其 744 行壓在 690 行上。
         let tablet = Placement { left: 27.0, top: 15.0, squeeze: 690.0 / 744.0 };
         assert_eq!(tablet.frame_point(0.0, 0.0), (27.0, 15.0));
@@ -645,8 +645,8 @@ mod tests {
     }
 
     /// 真正的繪製，在這部電腦的 GPU 上：游標在暗半邊與光半邊、靜止、按下轉暗，
-    /// 頁面如高頁面般被壓；像素讀回並存成圖片（WESTPLAY_CURSOR_PNG，否則
-    /// 暫存資料夾的 westplay-cursor.png）供查看。
+    /// 頁面如高頁面般被壓；像素讀回並存成圖片（YESTPLAY_CURSOR_PNG，否則
+    /// 暫存資料夾的 yestplay-cursor.png）供查看。
     #[test]
     #[ignore = "draws on the GPU"]
     fn draws_as_the_pages_cursor_looked() {
@@ -720,9 +720,9 @@ mod tests {
             gpu.context.Unmap(&staging, 0);
         }
         let grey = |x: u32, y: u32| read[((y * width + x) * 4) as usize];
-        let path = std::env::var_os("WESTPLAY_CURSOR_PNG")
+        let path = std::env::var_os("YESTPLAY_CURSOR_PNG")
             .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| std::env::temp_dir().join("westplay-cursor.png"));
+            .unwrap_or_else(|| std::env::temp_dir().join("yestplay-cursor.png"));
         let rgba: Vec<u8> = read.chunks(4).flat_map(|p| [p[2], p[1], p[0], 255]).collect();
         image::save_buffer(&path, &rgba, width, height, image::ColorType::Rgba8).unwrap();
         println!("saved {}", path.display());

@@ -45,7 +45,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
-use westplay_shared::{BridgeMapping, JobInfo, Keybind, Telemetry, TruckInfo, screen_layouts};
+use yestplay_shared::{BridgeMapping, JobInfo, Keybind, Telemetry, TruckInfo, screen_layouts};
 use windows::Win32::Foundation::LUID;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, TranslateMessage};
@@ -57,11 +57,11 @@ use pointer::Pointer;
 use route::{RouteUpdate, RouteWatch};
 use settings::SharedSettings;
 use webview::{OffscreenWebView, Stage};
-use westplay_mapdata::junctions::Turn;
+use yestplay_mapdata::junctions::Turn;
 
 pub use webview::{Error, wait_for_browsers};
 
-pub use westplay_shared::{SCREEN_HEIGHT, SCREEN_WIDTH};
+pub use yestplay_shared::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 pub const TEST_PAGE: &str = include_str!("test_page.html");
 
@@ -88,12 +88,12 @@ pub struct Status {
     pub frames_per_second: u64,
     pub dropped_total: u64,
     pub game_connected: bool,
-    pub game: Option<westplay_setup::game::Kind>,
+    pub game: Option<yestplay_setup::game::Kind>,
     pub screen_drawing: bool,
     pub truck_supported: Option<bool>,
     pub coach_speakers: Option<u32>,
     pub game_elevated: bool,
-    pub westplay_open: Option<bool>,
+    pub yestplay_open: Option<bool>,
     pub youtube_signed_in: Option<bool>,
     pub youtube_signing_in: bool,
     pub spotify_signed_in: Option<bool>,
@@ -235,8 +235,8 @@ fn open_cabin_page(cab_view: &OffscreenWebView, content: &Content) -> Result<(),
         Content::Url(url) => Ok(cab_view.navigate(url)?),
         Content::Html(html) => Ok(cab_view.navigate_to_string(html)?),
         Content::Folder { root, page } => {
-            cab_view.map_folder("westplay.cabin", root)?;
-            Ok(cab_view.navigate(&format!("https://westplay.cabin/{page}"))?)
+            cab_view.map_folder("yestplay.cabin", root)?;
+            Ok(cab_view.navigate(&format!("https://yestplay.cabin/{page}"))?)
         }
     }
 }
@@ -245,7 +245,7 @@ fn meter_host(content: &Content) -> String {
     match content {
         Content::Url(url) => performance::host_of(url).unwrap_or_default(),
         Content::Html(_) => String::new(),
-        Content::Folder { .. } => "westplay.cabin".to_string(),
+        Content::Folder { .. } => "yestplay.cabin".to_string(),
     }
 }
 
@@ -256,7 +256,7 @@ fn expose_folder(cab_view: &OffscreenWebView, host_name: &str, folder: &std::pat
 
 fn flush_cursor(
     frame_pipe: Option<&Pipeline>,
-    page_box: &westplay_shared::PagePlace,
+    page_box: &yestplay_shared::PagePlace,
     cursor_art: &mut cursor::Cursor,
     cursor_on_light: &mut Option<bool>,
     cab_view: &OffscreenWebView,
@@ -383,14 +383,14 @@ fn forward_keybinds<const N: usize>(
 fn forward_typing(
     game_bridge: &BridgeMapping,
     cab_view: &OffscreenWebView,
-    typing_seen: &mut Option<westplay_shared::TypingState>,
+    typing_seen: &mut Option<yestplay_shared::TypingState>,
 ) {
     let typing_block = &game_bridge.bridge().typing;
     let typed: Vec<u32> = std::iter::from_fn(|| typing_block.keys.pop()).collect();
     if let Some(msg_text) = typing::typed_message(&typed, typing::clipboard_text) {
         send_page(cab_view, &msg_text);
     }
-    let state_now = westplay_shared::TypingState::from_code(typing_block.state.load(Ordering::Acquire));
+    let state_now = yestplay_shared::TypingState::from_code(typing_block.state.load(Ordering::Acquire));
     if *typing_seen != Some(state_now) {
         *typing_seen = Some(state_now);
         send_page(cab_view, &typing::state_message(state_now));
@@ -450,10 +450,10 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
 
     // 地圖與自訂素材資料夾經虛擬主機提供給頁面。
     let maps_folder = host_cfg.data_dir.join("maps");
-    expose_folder(&cab_view, "westplay.maps", &maps_folder)?;
+    expose_folder(&cab_view, "yestplay.maps", &maps_folder)?;
 
     let custom_folder = host_cfg.data_dir.join(customize::FOLDER);
-    expose_folder(&cab_view, "westplay.customize", &custom_folder)?;
+    expose_folder(&cab_view, "yestplay.customize", &custom_folder)?;
     let (custom_tx, custom_rx) = std::sync::mpsc::channel::<String>();
     let mut custom_version_sent: Option<u64> = None;
     let mut custom_cached: Option<String> = None;
@@ -496,7 +496,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
 
     let mut light_level = 1.0;
 
-    let mut page_box = westplay_shared::PagePlace {
+    let mut page_box = yestplay_shared::PagePlace {
         left: 0,
         top: 0,
         width: host_cfg.width,
@@ -535,7 +535,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
     let mut under_tmp = false;
     let mut tmp_checked_at = Instant::now() - TRUCKERSMP_CHECK_EVERY;
 
-    let mut tmp_game: Option<westplay_setup::game::Kind> = None;
+    let mut tmp_game: Option<yestplay_setup::game::Kind> = None;
 
     let mut route_requests = route_change::RouteChanges::default();
 
@@ -548,7 +548,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
     let mut kept_vias: Vec<u64> = Vec::new();
     let mut stops_cached: Option<String> = None;
 
-    let mut typing_seen: Option<westplay_shared::TypingState> = None;
+    let mut typing_seen: Option<yestplay_shared::TypingState> = None;
 
     let mut yt_player: Option<youtube::YouTube> = None;
 
@@ -636,7 +636,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
 
         host_block.screen_enabled.store(1, Ordering::Release);
         if let Some(open) = host_cfg.open_request.take() {
-            send_page(&cab_view, &westplay_message(open));
+            send_page(&cab_view, &yestplay_message(open));
         }
 
         handle_account_requests(&host_cfg, &stage, &mut yt_player, &mut ytm_player, &mut sp_player, &mut am_player);
@@ -675,7 +675,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
                 tmp_checked_at = Instant::now();
                 has_module(pid, TRUCKERSMP_MODULES)
             };
-            let game_kind = westplay_setup::game::Kind::of_bridge(game_bridge.bridge().plugin.game.load(Ordering::Relaxed));
+            let game_kind = yestplay_setup::game::Kind::of_bridge(game_bridge.bridge().plugin.game.load(Ordering::Relaxed));
             if under_truckersmp != under_tmp || (under_tmp && game_kind != tmp_game) {
                 if under_truckersmp != under_tmp {
                     log!("TruckersMP: {}", if under_truckersmp { "the game runs under it" } else { "not running" });
@@ -744,13 +744,13 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
                 }
                 health.game = health
                     .game_connected
-                    .then(|| westplay_setup::game::Kind::of_bridge(plugin_block.game.load(Ordering::Relaxed)))
+                    .then(|| yestplay_setup::game::Kind::of_bridge(plugin_block.game.load(Ordering::Relaxed)))
                     .flatten();
                 health.screen_drawing = health.game_connected && screen_frame != 0 && screen_age < 120;
                 health.truck_supported = match plugin_block.truck_supported.load(Ordering::Relaxed) {
                     _ if !health.game_connected => None,
-                    westplay_shared::TRUCK_SUPPORTED => Some(true),
-                    westplay_shared::TRUCK_UNSUPPORTED => Some(false),
+                    yestplay_shared::TRUCK_SUPPORTED => Some(true),
+                    yestplay_shared::TRUCK_UNSUPPORTED => Some(false),
                     _ => None,
                 };
                 health.coach_speakers = coach_speaker_sets
@@ -810,7 +810,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
 
         // 指標與按鍵先行，其後是路線、地圖與存檔更新。
         let plugin_block = &game_bridge.bridge().plugin;
-        let covered = westplay_shared::parking_camera_shown(
+        let covered = yestplay_shared::parking_camera_shown(
             plugin_block.parking_frame.load(Ordering::Acquire),
             plugin_block.heartbeat.load(Ordering::Acquire),
         );
@@ -940,9 +940,9 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
                         send_page(&cab_view, msg_text);
                     }
                 }
-                Some(PageMessage::Westplay { open }) => {
-                    if health.westplay_open != Some(open) {
-                        health.westplay_open = Some(open);
+                Some(PageMessage::Yestplay { open }) => {
+                    if health.yestplay_open != Some(open) {
+                        health.yestplay_open = Some(open);
                         report_health(&mut host_cfg, &health);
                     }
                 }
@@ -1075,7 +1075,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
                             let _ = route_requests.ask(
                                 block,
                                 id | FOLLOWING,
-                                westplay_shared::RouteAction::Follow,
+                                yestplay_shared::RouteAction::Follow,
                                 end,
                                 &[],
                                 Instant::now(),
@@ -1149,7 +1149,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
                             let _ = route_requests.ask(
                                 block,
                                 follow.id | FOLLOWING,
-                                westplay_shared::RouteAction::Follow,
+                                yestplay_shared::RouteAction::Follow,
                                 end,
                                 &[],
                                 Instant::now(),
@@ -1190,7 +1190,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
                         let _ = route_requests.ask(
                             block,
                             follow.id | FOLLOWING,
-                            westplay_shared::RouteAction::Follow,
+                            yestplay_shared::RouteAction::Follow,
                             end,
                             vias,
                             Instant::now(),
@@ -1699,7 +1699,7 @@ unsafe impl Send for Instance {}
 
 impl Instance {
     pub fn claim() -> Option<Self> {
-        Self::claim_named(windows::core::w!(r"Local\WestPlay.Instance"))
+        Self::claim_named(windows::core::w!(r"Local\YestPlay.Instance"))
     }
 
     fn claim_named(mutex_name: windows::core::PCWSTR) -> Option<Self> {
@@ -1742,6 +1742,21 @@ pub fn tell_already_running() {
             MB_OK | MB_ICONINFORMATION,
         );
     }
+}
+
+/// 以訊息框通知玩家官網已有新版本，詢問是否前往下載；回傳玩家是否選「是」。
+pub fn ask_update(version: &str, notes: Option<&str>) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONINFORMATION, MB_YESNO, MessageBoxW};
+    let mut text = format!(
+        "YestPlay 有新版本 {version}。\n是否前往官網下載更新？\n\nA new version of YestPlay ({version}) is available.\nOpen the download page now?"
+    );
+    if let Some(notes) = notes {
+        text.push_str("\n\n");
+        text.push_str(notes);
+    }
+    let text = windows::core::HSTRING::from(text.as_str());
+    // 安全：訊息文字為存活至呼叫結束的寬字串，無擁有者視窗。
+    unsafe { MessageBoxW(None, &text, windows::core::w!("YestPlay"), MB_YESNO | MB_ICONINFORMATION) == IDYES }
 }
 
 // ---- 遊戲程序探測 ----
@@ -1934,7 +1949,7 @@ fn build_pipeline(
 fn place_page(
     layout_id: u32,
     truck: Option<&TruckInfo>,
-    current_box: &mut westplay_shared::PagePlace,
+    current_box: &mut yestplay_shared::PagePlace,
     stage: &Stage,
     cab_view: &OffscreenWebView,
     pointer_tracker: &mut Pointer,
@@ -1946,12 +1961,12 @@ fn place_page(
         Some(info) => info.id.as_str(),
         None => "",
     };
-    let place = westplay_shared::page_place(index, truck_id);
+    let place = yestplay_shared::page_place(index, truck_id);
     if place == *current_box {
         return;
     }
     *current_box = place;
-    let westplay_shared::PagePlace { left, top, width, rows, height } = place;
+    let yestplay_shared::PagePlace { left, top, width, rows, height } = place;
     log!("the page laid out {width}x{height}, shown in the frame's {width}x{rows} from ({left}, {top})");
     let _ = stage.set_page_place(place);
     let _ = cab_view.place(0.0, 0.0, width, height);
@@ -2106,7 +2121,7 @@ enum PageMessage {
     Ready,
     Startup { stage: String },
     Guidance { line: String },
-    Westplay { open: bool },
+    Yestplay { open: bool },
     Wallpaper { id: String },
     TruckStrip { strip: settings::TruckStrip },
     Equalizer {
@@ -2148,7 +2163,7 @@ enum PageRouteAction {
     End,
 }
 
-impl From<PageRouteAction> for westplay_shared::RouteAction {
+impl From<PageRouteAction> for yestplay_shared::RouteAction {
     fn from(requested: PageRouteAction) -> Self {
         match requested {
             PageRouteAction::AddStop => Self::AddStop,
@@ -2167,8 +2182,8 @@ fn parse_page_message(raw: &str) -> Option<PageMessage> {
 
 // ---- 寄往頁面的訊息 ----
 
-fn westplay_message(should_open: bool) -> String {
-    json_text(serde_json::json!({ "type": "westplay", "open": should_open }))
+fn yestplay_message(should_open: bool) -> String {
+    json_text(serde_json::json!({ "type": "yestplay", "open": should_open }))
 }
 
 fn followed_message(id: u32, is_following: bool, reply: &str) -> String {
@@ -2187,13 +2202,13 @@ fn game_shown_message(window_visible: bool) -> String {
     json_text(serde_json::json!({ "type": "gameShown", "shown": window_visible }))
 }
 
-fn truckersmp_message(enabled: bool, kind: Option<westplay_setup::game::Kind>) -> String {
+fn truckersmp_message(enabled: bool, kind: Option<yestplay_setup::game::Kind>) -> String {
     json_text(serde_json::json!({ "type": "truckersmp", "on": enabled, "game": kind }))
 }
 
 const NEARBY_POST_EVERY: Duration = Duration::from_millis(33);
 
-fn nearby_message(snapshot: Option<&westplay_shared::Nearby>) -> String {
+fn nearby_message(snapshot: Option<&yestplay_shared::Nearby>) -> String {
     match snapshot {
         None => json_text(serde_json::json!({ "type": "nearby", "server": null, "local": null, "players": [] })),
         Some(snapshot) => {
@@ -2484,10 +2499,10 @@ mod tests {
             Some(PageMessage::Startup { stage: "power splash".into() })
         );
         assert_eq!(
-            parse_page_message(r#"{"type":"westplay","open":false}"#),
-            Some(PageMessage::Westplay { open: false })
+            parse_page_message(r#"{"type":"yestplay","open":false}"#),
+            Some(PageMessage::Yestplay { open: false })
         );
-        assert_eq!(parse_page_message(r#"{"type":"westplay"}"#), None);
+        assert_eq!(parse_page_message(r#"{"type":"yestplay"}"#), None);
         assert_eq!(
             parse_page_message(r#"{"type":"brightness","level":0.4}"#),
             Some(PageMessage::Brightness { level: 0.4 })
@@ -2553,7 +2568,7 @@ mod tests {
 
     #[test]
     fn 同一工作階段只容許一個實例 () {
-        let name = windows::core::w!(r"Local\WestPlay.Instance.Test");
+        let name = windows::core::w!(r"Local\YestPlay.Instance.Test");
         let first = super::Instance::claim_named(name).expect("the first claims it");
         assert!(super::Instance::claim_named(name).is_none(), "a second must not");
         drop(first);
@@ -2562,7 +2577,7 @@ mod tests {
 
     #[test]
     fn 向頁面報告周邊玩家 () {
-        use westplay_shared::{Nearby, NearbyPlayer};
+        use yestplay_shared::{Nearby, NearbyPlayer};
         let mut nearby = Nearby { frame: 9, server: 4, local: 113, count: 1, ..Nearby::default() };
         nearby.players[0] = NearbyPlayer { id: 7, heading: 0.25, x: -6175.5, z: 2139.0 };
         assert_eq!(
@@ -2620,7 +2635,7 @@ mod tests {
         assert_eq!(request.take(), None);
         request.request(false);
         assert_eq!(request.take(), Some(false));
-        assert_eq!(super::westplay_message(true), r#"{"open":true,"type":"westplay"}"#);
+        assert_eq!(super::yestplay_message(true), r#"{"open":true,"type":"yestplay"}"#);
     }
 
     #[test]
@@ -2651,11 +2666,11 @@ mod tests {
 
     #[test]
     fn 向伴隨視窗報告車機開關狀態 () {
-        let health = super::Status { westplay_open: Some(false), ..Default::default() };
+        let health = super::Status { yestplay_open: Some(false), ..Default::default() };
         let json = serde_json::to_value(&health).unwrap();
-        assert_eq!(json["westplayOpen"], serde_json::json!(false));
+        assert_eq!(json["yestplayOpen"], serde_json::json!(false));
         let unknown = serde_json::to_value(super::Status::default()).unwrap();
-        assert_eq!(unknown["westplayOpen"], serde_json::Value::Null);
+        assert_eq!(unknown["yestplayOpen"], serde_json::Value::Null);
     }
 
     #[test]
@@ -2728,7 +2743,7 @@ mod tests {
     #[test]
     fn 玩家存檔訊息列出車庫與受阻地圖 () {
         let player_ref = crate::player::Player {
-            garages: westplay_mapdata::save::Garages {
+            garages: yestplay_mapdata::save::Garages {
                 owned: ["calais".to_owned(), "dover".to_owned()].into(),
                 headquarters: Some("calais".into()),
             },
@@ -2751,7 +2766,7 @@ mod tests {
     #[test]
     fn 路線訊息帶有節點與進度 () {
         use crate::route::{RouteNode, RouteUpdate};
-        use westplay_mapdata::junctions::{Maneuver, Turn};
+        use yestplay_mapdata::junctions::{Maneuver, Turn};
         let node = RouteNode { position: [1.0, 2.0], height: 3.0, forward: [0.0, -1.0], uid: 7, distance_left: 1500.0 };
         assert_eq!(
             super::route_message_for(&RouteUpdate::Route { id: 5, nodes: vec![node], waypoints: vec![] }),
@@ -2776,7 +2791,7 @@ mod tests {
     #[test]
     fn 候選路線帶有繪製所需資料 () {
         use crate::route::{OfferedWays, RouteUpdate};
-        use westplay_mapdata::junctions::{Junction, Ways};
+        use yestplay_mapdata::junctions::{Junction, Ways};
         let junction = Junction { span: 0, path: vec![[1.0, 2.0], [3.0, 4.0]], maneuver: None };
         let ways = Ways { junctions: vec![junction], shifts: vec![(1, 6.504)], forward: vec![[0.0, -1.0], [1.0, 0.0]] };
         let route = OfferedWays { nodes: vec![[1.0, 2.0], [3.0, 4.0]], ways };
@@ -2811,7 +2826,7 @@ mod tests {
         assert_eq!(super::cursor_message(false), r#"{"host":false,"type":"cursor"}"#);
         assert_eq!(super::game_message(true), r#"{"running":true,"type":"game"}"#);
         assert_eq!(super::game_shown_message(false), r#"{"shown":false,"type":"gameShown"}"#);
-        assert_eq!(super::westplay_message(false), r#"{"open":false,"type":"westplay"}"#);
+        assert_eq!(super::yestplay_message(false), r#"{"open":false,"type":"yestplay"}"#);
         assert_eq!(
             super::followed_message(4, true, "done"),
             r#"{"answer":"done","follows":true,"id":4,"type":"followed"}"#
@@ -2824,7 +2839,7 @@ mod tests {
 
     #[test]
     fn 按鍵訊息分清按下與長按 () {
-        use westplay_shared::Keybind;
+        use yestplay_shared::Keybind;
         assert_eq!(super::keybind_message(Keybind::VolumeUp, false), r#"{"action":"volumeUp","type":"keybind"}"#);
         assert_eq!(super::keybind_message(Keybind::VolumeUp, true), r#"{"action":"nextTrack","type":"keybind"}"#);
         assert_eq!(
@@ -2867,11 +2882,11 @@ mod tests {
     fn 頁面路線動作轉換對應 () {
         use super::PageRouteAction;
         assert!(matches!(
-            westplay_shared::RouteAction::from(PageRouteAction::AddStop),
-            westplay_shared::RouteAction::AddStop
+            yestplay_shared::RouteAction::from(PageRouteAction::AddStop),
+            yestplay_shared::RouteAction::AddStop
         ));
-        assert!(matches!(westplay_shared::RouteAction::from(PageRouteAction::Go), westplay_shared::RouteAction::Go));
-        assert!(matches!(westplay_shared::RouteAction::from(PageRouteAction::End), westplay_shared::RouteAction::End));
+        assert!(matches!(yestplay_shared::RouteAction::from(PageRouteAction::Go), yestplay_shared::RouteAction::Go));
+        assert!(matches!(yestplay_shared::RouteAction::from(PageRouteAction::End), yestplay_shared::RouteAction::End));
         assert_eq!(
             parse_page_message(r#"{"type":"follow","id":9,"index":2}"#),
             Some(PageMessage::Follow { id: 9, index: 2 })

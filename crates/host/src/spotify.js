@@ -138,7 +138,7 @@
     return responsePromise
   }
 
-  const XHR_MARK = Symbol('westplay')
+  const XHR_MARK = Symbol('yestplay')
   const nativeOpen = XMLHttpRequest.prototype.open
   const nativeSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader
   const nativeSend = XMLHttpRequest.prototype.send
@@ -1217,7 +1217,7 @@
     return nativeSetMediaKeys.apply(this, args)
   }
   addEventListener('playing', (playingEvent) => trackNode(playingEvent.target), true)
-  const cabAudio = window.westplayCabSound?.(() => currentNode() ?? document.querySelector('audio, video'), sendHost)
+  const cabAudio = window.yestplayCabSound?.(() => currentNode() ?? document.querySelector('audio, video'), sendHost)
   // 喇叭處理結果每種情況只回報一次，供主機日誌：元素已找到並經喇叭播放、Spotify 在播卻
   // 找不到元素、或 Spotify 在播而喇叭連續 4 秒聽不到聲音（連同元素數目與所取元素狀態）。
   let lastCabMessage = ''
@@ -1246,7 +1246,7 @@
     }, 250)
   }
   // 經喇叭的左右耳音量（連同限幅器削減量），供實機測試讀取。
-  window.westplaySpeakerLevel = () => cabAudio?.level() ?? null
+  window.yestplaySpeakerLevel = () => cabAudio?.level() ?? null
   const CAB_HANDLERS = {
     speakers: (messageData) => cabAudio?.speakers(messageData.speakers),
     head: (messageData) => cabAudio?.head(messageData),
@@ -1302,7 +1302,7 @@
   }
   setInterval(reportAccountState, 500)
   // 供實機測試讀取：播放元素、其音量與時間。
-  window.westplayPlaying = () => {
+  window.yestplayPlaying = () => {
     const mediaNode = currentNode()
     return mediaNode
       ? { paused: mediaNode.paused, volume: mediaNode.volume, time: mediaNode.currentTime, here: isPlayingHere() }

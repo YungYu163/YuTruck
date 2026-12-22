@@ -10,14 +10,14 @@
 //!   （ATS 1.62 為 0x38，由導航器自身遍歷節點的程式碼讀出），貨車前方節點在導航器
 //!   `+0x198`、其路線編號在 `+0x190`（ETS2 1.61 的位置；ATS 1.62 這些及 `+0x118`
 //!   以上每個導航器欄位都後移 0x10：`+0x118` 以上的欄位由遊戲自身使用它們的指令
-//!   讀出，見 westplay_shared::navigator，途經點清單亦然；路線物件 `+0x08` 內的
+//!   讀出，見 yestplay_shared::navigator，途經點清單亦然；路線物件 `+0x08` 內的
 //!   路線編號與持有者位置不變）；
 //! - 節點是地圖節點（類型 0，`+0x08` 指向它）或路口內的一點（類型 1）；地圖節點
 //!   佈局與地圖本身相同：位置（三個 1/256 米整數）、旋轉（`+0x10` 的 w、x、y、z
 //!   浮點數）、編號在 `+0x30`。
 //!
 //! 兩個同屬一個路口兩端的地圖節點之間，走向由路口自身車道決定：遊戲檔案有所記載
-//! （westplay_mapdata::junctions），由運行中遊戲的安裝資料夾讀取，並疊加已玩檔案的
+//! （yestplay_mapdata::junctions），由運行中遊戲的安裝資料夾讀取，並疊加已玩檔案的
 //! 地圖模組（與其地圖建置方式一致：地圖模組的路口屬其自身），在獨立執行緒進行，
 //! 找到後送出（[`RouteUpdate::Paths`]）。
 //!
@@ -32,10 +32,10 @@ use std::time::{Duration, Instant};
 
 use crate::maps::PlayedMap;
 
-use westplay_mapdata::junctions::{self, Junctions, Maneuver};
-use westplay_setup::map;
-use westplay_shared::BridgeMapping;
-use westplay_shared::navigator::{
+use yestplay_mapdata::junctions::{self, Junctions, Maneuver};
+use yestplay_setup::map;
+use yestplay_shared::BridgeMapping;
+use yestplay_shared::navigator::{
     NEXT_NODE, NextNode, ROUTE_WALK, SET_TARGETS, find_unique, read_next_node, read_route_walk, read_set_targets,
 };
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -107,7 +107,7 @@ pub enum RouteUpdate {
         waypoints: Vec<u64>,
     },
     /// 通過路線路口的走向與該處轉向（按每段起始節點序號），以及路線在道路節點處
-    /// 偏向其走向右側的距離（在其行駛的行車道上：westplay_mapdata::junctions::Ways）。
+    /// 偏向其走向右側的距離（在其行駛的行車道上：yestplay_mapdata::junctions::Ways）。
     Paths {
         id: u32,
         paths: Vec<(usize, Vec<[f32; 2]>)>,
@@ -156,9 +156,9 @@ impl RouteWatch {
         let paths_sender = sender.clone();
         let (ending, ended) = crate::worker::ending();
         let _ = std::thread::Builder::new()
-            .name("westplay-junctions".into())
+            .name("yestplay-junctions".into())
             .spawn(move || junction_worker(pending, paths_sender, played));
-        let _ = std::thread::Builder::new().name("westplay-route".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("yestplay-route".into()).spawn(move || {
             let mut game: Option<RunningGame> = None;
             // 讀不到的遊戲程序（更新後找不到導航器，或無權限）：只在換了程序或隔一段時間後重試。
             let mut failed: Option<(u32, Instant)> = None;
@@ -274,7 +274,7 @@ fn describe_route(nodes: &[RouteNode], waypoints: &[u64]) -> String {
 
 /// SDK 的目的地剩餘距離，與路線自身在前方節點、首節點、末節點的距離（遊戲比例，米）；
 /// 無路線或無遙測時為 `None`。
-fn describe_distances(follower: &RouteFollower, telemetry: Option<westplay_shared::Telemetry>) -> Option<String> {
+fn describe_distances(follower: &RouteFollower, telemetry: Option<yestplay_shared::Telemetry>) -> Option<String> {
     let telemetry = telemetry?;
     let (_, nodes, _) = follower.followed.as_ref()?;
     let next = follower.last_next.unwrap_or(0).min(nodes.len().saturating_sub(1));
@@ -586,7 +586,7 @@ struct JunctionSource {
     map_name: String,
     mod_files: Vec<PathBuf>,
     /// 已玩檔案，用以掛載其地圖模組（`None`：尚未摸清，用基本遊戲的地圖）。
-    profile_pair: Option<(westplay_setup::game::Game, westplay_setup::profiles::Profile)>,
+    profile_pair: Option<(yestplay_setup::game::Game, yestplay_setup::profiles::Profile)>,
 }
 
 impl PartialEq for JunctionSource {
@@ -597,8 +597,8 @@ impl PartialEq for JunctionSource {
 
 impl JunctionSource {
     /// 由安裝資料夾與已玩檔案組出來源：只認運行中遊戲自身的檔案。
-    fn assemble(install: &Path, played: Option<&(westplay_setup::game::Game, westplay_setup::profiles::Profile)>) -> Self {
-        use westplay_setup::game::{FoundBy, Game, Kind};
+    fn assemble(install: &Path, played: Option<&(yestplay_setup::game::Game, yestplay_setup::profiles::Profile)>) -> Self {
+        use yestplay_setup::game::{FoundBy, Game, Kind};
         let running = Game::at(install, FoundBy::Chosen).map(|game| game.kind);
         let played = played.filter(|(game, _)| running.is_none_or(|kind| kind == game.kind));
         let base_map_name = running.or(played.map(|(game, _)| game.kind)).unwrap_or(Kind::Ets2).base_map();
@@ -782,7 +782,7 @@ pub(crate) fn section<'a>(image: &'a [u8], name: &[u8]) -> Option<Section<'a>> {
 /// 由程式碼得出導航器佈局：註冊在 `truck.navigation.distance` 名稱旁的 getter
 /// （`lea rax, [getter]` 在 `lea …, [name]` 前不遠）以 `sub rsp, 28h; mov rax, [global]`
 /// 開頭，不久有 `lea rcx, [rax + navigator]`；前方節點、途經點清單與路線節點大小
-/// 則在導航器自身程式碼使用之處讀取（westplay_shared::navigator），每段以形狀唯一尋找。
+/// 則在導航器自身程式碼使用之處讀取（yestplay_shared::navigator），每段以形狀唯一尋找。
 fn layout_from_sections(text: &Section, rdata: &Section) -> Option<Layout> {
     let (global_rva, navigator) = getter_location(text, rdata)?;
     let code = text.bytes;
@@ -859,11 +859,11 @@ mod tests {
             distance_left,
         };
         let mut reader = RouteFollower::default();
-        assert_eq!(describe_distances(&reader, Some(westplay_shared::Telemetry::default())), None, "no route");
+        assert_eq!(describe_distances(&reader, Some(yestplay_shared::Telemetry::default())), None, "no route");
         reader.followed = Some(((1, 0, 3), vec![node(9000.0), node(5000.0), node(0.0)], vec![0, 1, 2]));
         reader.last_next = Some(1);
         let telemetry =
-            westplay_shared::Telemetry { navigation_distance: 6200.0, local_scale: 19.0, ..Default::default() };
+            yestplay_shared::Telemetry { navigation_distance: 6200.0, local_scale: 19.0, ..Default::default() };
         assert_eq!(
             describe_distances(&reader, Some(telemetry)).unwrap(),
             concat!(
@@ -899,9 +899,9 @@ mod tests {
     use std::cell::Cell;
 
     #[test]
-    #[ignore = "needs game executables: WESTPLAY_GAME_EXES"]
+    #[ignore = "needs game executables: YESTPLAY_GAME_EXES"]
     fn finds_the_route_in_each_game_build() {
-        let exes = std::env::var("WESTPLAY_GAME_EXES").expect("WESTPLAY_GAME_EXES");
+        let exes = std::env::var("YESTPLAY_GAME_EXES").expect("YESTPLAY_GAME_EXES");
         for exe in exes.split(';').filter(|exe| !exe.is_empty()) {
             let layout = layout_from_image(&std::fs::read(exe).unwrap());
             println!("{exe}: {layout:x?}");
@@ -1136,8 +1136,8 @@ mod tests {
 
     #[test]
     fn reads_the_junctions_with_the_played_profiles_map_mods() {
-        use westplay_setup::game::{FoundBy, Game, Kind};
-        use westplay_setup::profiles::{MapContent, Mod, Profile};
+        use yestplay_setup::game::{FoundBy, Game, Kind};
+        use yestplay_setup::profiles::{MapContent, Mod, Profile};
 
         let a_mod = |package: &str, sectors: &[&str], files: bool| Mod {
             package: package.into(),
@@ -1176,7 +1176,7 @@ mod tests {
         other.mod_files.push(a_mod("turkey", &["europe"], true));
         assert_ne!(JunctionSource::assemble(running, Some(&(set_up.clone(), other))), files);
 
-        let ats = std::env::temp_dir().join(format!("westplay-junctions-ats-{}", std::process::id()));
+        let ats = std::env::temp_dir().join(format!("yestplay-junctions-ats-{}", std::process::id()));
         std::fs::create_dir_all(ats.join("bin").join("win_x64")).unwrap();
         std::fs::write(ats.join("base.scs"), b"").unwrap();
         std::fs::write(ats.join("bin").join("win_x64").join("amtrucks.exe"), b"").unwrap();

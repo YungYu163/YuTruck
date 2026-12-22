@@ -6,7 +6,7 @@
 export type MusicService = 'appleMusic' | 'spotify' | 'youTubeMusic'
 
 export interface MediaSource {
-  /** 播放器的識別碼（例如 `westplay-apple-music`）。 */
+  /** 播放器的識別碼（例如 `yestplay-apple-music`）。 */
   id: string
   service: MusicService
 

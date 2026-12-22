@@ -27,31 +27,31 @@ describe('connectHost', () => {
     const webview = fakeWebView()
     vi.stubGlobal('window', { chrome: { webview: webview.bridge } })
     const { connectHost, useCabin } = await import('./store')
-    const westplay = () => webview.posted.filter((message) => message.type === 'westplay')
+    const yestplay = () => webview.posted.filter((message) => message.type === 'yestplay')
 
     const disconnect = connectHost(() => 0)
     // As it connects: ready (so the host sends its state again), then open.
     expect(webview.posted[0]).toEqual({ type: 'ready' })
-    expect(westplay()).toEqual([{ type: 'westplay', open: true }])
+    expect(yestplay()).toEqual([{ type: 'yestplay', open: true }])
 
     // The companion's switch: closed, and the page says so.
-    webview.send({ type: 'westplay', open: false })
+    webview.send({ type: 'yestplay', open: false })
     expect(useCabin.getState().truckScreen).toBe(true)
-    expect(westplay().at(-1)).toEqual({ type: 'westplay', open: false })
+    expect(yestplay().at(-1)).toEqual({ type: 'yestplay', open: false })
 
     // Asked for what it already is: nothing to report.
-    webview.send({ type: 'westplay', open: false })
-    expect(westplay()).toHaveLength(2)
+    webview.send({ type: 'yestplay', open: false })
+    expect(yestplay()).toHaveLength(2)
 
     // Opened in the cab (its YestPlay button): reported too.
     useCabin.getState().setTruckScreen(false)
     expect(useCabin.getState().truckScreen).toBe(false)
-    expect(westplay().at(-1)).toEqual({ type: 'westplay', open: true })
+    expect(yestplay().at(-1)).toEqual({ type: 'yestplay', open: true })
 
     // Disconnected: no more reports.
     disconnect()
     useCabin.getState().setTruckScreen(true)
-    expect(westplay()).toHaveLength(3)
+    expect(yestplay()).toHaveLength(3)
   })
 
   it("hands the screen's brightness to the host as it connects and as it's changed, held within 0 to 1", async () => {
@@ -78,12 +78,12 @@ describe('connectHost', () => {
     const disconnect = connectHost(() => 0)
     webview.send({ type: 'screen', layout: 'tablet' })
     // The companion's key, or anything else asking: still open.
-    webview.send({ type: 'westplay', open: false })
+    webview.send({ type: 'yestplay', open: false })
     useCabin.getState().setTruckScreen(true)
     expect(useCabin.getState().truckScreen).toBe(false)
     // On a truck's own screen it goes as before.
     webview.send({ type: 'screen', layout: 'daf-2021' })
-    webview.send({ type: 'westplay', open: false })
+    webview.send({ type: 'yestplay', open: false })
     expect(useCabin.getState().truckScreen).toBe(true)
     disconnect()
   })

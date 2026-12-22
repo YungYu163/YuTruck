@@ -6,7 +6,7 @@
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use westplay_shared::{RouteAction, RouteAnswer, RouteBlock};
+use yestplay_shared::{RouteAction, RouteAnswer, RouteBlock};
 
 /// 插件答覆的期限（它會在遊戲下一幀結束時答覆）；
 /// 逾時則通知頁面無答覆（無遊戲，或遊戲載入中）。

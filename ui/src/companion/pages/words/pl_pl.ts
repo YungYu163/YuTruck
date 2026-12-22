@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Mapa',
     setup: 'Konfiguracja',
     about: 'Informacje',
-    support: 'Autor oryginału',
+    support: 'Wsparcie',
   },
   brand: {
     tagline: 'Nowa droga do kabiny',
-    fork: 'Nieoficjalny fork GPL oparty na WestPlay 2.4.1 · Zachowano oryginalne informacje o prawach autorskich i licencji',
+    fork: 'YestPlay to niezależny projekt autora YUX2004.',
     reeferTitle: 'Chłodnia wbudowana',
     reeferText:
       'Sprawdzaj temperatury i nastawy oraz steruj zasilaniem, trybem, odszranianiem i wstępnym chłodzeniem prosto z ekranu głównego — wbudowane w kabinę.',
@@ -267,7 +267,7 @@ export const words: CompanionWords = {
       setup:
         'Zobacz, gdzie zainstalowany jest YestPlay, a także ponowną instalację i odinstalowanie, gdy ich potrzebujesz.',
       about: 'Szczegóły wersji i raport do skopiowania, gdy coś wygląda nie tak.',
-      support: 'Wesprzyj oryginalnego autora WestPlay, na którego pracy GPL zbudowany jest YestPlay.',
+      support: 'Wesprzyj YestPlay i śledź jego rozwój.',
     },
     finish: 'Gotowe',
   },
@@ -325,7 +325,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Każdy obraz się nadaje. Aby tapeta podążała za trybem jasnym i ciemnym, zostaw obok niej ciemną kopię z .dark dodanym do nazwy — na przykład port.jpg obok port.dark.jpg. Dodanie którejkolwiek przynosi obie.',
     icons: 'Ikony aplikacji',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} z 8 ikon',
     addFolder: 'Dodaj z folderu',
     addZip: 'Dodaj z pliku .zip',
@@ -379,9 +379,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Wesprzyj oryginalnego autora',
-    sub: 'YestPlay jest nieoficjalnym forkiem GPL. Darowizny przez ten przycisk trafiają do oryginalnego autora WestPlay w Kreosus, a nie do YUX2004.',
-    button: 'Wesprzyj WestPlay w Kreosus',
-    note: 'Kreosus otworzy się w przeglądarce.',
+    title: 'Wesprzyj YestPlay',
+    sub: 'YestPlay to niezależny projekt autora YUX2004. Twoje wsparcie pomaga kontynuować rozwój.',
+    button: 'Poznaj YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

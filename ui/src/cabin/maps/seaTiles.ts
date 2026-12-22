@@ -11,7 +11,7 @@ import type maplibregl from 'maplibre-gl'
  * 協定由建立地圖的一方註冊（addSeaProtocol），令讀地圖資料時不必載入 MapLibre。
  */
 
-const SCHEME = 'westplay-sea'
+const SCHEME = 'yestplay-sea'
 const SCHEME_PREFIX = `${SCHEME}://`
 
 /** 一幅地圖的海面清單（建置時寫出）：按縮放級別，列出共用海面圖磚的檔案，

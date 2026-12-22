@@ -235,7 +235,7 @@ function buildStatus(): HostStatus {
     // ?coach=26：客車乘客系統的喇叭數目。
     coachSpeakers: screenIsLive && hasParam('coach') ? Number(paramValue('coach')) : null,
     gameElevated: !gameIsOff && hasParam('elevated'),
-    westplayOpen: screenIsLive ? cabOpen : null,
+    yestplayOpen: screenIsLive ? cabOpen : null,
     youtubeSignedIn: accounts.youtube,
     youtubeSigningIn: accounts.signingIn === 'youtube',
     spotifySignedIn: accounts.spotify,
@@ -467,7 +467,7 @@ const handlers = new Map<string, Handler>([
     },
   ],
   [
-    'set_westplay_open',
+    'set_yestplay_open',
     (args) => {
       cabOpen = Boolean(args?.open)
       return respond(undefined, 200)

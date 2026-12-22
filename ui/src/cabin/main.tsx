@@ -12,10 +12,10 @@ import './shell/shell.css'
 import './shell/liquidGlass.css'
 import './shell/apple.css'
 
-/** 開發版把 store 暴露出來，方便在主控台除錯與瀏覽器預覽（`westplay.cabin`）。 */
+/** 開發版把 store 暴露出來，方便在主控台除錯與瀏覽器預覽（`yestplay.cabin`）。 */
 function exposeStoresForDevelopment() {
   if (import.meta.env.DEV) {
-    Object.assign(window, { westplay: { cabin: useCabin, live: useLive } })
+    Object.assign(window, { yestplay: { cabin: useCabin, live: useLive } })
   }
 }
 

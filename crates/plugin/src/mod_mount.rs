@@ -7,7 +7,7 @@
 //! 建置版本也能用；特徵對不上的遊戲一律不碰。
 //!
 //! 每個遊戲程序只掛載一次（`sdk reload` 不會重掛）。封存檔取自
-//! `Documents\WestPlay\westplay.scs`（由設定程式按玩家自己的遊戲
+//! `Documents\YestPlay\yestplay.scs`（由設定程式按玩家自己的遊戲
 //! 檔案寫在那裡），在插件載入、遊戲掛載玩家檔案的模組之前掛上，
 //! 之後一直留著，換玩家檔案也不消失。若舊版的副本還留在遊戲的
 //! `mod` 資料夾，兩個副本會令畫面腳本出現兩份、畫面一啟動遊戲便
@@ -135,13 +135,13 @@ fn documents_folder_name(game_id: &str) -> Option<&'static str> {
 fn archive_candidate(game_id: &str) -> Option<PathBuf> {
     crate::log::log_dir()
         .parent()
-        .map(|parent| parent.join(westplay_shared::mod_file(game_id)))
+        .map(|parent| parent.join(yestplay_shared::mod_file(game_id)))
 }
 
 /// 舊版副本在遊戲 `mod` 資料夾中的路徑；遊戲識別碼不明時無從判斷。
 fn legacy_copy_path(game_id: &str) -> Option<PathBuf> {
     documents_folder_name(game_id)
-        .map(|folder| crate::log::documents_dir().join(folder).join("mod").join("westplay.scs"))
+        .map(|folder| crate::log::documents_dir().join(folder).join("mod").join("yestplay.scs"))
 }
 
 /// 封存檔不存在時，把找過的完整路徑與同層檔案一併寫進日誌，
@@ -171,7 +171,7 @@ unsafe fn already_mounted_this_process() -> bool {
     // SAFETY: 名稱字串在呼叫期間有效，鎖按設計保持開啟（見上）。
     unsafe {
         let name: Vec<u16> =
-            format!("Local\\WestPlay.ModMounted.{}", GetCurrentProcessId())
+            format!("Local\\YestPlay.ModMounted.{}", GetCurrentProcessId())
                 .encode_utf16()
                 .chain([0])
                 .collect();
@@ -309,13 +309,13 @@ mod tests {
         assert!(parse_signature("").is_empty());
     }
 
-    /// 在 `WESTPLAY_GAME_EXES` 列出的每個遊戲建置（`eurotrucks2.exe`
+    /// 在 `YESTPLAY_GAME_EXES` 列出的每個遊戲建置（`eurotrucks2.exe`
     /// 路徑，以 `;` 分隔）中認出掛載、池與索引，位置須與已知建置
     /// 讀到的相同：1.61.1.9、1.60.1.7、VR 分支 1.61.1.1009
     /// （同一批函數，地址不同），以及 1.58.1.4（只有掛載，其池
     /// 沒有索引）。
     #[test]
-    #[ignore = "needs game executables: WESTPLAY_GAME_EXES"]
+    #[ignore = "needs game executables: YESTPLAY_GAME_EXES"]
     fn finds_the_mount_in_each_game_build() {
         const KNOWN: [(usize, Option<(usize, usize)>); 4] = [
             (0xF17E0, Some((0x153780, 0x158BC0))),
@@ -323,7 +323,7 @@ mod tests {
             (0xF1A30, Some((0x1539D0, 0x158E10))),
             (0x21BB30, None),
         ];
-        let exes = std::env::var("WESTPLAY_GAME_EXES").expect("WESTPLAY_GAME_EXES");
+        let exes = std::env::var("YESTPLAY_GAME_EXES").expect("YESTPLAY_GAME_EXES");
         for exe in exes.split(';').filter(|exe| !exe.is_empty()) {
             let image = crate::navigation::mapped(&std::fs::read(exe).unwrap());
             let base = image.as_ptr() as usize;

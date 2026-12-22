@@ -1,11 +1,11 @@
-//! 地圖建置子程序（`westplay-maps.exe`）：主程式每次只要求它建一幅地圖，
-//! 並讓它在獨立程序中完成（見 `westplay_setup::map_builder`）。要求以一行
+//! 地圖建置子程序（`yestplay-maps.exe`）：主程式每次只要求它建一幅地圖，
+//! 並讓它在獨立程序中完成（見 `yestplay_setup::map_builder`）。要求以一行
 //! JSON 經標準輸入送入，進度與結果逐行以 JSON 經標準輸出回報；若程序因
 //! panic、原生崩潰或記憶體不足等未預期原因結束，訊息寫往標準錯誤，
 //! 由主程式保留在其記錄中。
 //!
 //! 記憶體配置器在程序啟動、尚未有任何配置之前便已定下（[`StartupAllocator`]）：
-//! 主程式要求加速建置時（`WESTPLAY_MAP_ALLOCATOR=mimalloc`）用 mimalloc，
+//! 主程式要求加速建置時（`YESTPLAY_MAP_ALLOCATOR=mimalloc`）用 mimalloc，
 //! 否則用 Windows 本身的配置器。程序一生只用啟動時選定的那一個，因為
 //! 某配置器給出的記憶體只能交回給它本身。
 
@@ -14,8 +14,8 @@ use std::fmt::Write as _;
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use westplay_setup::map_builder::{self, ALLOCATOR_VARIABLE, Failure, MIMALLOC, Request, Said};
-use westplay_shared::crash;
+use yestplay_setup::map_builder::{self, ALLOCATOR_VARIABLE, Failure, MIMALLOC, Request, Said};
+use yestplay_shared::crash;
 use windows::Win32::Storage::FileSystem::{FlushFileBuffers, WriteFile};
 use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE};
 use windows::Win32::System::Diagnostics::Debug::{EXCEPTION_POINTERS, SetUnhandledExceptionFilter};
@@ -204,7 +204,7 @@ fn main() {
     // （與主程式自行建置時的做法相同）。守衛須活到建置結束。
     let _effort = request.fast.then(|| {
         let total = physical_memory_bytes().unwrap_or(0);
-        westplay_mapdata::threads::Effort::full(westplay_mapdata::threads::room_on(total, available_memory_bytes))
+        yestplay_mapdata::threads::Effort::full(yestplay_mapdata::threads::room_on(total, available_memory_bytes))
     });
     let mut out = std::io::stdout().lock();
     let mut report = |said: Said| {
@@ -224,7 +224,7 @@ fn main() {
 
 /// 在標準錯誤說明原因後結束程序，結束碼為 2。
 fn abort_with(why: &str) -> ! {
-    eprintln!("westplay-maps: {why}");
+    eprintln!("yestplay-maps: {why}");
     std::process::exit(2)
 }
 
@@ -295,7 +295,7 @@ unsafe extern "system" fn report_native_crash(info: *const EXCEPTION_POINTERS) -
             && let Ok(stderr) = GetStdHandle(STD_ERROR_HANDLE)
         {
             let mut line = crash::Line::new();
-            let _ = line.write_str("westplay-maps crashed: ");
+            let _ = line.write_str("yestplay-maps crashed: ");
             crash::describe(record, &mut line);
             let _ = line.write_str("\n");
             let _ = WriteFile(stderr, Some(line.as_bytes()), None, None);
@@ -312,10 +312,10 @@ mod tests {
     #[test]
     fn reads_a_variable_without_memory() {
         // SAFETY: 測試自身的程序，變數在任何讀取之前設定。
-        unsafe { std::env::set_var("WESTPLAY_TEST_VARIABLE", "mimalloc") };
-        assert!(env_equals("WESTPLAY_TEST_VARIABLE", "mimalloc"));
-        assert!(!env_equals("WESTPLAY_TEST_VARIABLE", "mimallo"));
-        assert!(!env_equals("WESTPLAY_TEST_MISSING", "mimalloc"));
+        unsafe { std::env::set_var("YESTPLAY_TEST_VARIABLE", "mimalloc") };
+        assert!(env_equals("YESTPLAY_TEST_VARIABLE", "mimalloc"));
+        assert!(!env_equals("YESTPLAY_TEST_VARIABLE", "mimallo"));
+        assert!(!env_equals("YESTPLAY_TEST_MISSING", "mimalloc"));
     }
 }
 

@@ -30,9 +30,9 @@ import { pixelsPerMetre } from './projection'
 // ---------------------------------------------------------------------------
 
 /** 主地圖瓦片來源。 */
-export const MAP_SOURCE = 'westplay-map'
+export const MAP_SOURCE = 'yestplay-map'
 /** 道路表面瓦片來源：近距離時以道路真實形狀取代線條。 */
-export const SURFACE_SOURCE = 'westplay-surface'
+export const SURFACE_SOURCE = 'yestplay-surface'
 
 /** 表面瓦片本身具備的縮放範圍；再拉近只作過度放大顯示。 */
 const SURFACE_TILE_MIN_ZOOM = 13
@@ -68,9 +68,9 @@ const BUILDING_RISE_START = 15
 export const BUILDING_RISE_ZOOMS = [BUILDING_RISE_START, BUILDING_RISE_START + 1] as const
 
 /** 匯出範圍以外海面的來源，由頁面自行繪製，不需瓦片。 */
-const OUTSIDE_SEA_SOURCE = 'westplay-beyond'
+const OUTSIDE_SEA_SOURCE = 'yestplay-beyond'
 /** 遊戲世界全景圖的來源：其海面覆於地面之上、瓦片之下。 */
-const WORLD_PICTURE_SOURCE = 'westplay-world'
+const WORLD_PICTURE_SOURCE = 'yestplay-world'
 /** 範圍外海面向外延伸的度數，足以蓋過最遠縮放下可見的區域。 */
 const OUTSIDE_SEA_REACH = 20
 
@@ -160,28 +160,29 @@ interface ThemeColors {
 }
 
 const THEMES: Record<Appearance, ThemeColors> = {
-  // 淺色主題：奶油色地面、天藍水體、綠色公園；街道全程白色且不帶邊框，
+  // 淺色主題：壓低亮度的灰米色地面（避免駕駛室螢幕過曝）、較深天藍水體、綠色公園；
+  // 街道用非純白並帶較深邊框，
   // 高速與幹線道路用灰色。遊戲內的鋪裝與淺色區域（停車場、加油站前庭、
   // 公司場地）用略深的灰，免得白色支路在其中消失。
   light: {
-    landBase: '#f4f1eb',
-    waterTone: '#8fdaf8',
-    areaTones: ['#eae9e3', '#eae9e3', '#e9e9e2', '#bee89c'],
-    serviceGround: '#e0ded6',
-    buildingTone: '#e2e2db',
+    landBase: '#ddd8cc',
+    waterTone: '#6fc3e8',
+    areaTones: ['#d2cec2', '#d2cec2', '#d0ccc0', '#9fca7d'],
+    serviceGround: '#c9c3b4',
+    buildingTone: '#cbc7ba',
     roadTones: {
-      rail: { fill: '#c4c2bb', casing: '#c4c2bb' },
-      minor: { fill: '#ffffff', casing: '#ebe8e2' },
-      local: { fill: '#ffffff', casing: '#ebe8e2' },
-      trunk: { fill: '#b3b5b9', casing: '#aeb0b4' },
-      motorway: { fill: '#b3b5b9', casing: '#aeb0b4' },
+      rail: { fill: '#aaa69c', casing: '#aaa69c' },
+      minor: { fill: '#f7f4ec', casing: '#c9c2b2' },
+      local: { fill: '#f7f4ec', casing: '#c9c2b2' },
+      trunk: { fill: '#9fa3a8', casing: '#8f959c' },
+      motorway: { fill: '#9fa3a8', casing: '#8f959c' },
     },
     // 道路陰影保留：白色道路在淺色地面上沒有陰影很難看清。
     roadShadowTone: 'rgb(50 42 25 / 0.42)',
-    bridgeEdgeTone: '#aeb0b4',
-    tunnelTone: '#e0dbcd',
-    routeTone: { fill: '#2f7cf6', casing: '#1559c9' },
-    offeredTone: { fill: '#a9c7f5', casing: '#7d9fd6' },
+    bridgeEdgeTone: '#8f959c',
+    tunnelTone: '#cfc8b8',
+    routeTone: { fill: '#1f6fe8', casing: '#124fae' },
+    offeredTone: { fill: '#8fb4ec', casing: '#5f83bd' },
   },
   // 深色主題：石板藍地面、較淺的石板色建築、深藍水體、青綠公園；
   // 道路遠處為淺色線條、近處為比地面更深的帶狀，不帶陰影。
@@ -902,14 +903,14 @@ function noEntrySignLayer(): LayerSpecification {
  * 導航路線來源：貨車所在路段的部分（隨行駛重繪）與其餘部分，
  * 均為即時填入的 GeoJSON 線條。
  */
-export const ROUTE_SOURCE = 'westplay-route'
-export const ROUTE_HEAD_SOURCE = 'westplay-route-head'
+export const ROUTE_SOURCE = 'yestplay-route'
+export const ROUTE_HEAD_SOURCE = 'yestplay-route-head'
 /** 出發前提供的候選路線來源，線條帶是否已選取的標記。 */
-export const OFFERED_SOURCE = 'westplay-offered'
+export const OFFERED_SOURCE = 'yestplay-offered'
 /** 預覽路線上的交通狀況來源，線條帶緩慢或擠塞的等級標記。 */
-export const TRAFFIC_SOURCE = 'westplay-traffic'
+export const TRAFFIC_SOURCE = 'yestplay-traffic'
 /** 其他玩家的貨車位置來源，為點資料。 */
-export const PLAYERS_SOURCE = 'westplay-players'
+export const PLAYERS_SOURCE = 'yestplay-players'
 
 /** 尚無路線時的空資料。 */
 const EMPTY_LINE_DATA: GeoJSONSourceSpecification['data'] = { type: 'FeatureCollection', features: [] }

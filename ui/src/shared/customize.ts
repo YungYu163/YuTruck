@@ -2,8 +2,8 @@ import type { AppIconRole } from './icons'
 
 /**
  * 玩家自備的桌布與圖示集（同伴程式的自訂頁），即主機列出的清單
- * （`westplay_host::customize`）。檔案路徑相對於自訂資料夾；
- * 駕駛室頁面經 `https://westplay.customize/` 讀取，同伴程式經自家位址讀取。
+ * （`yestplay_host::customize`）。檔案路徑相對於自訂資料夾；
+ * 駕駛室頁面經 `https://yestplay.customize/` 讀取，同伴程式經自家位址讀取。
  */
 export interface Customizations {
   wallpapers: CustomWallpaper[]
@@ -33,10 +33,10 @@ export type IconStyle = 'auto' | 'light' | 'dark'
 export const NO_CUSTOMIZATIONS: Customizations = { wallpapers: [], iconSets: [] }
 
 /** 駕駛室頁面讀取玩家檔案的位址（主機把資料夾映射到此處）。 */
-export const CABIN_FILES = 'https://westplay.customize/'
+export const CABIN_FILES = 'https://yestplay.customize/'
 
-/** 同伴程式讀取玩家檔案的位址（`westplay-customize` 協定經 WebView2 的寫法）。 */
-export const COMPANION_FILES = 'http://westplay-customize.localhost/'
+/** 同伴程式讀取玩家檔案的位址（`yestplay-customize` 協定經 WebView2 的寫法）。 */
+export const COMPANION_FILES = 'http://yestplay-customize.localhost/'
 
 /**
  * 檔案在 `base` 之下的完整位址：路徑逐段編碼，

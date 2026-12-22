@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Zemljevid',
     setup: 'Nastavitev',
     about: 'O programu',
-    support: 'Izvirni avtor',
+    support: 'Podpora',
   },
   brand: {
     tagline: 'Nova pot v kabino',
-    fork: 'Neuradni GPL fork na podlagi WestPlaya 2.4.1 · Izvirne avtorske pravice in opombe o licenci ohranjene',
+    fork: 'YestPlay je neodvisen projekt avtorja YUX2004.',
     reeferTitle: 'Upravljanje hladilnika, vgrajeno',
     reeferText:
       'Preverjaj temperature in nastavljene vrednosti ter upravljaj napajanje, način, odtajanje in predhlajenje neposredno z Domova — vgrajeno v kabino.',
@@ -261,7 +261,7 @@ export const words: CompanionWords = {
       map: 'Zemljevid, zgrajen iz tvoje igre, osvežen, kadar koli se igra ali tvoji modi z zemljevidi spremenijo.',
       setup: 'Poglej, kje je YestPlay nameščen, ter ponovno namestitev in odstranitev, ko ju potrebuješ.',
       about: 'Podatki o različici in poročilo za kopiranje, ko kaj izgleda narobe.',
-      support: 'Podpri izvirnega avtorja WestPlaya, na čigar GPL delu je YestPlay zgrajen.',
+      support: 'Podpri YestPlay in spremljaj njegov razvoj.',
     },
     finish: 'Končano',
   },
@@ -316,7 +316,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Deluje katera koli slika. Da ozadje sledi svetlemu in temnemu načinu, drži ob njem temno kopijo z .dark, dodanim imenu — na primer harbour.jpg ob harbour.dark.jpg. Dodajanje katere koli od njiju prinese obe.',
     icons: 'Ikone aplikacij',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} od 8 ikon',
     addFolder: 'Dodaj iz mape',
     addZip: 'Dodaj iz .zipa',
@@ -367,9 +367,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Podpri izvirnega avtorja',
-    sub: 'YestPlay je neuradni GPL fork. Donacije prek tega gumba gredo izvirnemu avtorju WestPlaya na Kreosusu, ne YUX2004.',
-    button: 'Podpri WestPlay na Kreosusu',
-    note: 'Kreosus se odpre v tvojem brskalniku.',
+    title: 'Podpri YestPlay',
+    sub: 'YestPlay je neodvisen projekt avtorja YUX2004. Tvoja podpora pomaga nadaljevati razvoj.',
+    button: 'Spoznaj YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

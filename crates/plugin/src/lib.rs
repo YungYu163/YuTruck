@@ -1,4 +1,4 @@
-//! YestPlay SCS SDK 插件（`westplay.dll`）。
+//! YestPlay SCS SDK 插件（`yestplay.dll`）。
 //!
 //! 由 ETS2/ATS 從 `bin/win_x64/plugins` 載入。遊戲在其主執行緒呼叫
 //! `scs_telemetry_init` / `scs_telemetry_shutdown`，同一程序可能呼叫多次
@@ -73,7 +73,7 @@ unsafe fn 初始化(version: u32, params: *const TelemetryInitParamsV100) -> i32
         let _ = 遊戲識別碼.set(遊戲編號.clone());
         let 遊戲版本 = 參數.common.game_version;
         log!(
-            "westplay {} loaded: {遊戲名稱} ({遊戲編號}), telemetry game version {}.{}, api {}.{}",
+            "yestplay {} loaded: {遊戲名稱} ({遊戲編號}), telemetry game version {}.{}, api {}.{}",
             env!("CARGO_PKG_VERSION"),
             scs::major_version(遊戲版本),
             scs::minor_version(遊戲版本),
@@ -128,7 +128,7 @@ unsafe fn 通知遊戲日誌(參數: &TelemetryInitParamsV100, 狀態: &str) {
     // 安全前提：呼叫者保證參數與日誌回呼存活（見上）。
     unsafe {
         if let Some(遊戲日誌) = 參數.common.log
-            && let Ok(訊息) = CString::new(format!("[westplay] {狀態}; log: {}", log::log_dir().display()))
+            && let Ok(訊息) = CString::new(format!("[yestplay] {狀態}; log: {}", log::log_dir().display()))
         {
             遊戲日誌(SCS_LOG_TYPE_MESSAGE, 訊息.as_ptr());
         }

@@ -906,7 +906,7 @@ export type HostMessage =
   /** 貨車在路線上的進度：前方節點的索引。 */
   | { type: 'routeNext'; next: number }
   /** 在貨車畫面上開啟／關閉車機（伴隨程式的開關）。 */
-  | { type: 'westplay'; open: boolean }
+  | { type: 'yestplay'; open: boolean }
   /** YouTube 播放器狀態；null 表示未運行。 */
   | { type: 'youtube'; state: YouTubeState | null }
   /** 對帶 id 的 youtube 查詢的回覆。 */
@@ -974,7 +974,7 @@ export type PageMessage =
   /** 車機導航提示摘要，有路線時每 30 秒送出一次供主機日誌記錄。 */
   | { type: 'guidance'; line: string }
   /** 車機是否在貨車畫面上開啟；連接時及每次變更時送出，供伴隨程式顯示。 */
-  | { type: 'westplay'; open: boolean }
+  | { type: 'yestplay'; open: boolean }
   /** 設定中選定的桌布，存入主機設定。 */
   | { type: 'wallpaper'; id: string }
   /** 是否保留貨車自身資訊條，存入主機設定。 */

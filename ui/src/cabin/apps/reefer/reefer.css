@@ -1,5 +1,5 @@
 /* Reefer app: centred temperature and status over two rows of oversized controls,
-   matching the large-button cab layout. Original addition, GPL-3.0-or-later. */
+   matching the large-button cab layout. Original addition. */
 .reefer-app {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; height: 100%;
   box-sizing: border-box; padding: 28px 42px 24px; overflow: hidden; color: #102a35;

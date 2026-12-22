@@ -1343,7 +1343,7 @@ mod tests {
         use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
         // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-sign-in-test-{}", std::process::id()));
+        let user_data = std::env::temp_dir().join(format!("yestplay-sign-in-test-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
         let pump = |seconds: u64, reports: &mut Vec<Report>| {
@@ -1360,7 +1360,7 @@ mod tests {
         youtube.command(&Command::SignIn).unwrap();
         pump(8, &mut reports);
         // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
-        let window = unsafe { FindWindowW(windows::core::w!("WestPlaySignIn"), None) }.expect("the sign-in window");
+        let window = unsafe { FindWindowW(windows::core::w!("YestPlaySignIn"), None) }.expect("the sign-in window");
         assert_eq!(reports.iter().filter(|r| **r == Report::SignInWindow(true)).count(), 1);
         assert_eq!(youtube.sign_in_window.borrow().as_ref().map(SignInWindow::progress), Some(Progress::Signing));
         // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
@@ -1381,7 +1381,7 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join("westplay-youtube-answers");
+        let user_data = std::env::temp_dir().join("yestplay-youtube-answers");
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
         youtube.command(&Command::Language { code: "tr".into() }).unwrap();
@@ -1508,7 +1508,7 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-captions-{}", std::process::id()));
+        let user_data = std::env::temp_dir().join(format!("yestplay-youtube-captions-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
         youtube.command(&Command::Volume { percent: 0 }).unwrap();
@@ -1576,7 +1576,7 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-gear-{}", std::process::id()));
+        let user_data = std::env::temp_dir().join(format!("yestplay-youtube-gear-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
         youtube.page_view.set_muted(true).unwrap();
@@ -1629,7 +1629,7 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-speakers-{}", std::process::id()));
+        let user_data = std::env::temp_dir().join(format!("yestplay-youtube-speakers-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
         youtube.page_view.set_muted(true).unwrap();
@@ -1753,7 +1753,7 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-test-{}", std::process::id()));
+        let user_data = std::env::temp_dir().join(format!("yestplay-youtube-test-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
         youtube.command(&Command::Volume { percent: 0 }).unwrap();
@@ -1822,7 +1822,7 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-consent-{}", std::process::id()));
+        let user_data = std::env::temp_dir().join(format!("yestplay-youtube-consent-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
         let started = std::time::Instant::now();
@@ -1856,8 +1856,8 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let video = std::env::var("WESTPLAY_YOUTUBE_WARNED").unwrap_or_else(|_| "kzOXY8Kj_xc".to_owned());
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-warned-{}", std::process::id()));
+        let video = std::env::var("YESTPLAY_YOUTUBE_WARNED").unwrap_or_else(|_| "kzOXY8Kj_xc".to_owned());
+        let user_data = std::env::temp_dir().join(format!("yestplay-youtube-warned-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
         youtube.command(&Command::Volume { percent: 0 }).unwrap();
@@ -1892,7 +1892,7 @@ mod tests {
         const FIRST: &str = "dQw4w9WgXcQ";
         const NEXT: &str = "5NV6Rdv1a3I";
         const LOOK: &str = r#"JSON.stringify({
-            sheet: [...document.querySelectorAll('style')].some((s) => s.textContent.includes('westplay-crop')),
+            sheet: [...document.querySelectorAll('style')].some((s) => s.textContent.includes('yestplay-crop')),
             player: (() => { const p = document.getElementById('movie_player'); if (!p) return null;
                 const r = p.getBoundingClientRect(); return { box: [r.x, r.y, r.width, r.height], class: p.className }; })(),
             videos: [...document.querySelectorAll('video')].map((v) => { const r = v.getBoundingClientRect();
@@ -1912,7 +1912,7 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-next-{}", std::process::id()));
+        let user_data = std::env::temp_dir().join(format!("yestplay-youtube-next-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
         youtube.command(&Command::Volume { percent: 0 }).unwrap();

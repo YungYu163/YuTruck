@@ -891,7 +891,7 @@ mod tests {
         // 安全：COM 只在此測試自身執行緒初始化一次，先於一切使用。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data =
-            std::path::PathBuf::from(std::env::var_os("WESTPLAY_SPOTIFY_PROFILE").expect("a signed-in profile"));
+            std::path::PathBuf::from(std::env::var_os("YESTPLAY_SPOTIFY_PROFILE").expect("a signed-in profile"));
         let stage = Stage::new(1280, 720).unwrap();
         let spotify = Spotify::start(&stage, 1280, 720, &user_data).unwrap();
         spotify.page_view.set_muted(true).unwrap();
@@ -941,8 +941,8 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全：COM 只在此測試自身執行緒初始化一次，先於一切使用。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-spotify-paging-{}", std::process::id()));
-        let uri = std::env::var("WESTPLAY_SPOTIFY_PLAYLIST")
+        let user_data = std::env::temp_dir().join(format!("yestplay-spotify-paging-{}", std::process::id()));
+        let uri = std::env::var("YESTPLAY_SPOTIFY_PLAYLIST")
             .unwrap_or_else(|_| "spotify:playlist:37i9dQZF1DX4UtSsGT1Sbe".to_owned());
         let stage = Stage::new(1280, 720).unwrap();
         let spotify = Spotify::start(&stage, 1280, 720, &user_data).unwrap();
@@ -985,7 +985,7 @@ mod tests {
         // 安全：COM 只在此測試自身執行緒初始化一次，先於一切使用。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data =
-            std::path::PathBuf::from(std::env::var_os("WESTPLAY_SPOTIFY_PROFILE").expect("a signed-in profile"));
+            std::path::PathBuf::from(std::env::var_os("YESTPLAY_SPOTIFY_PROFILE").expect("a signed-in profile"));
         let stage = Stage::new(1280, 720).unwrap();
         let spotify = Spotify::start(&stage, 1280, 720, &user_data).unwrap();
         spotify.page_view.set_muted(true).unwrap();
@@ -1005,7 +1005,7 @@ mod tests {
         pump(8.0, &mut playing);
         let head = Head { x: -0.47, y: 1.33, z: 0.32, heading: 0.0, pitch: 0.0 };
         spotify.cab(speakers::in_truck("scania.s_2016"), head, false, 0.0, Equalizer::default(), false).unwrap();
-        let query = std::env::var("WESTPLAY_SPOTIFY_QUERY").unwrap_or_else(|_| "tarkan".into());
+        let query = std::env::var("YESTPLAY_SPOTIFY_QUERY").unwrap_or_else(|_| "tarkan".into());
         spotify.command(&Command::Ask { id: 1, question: Question::Search { query } }).unwrap();
         let mut song = None;
         let until = std::time::Instant::now() + std::time::Duration::from_secs(40);
@@ -1029,7 +1029,7 @@ mod tests {
                 spotify.command(&Command::Next).unwrap();
             }
             pump(1.0, &mut playing);
-            let level = spotify.page_view.evaluate("window.westplaySpeakerLevel?.() ?? null").unwrap_or_default();
+            let level = spotify.page_view.evaluate("window.yestplaySpeakerLevel?.() ?? null").unwrap_or_default();
             println!("  {second:2} s: playing={playing} level={level}");
             let loud =
                 serde_json::from_str::<Vec<f64>>(&level).is_ok_and(|ears| ears.iter().take(2).any(|e| *e > 0.00001));
@@ -1054,7 +1054,7 @@ mod tests {
         // 安全：COM 只在此測試自身執行緒初始化一次，先於一切使用。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data =
-            std::path::PathBuf::from(std::env::var_os("WESTPLAY_SPOTIFY_PROFILE").expect("a signed-in profile"));
+            std::path::PathBuf::from(std::env::var_os("YESTPLAY_SPOTIFY_PROFILE").expect("a signed-in profile"));
         let stage = Stage::new(1280, 720).unwrap();
         let spotify = Spotify::start(&stage, 1280, 720, &user_data).unwrap();
         spotify.page_view.set_muted(true).unwrap();
@@ -1088,7 +1088,7 @@ mod tests {
             None
         };
         let element = || -> serde_json::Value {
-            serde_json::from_str(&spotify.page_view.evaluate("window.westplayPlaying?.() ?? null").unwrap_or_default())
+            serde_json::from_str(&spotify.page_view.evaluate("window.yestplayPlaying?.() ?? null").unwrap_or_default())
                 .unwrap_or_default()
         };
         let loudness = |seconds: f64| {
@@ -1096,7 +1096,7 @@ mod tests {
             let from = Instant::now();
             while from.elapsed().as_secs_f64() < seconds {
                 pump_until(0.1, &|| false);
-                let level = spotify.page_view.evaluate("window.westplaySpeakerLevel?.() ?? null").unwrap_or_default();
+                let level = spotify.page_view.evaluate("window.yestplaySpeakerLevel?.() ?? null").unwrap_or_default();
                 let ears = serde_json::from_str::<Vec<f64>>(&level).unwrap_or_default();
                 most = ears.iter().take(2).fold(most, |a, b| a.max(*b));
             }
@@ -1105,7 +1105,7 @@ mod tests {
         pump_until(8.0, &|| false);
         let head = Head { x: -0.47, y: 1.33, z: 0.32, heading: 0.0, pitch: 0.0 };
         spotify.cab(speakers::in_truck("scania.s_2016"), head, false, 0.0, Equalizer::default(), false).unwrap();
-        let query = std::env::var("WESTPLAY_SPOTIFY_QUERY").unwrap_or_else(|_| "tarkan".into());
+        let query = std::env::var("YESTPLAY_SPOTIFY_QUERY").unwrap_or_else(|_| "tarkan".into());
         spotify.command(&Command::Ask { id: 1, question: Question::Search { query } }).unwrap();
         let mut song = None;
         let until = Instant::now() + Duration::from_secs(40);

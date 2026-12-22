@@ -180,7 +180,7 @@
 
   // ---- 二、只剩影片畫面 ----
   // 其餘介面全部隱形，播放器鋪滿整個頁面（主機按影片要顯示的位置決定頁面大小），
-  // 畫面以 letterbox 方式完整呈現；westplay-crop 時改為裁切填滿（例如中控的
+  // 畫面以 letterbox 方式完整呈現；yestplay-crop 時改為裁切填滿（例如中控的
   // Now Playing 方格）。CSS 內容是與頁面的契約，逐字保留。
   const onlyVideoStyle = document.createElement('style')
   onlyVideoStyle.textContent = `
@@ -198,7 +198,7 @@
       inset: 0 !important; width: 100vw !important; height: 100vh !important; left: 0 !important; top: 0 !important;
       object-fit: contain !important; }
     /* 填入形狀不同的盒子（儀表板的正在播放）：裁切填滿，不留黑邊。 */
-    html.westplay-crop #movie_player video { object-fit: cover !important; }
+    html.yestplay-crop #movie_player video { object-fit: cover !important; }
   `
   const insertOnlyVideoStyle = () => {
     const parent = document.head || document.documentElement
@@ -680,8 +680,8 @@
       .filter(Boolean)
 
   // 貨車自家的喇叭（cab_sound.js）負責播影片的聲音；這裏把影片元素與回主機的
-  // 通道交給它。window.westplayCabSound 是與 cab_sound.js 的契約名，不改。
-  const cabSound = window.westplayCabSound(
+  // 通道交給它。window.yestplayCabSound 是與 cab_sound.js 的契約名，不改。
+  const cabSound = window.yestplayCabSound(
     () => document.querySelector('#movie_player video.html5-main-video'),
     (message) => sendToHost(message),
   )
@@ -695,7 +695,7 @@
       return
     }
     if (instruction.action === 'crop') {
-      document.documentElement.classList.toggle('westplay-crop', instruction.on)
+      document.documentElement.classList.toggle('yestplay-crop', instruction.on)
       return
     }
     if (instruction.action === 'captions') {

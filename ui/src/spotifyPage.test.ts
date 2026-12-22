@@ -48,7 +48,7 @@ function runPage() {
     WebSocket: FakeSocket,
     HTMLMediaElement,
     XMLHttpRequest,
-    westplayCabSound: undefined,
+    yestplayCabSound: undefined,
     addEventListener() {},
     document: nothing,
     MutationObserver: nothing,

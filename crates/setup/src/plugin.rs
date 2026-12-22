@@ -23,11 +23,11 @@ use crate::game::Game;
 // ---------------------------------------------------------------------------
 
 /// 外掛檔名，位於遊戲插件資料夾。
-pub const FILE_NAME: &str = "westplay.dll";
+pub const FILE_NAME: &str = "yestplay.dll";
 /// 以管理員權限重啟時、只複製外掛的啟動參數。
-const INSTALL_FLAG: &str = "--westplay-install-plugin";
+const INSTALL_FLAG: &str = "--yestplay-install-plugin";
 /// 同上，只移除外掛（解除安裝時）。
-const REMOVE_FLAG: &str = "--westplay-remove-plugin";
+const REMOVE_FLAG: &str = "--yestplay-remove-plugin";
 
 /// Windows 表示檔案被另一程式握著的錯誤碼（遊戲已載入外掛）。
 const SHARING_VIOLATION: i32 = 32;
@@ -38,7 +38,7 @@ const EXIT_HELD: u32 = 2;
 const EXIT_ERROR: u32 = 1;
 
 /// 探針檔名，與外掛檔並排。
-const PROBE_NAME: &str = westplay_shared::probe::FILE_NAME;
+const PROBE_NAME: &str = yestplay_shared::probe::FILE_NAME;
 
 /// 無法共用貨車畫面的其他車機應用：以其外掛檔名（小寫）識別，
 /// 連同 companion 顯示的名字。
@@ -115,6 +115,10 @@ pub fn state(game: &Game, ours: &Path) -> io::Result<State> {
         Err(error) => return Err(error),
     };
     if installed != std::fs::read(ours)? {
+        return Ok(State::Different);
+    }
+    // 舊版清理：改名前的外掛還在，須重裝一次順手移除，否則遊戲會同時載入兩份。 rename-legacy
+    if game.plugins_dir().join("westplay.dll").is_file() { // rename-legacy
         return Ok(State::Different);
     }
     let shipped_probe = probe_path_next_to(ours);
@@ -202,6 +206,8 @@ fn remove_plugin_files(plugins: &Path) -> Result<(), InstallError> {
         plugins.join(format!("{FILE_NAME}.partial")),
         plugins.join(PROBE_NAME),
         plugins.join(format!("{PROBE_NAME}.partial")),
+        plugins.join("westplay.dll"), // rename-legacy
+        plugins.join("westplay-probe.exe"), // rename-legacy
     ] {
         remove_if_present(&file)?;
     }
@@ -221,6 +227,10 @@ fn install_into_dir(ours: &Path, plugins: &Path) -> Result<PathBuf, InstallError
         atomic_replace(&shipped_probe, &plugins.join(PROBE_NAME))?;
     }
     atomic_replace(ours, &target)?;
+    // 舊版清理：改名前的外掛與探針，遊戲運行中握著舊檔時刪不掉，下次安裝再清。 rename-legacy
+    for legacy in ["westplay.dll", "westplay-probe.exe"] { // rename-legacy
+        let _ = std::fs::remove_file(plugins.join(legacy)); // rename-legacy
+    }
     Ok(target)
 }
 
@@ -325,7 +335,7 @@ mod tests {
 
     /// 臨時遊戲資料夾，連同旁邊的自家外掛與探針。
     fn make_fixture(name: &str) -> (Game, PathBuf, PathBuf) {
-        let root = std::env::temp_dir().join(format!("westplay-plugin-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-plugin-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let ours = root.join("ours.dll");
@@ -391,9 +401,9 @@ mod tests {
         let (game, ours, root) = make_fixture("admin");
         let plugins = game.plugins_dir();
         let args = |argument: &str| {
-            vec!["westplay.exe".into(), argument.into(), ours.display().to_string(), plugins.display().to_string()]
+            vec!["yestplay.exe".into(), argument.into(), ours.display().to_string(), plugins.display().to_string()]
         };
-        assert_eq!(run_as_administrator_copy(&["westplay.exe".into()]), None);
+        assert_eq!(run_as_administrator_copy(&["yestplay.exe".into()]), None);
         assert_eq!(run_as_administrator_copy(&args("--something-else")), None);
         assert_eq!(run_as_administrator_copy(&args(INSTALL_FLAG)), Some(0));
         assert_eq!(state(&game, &ours).unwrap(), State::Current);
@@ -405,10 +415,10 @@ mod tests {
     #[test]
     fn administrator_copy_ignores_wrong_argument_counts() {
         assert_eq!(run_as_administrator_copy(&[]), None);
-        assert_eq!(run_as_administrator_copy(&["westplay.exe".into(), INSTALL_FLAG.into()]), None);
+        assert_eq!(run_as_administrator_copy(&["yestplay.exe".into(), INSTALL_FLAG.into()]), None);
         assert_eq!(
             run_as_administrator_copy(&[
-                "westplay.exe".into(),
+                "yestplay.exe".into(),
                 REMOVE_FLAG.into(),
                 "plugins".into(),
                 "extra".into(),
@@ -428,7 +438,7 @@ mod tests {
 
     #[test]
     fn scanning_a_missing_plugins_folder_finds_nothing() {
-        let missing = std::env::temp_dir().join(format!("westplay-plugin-missing-{}", std::process::id()));
+        let missing = std::env::temp_dir().join(format!("yestplay-plugin-missing-{}", std::process::id()));
         assert!(scan_other_apps(&missing).is_empty());
         assert!(remove_if_present(&missing.join(FILE_NAME)).is_ok());
     }

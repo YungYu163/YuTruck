@@ -1,7 +1,7 @@
 //! 把原生崩潰寫成人話，進日誌：是甚麼崩潰、死在誰的程式碼裏。不是 Rust panic
 //! 的崩潰（壞記憶體存取、堆疊溢位、別的 DLL 裏出事）會令主程式或遊戲即時結束，
 //! 一行都不留；玩家回報只說「它關了」（2026-11-06：按安裝時 companion 關閉、
-//! 遊戲一開就關）。主程式與插件的處理器（`westplay_host::log`、`westplay::log`）
+//! 遊戲一開就關）。主程式與插件的處理器（`yestplay_host::log`、`yestplay::log`）
 //! 把 [`describe`] 組好的一行直接寫進各自的日誌檔。
 //!
 //! 這段程式在程序垂死時執行，所以不取鎖、不分配記憶體：一行字在堆疊上組好
@@ -102,7 +102,7 @@ impl Write for Line {
 
 /// 把 `record` 寫上 `line`：名稱與代碼、位址所在的模組與模組內偏移；壞記憶體
 /// 存取再補上做了甚麼、碰了哪個位址（例：`access violation (0xC0000005) at
-/// C:\…\westplay.dll+0x1a2b3, reading 0x0000000000000010`）。
+/// C:\…\yestplay.dll+0x1a2b3, reading 0x0000000000000010`）。
 pub fn describe(record: &EXCEPTION_RECORD, line: &mut Line) {
     let code = record.ExceptionCode.0 as u32;
     let _ = write!(line, "{} ({code:#010X}) at ", name(code));

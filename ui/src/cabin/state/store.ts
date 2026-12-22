@@ -225,7 +225,7 @@ export const useCabin = create<CabinState>()(
     }),
     {
       // 教學示範有自己的一份，永不改動玩家的。
-      name: IS_DEMO ? 'westplay.cabin.demo' : 'westplay.cabin',
+      name: IS_DEMO ? 'yestplay.cabin.demo' : 'yestplay.cabin',
       // 2：文字大小級別整體移向較大，舊級別代表另一尺寸，所以由新預設
       // 起步。3：其下加插兩級較小的，舊級別順延兩級仍是同一尺寸。
       version: 3,
@@ -444,7 +444,7 @@ function previewLayout(): ScreenLayoutId | null {
 export function connectHost(now: () => number = () => performance.now()): () => void {
   const stopMessages = subscribeHostMessages(receiveHostMessage(now))
 
-  const reportOpen = () => postToHost({ type: 'westplay', open: !useCabin.getState().truckScreen })
+  const reportOpen = () => postToHost({ type: 'yestplay', open: !useCabin.getState().truckScreen })
   reportOpen()
   // 畫面亮度，給主機按它縮放畫格光線：連上時報一次，其後每次變化再報。
   const reportBrightness = () => postToHost({ type: 'brightness', level: useCabin.getState().brightness })
@@ -609,7 +609,7 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
       case 'customize':
         useLooks.setState({ custom: { wallpapers: message.wallpapers, iconSets: message.iconSets } })
         break
-      case 'westplay':
+      case 'yestplay':
         useCabin.getState().setTruckScreen(!message.open)
         break
       case 'youtube':

@@ -1,4 +1,4 @@
-//! 把 SCS 遙測整理成橋接層的 [`westplay_shared::Telemetry`]。
+//! 把 SCS 遙測整理成橋接層的 [`yestplay_shared::Telemetry`]。
 //!
 //! 通道回呼逐項更新一份本機快照；每幀結束時把快照發佈到共享記憶體。
 //! 車輛身分來自 "truck" 配置事件，變化時即時發佈。所有 SDK 回呼都在
@@ -8,7 +8,7 @@ use std::ffi::{CStr, CString, c_char, c_void};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use westplay_shared::{FixedStr, JobInfo, Telemetry, TruckInfo};
+use yestplay_shared::{FixedStr, JobInfo, Telemetry, TruckInfo};
 
 use crate::scs::{
     ChannelCallback, ConfigurationEvent, EventCallback, SCS_RESULT_OK, SCS_TELEMETRY_EVENT_CONFIGURATION,

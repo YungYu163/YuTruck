@@ -44,7 +44,7 @@ impl Camera {
     }
 
     /// 鏡頭在車外時與司機頭部的距離（米）；在室內或鏡頭位置未知時為 `None`。
-    pub fn distance(telemetry: &westplay_shared::Telemetry, outside: bool) -> Option<f64> {
+    pub fn distance(telemetry: &yestplay_shared::Telemetry, outside: bool) -> Option<f64> {
         if !outside || !telemetry.camera_known {
             return None;
         }
@@ -107,7 +107,7 @@ struct CabFrame {
 }
 
 impl CabFrame {
-    fn from_telemetry(telemetry: &westplay_shared::Telemetry) -> Self {
+    fn from_telemetry(telemetry: &yestplay_shared::Telemetry) -> Self {
         let turn = |t: f32| t as f64 * std::f64::consts::TAU;
         Self {
             origin: [telemetry.x, telemetry.y, telemetry.z],
@@ -194,7 +194,7 @@ mod tests {
 
     #[test]
     fn measures_the_cameras_distance_from_the_drivers_head_as_the_truck_turns() {
-        let mut telemetry = westplay_shared::Telemetry {
+        let mut telemetry = yestplay_shared::Telemetry {
             x: 1000.0,
             z: 2000.0,
             heading: 0.687,
@@ -206,7 +206,7 @@ mod tests {
             head_z: 0.78,
             ..Default::default()
         };
-        let at = |telemetry: &westplay_shared::Telemetry, point: [f64; 3]| {
+        let at = |telemetry: &yestplay_shared::Telemetry, point: [f64; 3]| {
             CabFrame::from_telemetry(telemetry).point_in_world(point).map(|v| v as f32)
         };
         [telemetry.camera_x, telemetry.camera_y, telemetry.camera_z] = at(&telemetry, [0.0, 6.13, 12.77]);

@@ -175,7 +175,7 @@ function initialState(): YouTubeMusicState {
 
 export const useYouTubeMusic = create<YouTubeMusicState>()(
   persist(initialState, {
-    name: 'westplay.youtubeMusic',
+    name: 'yestplay.youtubeMusic',
     version: 1,
     storage: createJSONStorage(() => localStorage),
     // 只保留登入狀態、頭像與搜尋紀錄，其餘一律不落盤。
@@ -561,7 +561,7 @@ export function seek(seconds: number): void {
  * 都以全音量開始，所以改由車機保存、播放器就緒後再交還（見
  * receivePlayback 與 useWebPlayer）。
  */
-const VOLUME_KEY = 'westplay.youtubeMusic.volume'
+const VOLUME_KEY = 'yestplay.youtubeMusic.volume'
 
 /** 讀回保存的音量（0 至 1）；沒有或讀不到時回傳 null。 */
 function keptVolume(): number | null {
@@ -854,7 +854,7 @@ export function useYouTubeMusicSource(): { source: MediaSource; artwork: string 
     const repeatMode = playback.repeat === 'one' ? 'track' : playback.repeat === 'all' ? 'list' : 'off'
     return {
       source: {
-        id: 'westplay-youtube-music',
+        id: 'yestplay-youtube-music',
         service: 'youTubeMusic',
         title: playback.track.title,
         artist: playback.track.artists,

@@ -1,4 +1,4 @@
-// Cold-chain guidance strip inside the reefer app (GPL-3.0-or-later): cargo
+// Cold-chain guidance strip inside the reefer app: cargo
 // and target, the single next manual action, four progress dots. No top HUD
 // (Yu found it redundant), no checklist, no one-tap precool: the driver
 // presses power, precool and the temperature buttons themselves.

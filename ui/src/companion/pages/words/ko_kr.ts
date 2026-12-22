@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: '지도',
     setup: '설정',
     about: '정보',
-    support: '원작자',
+    support: '지원',
   },
   brand: {
     tagline: '운전석으로 새 길',
-    fork: 'WestPlay 2.4.1을 바탕으로 한 비공식 GPL 포크 · 원 저작권과 라이선스 고지 유지',
+    fork: 'YestPlay는 YUX2004의 독립 프로젝트입니다.',
     reeferTitle: '냉동기 제어, 내장',
     reeferText:
       '온도와 설정값을 확인하고 전원, 모드, 제상, 예냉을 홈에서 바로 조작하세요 — 운전실에 내장.',
@@ -257,7 +257,7 @@ export const words: CompanionWords = {
       map: '게임에서 만든 지도로, 게임이나 지도 모드가 바뀔 때마다 새로고쳐집니다.',
       setup: 'YestPlay가 어디에 설치되어 있는지, 필요할 때 다시 설치와 제거를 봅니다.',
       about: '버전 세부 정보와 무언가 이상해 보일 때 복사할 수 있는 보고서.',
-      support: 'YestPlay가 바탕으로 한 GPL 작품의 원작자, WestPlay 작가를 후원합니다.',
+      support: 'YestPlay를 후원하고 개발 과정을 지켜보세요.',
     },
     finish: '완료',
   },
@@ -312,7 +312,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       '어떤 이미지든 됩니다. 배경화면이 라이트와 다크를 따르게 하려면 이름에 .dark를 붙인 다크 복사본을 옆에 두세요 — 예를 들어 harbour.jpg 옆에 harbour.dark.jpg. 어느 하나를 추가하면 둘 다 들어옵니다.',
     icons: '앱 아이콘',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '아이콘 8개 중 {n}개',
     addFolder: '폴더에서 추가',
     addZip: '.zip에서 추가',
@@ -363,9 +363,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: '원작자 후원',
-    sub: 'YestPlay는 비공식 GPL 포크입니다. 이 버튼을 통한 기부는 Kreosus의 WestPlay 원작자에게 가며 YUX2004에게는 가지 않습니다.',
-    button: 'Kreosus에서 WestPlay 후원',
-    note: 'Kreosus가 브라우저에서 열립니다.',
+    title: 'YestPlay 후원',
+    sub: 'YestPlay는 YUX2004의 독립 프로젝트입니다. 여러분의 후원이 개발을 이어가는 데 도움이 됩니다.',
+    button: 'YestPlay 알아보기',
+    note: 'YestPlay by YUX2004.',
   },
 }

@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     setup: 'Sąranka',
     about: 'Apie',
     customize: 'Tinkinti',
-    support: 'Originalus autorius',
+    support: 'Palaikymas',
   },
   brand: {
     tagline: 'Kelias į kabiną',
-    fork: 'Neoficialus GPL atšaka, sukurta ant WestPlay 2.4.1 · Išsaugoti originalūs autorių teisių ir licencijos pranešimai',
+    fork: 'YestPlay yra nepriklausomas YUX2004 projektas.',
     reeferTitle: 'Integruotas šaldymo įrenginio valdymas',
     reeferText:
       'Tikrinkite temperatūras ir nustatytas vertes bei valdykite maitinimą, režimą, atitirpinimą ir išankstinį atvėsinimą tiesiai iš Pradžios – įmontuota kabinoje.',
@@ -266,7 +266,7 @@ export const words: CompanionWords = {
       map: 'Iš žaidimo sukurtas žemėlapis, atnaujinamas kaskart pasikeitus žaidimui ar žemėlapio modams.',
       setup: 'Pažiūrėkite, kur įdiegtas YestPlay, taip pat Įdiegimas iš naujo ir Pašalinimas, kai jų reikia.',
       about: 'Versijos išsami informacija ir kopijuojama ataskaita, kai kažkas atrodo ne taip.',
-      support: 'Palaikykite originalų WestPlay autorių, ant kurio GPL darbo sukurtas YestPlay.',
+      support: 'Palaikykite YestPlay ir sekite jo kūrimą.',
     },
     finish: 'Atlikta',
   },
@@ -321,7 +321,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Tinka bet koks vaizdas. Kad fono paveikslėlis sektų Šviesų ir Tamsų, laikykite šalia tamsią kopiją su .dark, pridėtu prie pavadinimo – pavyzdžiui, harbour.jpg šalia harbour.dark.jpg. Pridėjus vieną, įtraukiami abu.',
     icons: 'Programų piktogramos',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} piktogramų iš 8',
     addFolder: 'Pridėti iš aplanko',
     addZip: 'Pridėti iš .zip',
@@ -372,9 +372,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Palaikyti originalų autorių',
-    sub: 'YestPlay yra neoficialus GPL atšaka. Aukos per šį mygtuką eina originaliam WestPlay autoriui Kreosus, o ne YUX2004.',
-    button: 'Palaikyti WestPlay Kreosus',
-    note: 'Kreosus atsidaro naršyklėje.',
+    title: 'Palaikyti YestPlay',
+    sub: 'YestPlay yra nepriklausomas YUX2004 projektas. Jūsų palaikymas padeda tęsti kūrimą.',
+    button: 'Sužinoti daugiau apie YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

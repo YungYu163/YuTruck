@@ -4,7 +4,7 @@ import { banner } from '../room/room'
 import { Panel } from '../room/parts'
 import { GLOW, useScreenAt } from '../room/screen'
 import { GAME_KINDS, GAME_NAMES } from '../setup'
-import { setWestplayOpen } from '../useHostStatus'
+import { setYestplayOpen } from '../useHostStatus'
 import type { CoachSpeakers, FrameRate } from '../useSettings'
 import { type PageProps, screenState } from './page'
 import './ScreenPage.css'
@@ -17,7 +17,7 @@ import './ScreenPage.css'
  * 預覽螢幕顯示 Home（原有螢幕時顯示儀表板），並以橫幅說同一
  * 件事。行為與原頁逐項一致，不多不少：
  * - 顯示開關等駕駛室頁面回報目前狀態才可用，螢幕未在繪製時
- *   停用；按下即呼叫 setWestplayOpen，失敗只記錄錯誤。開啟
+ *   停用；按下即呼叫 setYestplayOpen，失敗只記錄錯誤。開啟
  *   邏輯原封不動（紅線），本頁只做顯示與觸發。
  * - 連線三行：背景服務、遊戲、卡車螢幕，狀態點與數值判定
  *   沿用原頁（錯誤／執行中／啟動中、已連線／未執行、不支援／
@@ -36,7 +36,7 @@ export function ScreenPage({ status, settings, setup, cw }: PageProps) {
   const w = cw.screen
   const state = screenState(status)
   // 駕駛室頁面回報後才知道目前開關狀態（狀態由它持有）：開關先等它。
-  const open = status?.westplayOpen ?? null
+  const open = status?.yestplayOpen ?? null
   useScreenAt(
     state === 'original' ? 'dashboard' : 'home',
     GLOW.home,
@@ -88,7 +88,7 @@ export function ScreenPage({ status, settings, setup, cw }: PageProps) {
               data-on={open || undefined}
               disabled={open === null || !status?.screenDrawing}
               onClick={() => {
-                setWestplayOpen(!(open ?? false)).catch((error: unknown) =>
+                setYestplayOpen(!(open ?? false)).catch((error: unknown) =>
                   console.error('YestPlay could not be switched', error),
                 )
               }}

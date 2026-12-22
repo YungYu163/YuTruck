@@ -22,7 +22,7 @@ iveco-sway        ui/dashboard/iveco_sway_ic10_gps.sii ui/dashboard/iveco_sway_i
 # Scania S/R Smart Dash Advanced 內裝（12.9 吋）：遊戲給它 10.1 吋的腳本，
 # 因此模組為它複製一份自有腳本，並令其內裝引用該份（crates/setup 的
 # game_mod.rs，`OWN_SCREENS`）。
-scania-2025-advanced ui/dashboard/westplay_scania_2025_advanced_gps.sii
+scania-2025-advanced ui/dashboard/yestplay_scania_2025_advanced_gps.sii
 # Volvo FH 2021 與 2024（DLC）：每個內裝一份（interior/computers.sui），
 # 英國內裝另有 mph 版（computers_uk.sui）。兩者共用一塊螢幕，整個
 # 1024 x 512 畫面以 1.75:1 顯示（其模型的螢幕件形狀）。

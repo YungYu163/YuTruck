@@ -9,7 +9,7 @@ import type { GameKind } from './setup'
  * 主機約每秒發送一次狀態；本檔訂閱 host-status、記錄最後到達
  * 時間供新鮮度與診斷使用，並把每份狀態轉交地圖進度彙總。
  * 型別欄位鏡像主機側 Status，名稱與值域不變；
- * 開啟邏輯不在此處，setWestplayOpen 只轉發指令，原封不動。
+ * 開啟邏輯不在此處，setYestplayOpen 只轉發指令，原封不動。
  */
 
 // ── 狀態組成型別 ──────────────────────────────────────────────────
@@ -61,7 +61,7 @@ export interface HostStatus {
   truckSupported: boolean | null
   coachSpeakers: number | null
   gameElevated: boolean
-  westplayOpen: boolean | null
+  yestplayOpen: boolean | null
   youtubeSignedIn: boolean | null
   youtubeSigningIn: boolean
   spotifySignedIn: boolean | null
@@ -150,6 +150,6 @@ export function appLogPlace(): Promise<string | null> {
 }
 
 /** 開關駕駛室螢幕：只轉發指令，開啟邏輯原封不動。 */
-export function setWestplayOpen(open: boolean): Promise<void> {
-  return call('set_westplay_open', { open })
+export function setYestplayOpen(open: boolean): Promise<void> {
+  return call('set_yestplay_open', { open })
 }

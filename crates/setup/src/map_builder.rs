@@ -1,4 +1,4 @@
-//! 地圖在獨立程序 `westplay-maps.exe` 裡建置：主程式把要建甚麼
+//! 地圖在獨立程序 `yestplay-maps.exe` 裡建置：主程式把要建甚麼
 //! （[`Request`]，標準輸入一行 JSON）交給它，進度逐行 JSON 自其
 //! 標準輸出回報（[`Said`]）。建置崩潰（讀錯某個 mod 一類）只結束
 //! 該程序，不拖垮主程式；該程序亦可用自家的記憶體配置器 mimalloc，
@@ -12,18 +12,18 @@
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use westplay_mapdata::export::{MapSize, Progress, Stage};
+use yestplay_mapdata::export::{MapSize, Progress, Stage};
 
 use crate::game::Game;
 use crate::map::{self, BuildError, LeftOut};
 use crate::profiles::Profile;
 
 /// 地圖建置程序的檔名，與主程式並排。
-pub const FILE_NAME: &str = "westplay-maps.exe";
+pub const FILE_NAME: &str = "yestplay-maps.exe";
 
 /// 告訴地圖建置程序用哪個記憶體配置器的環境變數（[`MIMALLOC`] 表示
 /// mimalloc，否則 Windows 的）；在首次配置前讀取，一個程序一生一個。
-pub const ALLOCATOR_VARIABLE: &str = "WESTPLAY_MAP_ALLOCATOR";
+pub const ALLOCATOR_VARIABLE: &str = "YESTPLAY_MAP_ALLOCATOR";
 pub const MIMALLOC: &str = "mimalloc";
 
 /// 要建甚麼。

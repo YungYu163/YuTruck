@@ -25,10 +25,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
-use westplay_mapdata::export::{Progress, Stage, share};
-use westplay_mapdata::{locale, save};
-use westplay_setup::game::{Game, Kind};
-use westplay_setup::{map, map_builder, places, profiles, truckersmp};
+use yestplay_mapdata::export::{Progress, Stage, share};
+use yestplay_mapdata::{locale, save};
+use yestplay_setup::game::{Game, Kind};
+use yestplay_setup::{map, map_builder, places, profiles, truckersmp};
 
 use crate::map_process;
 use crate::settings::SharedSettings;
@@ -317,7 +317,7 @@ impl MapWatch {
         let (watching, uses_builder_process) = (build_control.clone(), builder.is_some());
         let setup_for_worker = game.clone();
         let worker = std::thread::Builder::new()
-            .name("westplay-maps".into())
+            .name("yestplay-maps".into())
             .spawn(move || {
                 run_watch_loop(&maps, &setup_for_worker, &settings, builder.as_deref(), &sender, &telling, &watching)
             })
@@ -1203,7 +1203,7 @@ fn advance_build_queue(
     let Some(next) = states.iter().position(|state| *state == MapStatus::Queued) else {
         return (compose(&states), false);
     };
-    if westplay_setup::game::running() {
+    if yestplay_setup::game::running() {
         states[next] =
             MapStatus::WaitingForGame { stopped: interrupted_by_game.contains(&requirements[next].output_dir) };
         return (compose(&states), false);
@@ -1253,7 +1253,7 @@ fn advance_build_queue(
         // 旁邊另有一條執行緒每隔數秒查看遊戲有否啟動，有則中止建置。
         let finished = AtomicBool::new(false);
         let ended = std::thread::scope(|scope| {
-            scope.spawn(|| interrupt_build_if_game_starts(&finished, builds, &westplay_setup::game::running));
+            scope.spawn(|| interrupt_build_if_game_starts(&finished, builds, &yestplay_setup::game::running));
             let ended = map_process::build(builder, &request, builds, &mut |said| {
                 if let map_builder::Said::Progress { stage, done, size, memory } = said
                     && let Some(progress) = map_builder::progress_of(&stage, done, size)
@@ -1603,7 +1603,7 @@ mod tests {
     /// 監看句柄被丟棄（主機運行結束）後，其執行緒隨之消失，不與下一輪並行。
     #[test]
     fn a_map_watch_ends_with_its_handle() {
-        let maps = std::env::temp_dir().join(format!("westplay-watch-ends-{}", std::process::id()));
+        let maps = std::env::temp_dir().join(format!("yestplay-watch-ends-{}", std::process::id()));
         let setup = Arc::new(SetUpGame::new(Vec::new()));
         let settings = Arc::new(SharedSettings::new(crate::settings::Settings::default()));
         // 如有建置器一般：丟棄時等待執行緒結束。
@@ -1637,7 +1637,7 @@ mod tests {
             owner_game: Game {
                 kind: Kind::Ets2,
                 dir: PathBuf::from("game"),
-                found_by: westplay_setup::game::FoundBy::Steam,
+                found_by: yestplay_setup::game::FoundBy::Steam,
                 version: None,
                 dlcs: vec![],
             },
@@ -1731,7 +1731,7 @@ mod tests {
 
     #[test]
     fn removes_the_maps_no_profile_wants() {
-        let maps = std::env::temp_dir().join(format!("westplay-unused-maps-{}", std::process::id()));
+        let maps = std::env::temp_dir().join(format!("yestplay-unused-maps-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&maps);
         let map = |name: &str| {
             let folder = maps.join(name);
@@ -1805,7 +1805,7 @@ mod tests {
     /// 一張地圖被略過的模組，清單不變時只讀一次，清單重寫後才再讀。
     #[test]
     fn a_maps_left_out_mods_are_read_again_only_once_it_is_built_again() {
-        let folder = std::env::temp_dir().join(format!("westplay-left-outs-{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("yestplay-left-outs-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let manifest = |names: &[&str], seconds: u64| {
             let left: Vec<serde_json::Value> =
@@ -1831,7 +1831,7 @@ mod tests {
 
     #[test]
     fn the_maps_that_failed_are_kept_and_read_again() {
-        let maps = std::env::temp_dir().join(format!("westplay-failed-{}", std::process::id()));
+        let maps = std::env::temp_dir().join(format!("yestplay-failed-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&maps);
         assert!(read_failure_ledger(&maps).is_empty(), "none kept");
         let mut ledger = FailureLedger::new();

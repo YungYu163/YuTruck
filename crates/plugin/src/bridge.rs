@@ -1,4 +1,4 @@
-//! 插件這一端對共享橋的映射（共享格式見 `westplay-shared`）。
+//! 插件這一端對共享橋的映射（共享格式見 `yestplay-shared`）。
 //!
 //! 本檔只負責三件事：把共享記憶體映射起來並核對版本、憑心跳判斷主程式是否還在、
 //! 以及彙總「車機畫面應否亮起」的條件。映射只建立一次，之後全程共用同一份。
@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, Once, OnceLock};
 use std::time::{Duration, Instant};
 
-use westplay_shared::{Bridge, BridgeMapping};
+use yestplay_shared::{Bridge, BridgeMapping};
 
 use crate::log;
 
@@ -47,7 +47,7 @@ fn warn_version_mismatch_once(mapping: &BridgeMapping) {
         let theirs = mapping.bridge().version.load(Ordering::Relaxed);
         log!(
             "bridge: the app's version {theirs} isn't this plugin's {}: not used",
-            westplay_shared::BRIDGE_VERSION
+            yestplay_shared::BRIDGE_VERSION
         );
     });
 }

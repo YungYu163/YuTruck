@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     setup: 'Seadistus',
     about: 'Teave',
     customize: 'Kohanda',
-    support: 'Algne autor',
+    support: 'Tugi',
   },
   brand: {
     tagline: 'Uus tee kabiini',
-    fork: 'Mitteametlik GPL haru WestPlay 2.4.1 peal · Algse autoriõiguse ja litsentsi teated säilitatud',
+    fork: 'YestPlay on YUX2004 iseseisev projekt.',
     reeferTitle: 'Sisseehitatud külmseadme juhtimine',
     reeferText:
       'Kontrolli temperatuure ja seadeväärtusi ning juhi toidet, režiimi, sulatust ja eeljahutust Avalehelt, kabiini ekraani osana.',
@@ -262,7 +262,7 @@ export const words: CompanionWords = {
       map: 'Sinu mängust ehitatud kaart, mida värskendatakse alati, kui mäng või kaardimodid muutuvad.',
       setup: 'Vaata, kuhu YestPlay on installitud, lisaks Uuesti installimine ja Desinstallimine, kui neid vajad.',
       about: 'Versiooni üksikasjad ja kopeeritav aruanne, kui midagi tundub vale.',
-      support: 'Toeta algset WestPlay autorit, kelle GPL tööle YestPlay on ehitatud.',
+      support: 'Toeta YestPlayd ja jälgi selle arengut.',
     },
     finish: 'Valmis',
   },
@@ -317,7 +317,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Ükskõik milline pilt sobib. Et taustapilt järgiks Heledat ja Tumedat, hoia selle kõrval tumedat koopiat nimele .dark lisatuna – näiteks harbour.jpg harbour.dark.jpg kõrval. Ühe lisamine toob mõlemad kaasa.',
     icons: 'Rakenduste ikoonid',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} ikooni 8-st',
     addFolder: 'Lisa kaustast',
     addZip: 'Lisa .zip-ist',
@@ -368,9 +368,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Toeta algset autorit',
-    sub: 'YestPlay on mitteametlik GPL haru. Selle nupu kaudu tehtud annetused lähevad Kreosuses algsele WestPlay autorile, mitte YUX2004-le.',
-    button: 'Toeta WestPlayd Kreosuses',
-    note: 'Kreosus avaneb brauseris.',
+    title: 'Toeta YestPlayd',
+    sub: 'YestPlay on YUX2004 iseseisev projekt. Sinu toetus aitab arendust jätkata.',
+    button: 'Tutvu YestPlayga',
+    note: 'YestPlay by YUX2004.',
   },
 }

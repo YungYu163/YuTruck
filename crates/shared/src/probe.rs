@@ -1,4 +1,4 @@
-//! 探針程序（`westplay-probe.exe`，放在遊戲 plugins 資料夾裏、插件旁邊）：
+//! 探針程序（`yestplay-probe.exe`，放在遊戲 plugins 資料夾裏、插件旁邊）：
 //! 在自己獨立的程序裏找出插件要掛鉤的 DirectX 函數在哪裏。
 //!
 //! 插件以前在遊戲內造一個用完即棄的 D3D11 裝置與交換鏈來讀這些函數位址。
@@ -22,7 +22,7 @@ use windows::Win32::System::LibraryLoader::{
 use windows::core::{HSTRING, PCWSTR};
 
 /// 探針的檔名，放在插件旁邊。
-pub const FILE_NAME: &str = "westplay-probe.exe";
+pub const FILE_NAME: &str = "yestplay-probe.exe";
 
 /// 各函數在所屬介面 vtable 的槽位（介面佈局固定）：依次是 ID3D11Device、
 /// ID3D11DeviceContext、IDXGISwapChain、IDXGISwapChain1。

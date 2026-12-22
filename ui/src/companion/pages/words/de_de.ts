@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Karte',
     setup: 'Einrichtung',
     about: 'Info',
-    support: 'Originalautor',
+    support: 'Unterstützung',
   },
   brand: {
     tagline: 'Ein Weg ins Fahrerhaus',
-    fork: 'Inoffizieller GPL-Fork auf Basis von WestPlay 2.4.1 · Original-Copyright und Lizenzhinweise bleiben erhalten',
+    fork: 'YestPlay ist ein unabhängiges Projekt von YUX2004.',
     reeferTitle: 'Kühlsteuerung, eingebaut',
     reeferText:
       'Temperaturen und Sollwerte prüfen und Strom, Modus, Abtauen und Vorkühlen direkt von Start aus bedienen – nativ im Cockpit.',
@@ -265,7 +265,7 @@ export const words: CompanionWords = {
       map: 'Eine Karte aus deinem Spiel, aufgefrischt, wenn sich Spiel oder Karten-Mods ändern.',
       setup: 'Sieh, wo YestPlay installiert ist, plus Neu installieren und Deinstallieren bei Bedarf.',
       about: 'Versionsdetails und ein kopierbarer Bericht, wenn etwas komisch aussieht.',
-      support: 'Unterstütze den Originalautor von WestPlay, auf dessen GPL-Arbeit YestPlay aufbaut.',
+      support: 'Unterstütze YestPlay und verfolge die Entwicklung.',
     },
     finish: 'Fertig',
   },
@@ -323,7 +323,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Jedes Bild geht. Soll ein Hintergrundbild Hell und Dunkel folgen, leg eine dunkle Kopie daneben mit .dark im Namen – etwa hafen.jpg neben hafen.dark.jpg. Eines davon hinzuzufügen bringt beide mit.',
     icons: 'App-Symbole',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} von 8 Symbolen',
     addFolder: 'Aus Ordner hinzufügen',
     addZip: 'Aus .zip hinzufügen',
@@ -377,9 +377,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Originalautor unterstützen',
-    sub: 'YestPlay ist ein inoffizieller GPL-Fork. Spenden über diese Taste gehen an den Originalautor von WestPlay auf Kreosus, nicht an YUX2004.',
-    button: 'WestPlay auf Kreosus unterstützen',
-    note: 'Kreosus öffnet sich in deinem Browser.',
+    title: 'YestPlay unterstützen',
+    sub: 'YestPlay ist ein unabhängiges Projekt von YUX2004. Deine Unterstützung hilft, die Entwicklung fortzusetzen.',
+    button: 'Mehr über YestPlay erfahren',
+    note: 'YestPlay by YUX2004.',
   },
 }

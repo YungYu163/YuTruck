@@ -1,7 +1,7 @@
 {
   "name": "yestplay",
   "private": true,
-  "license": "GPL-3.0-or-later",
+  "license": "UNLICENSED",
   "scripts": {
     "dev": "tauri dev",
     "build": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/build-windows.ps1",

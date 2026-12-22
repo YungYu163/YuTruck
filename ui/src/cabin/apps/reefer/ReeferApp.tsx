@@ -1,4 +1,4 @@
-// Reefer control app (original addition, GPL-3.0-or-later like the rest of this tree).
+// Reefer control app (original addition).
 // Reads Zasty Reefer's local API and sends its commands, so the reefer is controlled
 // natively on the truck's centre screen.
 import { useEffect, useRef, useState } from 'react'

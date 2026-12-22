@@ -122,7 +122,7 @@ impl SharedFrame {
             gpu.device.CreateTexture2D(&description, None, Some(&mut texture_slot))?;
             let texture: ID3D11Texture2D = texture_slot.ok_or_else(windows::core::Error::empty)?;
             let mutex = texture.cast()?;
-            let shared_name = HSTRING::from(westplay_shared::frame_texture_name(generation));
+            let shared_name = HSTRING::from(yestplay_shared::frame_texture_name(generation));
             // 只要這個 handle 開著，名稱就一直可被解析。
             let handle = texture.cast::<IDXGIResource1>()?.CreateSharedHandle(
                 None,
@@ -137,7 +137,7 @@ impl SharedFrame {
     pub fn try_lock(&self) -> Lock {
         let outcome =
             // SAFETY: keyed mutex 是這張紋理自己的，隨紋理存活；逾時為零，只回狀態。
-            unsafe { (Interface::vtable(&self.mutex).AcquireSync)(self.mutex.as_raw(), westplay_shared::FRAME_KEY, 0) };
+            unsafe { (Interface::vtable(&self.mutex).AcquireSync)(self.mutex.as_raw(), yestplay_shared::FRAME_KEY, 0) };
         classify_lock_result(outcome.0)
     }
 
@@ -145,7 +145,7 @@ impl SharedFrame {
     pub fn unlock(&self) {
         // SAFETY: 只由持鎖者呼叫：unlock 必跟在成功取得鎖的 try_lock 之後。
         unsafe {
-            let _ = self.mutex.ReleaseSync(westplay_shared::FRAME_KEY);
+            let _ = self.mutex.ReleaseSync(yestplay_shared::FRAME_KEY);
         }
     }
 }

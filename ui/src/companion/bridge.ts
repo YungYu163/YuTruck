@@ -91,7 +91,7 @@ export function on<T>(event: string, handler: (payload: T) => void): () => void 
 /** 程式版本：正式程式讀自身版本，預覽時讀建置注入的工作區版本。 */
 export function appVersion(): Promise<string> {
   if (IN_APP) return import('@tauri-apps/api/app').then((app) => app.getVersion())
-  return Promise.resolve(__WESTPLAY_VERSION__)
+  return Promise.resolve(__YESTPLAY_VERSION__)
 }
 
 /** 只在預覽時有效：網址帶 `?tutorial`（或 `?tutorial=launch`）時開啟教學。 */

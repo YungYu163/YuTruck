@@ -12,12 +12,12 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime};
 
-use westplay_mapdata::locale;
-use westplay_mapdata::save::{self, Garages};
-use westplay_setup::game::Kind;
-use westplay_setup::profiles::{self, find_mod, is_hvt_map};
-use westplay_setup::{game, places};
-use westplay_shared::{BridgeMapping, TruckInfo};
+use yestplay_mapdata::locale;
+use yestplay_mapdata::save::{self, Garages};
+use yestplay_setup::game::Kind;
+use yestplay_setup::profiles::{self, find_mod, is_hvt_map};
+use yestplay_setup::{game, places};
+use yestplay_shared::{BridgeMapping, TruckInfo};
 
 use crate::fitted::{self, SavedTruck};
 use crate::speakers::{self, Speaker};
@@ -63,7 +63,7 @@ impl PlayerWatch {
         let (sender, updates) = mpsc::channel();
         let (speakers_sender, speakers) = mpsc::channel();
         let (trucks, truck_updates) = mpsc::channel::<TruckInfo>();
-        let _ = std::thread::Builder::new().name("westplay-player".into()).spawn(move || {
+        let _ = std::thread::Builder::new().name("yestplay-player".into()).spawn(move || {
             let mut kind = Kind::Ets2;
             let mut documents = places::game_documents(kind);
             let mut game = game::find(kind).into_iter().next();
@@ -195,7 +195,7 @@ fn modified_at(path: &Path) -> Option<SystemTime> {
 }
 
 /// 讀取一個 SII 檔案的全部單位。
-fn load_units(path: &Path) -> Result<Vec<westplay_mapdata::sii::Unit>, String> {
+fn load_units(path: &Path) -> Result<Vec<yestplay_mapdata::sii::Unit>, String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     save::read(&data).map_err(|e| e.to_string())
 }

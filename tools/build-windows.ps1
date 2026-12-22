@@ -1,7 +1,7 @@
 # YestPlay Windows installer build.
 # Builds every native resource first, then the UI, then the Tauri NSIS installer.
-# Internal westplay.* file names are retained for compatibility with existing
-# settings, prepared maps, sign-ins and the installed game plugin.
+# All internal identifiers use the YestPlay name; the first launch after the
+# rename starts with fresh settings, prepared maps and sign-ins.
 
 $ErrorActionPreference = 'Stop'
 $Root = Split-Path -Parent $PSScriptRoot
@@ -30,16 +30,16 @@ if (-not (Test-Path 'node_modules\@tauri-apps\cli') -or -not (Test-Path 'ui\node
 }
 
 # The installer resources are read from target\release, so these must exist
-# before Tauri starts bundling. westplay-probe.exe is installed beside the
+# before Tauri starts bundling. yestplay-probe.exe is installed beside the
 # game plugin and is therefore part of the release, not an optional extra.
-Invoke-Step 'Build game plugin' { cargo build --release -p westplay-plugin }
-Invoke-Step 'Build map builder' { cargo build --release -p westplay-maps }
-Invoke-Step 'Build plugin probe' { cargo build --release -p westplay-probe }
+Invoke-Step 'Build game plugin' { cargo build --release -p yestplay-plugin }
+Invoke-Step 'Build map builder' { cargo build --release -p yestplay-maps }
+Invoke-Step 'Build plugin probe' { cargo build --release -p yestplay-probe }
 
 $required = @(
-    'target\release\westplay.dll',
-    'target\release\westplay-maps.exe',
-    'target\release\westplay-probe.exe',
+    'target\release\yestplay.dll',
+    'target\release\yestplay-maps.exe',
+    'target\release\yestplay-probe.exe',
     'LICENSE',
     'THIRD_PARTY_NOTICES.md',
     'THIRD_PARTY_LICENSES.md',
@@ -57,7 +57,7 @@ if (-not (Test-Path 'ui\dist\cabin.html')) {
 }
 
 # tauri.release.conf.json enables NSIS, bundles the native resources and
-# licences, and keeps updater artifacts disabled for this unofficial fork.
+# licences, and keeps updater artifacts disabled.
 Invoke-Step 'Build YestPlay NSIS installer' {
     npx.cmd tauri build --config app/tauri.release.conf.json --bundles nsis
 }

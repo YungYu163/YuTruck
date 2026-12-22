@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     setup: 'Iestatīšana',
     about: 'Par',
     customize: 'Pielāgot',
-    support: 'Oriģinālais autors',
+    support: 'Atbalsts',
   },
   brand: {
     tagline: 'Ceļš uz kabīni',
-    fork: 'Neoficiāls GPL atzars, veidots uz WestPlay 2.4.1 · Saglabāti oriģinālie autortiesību un licences paziņojumi',
+    fork: 'YestPlay ir YUX2004 neatkarīgs projekts.',
     reeferTitle: 'Iebūvēta dzesēšanas iekārtas vadība',
     reeferText:
       'Pārbaudiet temperatūras un iestatījumus un vadiet barošanu, režīmu, atkausēšanu un priekšdzesēšanu tieši no Sākuma – iebūvēts kabīnē.',
@@ -264,7 +264,7 @@ export const words: CompanionWords = {
       map: 'Karte, kas veidota no jūsu spēles, atjaunināta ikreiz, kad mainās spēle vai kartes modi.',
       setup: 'Skatiet, kur YestPlay ir instalēts, kā arī Pārinstalēt un Atinstalēt, kad tie nepieciešami.',
       about: 'Versijas sīkāka informācija un kopējams ziņojums, kad kaut kas izskatās nepareizi.',
-      support: 'Atbalstiet oriģinālo WestPlay autoru, uz kura GPL darba ir veidots YestPlay.',
+      support: 'Atbalstiet YestPlay un sekojiet tā attīstībai.',
     },
     finish: 'Gatavs',
   },
@@ -322,7 +322,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Der jebkurš attēls. Lai fona attēls sekotu Gaišajam un Tumšajam, turiet blakus tumšu kopiju ar .dark pievienotu nosaukumam – piemēram, harbour.jpg blakus harbour.dark.jpg. Viena pievienošana ienes abus.',
     icons: 'Lietotņu ikonas',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} ikonas no 8',
     addFolder: 'Pievienot no mapes',
     addZip: 'Pievienot no .zip',
@@ -376,9 +376,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Atbalstīt oriģinālo autoru',
-    sub: 'YestPlay ir neoficiāls GPL atzars. Ziedojumi caur šo pogu nonāk pie oriģinālā WestPlay autora Kreosus, nevis YUX2004.',
-    button: 'Atbalstīt WestPlay Kreosus',
-    note: 'Kreosus atveras pārlūkprogrammā.',
+    title: 'Atbalstīt YestPlay',
+    sub: 'YestPlay ir YUX2004 neatkarīgs projekts. Jūsu atbalsts palīdz turpināt attīstību.',
+    button: 'Uzzināt vairāk par YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

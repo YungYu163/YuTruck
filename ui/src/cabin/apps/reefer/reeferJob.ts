@@ -1,4 +1,4 @@
-// Cold-chain job guidance for YestPlay (GPL-3.0-or-later).
+// Cold-chain job guidance for YestPlay.
 // Targets follow Zasty Reefer's published presets so the prompt and the unit agree:
 // frozen -25 C, fresh meat +2 C, dairy +3 C, pears 0 C, bananas +13 C.
 import type { JobInfo } from '../../../shared/host'

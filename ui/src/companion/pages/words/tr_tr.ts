@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Harita',
     setup: 'Kurulum',
     about: 'Hakkında',
-    support: 'Özgün Yazar',
+    support: 'Destek',
   },
   brand: {
     tagline: 'Kabin için yeni yol',
-    fork: 'WestPlay 2.4.1 üzerine kurulu resmi olmayan GPL çatalı · Özgün telif ve lisans bildirimleri korundu',
+    fork: 'YestPlay, YUX2004’ün bağımsız bir projesidir.',
     reeferTitle: 'Soğutucu kontrolü, yerleşik',
     reeferText:
       'Sıcaklıkları ve ayar noktalarını görün; gücü, modu, buz çözmeyi ve ön soğutmayı doğrudan Ana Sayfadan çalıştırın — kabine yerleşik.',
@@ -257,7 +257,7 @@ export const words: CompanionWords = {
       map: 'Oyununuzdan oluşturulmuş, oyun veya harita modlarınız her değiştiğinde yenilenen bir harita.',
       setup: 'YestPlay’in nerede kurulu olduğunu görün; gereksiniminiz olduğunda Yeniden kur ve Kaldır seçenekleri de burada.',
       about: 'Bir şey yanlış göründüğünde sürüm ayrıntıları ve kopyalanabilir bir rapor.',
-      support: 'GPL çalışması üzerine YestPlay’in kurulduğu özgün WestPlay yazarını destekleyin.',
+      support: 'YestPlay’i destekleyin ve gelişimini takip edin.',
     },
     finish: 'Bitti',
   },
@@ -312,7 +312,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Herhangi bir görüntü çalışır. Bir duvar kağıdının Açık ve Koyu’yu izlemesi için yanında adında .dark eklenmiş koyu bir kopya tutun — örneğin harbour.dark.jpg yanında harbour.jpg. İkisinden birini eklemek ikisini de getirir.',
     icons: 'Uygulama Simgeleri',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '8 simgeden {n} tanesi',
     addFolder: 'Klasörden Ekle',
     addZip: '.zip’ten Ekle',
@@ -363,9 +363,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Özgün Yazarı Destekleyin',
-    sub: 'YestPlay resmi olmayan bir GPL çatalıdır. Bu düğme üzerinden bağışlar Kreosus’ta özgün WestPlay yazarına gider, YUX2004’e değil.',
-    button: 'Kreosus’ta WestPlay’i Destekleyin',
-    note: 'Kreosus tarayıcınızda açılır.',
+    title: 'YestPlay’i Destekleyin',
+    sub: 'YestPlay, YUX2004’ün bağımsız bir projesidir. Desteğiniz gelişimin sürmesine yardımcı olur.',
+    button: 'YestPlay’i Tanıyın',
+    note: 'YestPlay by YUX2004.',
   },
 }

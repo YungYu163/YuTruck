@@ -3,14 +3,14 @@ import { useCabin, useLive } from './store'
 
 // 駕駛室頁面自己的幀時鐘，供主機的效能行使用：數動畫幀、其中遲到的
 // （頁面在等處理器或顯示卡）、以及每秒顯示的是哪個畫面；主機每寫一
-// 行效能記錄就取走一次（`westplayReport()`，取走後重新起數）。配合
+// 行效能記錄就取走一次（`yestplayReport()`，取走後重新起數）。配合
 // Windows 擷取到的幀，可以分清畫面慢是頁面本身慢、還是擷取慢，
 // 以及是哪個畫面在慢。
 
 /** 幀間隔達這麼多毫秒或以上，算遲到：頁面等過處理器或顯示卡。 */
 const SLOW_MS = 50
 
-/** 頁面隨主機每行效能記錄交出的數字（`westplayReport()`）。 */
+/** 頁面隨主機每行效能記錄交出的數字（`yestplayReport()`）。 */
 export interface FrameReport {
   /** 上一行以來的動畫幀數。 */
   frames: number
@@ -58,8 +58,8 @@ export function meterFrames(): () => void {
     }, 1000)
   }
 
-  const taker = window as { westplayReport?: () => FrameReport }
-  taker.westplayReport = () => {
+  const taker = window as { yestplayReport?: () => FrameReport }
+  taker.yestplayReport = () => {
     const report = { frames, slow, screens }
     frames = 0
     slow = 0
@@ -74,6 +74,6 @@ export function meterFrames(): () => void {
     stop()
     follow(false)
     clearInterval(shownEach)
-    delete taker.westplayReport
+    delete taker.yestplayReport
   }
 }

@@ -1135,13 +1135,13 @@ mod tests {
     /// 一般方式（玩家建圖的樣子）；全部執行緒與區塊同時工作
     /// （companion 的加速準備）；全部塗色水體留到最後
     /// （水體遲到時重畫的樣子）。
-    /// `WESTPLAY_AREA=<安裝資料夾>=<地圖>=<城市>`：選海邊城市，
+    /// `YESTPLAY_AREA=<安裝資料夾>=<地圖>=<城市>`：選海邊城市，
     /// 同時覆蓋塗色水體與海（例如 `europe=calais`）。
     #[test]
-    #[ignore = "builds a real map's area: WESTPLAY_AREA"]
+    #[ignore = "builds a real map's area: YESTPLAY_AREA"]
     fn a_citys_area_built_end_to_end_is_the_same_however_its_work_is_shared() {
         let _turn = crate::threads::tests::ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-        let area = std::env::var("WESTPLAY_AREA").expect("WESTPLAY_AREA: <install folder>=<map>=<city>");
+        let area = std::env::var("YESTPLAY_AREA").expect("YESTPLAY_AREA: <install folder>=<map>=<city>");
         // 由尾段拆：資料夾路徑可含任何字元，唯最後兩段固定。
         let [city, map, dir] = area.rsplitn(3, '=').collect::<Vec<_>>()[..] else { panic!("<folder>=<map>=<city>") };
         let files = GameFiles::open(Path::new(dir)).expect("the game's archives");
@@ -1174,12 +1174,12 @@ mod tests {
         check(&normal.path, &held.path, "water held to the end");
     }
 
-    /// 各遊戲地圖的比例，安裝位置由 `WESTPLAY_GAMES` 給定
+    /// 各遊戲地圖的比例，安裝位置由 `YESTPLAY_GAMES` 給定
     /// （多個以 `;` 分隔，各附地圖名：`<資料夾>=europe`）。
     #[test]
-    #[ignore = "needs the games: WESTPLAY_GAMES"]
+    #[ignore = "needs the games: YESTPLAY_GAMES"]
     fn reads_each_games_scale() {
-        let games = std::env::var("WESTPLAY_GAMES").expect("WESTPLAY_GAMES");
+        let games = std::env::var("YESTPLAY_GAMES").expect("YESTPLAY_GAMES");
         for game in games.split(';').filter(|game| !game.is_empty()) {
             let (dir, map) = game.split_once('=').expect("<folder>=<map>");
             let files = GameFiles::open(Path::new(dir)).unwrap();

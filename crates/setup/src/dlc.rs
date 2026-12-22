@@ -11,8 +11,8 @@
 //! Beyond the Baltic Sea（同時宣告 `cargo`）、Road to the Black Sea、Iberia、
 //! West Balkans、Greece 與 Nordic Horizons 是地圖擴充，各帶來 15 至 41 座城市。
 
-use westplay_mapdata::archive::Archive;
-use westplay_mapdata::sii;
+use yestplay_mapdata::archive::Archive;
+use yestplay_mapdata::sii;
 
 use crate::game::Game;
 
@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(from_manifest("dlc_odd", None, 0).name, "dlc_odd");
     }
 
-    /// 本機實測：`cargo test -p westplay-setup -- --ignored --nocapture this_pcs_dlcs`
+    /// 本機實測：`cargo test -p yestplay-setup -- --ignored --nocapture this_pcs_dlcs`
     #[test]
     #[ignore = "looks at the PC's installs"]
     fn reads_this_pcs_dlcs() {

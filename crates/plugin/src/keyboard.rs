@@ -8,15 +8,20 @@
 //! 時候所有鍵都照常傳給遊戲，不論互動鍵是否按住，讓鍵盤玩家
 //! 使用畫面時仍能轉向與煞車；唯一例外是綁定到畫面的鍵，在其
 //! 綁定生效期間按下時，整次按壓連同放開都攔下（見 `keybinds`）。
+//!
+//! 玩家用 Windows 輸入法打字時，按鍵先在這裏餵給輸入法組字
+//! （`TranslateMessage`），候選窗與組字框由 Windows 自己畫在遊戲
+//! 之上；選定的字在這裏取走直接上到欄位，遊戲收不到鍵，也收不到
+//! 字。組字訊息本身放行給遊戲，令輸入法介面如常更新。
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::UI::WindowsAndMessaging::{
-    MSG, PM_REMOVE, WM_CHAR, WM_DEADCHAR, WM_KEYDOWN, WM_KEYUP, WM_NULL, WM_SYSCHAR,
-    WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
+    MSG, PM_REMOVE, TranslateMessage, WM_CHAR, WM_DEADCHAR, WM_KEYDOWN, WM_KEYUP, WM_NULL,
+    WM_SYSCHAR, WM_SYSDEADCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 use windows::core::{BOOL, PCSTR, s, w};
 
@@ -32,6 +37,28 @@ static TRAMPOLINE_PEEK_MESSAGE: AtomicUsize = AtomicUsize::new(0);
 static TRAMPOLINE_GET_MESSAGE: AtomicUsize = AtomicUsize::new(0);
 static TRAMPOLINE_ASYNC_KEY_STATE: AtomicUsize = AtomicUsize::new(0);
 static TRAMPOLINE_KEY_STATE: AtomicUsize = AtomicUsize::new(0);
+
+// 輸入法訊息與選定字旗標（winuser.h／imm.h 的固定值）。
+const WM_IME_STARTCOMPOSITION: u32 = 0x010d;
+const WM_IME_ENDCOMPOSITION: u32 = 0x010e;
+const WM_IME_COMPOSITION: u32 = 0x010f;
+const WM_IME_CHAR: u32 = 0x0286;
+/// WM_IME_COMPOSITION 的 lParam 帶此旗標時，輸入法已選定字。
+const GCS_RESULTSTR_FLAG: isize = 0x0800;
+
+/// 輸入法是否正組字（由組字開始／結束訊息追蹤；組字期間所有鍵
+/// 都歸輸入法，見 `typing::feed_ime`）。
+static COMPOSING: AtomicBool = AtomicBool::new(false);
+/// WM_CHAR 收到 UTF-16 高代理時暫存，等低代理到達才合成一字。
+static PENDING_HIGH_SURROGATE: AtomicU32 = AtomicU32::new(0);
+/// 修飾鍵目前是否按住（由訊息追蹤），用來放行切換輸入法的
+/// 快捷鍵：打字期間若把 Win+空白、Ctrl+空白、Alt+Shift 的鍵
+/// 吃掉，玩家便切不到中文輸入法。
+static MOD_WIN: AtomicBool = AtomicBool::new(false);
+static MOD_CTRL: AtomicBool = AtomicBool::new(false);
+/// 上次為哪個選定欄位與鍵盤配置設定過輸入法母語模式。
+static IME_MODE_SELECTION: AtomicU32 = AtomicU32::new(0);
+static IME_MODE_LAYOUT: AtomicUsize = AtomicUsize::new(0);
 
 /// # Safety
 /// 在遊戲程序內、鈎子啟用之前呼叫（見 [`crate::hooks::enable_all`]）。
@@ -175,19 +202,139 @@ fn blank_message(msg: &mut MSG) {
     msg.lParam = LPARAM(0);
 }
 
+/// 把 WM_CHAR 的一個 UTF-16 碼元上到欄位；代理對合成一字，
+/// 落單的代理與控制字元丟棄。
+fn push_char_unit(unit: u32) {
+    if (0xd800..0xdc00).contains(&unit) {
+        PENDING_HIGH_SURROGATE.store(unit, Ordering::Release);
+        return;
+    }
+    let pending: u32 = PENDING_HIGH_SURROGATE.swap(0, Ordering::AcqRel);
+    if (0xdc00..0xe000).contains(&unit) {
+        if pending != 0 {
+            let scalar: u32 = 0x10000 + ((pending - 0xd800) << 10) + (unit - 0xdc00);
+            if let Some(character) = char::from_u32(scalar) {
+                typing::push_text(&character.to_string());
+            }
+        }
+        return;
+    }
+    if let Some(character) = char::from_u32(unit) {
+        typing::push_text(&character.to_string());
+    }
+}
+
 /// 過濾一則遊戲訊息：打字期間取走每個鍵的訊息（遊戲自己的鍵
 /// 除外），改成 `WM_NULL`，每次按壓按打出的內容排隊；綁定生效
 /// 期間按下的綁定鍵亦同。
+/// 此鍵是否屬於切換輸入法的快捷鍵，打字期間亦放行給系統：
+/// Win+空白／Ctrl+空白切換或開關輸入法；Shift（單獨按切換
+/// 中英文模式，連 Alt／Ctrl 則切換配置）一律放行，否則玩家
+/// 切了中文仍是英文模式。放行的只是視窗訊息，遊戲輪詢鍵
+/// 狀態時仍看不到（見 `polling_hidden`），貨車不會因此移動。
+fn is_input_switch_key(key: u32) -> bool {
+    let shift: bool = matches!(key, 0x10 | 0xa0 | 0xa1);
+    let space_with_modifier: bool =
+        key == 0x20 && (MOD_WIN.load(Ordering::Acquire) || MOD_CTRL.load(Ordering::Acquire));
+    shift || space_with_modifier
+}
+
+/// 按鍵訊息更新修飾鍵追蹤。
+fn track_modifiers(key: u32, press: bool) {
+    match key {
+        0x5b | 0x5c => MOD_WIN.store(press, Ordering::Release),
+        0x11 | 0xa2 | 0xa3 => MOD_CTRL.store(press, Ordering::Release),
+        _ => {}
+    }
+}
+
 fn screen_message(msg: &mut MSG) {
+    // 追蹤修飾鍵（不論是否打字中，免得狀態與實際按鍵脫節）。
+    if is_key_transition(msg.message) {
+        track_modifiers(msg.wParam.0 as u32, is_key_press(msg.message));
+    }
+    // 選定欄位或切換鍵盤配置後、玩家打字前，先把輸入法設回
+    // 中文模式（見 `typing::ensure_ime_mode`）；同一選定與配置
+    // 只設一次，玩家按 Shift 切英文不會被改回。
+    if typing::typing() && !msg.hwnd.0.is_null() {
+        let selection: u32 = typing::selection();
+        // SAFETY: 遊戲視窗的訊息，在其自己的執行緒上過濾。
+        let layout: usize = unsafe { typing::layout_id() };
+        if selection != 0
+            && (IME_MODE_SELECTION.load(Ordering::Acquire) != selection
+                || IME_MODE_LAYOUT.load(Ordering::Acquire) != layout)
+        {
+            IME_MODE_SELECTION.store(selection, Ordering::Release);
+            IME_MODE_LAYOUT.store(layout, Ordering::Release);
+            // SAFETY: 同上。
+            unsafe { typing::ensure_ime_mode(msg.hwnd) };
+        }
+    }
+    // 打字結束：還原我們掛上的輸入法內容（見 `typing::release_ime`），
+    // 並清掉選定記錄，下次選定重新設定母語模式。
+    if !typing::typing()
+        && !msg.hwnd.0.is_null()
+        && IME_MODE_SELECTION.load(Ordering::Acquire) != 0
+    {
+        IME_MODE_SELECTION.store(0, Ordering::Release);
+        IME_MODE_LAYOUT.store(0, Ordering::Release);
+        COMPOSING.store(false, Ordering::Release);
+        // SAFETY: 遊戲視窗的訊息，在其自己的執行緒上過濾。
+        unsafe { typing::release_ime(msg.hwnd) };
+    }
+    // 追蹤組字狀態（不論是否打字中，免得狀態與輸入法脫節）。
+    match msg.message {
+        WM_IME_STARTCOMPOSITION => COMPOSING.store(true, Ordering::Release),
+        WM_IME_ENDCOMPOSITION => COMPOSING.store(false, Ordering::Release),
+        _ => {}
+    }
     let key: u32 = msg.wParam.0 as u32;
+    if typing::typing() {
+        // 輸入法選定的字：直接上到欄位，訊息不交給遊戲（否則遊戲
+        // 會經預設處理再收到一份 WM_CHAR）。組字中的其他訊息放行，
+        // 令組字框與候選窗如常更新。
+        if msg.message == WM_IME_COMPOSITION && msg.lParam.0 & GCS_RESULTSTR_FLAG != 0 {
+            // SAFETY: 遊戲視窗的組字訊息，在其自己的執行緒上過濾
+            // （`ime_result` 的約定）。
+            let text: String = unsafe { typing::ime_result(msg.hwnd) };
+            typing::push_text(&text);
+            blank_message(msg);
+            return;
+        }
+        // 輸入法直接送出的字元（英文模式、全形標點等）：同樣上欄位。
+        if msg.message == WM_CHAR || msg.message == WM_IME_CHAR {
+            push_char_unit(key);
+            blank_message(msg);
+            return;
+        }
+        // 輸入法自己的鍵訊息（WM_IME_KEYDOWN／UP）放行給遊戲的
+        // 預設處理，輸入法才會組字；舊做法把它們改成空訊息，
+        // 組字永遠不會開始。遊戲輪詢鍵狀態時仍看不到這些鍵。
+    }
+    // VK_PROCESSKEY 的放開亦放行：輸入法在放開時才判定部分切換
+    // （例如 Shift 單按切中英文模式並上字）。
+    let process_key_release: bool = msg.message == WM_KEYUP && key == 0xe5;
     let captured_for_typing: bool = typing::typing()
         && is_typing_message(msg.message)
-        && !typing::stays_the_games(key);
+        && !typing::stays_the_games(key)
+        && !is_input_switch_key(key)
+        && !process_key_release;
     if captured_for_typing && is_key_press(msg.message) {
         let scancode: u32 = message_scancode(msg.lParam.0);
         // SAFETY: 遊戲視窗的鍵訊息，在其自己的執行緒上過濾
-        // （`press` 的約定）。
-        unsafe { typing::press(key, scancode) };
+        // （`press` 與 `feed_ime` 的約定）。
+        unsafe {
+            if msg.message == WM_KEYDOWN
+                && typing::feed_ime(msg.hwnd, key, COMPOSING.load(Ordering::Acquire))
+            {
+                // 餵給輸入法組字：它會把組字／選定字訊息排回佇列，
+                // 由上面的分支取走上欄位；原鍵訊息隨後改成空訊息，
+                // 遊戲收不到（打拼音的 w 不會變油門）。
+                let _ = TranslateMessage(msg);
+            } else {
+                typing::press(key, scancode);
+            }
+        }
     }
     // 綁定到畫面的鍵：歸畫面的按壓完全不屬於遊戲，放開亦然
     // （在 ATS 1.62，Alt+1 的 1 放開仍切走了駕駛室視角）。

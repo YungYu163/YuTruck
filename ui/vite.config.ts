@@ -16,16 +16,16 @@ const PLACEHOLDER_FOLDERS = [
 ]
 
 /**
- * 正式建置（WESTPLAY_RELEASE=1，`tauri build` 時設定）不可夾帶開發佔位素材
+ * 正式建置（YESTPLAY_RELEASE=1，`tauri build` 時設定）不可夾帶開發佔位素材
  * （見 src/shared/icons.ts 與駕駛室桌布登記表）。Vite 會把 public/ 整份複製進
  * 建置產物，故上述資料夾必須先清空或移除，正式版才可建置。
  */
 function noPlaceholders(): Plugin {
   return {
-    name: 'westplay-no-placeholders',
+    name: 'yestplay-no-placeholders',
     apply: 'build',
     buildStart() {
-      if (process.env.WESTPLAY_RELEASE !== '1') return
+      if (process.env.YESTPLAY_RELEASE !== '1') return
       for (const relative of PLACEHOLDER_FOLDERS) {
         const folder = resolve(import.meta.dirname, relative)
         if (existsSync(folder) && readdirSync(folder).length > 0) {
@@ -81,7 +81,7 @@ function devMap(): Plugin {
     '.png': 'image/png',
   }
   return {
-    name: 'westplay-dev-map',
+    name: 'yestplay-dev-map',
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use((request, response, next) => {
@@ -116,7 +116,7 @@ function devMap(): Plugin {
 const VERSION = /^version = "([^"]+)"/m.exec(readFileSync(resolve(import.meta.dirname, '../Cargo.toml'), 'utf8'))?.[1]
 
 export default defineConfig({
-  define: { __WESTPLAY_VERSION__: JSON.stringify(VERSION ?? '') },
+  define: { __YESTPLAY_VERSION__: JSON.stringify(VERSION ?? '') },
   plugins: [react(), noPlaceholders(), devMap()],
   clearScreen: false,
   test: {

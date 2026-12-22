@@ -1,4 +1,4 @@
-//! 導航路線改寫：應用程式經橋接區塊（[`westplay_shared::RouteBlock`]）提出要求（前往某地、加一站、
+//! 導航路線改寫：應用程式經橋接區塊（[`yestplay_shared::RouteBlock`]）提出要求（前往某地、加一站、
 //! 結束路線），外掛程式在遊戲主執行緒（每幀結束時）把新的途經點交給遊戲的導航器，做法與遊戲
 //! 自己的地圖畫面相同——呼叫遊戲本身的函數。之後由遊戲自行規劃路線，途經點是它自己的、
 //! 顯示在它自己的地圖上，改法與玩家在地圖上改的一樣。
@@ -6,7 +6,7 @@
 //! 途經點存放在導航器裏（尋找方式與主機端 crates/host/src/route.rs 相同）：一組清單
 //! （`array_t`：資料在 `+0x08`、數量在 `+0x10`），元素是 0x18 位元組的目標
 //! `{0, -1, 地圖節點, 2}`，位置即「設定目標」函數寫入之處（由該函數本身的指令讀出：
-//! westplay_shared::navigator；此處為 ETS2 1.61 的偏移，ATS 1.62 再往後 0x10）：
+//! yestplay_shared::navigator；此處為 ETS2 1.61 的偏移，ATS 1.62 再往後 0x10）：
 //! - `+0x1F8`：依路線次序的途經點，跑任務時最後是任務目的地；
 //! - `+0x248`：途經點，依加入次序；
 //! - `+0x1D0`：傳入空清單（遊戲規劃時自行填），`+0x220`：避開地點，原樣保留；
@@ -23,8 +23,8 @@
 use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
 
-use westplay_shared::navigator::{SET_TARGETS, Targets, read_set_targets};
-use westplay_shared::{RouteAction, RouteAnswer};
+use yestplay_shared::navigator::{SET_TARGETS, Targets, read_set_targets};
+use yestplay_shared::{RouteAction, RouteAnswer};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 
 use crate::{bridge, log};
@@ -649,7 +649,7 @@ fn masked_window_matches(window: &[u8], pattern: &[Option<u8>]) -> bool {
 }
 
 /// 遊戲執行檔檔案按 Windows 映射方式排好的樣子：先標頭，然後每個區段放在其位址
-/// （好讓在檔案裏找遊戲程式碼與在遊戲裏找一樣：`WESTPLAY_GAME_EXES`）。
+/// （好讓在檔案裏找遊戲程式碼與在遊戲裏找一樣：`YESTPLAY_GAME_EXES`）。
 #[cfg(test)]
 pub(crate) fn mapped(file: &[u8]) -> Vec<u8> {
     let read16 = |at: usize| u16::from_le_bytes([file[at], file[at + 1]]) as usize;
@@ -671,10 +671,10 @@ pub(crate) fn mapped(file: &[u8]) -> Vec<u8> {
     image
 }
 
-/// `WESTPLAY_GAME_EXES` 點名的每個遊戲版本執行檔（路徑以 `;` 分隔），按 Windows 映射的樣子。
+/// `YESTPLAY_GAME_EXES` 點名的每個遊戲版本執行檔（路徑以 `;` 分隔），按 Windows 映射的樣子。
 #[cfg(test)]
 pub(crate) fn game_exes() -> Vec<(String, Vec<u8>)> {
-    let listed = std::env::var("WESTPLAY_GAME_EXES").expect("WESTPLAY_GAME_EXES");
+    let listed = std::env::var("YESTPLAY_GAME_EXES").expect("YESTPLAY_GAME_EXES");
     let mut exes: Vec<(String, Vec<u8>)> = Vec::new();
     for exe in listed.split(';') {
         if exe.is_empty() {
@@ -689,10 +689,10 @@ pub(crate) fn game_exes() -> Vec<(String, Vec<u8>)> {
 mod tests {
     use super::*;
 
-    /// 在 `WESTPLAY_GAME_EXES` 點名的每個遊戲版本（ETS2 的、ATS 的）裏找到的途經點
+    /// 在 `YESTPLAY_GAME_EXES` 點名的每個遊戲版本（ETS2 的、ATS 的）裏找到的途經點
     /// 程式碼，每件恰好一處，印出來。
     #[test]
-    #[ignore = "needs game executables: WESTPLAY_GAME_EXES"]
+    #[ignore = "needs game executables: YESTPLAY_GAME_EXES"]
     fn waypoint_code_found_in_each_game_build() {
         for (exe, image) in game_exes() {
             let base = image.as_ptr() as usize;

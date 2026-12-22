@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Kaart',
     setup: 'Installatie',
     about: 'Over',
-    support: 'Oorspronkelijke auteur',
+    support: 'Ondersteuning',
   },
   brand: {
     tagline: 'Een weg naar de cabine',
-    fork: 'Onofficiële GPL-fork gebouwd op WestPlay 2.4.1 · Oorspronkelijke copyright- en licentievermeldingen behouden',
+    fork: 'YestPlay is een onafhankelijk project van YUX2004.',
     reeferTitle: 'Koelbediening, ingebouwd',
     reeferText:
       'Bekijk temperaturen en instelpunten en bedien stroom, modus, ontdooien en voorkoelen direct vanuit Home – ingebouwd in de cabine.',
@@ -262,7 +262,7 @@ export const words: CompanionWords = {
       map: 'Een kaart gebouwd uit je game, ververst telkens als de game of je kaartmods veranderen.',
       setup: 'Zie waar YestPlay geïnstalleerd is, plus Opnieuw installeren en Verwijderen als je ze nodig hebt.',
       about: 'Versiedetails en een kopieerbaar rapport voor als er iets vreemd uitziet.',
-      support: 'Steun de oorspronkelijke WestPlay-auteur, op wiens GPL-werk YestPlay gebouwd is.',
+      support: 'Steun YestPlay en volg de ontwikkeling.',
     },
     finish: 'Klaar',
   },
@@ -317,7 +317,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Elke afbeelding werkt. Om een achtergrond Licht en Donker te laten volgen, houd je een donkere kopie ernaast met .dark aan de naam toegevoegd – haven.jpg naast haven.dark.jpg bijvoorbeeld. Een van beide toevoegen brengt ze allebei mee.',
     icons: 'App-iconen',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} van 8 iconen',
     addFolder: 'Toevoegen uit map',
     addZip: 'Toevoegen uit .zip',
@@ -368,9 +368,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Steun de oorspronkelijke auteur',
-    sub: 'YestPlay is een onofficiële GPL-fork. Donaties via deze knop gaan naar de oorspronkelijke WestPlay-auteur op Kreosus, niet naar YUX2004.',
-    button: 'Steun WestPlay op Kreosus',
-    note: 'Kreosus opent in je browser.',
+    title: 'Steun YestPlay',
+    sub: 'YestPlay is een onafhankelijk project van YUX2004. Jouw steun helpt de ontwikkeling voort te zetten.',
+    button: 'Ontdek YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

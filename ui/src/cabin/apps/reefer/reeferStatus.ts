@@ -1,4 +1,4 @@
-// Reefer status parsing and bounded local requests (GPL-3.0-or-later).
+// Reefer status parsing and bounded local requests.
 export interface ReeferStatus {
   box: number
   setpoint: number

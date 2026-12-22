@@ -1,7 +1,7 @@
 //! 車機支援的車輛清單，以及玩家的遊戲裡實際有沒有這些車。
 //!
 //! 車內螢幕由內裝定義裡 `gps_path` 指向的 GPS 腳本繪製；本產品的 mod
-//! 只修補其中幾支腳本（`westplay_shared::screen_layouts` 的版面），所以
+//! 只修補其中幾支腳本（`yestplay_shared::screen_layouts` 的版面），所以
 //! 「有這台車」與「螢幕畫得出來」是兩回事，下面的判定分開處理。
 //!
 //! 依遊戲 1.61 的定義：多數車輛用原廠 `/ui/gps.sii`（`generic`，Scania S／R
@@ -11,7 +11,7 @@
 //! Iveco S-Way 用 `iveco_sway_ic10_gps.sii`（英國版內裝為
 //! `iveco_sway_ic10_gps_mph.sii`）。
 
-use westplay_mapdata::files::GameFiles;
+use yestplay_mapdata::files::GameFiles;
 
 use crate::game::Kind;
 use crate::profiles::Profile;
@@ -38,7 +38,7 @@ pub struct Truck {
     /// 玩家認得的英文名稱。
     pub name: &'static str,
     pub source: Source,
-    /// 本產品在這台車上使用的螢幕版面（`westplay_shared::screen_layouts`）；
+    /// 本產品在這台車上使用的螢幕版面（`yestplay_shared::screen_layouts`）；
     /// `None` 表示尚未支援其螢幕。
     pub layout: Option<&'static str>,
 }
@@ -191,10 +191,10 @@ pub fn fit(
 mod tests {
     use super::*;
     use crate::profiles::{MapContent, Mod};
-    use westplay_mapdata::files::Mount;
+    use yestplay_mapdata::files::Mount;
 
     fn game_with(trucks: &[&str]) -> (GameFiles, std::path::PathBuf) {
-        let root = std::env::temp_dir().join(format!("westplay-trucks-{}-{}", std::process::id(), trucks.len()));
+        let root = std::env::temp_dir().join(format!("yestplay-trucks-{}-{}", std::process::id(), trucks.len()));
         let _ = std::fs::remove_dir_all(&root);
         for id in trucks {
             let dir = root.join("def/vehicle/truck").join(id);
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn a_bus_is_found_among_the_games_buses() {
-        let root = std::env::temp_dir().join(format!("westplay-trucks-buses-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-trucks-buses-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("def/vehicle/bus/scania.touring_23");
         std::fs::create_dir_all(&dir).unwrap();
@@ -238,7 +238,7 @@ mod tests {
     }
 
     #[test]
-    fn tells_which_trucks_a_player_can_have_westplay_in() {
+    fn tells_which_trucks_a_player_can_have_yestplay_in() {
         let (files, root) = game_with(&["daf.2021", "scania.s_2016", "iveco.sway"]);
         let profiles = [profile_with(&[("Jaspers_DAF_2021_v1.2", "DAF 2021 Jasper")])];
         let fits = fit(Kind::Ets2, &files, &["generic", "daf-2021"], &profiles, &[]);

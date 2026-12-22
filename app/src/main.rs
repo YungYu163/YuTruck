@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 
 use setup::SetupStore;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
-use westplay_host::maps::SetUpGame;
-use westplay_host::settings::{Settings, SettingsFile, SharedSettings};
-use westplay_host::{
+use yestplay_host::maps::SetUpGame;
+use yestplay_host::settings::{Settings, SettingsFile, SharedSettings};
+use yestplay_host::{
     AccountAction, AccountRequest, AccountRequests, BrowserGone, Config, Content, OpenRequest, SCREEN_HEIGHT,
     SCREEN_WIDTH, Status,
 };
@@ -34,7 +34,7 @@ struct Host {
 
 /// 伴隨視窗要求開啟或關閉車上螢幕的 YestPlay。開關狀態本身由駕駛室頁面
 /// 擁有（側欄按鈕、互動鍵等亦可改變），主機經狀態回報。
-struct WestplayOpen(Arc<OpenRequest>);
+struct YestplayOpen(Arc<OpenRequest>);
 
 /// 伴隨視窗發出的帳戶登入／登出／檢查請求，交主機處理。
 struct Accounts(Arc<AccountRequests>);
@@ -56,7 +56,7 @@ const WINDOW_FALLBACK_DELAY: Duration = Duration::from_secs(8);
 #[tauri::command]
 fn companion_ready(window: WebviewWindow) {
     if !window.is_visible().unwrap_or(false) {
-        westplay_host::startup::mark("app: window shown");
+        yestplay_host::startup::mark("app: window shown");
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -66,17 +66,17 @@ fn companion_ready(window: WebviewWindow) {
 /// 視窗被其他視窗蓋住升起時仍會誤報。
 #[tauri::command]
 fn window_in_front(window: WebviewWindow) -> bool {
-    window.hwnd().is_ok_and(|window| westplay_host::in_front(window.0 as isize))
+    window.hwnd().is_ok_and(|window| yestplay_host::in_front(window.0 as isize))
 }
 
 /// 伴隨頁面的房間場景被凍結或恢復，記入記錄以便分辨其效能成本。
 #[tauri::command]
 fn room_held(held: bool) {
-    westplay_host::log!("companion: {}", if held { "behind, its room held still" } else { "in front, its room going" });
+    yestplay_host::log!("companion: {}", if held { "behind, its room held still" } else { "in front, its room going" });
 }
 
 #[tauri::command]
-fn set_westplay_open(open: bool, request: State<WestplayOpen>) {
+fn set_yestplay_open(open: bool, request: State<YestplayOpen>) {
     request.0.request(open);
 }
 
@@ -149,12 +149,94 @@ fn apple_music_check(accounts: State<Accounts>) {
 
 /// YestPlay 自家的支援頁地址，固定於此，伴隨視窗不能藉此開啟其他地址。
 /// 自家頁面尚未定址，暫留空字串：空字串時不開啟任何頁面，定址後只改此處。
-const SUPPORT_PAGE_URL: &str = "";
+const SUPPORT_PAGE_URL: &str = "https://yestplay.yungaming-yu.workers.dev/";
 
 #[tauri::command]
 fn open_support_page() {
     if !SUPPORT_PAGE_URL.is_empty() {
-        westplay_host::browser::open(SUPPORT_PAGE_URL);
+        yestplay_host::browser::open(SUPPORT_PAGE_URL);
+    }
+}
+
+/// 官網版本檔地址（`version.json`）。官網定址後填入完整 https 地址，
+/// 例如 `https://example.com/version.json`；留空時不做任何更新檢查。
+/// 版本檔格式：`{"version":"2.6.0","url":"https://…/YestPlay-2.6.0-setup.exe","notes":"…"}`，
+/// `url` 與 `notes` 可留空。
+const UPDATE_VERSION_URL: &str = "https://yestplay.yungaming-yu.workers.dev/version.json";
+
+/// 更新檢查間隔：啟動後不久先查一次，其後每六小時再查。
+const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+/// 啟動後等伴隨視窗站穩才首次檢查，避免與開啟鏈搶資源。
+const UPDATE_FIRST_DELAY: Duration = Duration::from_secs(5);
+
+/// 背景更新檢查：定期讀取官網 `version.json`，發現比本版新的版本時彈出
+/// 通知詢問是否前往下載；同一版本在本次執行只通知一次。檢查失敗
+/// （無網絡、版本檔格式不符）一律靜默略過，絕不打擾玩家。
+fn spawn_update_check() {
+    if UPDATE_VERSION_URL.is_empty() {
+        return;
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(UPDATE_FIRST_DELAY);
+        let mut notified: Option<String> = None;
+        loop {
+            check_for_update(&mut notified);
+            std::thread::sleep(UPDATE_CHECK_INTERVAL);
+        }
+    });
+}
+
+/// 查一次官網版本檔；有新版且未通知過才彈通知。
+fn check_for_update(notified: &mut Option<String>) {
+    let response = ureq::get(UPDATE_VERSION_URL)
+        .timeout(Duration::from_secs(10))
+        .call();
+    let Ok(response) = response else { return };
+    let Ok(info) = response.into_json::<serde_json::Value>() else { return };
+    let Some(latest) = info["version"].as_str() else { return };
+    let (Some(latest_core), Some(current_core)) =
+        (parse_version(latest), parse_version(env!("CARGO_PKG_VERSION")))
+    else {
+        return;
+    };
+    if latest_core <= current_core || notified.as_deref() == Some(latest) {
+        return;
+    }
+    *notified = Some(latest.to_owned());
+    yestplay_host::log!("[update] version {latest} is available");
+    let notes = info["notes"].as_str().filter(|text| !text.is_empty());
+    if yestplay_host::ask_update(latest, notes) {
+        // 只開啟 https 下載地址，避免版本檔被竄改時開啟任意地址。
+        if let Some(url) = info["url"].as_str().filter(|url| url.starts_with("https://")) {
+            yestplay_host::browser::open(url);
+        }
+    }
+}
+
+/// 把 `2.6.0` 或 `2.6.0-yux2004` 解析成可比較的三段數字；格式不符回 `None`。
+fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+    let core = text.split('-').next()?;
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::parse_version;
+
+    #[test]
+    fn parses_plain_and_suffixed_versions() {
+        assert_eq!(parse_version("2.6.0"), Some((2, 6, 0)));
+        assert_eq!(parse_version("2.6.0-yux2004"), Some((2, 6, 0)));
+        assert!(parse_version("2.7.0") > parse_version("2.6.0-yux2004"));
+        assert_eq!(parse_version("2.6"), None);
+        assert_eq!(parse_version("latest"), None);
     }
 }
 
@@ -184,20 +266,20 @@ impl Social {
 fn open_social(site: Social) {
     let url = site.url();
     if !url.is_empty() {
-        westplay_host::browser::open(url);
+        yestplay_host::browser::open(url);
     }
 }
 
 /// 本次執行的 `app.log` 所在位置（關於頁面顯示）；建立失敗時回 `None`。
 #[tauri::command]
 fn app_log_place() -> Option<String> {
-    westplay_host::log::place().map(|path| path.display().to_string())
+    yestplay_host::log::place().map(|path| path.display().to_string())
 }
 
 /// 依虛擬鍵碼回傳玩家鍵盤上該鍵的名稱（按鍵綁定標籤）；滑鼠鍵或無名鍵回 `None`。
 #[tauri::command]
 fn key_name(key: u32) -> Option<String> {
-    westplay_host::settings::KeyCode::name(key)
+    yestplay_host::settings::KeyCode::name(key)
 }
 
 #[tauri::command]
@@ -220,21 +302,21 @@ fn update_settings(settings: Settings, store: State<SettingsStore>, app: AppHand
 fn main() {
     // 以管理員身分啟動只為把插件複製進遊戲（安裝流程要求）：做完即退出。
     let args: Vec<String> = std::env::args().collect();
-    if let Some(code) = westplay_setup::plugin::run_as_administrator_copy(&args) {
+    if let Some(code) = yestplay_setup::plugin::run_as_administrator_copy(&args) {
         std::process::exit(code);
     }
     // 同一時間只准一個實例：第二個只作提示便結束。必須在記錄啟動之前，
     // 否則第二個實例重建記錄檔會清空正在運行的那份。
-    let Some(_instance) = westplay_host::Instance::claim() else {
-        westplay_host::tell_already_running();
+    let Some(_instance) = yestplay_host::Instance::claim() else {
+        yestplay_host::tell_already_running();
         return;
     };
-    westplay_host::log::init();
-    westplay_host::startup::mark("app: started");
+    yestplay_host::log::init();
+    yestplay_host::startup::mark("app: started");
     let open_request = Arc::new(OpenRequest::default());
     let accounts = Arc::new(AccountRequests::default());
     let app = tauri::Builder::default()
-        .manage(WestplayOpen(open_request.clone()))
+        .manage(YestplayOpen(open_request.clone()))
         .manage(Accounts(accounts.clone()))
         .register_asynchronous_uri_scheme_protocol(maps::SCHEME, maps::serve)
         .register_asynchronous_uri_scheme_protocol(maps::CUSTOMIZE_SCHEME, maps::serve_customize)
@@ -242,7 +324,7 @@ fn main() {
             companion_ready,
             window_in_front,
             room_held,
-            set_westplay_open,
+            set_yestplay_open,
             youtube_sign_in,
             youtube_sign_out,
             youtube_check,
@@ -275,7 +357,7 @@ fn main() {
             setup::leave_pc
         ])
         .setup(move |app| {
-            westplay_host::startup::mark("app: window set up");
+            yestplay_host::startup::mark("app: window set up");
             spawn_window_fallback(app);
             let config_dir = app.path().app_config_dir()?;
             let file = SettingsFile::in_dir(&config_dir);
@@ -283,7 +365,7 @@ fn main() {
             let setup = SetupStore::load(&config_dir, app.handle());
             setup::watch_installed_mods(&setup);
             let customize = customize::Customize {
-                dir: app.path().app_local_data_dir()?.join(westplay_host::customize::FOLDER),
+                dir: app.path().app_local_data_dir()?.join(yestplay_host::customize::FOLDER),
                 changed: Arc::default(),
             };
             let host = launch_host_supervisor(
@@ -298,6 +380,7 @@ fn main() {
             app.manage(SettingsStore { file, shared });
             app.manage(setup);
             app.manage(std::sync::Mutex::new(host));
+            spawn_update_check();
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -316,7 +399,7 @@ fn spawn_window_fallback(app: &tauri::App) {
         std::thread::spawn(move || {
             std::thread::sleep(WINDOW_FALLBACK_DELAY);
             if !window.is_visible().unwrap_or(true) {
-                westplay_host::startup::mark("app: window shown without its page ready");
+                yestplay_host::startup::mark("app: window shown without its page ready");
                 let _ = window.show();
             }
         });
@@ -410,7 +493,7 @@ fn launch_host_supervisor(
     let content = resolve_cabin_content(app);
     let data_dir = app.path().app_local_data_dir()?;
     let map_builder = setup::map_builder_file(app);
-    westplay_host::log!(
+    yestplay_host::log!(
         "maps: {}",
         map_builder
             .as_ref()
@@ -430,7 +513,7 @@ fn launch_host_supervisor(
         stop_flag: stop_flag.clone(),
     };
     let supervisor = std::thread::Builder::new()
-        .name("westplay-host-supervisor".into())
+        .name("yestplay-host-supervisor".into())
         .spawn(move || supervise_host(inputs))?;
     Ok(Host { stop_flag, supervisor: Some(supervisor) })
 }
@@ -445,7 +528,7 @@ fn supervise_host(inputs: HostInputs) {
             HostExit::BrowserGone | HostExit::GpuChanged if inputs.stop_flag.load(Ordering::Relaxed) => return,
             // 換 GPU 重啟不計入失敗預算；先等舊瀏覽器退出，否則新參數會被拒。
             HostExit::GpuChanged => {
-                westplay_host::wait_for_browsers(BROWSERS_GOING);
+                yestplay_host::wait_for_browsers(BROWSERS_GOING);
                 continue;
             }
             HostExit::BrowserGone => {
@@ -464,7 +547,7 @@ fn supervise_host(inputs: HostInputs) {
 
 /// 向記錄與介面回報主機已停止（只顯示不記錄曾令玩家無從交代，故兩者都做）。
 fn report_host_failure(events: &AppHandle, error: &str) {
-    westplay_host::log!("YestPlay engine stopped: {error}");
+    yestplay_host::log!("YestPlay engine stopped: {error}");
     let status = Status { error: Some(format!("YestPlay engine stopped: {error}")), ..Default::default() };
     let _ = events.emit("host-status", &status);
 }
@@ -478,7 +561,7 @@ fn run_host_once(inputs: &HostInputs) -> HostExit {
     let status_events = inputs.events.clone();
     let (settings_events, settings_dir) = (inputs.events.clone(), inputs.looks.config_dir.clone());
     let customize_changed = inputs.looks.customize_changed.clone();
-    let run = std::thread::Builder::new().name("westplay-host".into()).spawn(move || {
+    let run = std::thread::Builder::new().name("yestplay-host".into()).spawn(move || {
         let config = Config {
             width: SCREEN_WIDTH,
             height: SCREEN_HEIGHT,
@@ -495,13 +578,13 @@ fn run_host_once(inputs: &HostInputs) -> HostExit {
             // 駕駛室設定頁自行改了設定（桌布）：存檔並通知伴隨視窗。
             on_settings: Box::new(move |settings| {
                 if let Err(error) = SettingsFile::in_dir(&settings_dir).save(settings) {
-                    westplay_host::log!("[settings] couldn't save the cab's change: {error}");
+                    yestplay_host::log!("[settings] couldn't save the cab's change: {error}");
                 }
                 let _ = settings_events.emit("settings-changed", settings);
             }),
             customize_changed,
         };
-        classify_host_result(westplay_host::run(config, stop))
+        classify_host_result(yestplay_host::run(config, stop))
     });
     match run.map(|thread| thread.join()) {
         Ok(Ok(exit)) => exit,
@@ -511,11 +594,11 @@ fn run_host_once(inputs: &HostInputs) -> HostExit {
 }
 
 /// 把主機的回傳結果分類：瀏覽器消失與換 GPU 是可重啟的特殊情況。
-fn classify_host_result(result: Result<(), westplay_host::Error>) -> HostExit {
+fn classify_host_result(result: Result<(), yestplay_host::Error>) -> HostExit {
     match result {
         Ok(()) => HostExit::Stopped,
         Err(e) if e.is::<BrowserGone>() => HostExit::BrowserGone,
-        Err(e) if e.is::<westplay_host::graphics::GpuChanged>() => HostExit::GpuChanged,
+        Err(e) if e.is::<yestplay_host::graphics::GpuChanged>() => HostExit::GpuChanged,
         Err(e) => HostExit::Failed(e.to_string()),
     }
 }

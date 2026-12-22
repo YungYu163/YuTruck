@@ -147,7 +147,7 @@ function initialStore(): YouTubeStore {
 
 export const useYouTube = create<YouTubeStore>()(
   persist(initialStore, {
-    name: 'westplay.youtube',
+    name: 'yestplay.youtube',
     version: 1,
     storage: createJSONStorage(() => localStorage),
     // 只保存跨次運行有意義的欄位；帳戶一併保存，讓啟動畫面不必等主機回報

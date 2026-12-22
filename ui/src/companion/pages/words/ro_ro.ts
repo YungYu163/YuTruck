@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Hartă',
     setup: 'Configurare',
     about: 'Despre',
-    support: 'Autorul original',
+    support: 'Sprijin',
   },
   brand: {
     tagline: 'Drum nou în cabină',
-    fork: 'Fork GPL neoficial construit pe WestPlay 2.4.1 · Notificările originale de drepturi de autor și licență păstrate',
+    fork: 'YestPlay este un proiect independent al lui YUX2004.',
     reeferTitle: 'Control frigorific, încorporat',
     reeferText:
       'Verificați temperaturile și valorile setate și gestionați alimentarea, modul, dezghețarea și prerăcirea chiar din Acasă — integrat în cabină.',
@@ -257,7 +257,7 @@ export const words: CompanionWords = {
       map: 'O hartă construită din jocul dumneavoastră, reîmprospătată ori de câte ori jocul sau mod-urile de hartă se schimbă.',
       setup: 'Vedeți unde este instalat YestPlay, plus Reinstalare și Dezinstalare când aveți nevoie de ele.',
       about: 'Detalii de versiune și un raport copiabil pentru când ceva pare în neregulă.',
-      support: 'Susțineți autorul original WestPlay, pe a cărui muncă GPL este construit YestPlay.',
+      support: 'Susțineți YestPlay și urmăriți dezvoltarea sa.',
     },
     finish: 'Gata',
   },
@@ -312,7 +312,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Orice imagine funcționează. Pentru ca un fundal să urmeze Luminos și Întunecat, păstrați o copie întunecată lângă el cu .dark adăugat la nume — de exemplu harbour.jpg alături de harbour.dark.jpg. Adăugarea oricăruia le aduce pe ambele.',
     icons: 'Pictograme de aplicații',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} din 8 pictograme',
     addFolder: 'Adăugați din folder',
     addZip: 'Adăugați din .zip',
@@ -363,9 +363,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Susțineți autorul original',
-    sub: 'YestPlay este un fork GPL neoficial. Donațiile prin acest buton merg la autorul original WestPlay pe Kreosus, nu la YUX2004.',
-    button: 'Susțineți WestPlay pe Kreosus',
-    note: 'Kreosus se deschide în browser.',
+    title: 'Susțineți YestPlay',
+    sub: 'YestPlay este un proiect independent al lui YUX2004. Sprijinul dumneavoastră ajută la continuarea dezvoltării.',
+    button: 'Aflați mai multe despre YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

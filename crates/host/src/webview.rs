@@ -220,12 +220,12 @@ impl Stage {
         self.shared_page_size.clone()
     }
 
-    /// 按 `place`（`westplay_shared::page_place` 的結果）排版幀面內容：
+    /// 按 `place`（`yestplay_shared::page_place` 的結果）排版幀面內容：
     /// 內容以 `place.width` × `place.height` 排版，落在幀的 `place.rows` 列高、
     /// 自 `place.left`／`place.top` 起的矩形裏並縱向壓進去——遊戲在另一形狀的
     /// 螢幕上顯示此幀時會把它拉回原形；巴士的 Gps 部件則只露出玻璃那部分。
     /// 舞台上各 WebView 的尺寸由其主人負責，本函數不動。
-    pub fn set_page_place(&self, place: westplay_shared::PagePlace) -> windows::core::Result<()> {
+    pub fn set_page_place(&self, place: yestplay_shared::PagePlace) -> windows::core::Result<()> {
         let (width, height) = (place.width.max(1), place.height.max(1));
         self.page_visual.SetSize(Vector2 { X: width as f32, Y: height as f32 })?;
         let squeeze = place.rows as f32 / height as f32;
@@ -274,7 +274,7 @@ fn make_hidden_host(width: u32, height: u32) -> Result<HWND, Error> {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("STATIC"),
-            w!("westplay-offscreen-host"),
+            w!("yestplay-offscreen-host"),
             WS_OVERLAPPEDWINDOW,
             PARKED_COORD,
             PARKED_COORD,
@@ -702,7 +702,7 @@ impl OffscreenWebView {
     fn map_folder_with_access(&self, host_name: &str, folder: &Path, any_page: bool) -> windows::core::Result<()> {
         // WebView2 不供應 Windows 長路徑形式（`\\?\C:\…`，已安裝版本自身資料夾正是此形）
         // 命名的資料夾：每個檔案都以 ERR_INVALID_URL 失敗。改用平常寫法即可。
-        let folder = westplay_setup::places::plain(folder);
+        let folder = yestplay_setup::places::plain(folder);
         let access = if any_page {
             COREWEBVIEW2_HOST_RESOURCE_ACCESS_KIND_ALLOW
         } else {
@@ -1121,18 +1121,18 @@ mod tests {
         assert_eq!(log_host("about:blank"), "about:blank");
     }
 
-    /// 如宿主般供應並載入已建置的駕駛室頁（`WESTPLAY_UI`：含 `cabin.html` 的資料夾，如已安裝版），
+    /// 如宿主般供應並載入已建置的駕駛室頁（`YESTPLAY_UI`：含 `cabin.html` 的資料夾，如已安裝版），
     /// 看它自報甚麼：腳本有否跑起、途中全部錯誤。
     #[test]
-    #[ignore = "loads a built cab page (WESTPLAY_UI)"]
+    #[ignore = "loads a built cab page (YESTPLAY_UI)"]
     fn a_built_cab_page_runs() {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        let Some(ui) = std::env::var_os("WESTPLAY_UI") else { panic!("WESTPLAY_UI: the built UI's folder") };
+        let Some(ui) = std::env::var_os("YESTPLAY_UI") else { panic!("YESTPLAY_UI: the built UI's folder") };
         // 安全前提：COM 在本測試自己的執行緒上、任何使用之前初始化一次。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        // 用專屬設定檔，或玩家的（WESTPLAY_PROFILE：其 `webview2` 資料夾，須先關閉程式）。
-        let user_data = std::env::var_os("WESTPLAY_PROFILE").map_or_else(
-            || std::env::temp_dir().join(format!("westplay-built-cab-{}", std::process::id())),
+        // 用專屬設定檔，或玩家的（YESTPLAY_PROFILE：其 `webview2` 資料夾，須先關閉程式）。
+        let user_data = std::env::var_os("YESTPLAY_PROFILE").map_or_else(
+            || std::env::temp_dir().join(format!("yestplay-built-cab-{}", std::process::id())),
             std::path::PathBuf::from,
         );
         let stage = Stage::new(1280, 720).unwrap();
@@ -1145,11 +1145,11 @@ mod tests {
             console.error = (...a) => { __errors.push('console: ' + a.map(String).join(' ')); error(...a) };"#,
         )
         .unwrap();
-        view.map_folder("westplay.cabin", Path::new(&ui)).unwrap();
-        view.navigate("https://westplay.cabin/cabin.html").unwrap();
+        view.map_folder("yestplay.cabin", Path::new(&ui)).unwrap();
+        view.navigate("https://yestplay.cabin/cabin.html").unwrap();
         // 如宿主運行時（crate::run）：地圖與玩家自訂外觀的資料夾，隨頁面載入映射。
-        for (host, name) in [("westplay.maps", "maps"), ("westplay.customize", "customize")] {
-            let dir = std::env::temp_dir().join(format!("westplay-built-cab-{name}-{}", std::process::id()));
+        for (host, name) in [("yestplay.maps", "maps"), ("yestplay.customize", "customize")] {
+            let dir = std::env::temp_dir().join(format!("yestplay-built-cab-{name}-{}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             view.map_folder_to_any_page(host, &dir).unwrap();
         }
@@ -1175,13 +1175,13 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全前提：COM 在本測試自己的執行緒上、任何使用之前初始化一次。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let root = std::env::temp_dir().join(format!("westplay-cookies-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-cookies-{}", std::process::id()));
         let site = root.join("site");
         std::fs::create_dir_all(&site).unwrap();
         std::fs::write(site.join("index.html"), "<!doctype html><title>cookies</title>").unwrap();
         let stage = Stage::new(320, 200).unwrap();
         let view = OffscreenWebView::new(&stage, 320, 200, &root.join("profile")).unwrap();
-        view.map_folder("westplay.cookies", &site).unwrap();
+        view.map_folder("yestplay.cookies", &site).unwrap();
         let pump = |seconds: f64| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds);
             while std::time::Instant::now() < until {
@@ -1189,14 +1189,14 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         };
-        view.navigate("https://westplay.cookies/index.html").unwrap();
+        view.navigate("https://yestplay.cookies/index.html").unwrap();
         pump(2.0);
         view.evaluate("document.cookie = 'signed=in; max-age=3600; path=/'").unwrap();
-        view.navigate("https://westplay.cookies/index.html").unwrap();
+        view.navigate("https://yestplay.cookies/index.html").unwrap();
         pump(1.5);
         assert!(view.evaluate("document.cookie").unwrap().contains("signed=in"), "the cookie wasn't kept");
         view.delete_cookies().unwrap();
-        view.navigate("https://westplay.cookies/index.html").unwrap();
+        view.navigate("https://yestplay.cookies/index.html").unwrap();
         pump(1.5);
         assert_eq!(view.evaluate("document.cookie").unwrap(), "\"\"", "a cookie outlived the sign-out");
     }
@@ -1210,7 +1210,7 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全前提：COM 在本測試自己的執行緒上、任何使用之前初始化一次。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let profile = std::env::temp_dir().join(format!("westplay-gpu-{}", std::process::id()));
+        let profile = std::env::temp_dir().join(format!("yestplay-gpu-{}", std::process::id()));
         let pump = |seconds: f64| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds);
             while std::time::Instant::now() < until {
@@ -1257,7 +1257,7 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // 安全前提：COM 在本測試自己的執行緒上、任何使用之前初始化一次。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let root = std::env::temp_dir().join(format!("westplay-speakers-switch-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-speakers-switch-{}", std::process::id()));
         let site = root.join("site");
         std::fs::create_dir_all(&site).unwrap();
         // 十秒 440 Hz 正弦音，16 位元單聲道、44.1 kHz。
@@ -1283,7 +1283,7 @@ mod tests {
             format!(
                 "<!doctype html><audio id=a src=tone.wav loop></audio><audio id=b src=tone.wav loop></audio><script>{}\n\
                  let now = null\n\
-                 const cab = window.westplayCabSound(() => now)\n\
+                 const cab = window.yestplayCabSound(() => now)\n\
                  cab.speakers({speakers})\n\
                  cab.head({{ x: -0.47, y: 1.33, z: 0.32, heading: 0, pitch: 0 }})\n\
                  window.playFrom = (id) => {{ for (const e of document.querySelectorAll('audio')) e.pause(); now = document.getElementById(id); now.play(); cab.tick() }}\n\
@@ -1297,7 +1297,7 @@ mod tests {
         let stage = Stage::new(320, 200).unwrap();
         let view = OffscreenWebView::new(&stage, 320, 200, &root.join("profile")).unwrap();
         view.set_muted(true).unwrap();
-        view.map_folder("westplay.speakers", &site).unwrap();
+        view.map_folder("yestplay.speakers", &site).unwrap();
         let pump = |seconds: f64| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds);
             while std::time::Instant::now() < until {
@@ -1305,7 +1305,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         };
-        view.navigate("https://westplay.speakers/index.html").unwrap();
+        view.navigate("https://yestplay.speakers/index.html").unwrap();
         pump(2.0);
         let mut heard = Vec::new();
         for id in ["a", "b", "a"] {

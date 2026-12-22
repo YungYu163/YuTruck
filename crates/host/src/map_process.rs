@@ -1,5 +1,5 @@
-//! 地圖建置的程序管理：每張地圖交給獨立的建置程序 `westplay-maps.exe`
-//! （westplay_setup::map_builder）去做——為該張地圖啟動它、經標準輸入告訴它建甚麼、
+//! 地圖建置的程序管理：每張地圖交給獨立的建置程序 `yestplay-maps.exe`
+//! （yestplay_setup::map_builder）去做——為該張地圖啟動它、經標準輸入告訴它建甚麼、
 //! 經標準輸出聽它回報進度與結果。建置程序被綁進一個 Windows job 物件：本程式最後
 //! 一個 job 控制代碼消失（正常結束或崩潰）時，job 內的一切一併結束，建置程序不會
 //! 獨自留下繼續跑。它在標準錯誤說的話（panic、原生崩潰）寫入本程式日誌；建置程序
@@ -17,7 +17,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use westplay_setup::map_builder::{self, ALLOCATOR_VARIABLE, Failure, MIMALLOC, Request, Said};
+use yestplay_setup::map_builder::{self, ALLOCATOR_VARIABLE, Failure, MIMALLOC, Request, Said};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
@@ -110,7 +110,7 @@ pub fn build(builder: Option<&Path>, request: &Request, builds: &Builds, said: &
 fn build_in_process(request: &Request, builds: &Builds, said: &mut dyn FnMut(Said)) -> Said {
     // 快速模式才爭取全力執行緒額度，額度按總記憶體與可用記憶體計算。
     let _effort = request.fast.then(crate::maps::total_memory).flatten().map(|total| {
-        westplay_mapdata::threads::Effort::full(westplay_mapdata::threads::room_on(total, crate::maps::free_memory))
+        yestplay_mapdata::threads::Effort::full(yestplay_mapdata::threads::room_on(total, crate::maps::free_memory))
     });
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         map_builder::build(request, Some(builds.cut.clone()), said, &crate::maps::process_memory)
@@ -315,7 +315,7 @@ mod failure_reason_tests {
             r"attempt to subtract with overflow (thread '<unnamed>' (17) panicked at crates\mapdata\src\surface\raised.rs:400:5:)"
         );
         // 原生崩潰：它自己的那一行，即最後一行。
-        let crashed = vec!["westplay-maps crashed: access violation in westplay-maps.exe+0x1234".to_owned()];
+        let crashed = vec!["yestplay-maps crashed: access violation in yestplay-maps.exe+0x1234".to_owned()];
         assert_eq!(failure_reason(&crashed).unwrap(), crashed[0]);
         // 只剩附註：無話可說。
         let note = vec!["note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace".to_owned()];
@@ -399,8 +399,8 @@ mod failure_reason_tests {
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use westplay_setup::game::{self, Kind};
-    use westplay_setup::profiles::Profile;
+    use yestplay_setup::game::{self, Kind};
+    use yestplay_setup::profiles::Profile;
 
     fn request(game: game::Game, maps: PathBuf, fast: bool) -> Request {
         Request { game, profile: Profile::new_player(Kind::Ets2), language: None, maps, fast }
@@ -444,7 +444,7 @@ mod tests {
     #[test]
     fn stopping_ends_the_builder_building() {
         // 一個甚麼都不說、永不結束的建置程序：批次檔裡的迴圈，單一程序。
-        let dir = std::env::temp_dir().join(format!("westplay-stop-builder-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-stop-builder-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let builder = dir.join("builds-forever.bat");
         std::fs::write(&builder, "@echo off\r\n:again\r\ngoto again\r\n").unwrap();
@@ -470,7 +470,7 @@ mod tests {
     /// 被中斷（遊戲啟動）的建置程序立即被結束，中斷只報一次；下一張仍可建置。
     #[test]
     fn interrupting_ends_only_the_builder_building() {
-        let dir = std::env::temp_dir().join(format!("westplay-interrupt-builder-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-interrupt-builder-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let builder = dir.join("builds-forever.bat");
         std::fs::write(&builder, "@echo off\r\n:again\r\ngoto again\r\n").unwrap();
@@ -495,21 +495,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// 用真正的建置程序建置基礎遊戲的地圖（`WESTPLAY_MAP_BUILDER`：其檔案，
-    /// 例如正式建置的那份），輸出到 `WESTPLAY_MAP_OUT`，有 `WESTPLAY_MAP_FAST`
+    /// 用真正的建置程序建置基礎遊戲的地圖（`YESTPLAY_MAP_BUILDER`：其檔案，
+    /// 例如正式建置的那份），輸出到 `YESTPLAY_MAP_OUT`，有 `YESTPLAY_MAP_FAST`
     /// 則用快速模式：進度聽得到，地圖建得成。
     #[test]
     #[ignore = "builds a whole map with the installed game: minutes"]
     fn the_builder_builds_the_base_games_map() {
-        let builder = PathBuf::from(std::env::var_os("WESTPLAY_MAP_BUILDER").expect("WESTPLAY_MAP_BUILDER"));
-        let out = PathBuf::from(std::env::var_os("WESTPLAY_MAP_OUT").expect("WESTPLAY_MAP_OUT"));
-        let fast = std::env::var_os("WESTPLAY_MAP_FAST").is_some();
+        let builder = PathBuf::from(std::env::var_os("YESTPLAY_MAP_BUILDER").expect("YESTPLAY_MAP_BUILDER"));
+        let out = PathBuf::from(std::env::var_os("YESTPLAY_MAP_OUT").expect("YESTPLAY_MAP_OUT"));
+        let fast = std::env::var_os("YESTPLAY_MAP_FAST").is_some();
         let game = game::find(Kind::Ets2).into_iter().next().expect("ETS2 installed");
         // 用遊戲的語言，如本程式平時所要求。
-        let documents = westplay_setup::places::game_documents(Kind::Ets2).expect("the game's documents");
+        let documents = yestplay_setup::places::game_documents(Kind::Ets2).expect("the game's documents");
         let language = std::fs::read_to_string(documents.join("config.cfg"))
             .ok()
-            .and_then(|config| westplay_mapdata::locale::game_language(&config));
+            .and_then(|config| yestplay_mapdata::locale::game_language(&config));
         let started = std::time::Instant::now();
         let (mut said, mut most) = (0, 0u64);
         let builds = Builds::default();

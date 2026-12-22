@@ -6,5 +6,5 @@ rem        golden-map.bat diff     <map-folder-a> <map-folder-b>
 rem        golden-map.bat selftest
 setlocal
 cd /d "%~dp0.."
-cargo run --release -p westplay-mapdata --example golden_map -- %*
+cargo run --release -p yestplay-mapdata --example golden_map -- %*
 exit /b %ERRORLEVEL%

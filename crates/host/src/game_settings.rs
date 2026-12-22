@@ -104,8 +104,8 @@ impl GameSettings {
 fn 最新設定檔路徑() -> Option<PathBuf> {
     // 文件資料夾位置不一：Windows 的與 OneDrive 的都可能放有遊戲資料夾。
     let mut 最新: Option<(SystemTime, PathBuf)> = None;
-    for 遊戲 in westplay_setup::game::Kind::ALL {
-        for 文件夾 in westplay_setup::places::documents_folders(遊戲) {
+    for 遊戲 in yestplay_setup::game::Kind::ALL {
+        for 文件夾 in yestplay_setup::places::documents_folders(遊戲) {
             for 類別 in ["steam_profiles", "profiles"] {
                 let Ok(設定檔們) = std::fs::read_dir(文件夾.join(遊戲.name()).join(類別)) else { continue };
                 for 設定檔 in 設定檔們.flatten() {

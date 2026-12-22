@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 function savedStorage(state: unknown, version = 1) {
   vi.stubGlobal('window', {})
   vi.stubGlobal('location', { search: '' })
-  const items = new Map([['westplay.cabin', JSON.stringify({ state, version })]])
+  const items = new Map([['yestplay.cabin', JSON.stringify({ state, version })]])
   return {
     getItem: (key: string) => items.get(key) ?? null,
     setItem: (key: string, value: string) => void items.set(key, value),

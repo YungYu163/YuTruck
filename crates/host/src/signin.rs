@@ -93,7 +93,7 @@ pub const APPLE_MUSIC: Site = Site {
     not_yet: None,
     page_says: Some(include_str!("apple_music_sign_in.js")),
 };
-const WINDOW_CLASS: windows::core::PCWSTR = w!("WestPlaySignIn");
+const WINDOW_CLASS: windows::core::PCWSTR = w!("YestPlaySignIn");
 const WINDOW_SIZE: (i32, i32) = (520, 760);
 const MSG_MOUSE_LEAVE: u32 = 0x02A3;
 

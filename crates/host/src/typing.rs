@@ -2,7 +2,7 @@
 //! 傳給遊戲插件，把插件按鍵打出的內容傳回頁面；Ctrl+V 的貼上內容
 //! 由電腦剪貼簿補上（插件在遊戲內不讀剪貼簿）。
 
-use westplay_shared::{TypedKey, TypingState};
+use yestplay_shared::{TypedKey, TypingState};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};

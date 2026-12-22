@@ -21,7 +21,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};
 
-use westplay_shared::{
+use yestplay_shared::{
     CAB_MARK_HEIGHT, CAB_MARK_WIDTH, PARKING_MARK_HEIGHT, PARKING_MARK_WIDTH, SCREEN_HEIGHT, SCREEN_WIDTH,
     ScreenLayout, TABLET, TRUCK_SUPPORTED, TRUCK_UNSUPPORTED, screen_layout_for_texture, screen_layouts,
     screen_supported,
@@ -87,7 +87,7 @@ static UNSUPPORTED_LOGGED: AtomicBool = AtomicBool::new(false);
 /// 藉此知道相機系統在此車是否以標記為準，而非以平板為準
 /// （平板是儀表板擺設的掛件，在駕駛室外亦會被畫）。
 static CAB_MARK_LOGGED: AtomicBool = AtomicBool::new(false);
-/// 平板在此車是否保持空白（見 `westplay_shared::tablet_apart_file`：
+/// 平板在此車是否保持空白（見 `yestplay_shared::tablet_apart_file`：
 /// 2026-10-26 擁有者決定，任何車輛套裝都可掛平板，但在不該顯示的車輛上
 /// 要藏起），隨換車更新。
 static TABLET_KEPT_BLANK: AtomicBool = AtomicBool::new(false);
@@ -96,7 +96,7 @@ static TABLET_KEPT_BLANK: AtomicBool = AtomicBool::new(false);
 /// 頁面會每幀在兩種版面之間來回排版（一名玩家的 Scania S 自身螢幕加平板：
 /// 每秒 85 次，頁面變慢甚至凍結）。
 static OWN_SCREEN_SHOWN: AtomicBool = AtomicBool::new(false);
-/// 換車以來被畫過的車輛自身螢幕是否屬於巴士（見 `westplay_shared::bus_layout`）：
+/// 換車以來被畫過的車輛自身螢幕是否屬於巴士（見 `yestplay_shared::bus_layout`）：
 /// 在巴士上，平板一被畫便接管我們的畫面（2026-11-13 擁有者決定：
 /// 玩家覺得巴士自身螢幕太小）。
 static OWN_SCREEN_IS_BUS: AtomicBool = AtomicBool::new(false);
@@ -242,12 +242,12 @@ fn is_mark_texture(desc: &D3D11_TEXTURE2D_DESC, width: u32, height: u32) -> bool
     has_mod_image_shape(desc) && desc.Width == width && desc.Height == height
 }
 
-/// 紋理是否為駕駛室標記（尺寸見 `westplay_shared::CAB_MARK_WIDTH`）。
+/// 紋理是否為駕駛室標記（尺寸見 `yestplay_shared::CAB_MARK_WIDTH`）。
 fn is_cab_mark_texture(desc: &D3D11_TEXTURE2D_DESC) -> bool {
     is_mark_texture(desc, CAB_MARK_WIDTH, CAB_MARK_HEIGHT)
 }
 
-/// 紋理是否為泊車相機標記（尺寸見 `westplay_shared::PARKING_MARK_WIDTH`）。
+/// 紋理是否為泊車相機標記（尺寸見 `yestplay_shared::PARKING_MARK_WIDTH`）。
 fn is_parking_mark_texture(desc: &D3D11_TEXTURE2D_DESC) -> bool {
     is_mark_texture(desc, PARKING_MARK_WIDTH, PARKING_MARK_HEIGHT)
 }
@@ -297,11 +297,11 @@ pub fn on_supported_truck() -> bool {
 /// 讀取平板在此車是否須保持空白：名單由設定程式寫在模組旁邊
 /// （沒有檔案即沒有名單）。
 fn read_tablet_kept_blank(id: &str) -> bool {
-    let file = westplay_shared::tablet_apart_file(crate::game_id());
+    let file = yestplay_shared::tablet_apart_file(crate::game_id());
     let path = crate::log::log_dir().parent().map(|dir| dir.join(file));
     let marks =
-        path.and_then(|path| std::fs::read_to_string(path).ok()).map(|text| westplay_shared::read_marks(&text));
-    marks.is_some_and(|marks| westplay_shared::vehicle_marked(id, &marks))
+        path.and_then(|path| std::fs::read_to_string(path).ok()).map(|text| yestplay_shared::read_marks(&text));
+    marks.is_some_and(|marks| yestplay_shared::vehicle_marked(id, &marks))
 }
 
 /// 重置每輛車一次的旗標與幀記錄，並通知應用程式支援狀態待重新確認。
@@ -470,7 +470,7 @@ unsafe fn refresh_remembered(context: *mut c_void, views: &[*mut c_void]) {
                 .map(|kept| (kept.handle.clone(), kept.pixel_height, kept.layout_index));
             let Some((texture, height, layout)) = found else { continue };
             // 車輛螢幕被畫進先前不檢查的目標：每輛車說一次，連同目標尺寸。
-            if layout != westplay_shared::tablet_layout()
+            if layout != yestplay_shared::tablet_layout()
                 && !TARGET_LOOKS_LIKE_SCREEN.load(Ordering::Relaxed)
                 && !OTHER_TARGET_LOGGED.swap(true, Ordering::AcqRel)
             {
@@ -564,7 +564,7 @@ fn resolve_is_bus(is_tablet: bool, layout: usize) -> bool {
     if is_tablet {
         OWN_SCREEN_IS_BUS.load(Ordering::Acquire)
     } else {
-        let bus = westplay_shared::bus_layout(layout);
+        let bus = yestplay_shared::bus_layout(layout);
         if bus {
             OWN_SCREEN_IS_BUS.store(true, Ordering::Release);
         }
@@ -663,7 +663,7 @@ unsafe fn refresh_one_screen(context: &ID3D11DeviceContext, texture: ID3D11Textu
         }
         // 遙測執行緒寫入車輛 id 時讀不到：期間沿用上一個答案。
         let truck = bridge::get().and_then(|b| b.plugin.truck.read());
-        let is_tablet = layout == westplay_shared::tablet_layout();
+        let is_tablet = layout == yestplay_shared::tablet_layout();
         let layout_supported =
             truck.as_ref().map_or_else(on_supported_truck, |truck| screen_supported(layout, truck.id.as_str()));
         let is_bus = resolve_is_bus(is_tablet, layout);
@@ -812,7 +812,7 @@ fn note_parking_mark() {
     let plugin = &bridge.plugin;
     let frame = plugin.heartbeat.load(Ordering::Relaxed);
     let last = plugin.parking_frame.swap(frame, Ordering::AcqRel);
-    if !westplay_shared::parking_camera_shown(last, frame) {
+    if !yestplay_shared::parking_camera_shown(last, frame) {
         log!("screen: the parking camera shown over YestPlay's screen");
     }
 }

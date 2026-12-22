@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Mapa',
     setup: 'Nastavení',
     about: 'O aplikaci',
-    support: 'Původní autor',
+    support: 'Podpora',
   },
   brand: {
     tagline: 'Nová cesta v kabině',
-    fork: 'Neoficiální GPL fork postavený na WestPlay 2.4.1 · Původní oznámení o autorských právech a licenci zachována',
+    fork: 'YestPlay je nezávislý projekt autora YUX2004.',
     reeferTitle: 'Ovládání chladicí jednotky, vestavěné',
     reeferText:
       'Kontrolujte teploty a žádané hodnoty a ovládejte napájení, režim, odmrazování a předchlazení přímo z Domů — vestavěno v kabině.',
@@ -257,7 +257,7 @@ export const words: CompanionWords = {
       map: 'Mapa sestavená z vaší hry, obnovená, kdykoli se hra nebo vaše mapové módy změní.',
       setup: 'Podívejte se, kde je YestPlay nainstalován, plus Přeinstalovat a Odinstalovat, když je potřebujete.',
       about: 'Podrobnosti o verzi a kopírovatelná zpráva pro případ, že něco vypadá špatně.',
-      support: 'Podpořte původního autora WestPlay, na jehož GPL práci je YestPlay postaven.',
+      support: 'Podpořte YestPlay a sledujte jeho vývoj.',
     },
     finish: 'Hotovo',
   },
@@ -312,7 +312,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Jakýkoli obrázek funguje. Aby tapeta sledovala Světlý a Tmavý, nechte vedle ní tmavou kopii s .dark přidaným do názvu — například harbour.jpg vedle harbour.dark.jpg. Přidání kterékoli přinese obě.',
     icons: 'Ikony aplikací',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} z 8 ikon',
     addFolder: 'Přidat ze složky',
     addZip: 'Přidat z .zip',
@@ -363,9 +363,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Podpořit původního autora',
-    sub: 'YestPlay je neoficiální GPL fork. Dary přes toto tlačítko jdou původnímu autorovi WestPlay na Kreosus, ne YUX2004.',
-    button: 'Podpořit WestPlay na Kreosus',
-    note: 'Kreosus se otevře ve vašem prohlížeči.',
+    title: 'Podpořit YestPlay',
+    sub: 'YestPlay je nezávislý projekt autora YUX2004. Vaše podpora pomáhá pokračovat ve vývoji.',
+    button: 'Zjistit více o YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

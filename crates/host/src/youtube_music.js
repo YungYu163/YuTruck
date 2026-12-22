@@ -1163,7 +1163,7 @@
   // ---- 車廂音響、主機訊息分派、帳戶 -------------------------------------------------------
   // 貨車自己的喇叭（cab_sound.js，先載入）：把播放器的媒體元素交給它，
   // 喇叭位置、頭部與鏡頭位置由主機告訴它。
-  const cabSound = window.westplayCabSound?.(() => mediaElement(), sendHost)
+  const cabSound = window.yestplayCabSound?.(() => mediaElement(), sendHost)
   if (cabSound) setInterval(() => cabSound.tick(), 250)
   const CAB_COMMANDS = {
     speakers: (data) => cabSound?.speakers(data.speakers),

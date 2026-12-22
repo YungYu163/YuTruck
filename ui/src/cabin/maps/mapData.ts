@@ -7,12 +7,12 @@ import { loadSeaTiles, seaTilesUrl } from './seaTiles'
  * 地圖資料的入口：主機依玩家目前檔案建好的向量磚塊與清單（map.json），
  * 內含縮放範圍、邊界、起始中心與地名標籤，全部來自玩家自己的遊戲檔案。
  *
- * 主機以訊息告知地圖資料夾名稱，檔案經 https://westplay.maps/ 提供；
+ * 主機以訊息告知地圖資料夾名稱，檔案經 https://yestplay.maps/ 提供；
  * 換檔案（換地圖或地圖模組）便換資料夾，未建好地圖前則不告知。
  * 一般瀏覽器開發環境改讀 public/dev-map/ 的匯出副本（不隨產品出貨）。
  */
 const DEV_MAP = '/dev-map'
-const MAPS = 'https://westplay.maps'
+const MAPS = 'https://yestplay.maps'
 
 export interface MapLabel {
   /** 地點本身的名稱，用當地語言與文字。 */

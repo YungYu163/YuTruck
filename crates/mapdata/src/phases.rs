@@ -1,6 +1,6 @@
 //! 建圖耗時量測（診斷用，預設完全靜默）。
 //!
-//! 設定環境變數 `WESTPLAY_MAP_PHASES` 後，每個建圖步驟開始時會把
+//! 設定環境變數 `YESTPLAY_MAP_PHASES` 後，每個建圖步驟開始時會把
 //! 「距第一步的秒數＋步驟名」寫到標準錯誤，並附上自上次輸出以來
 //! 長大了的各項最大值（供以真實資料界定工作量）。未設定時不寫任何東西、
 //! 也不做記錄，正式玩家不受影響。環境變數名沿用舊名，避免量測習慣失效。
@@ -12,7 +12,7 @@ use std::time::Instant;
 /// 量測是否開啟，只在第一次查詢時讀環境變數，之後固定。
 fn measuring() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("WESTPLAY_MAP_PHASES").is_some())
+    *ON.get_or_init(|| std::env::var_os("YESTPLAY_MAP_PHASES").is_some())
 }
 
 /// 各項量測目前見過的最大值，以及它自上次輸出後是否又長大。

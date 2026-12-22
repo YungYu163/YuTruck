@@ -12,11 +12,11 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use westplay_mapdata::archive::Archive;
-use westplay_mapdata::buildings::{self, Locator};
-use westplay_mapdata::files::{GameFiles, Mount};
-use westplay_mapdata::sii::{self, Unit};
-use westplay_shared::TruckInfo;
+use yestplay_mapdata::archive::Archive;
+use yestplay_mapdata::buildings::{self, Locator};
+use yestplay_mapdata::files::{GameFiles, Mount};
+use yestplay_mapdata::sii::{self, Unit};
+use yestplay_shared::TruckInfo;
 
 use crate::speakers::{self, Placed, Speaker};
 
@@ -214,7 +214,7 @@ fn sum3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
 
 #[cfg(test)]
 mod tests {
-    use westplay_shared::FixedStr;
+    use yestplay_shared::FixedStr;
 
     use super::*;
 

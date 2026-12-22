@@ -14,7 +14,7 @@ impl TempDir {
     pub fn new() -> Self {
         static 流水號: AtomicU32 = AtomicU32::new(0);
         let 編號 = 流水號.fetch_add(1, Ordering::Relaxed);
-        let 資料夾 = std::env::temp_dir().join(format!("westplay-mapdata-{}-{編號}", std::process::id()));
+        let 資料夾 = std::env::temp_dir().join(format!("yestplay-mapdata-{}-{編號}", std::process::id()));
         std::fs::create_dir_all(&資料夾).unwrap();
         Self { path: 資料夾 }
     }

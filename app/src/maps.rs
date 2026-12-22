@@ -8,9 +8,9 @@ use tauri::http::{Request, Response, StatusCode, header};
 use tauri::{Manager, Runtime, UriSchemeContext, UriSchemeResponder};
 
 /// 地圖圖磚與索引的 scheme 名稱。
-pub const SCHEME: &str = "westplay-maps";
+pub const SCHEME: &str = "yestplay-maps";
 /// 玩家桌布與圖示集的 scheme 名稱。
-pub const CUSTOMIZE_SCHEME: &str = "westplay-customize";
+pub const CUSTOMIZE_SCHEME: &str = "yestplay-customize";
 
 /// 地圖資料夾在應用程式本機資料目錄下的子目錄名。
 const MAPS_FOLDER: &str = "maps";
@@ -27,7 +27,7 @@ pub fn serve_customize<R: Runtime>(
     request: Request<Vec<u8>>,
     responder: UriSchemeResponder,
 ) {
-    dispatch_folder(context, request, responder, westplay_host::customize::FOLDER);
+    dispatch_folder(context, request, responder, yestplay_host::customize::FOLDER);
 }
 
 /// 兩個 scheme 共用的分派：先算出資料夾位置與請求路徑，再把讀檔交給

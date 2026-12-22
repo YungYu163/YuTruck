@@ -1569,7 +1569,7 @@
   installXhrInterceptor()
   musicKitReady = waitForMusicKit()
 
-  const cabSoundClient = window.westplayCabSound?.(cabSafeAudioElement, sendToHost)
+  const cabSoundClient = window.yestplayCabSound?.(cabSafeAudioElement, sendToHost)
   setInterval(() => {
     ensureAudibleOutput()
     cabSoundClient?.tick()

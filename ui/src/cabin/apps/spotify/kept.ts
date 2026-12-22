@@ -15,7 +15,7 @@ export interface Kept {
 }
 
 // 持久化鍵名沿用舊值，令已存的快取繼續有效。
-const STORAGE_KEY = 'westplay.spotify.kept'
+const STORAGE_KEY = 'yestplay.spotify.kept'
 const EMPTY: Kept = { shortcuts: [], recent: null, library: null }
 
 // 各欄位上限：讀回時逐項截斷，免得損壞或被竄改的儲存拖垮介面。

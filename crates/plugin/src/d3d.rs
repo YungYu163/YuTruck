@@ -34,7 +34,7 @@ use windows::core::{BOOL, HRESULT, Interface, w};
 use crate::hooks::{guarded, hook, vtable_entry};
 use crate::{bridge, log, screens};
 
-use westplay_shared::probe::{
+use yestplay_shared::probe::{
     VTBL_CONTEXT_OM_SET_RENDER_TARGETS, VTBL_CONTEXT_OM_SET_RENDER_TARGETS_AND_UAVS,
     VTBL_CONTEXT_PS_SET_SHADER_RESOURCES, VTBL_DEVICE_CREATE_SHADER_RESOURCE_VIEW, VTBL_DEVICE_CREATE_TEXTURE2D,
     VTBL_SWAPCHAIN_PRESENT, VTBL_SWAPCHAIN1_PRESENT1,
@@ -329,7 +329,7 @@ const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 /// 由外掛旁邊的探針程序查得位址，再換算到遊戲內同一 DLL 的對應位置
 /// （探針與遊戲載入的是同一檔案，偏移相同）。
 fn targets_from_probe() -> Result<HookTargets, String> {
-    use westplay_shared::probe;
+    use yestplay_shared::probe;
     let plugin = probe::locate(targets_from_probe as *const () as usize).ok_or("the plugin's own file not found")?;
     let path = std::path::Path::new(&plugin.module).with_file_name(probe::FILE_NAME);
     if !path.is_file() {
@@ -342,7 +342,7 @@ fn targets_from_probe() -> Result<HookTargets, String> {
 fn run_probe_at(path: &std::path::Path) -> Result<HookTargets, String> {
     use std::io::Read;
     use std::os::windows::process::CommandExt;
-    use westplay_shared::probe;
+    use yestplay_shared::probe;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let mut child = std::process::Command::new(path)
         .stdin(std::process::Stdio::null())
@@ -409,7 +409,7 @@ unsafe fn targets_from_throwaway() -> Result<HookTargets, String> {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("STATIC"),
-            w!("westplay-dummy"),
+            w!("yestplay-dummy"),
             WS_OVERLAPPEDWINDOW,
             0,
             0,
@@ -901,7 +901,7 @@ unsafe fn share_adapter_with_app(device: &ID3D11Device) {
         let plugin = &bridge.plugin;
         plugin.adapter_luid_low.store(desc.AdapterLuid.LowPart, Ordering::Relaxed);
         plugin.adapter_luid_high.store(desc.AdapterLuid.HighPart, Ordering::Relaxed);
-        plugin.game.store(westplay_shared::game_number(crate::game_id()), Ordering::Relaxed);
+        plugin.game.store(yestplay_shared::game_number(crate::game_id()), Ordering::Relaxed);
         plugin.pid.store(std::process::id(), Ordering::Release);
         let name = String::from_utf16_lossy(&desc.Description);
         log!(
@@ -1007,12 +1007,12 @@ mod tests {
 
     /// 探針在自己程序查得、換算回來的位址，應與本程序一次性裝置的完全一致。
     #[test]
-    #[ignore = "runs the probe: build it first (cargo build -p westplay-probe)"]
+    #[ignore = "runs the probe: build it first (cargo build -p yestplay-probe)"]
     fn the_probe_finds_what_a_throwaway_device_here_has() {
         let probe = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/debug")
-            .join(westplay_shared::probe::FILE_NAME);
-        assert!(probe.is_file(), "no probe at {}: cargo build -p westplay-probe", probe.display());
+            .join(yestplay_shared::probe::FILE_NAME);
+        assert!(probe.is_file(), "no probe at {}: cargo build -p yestplay-probe", probe.display());
         let probed = run_probe_at(&probe).unwrap();
         let here = unsafe { targets_from_throwaway() }.unwrap();
         assert_eq!(probed.addr_create_texture2d, here.addr_create_texture2d);
@@ -1046,7 +1046,7 @@ mod tests {
                 let hwnd = CreateWindowExW(
                     WINDOW_EX_STYLE(0),
                     w!("STATIC"),
-                    w!("westplay-test"),
+                    w!("yestplay-test"),
                     WS_OVERLAPPEDWINDOW,
                     0,
                     0,
@@ -1237,7 +1237,7 @@ mod tests {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
-                w!("westplay-test"),
+                w!("yestplay-test"),
                 WS_OVERLAPPEDWINDOW,
                 0,
                 0,
@@ -1389,7 +1389,7 @@ mod tests {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
-                w!("westplay-test"),
+                w!("yestplay-test"),
                 WS_OVERLAPPEDWINDOW,
                 0,
                 0,

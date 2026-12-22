@@ -228,7 +228,7 @@ export interface CompanionWords {
     pair: string
     wallpapersNote: string
     icons: string
-    westplay: string
+    yestplay: string
     iconCount: string
     addFolder: string
     addZip: string

@@ -1,9 +1,8 @@
 [package]
-name = "westplay-shared"
+name = "yestplay-shared"
 description = "YestPlay 共享協議：遊戲外掛程式與主程式之間的共享記憶體佈局與名稱"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 publish.workspace = true
 
 [features]

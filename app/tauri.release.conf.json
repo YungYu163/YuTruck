@@ -8,9 +8,9 @@
     "createUpdaterArtifacts": false,
     "resources": {
       "../ui/dist/": "ui/",
-      "../target/release/westplay.dll": "westplay.dll",
-      "../target/release/westplay-probe.exe": "westplay-probe.exe",
-      "../target/release/westplay-maps.exe": "westplay-maps.exe",
+      "../target/release/yestplay.dll": "yestplay.dll",
+      "../target/release/yestplay-probe.exe": "yestplay-probe.exe",
+      "../target/release/yestplay-maps.exe": "yestplay-maps.exe",
       "../LICENSE": "LICENSE.txt",
       "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
       "../THIRD_PARTY_LICENSES.md": "THIRD_PARTY_LICENSES.md"

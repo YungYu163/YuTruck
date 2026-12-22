@@ -14,8 +14,8 @@
     )
     if (!rejectForm) return
     try {
-      if (sessionStorage.getItem('westplay-consent')) return
-      sessionStorage.setItem('westplay-consent', '1')
+      if (sessionStorage.getItem('yestplay-consent')) return
+      sessionStorage.setItem('yestplay-consent', '1')
     } catch {}
     rejectForm.submit()
   }

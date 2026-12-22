@@ -17,13 +17,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use westplay_mapdata::archive::Archive;
-use westplay_mapdata::buildings;
-use westplay_mapdata::cityhash::city_hash64;
-use westplay_mapdata::files::{GameFiles, Mount};
-use westplay_mapdata::save;
-use westplay_mapdata::token::string_to_token;
-use westplay_shared::SCREEN_HEIGHT;
+use yestplay_mapdata::archive::Archive;
+use yestplay_mapdata::buildings;
+use yestplay_mapdata::cityhash::city_hash64;
+use yestplay_mapdata::files::{GameFiles, Mount};
+use yestplay_mapdata::save;
+use yestplay_mapdata::token::string_to_token;
+use yestplay_shared::SCREEN_HEIGHT;
 
 // ===== 公開型別 =====
 
@@ -95,25 +95,25 @@ const BODY_LOOK: [u8; 12] = [255, 255, 255, 255, 0, 0, 0, 63, 0, 0, 0, 63];
 const ICON_PNG: &[u8] = include_bytes!("../../../app/icons/128x128@2x.png");
 
 /// 平板檔案在遊戲檔案系統中的目錄。
-const DIR: &str = "vehicle/truck/upgrade/westplay_tablet";
+const DIR: &str = "vehicle/truck/upgrade/yestplay_tablet";
 
 /// 商店圖示所在目錄。
 const ICON_DIR: &str = "material/ui/accessory";
 
 /// 站立平板的模型與配件名。
-const NAME: &str = "westplay_tablet";
+const NAME: &str = "yestplay_tablet";
 
 /// 懸掛平板的模型名，俯仰不同時加後綴區分。
-const HANGING: &str = "westplay_tablet_hang";
+const HANGING: &str = "yestplay_tablet_hang";
 
 /// 放在儀表組合玩具點上的平板模型名。
-const ON_SLOT: &str = "westplay_tablet_slot";
+const ON_SLOT: &str = "yestplay_tablet_slot";
 
 /// 掛鉤配件定義檔路徑，依遊戲慣例以模組名區分。
-const HOOKUPS: &str = "def/vehicle/addon_hookup_storage.westplay.sii";
+const HOOKUPS: &str = "def/vehicle/addon_hookup_storage.yestplay.sii";
 
 /// 配件單位名的首段，須符合遊戲 token 長度限制。
-const UNIT: &str = "wp_tablet";
+const UNIT: &str = "yp_tablet";
 
 /// 平板朝駕駛員轉向的角度（度）。
 const TOWARD_DRIVER: f32 = 20.0;
@@ -383,10 +383,10 @@ pub fn mod_trucks_and_marks(mods: &[PathBuf]) -> (Vec<Spot>, Vec<u64>) {
 /// 把排除標記寫入 YestPlay 自家資料夾，
 /// 先寫暫存檔再改名覆蓋，避免插件讀到半成品。
 pub fn write_apart(marks: &[u64], dir: &Path, kind: crate::game::Kind) -> std::io::Result<()> {
-    let file = westplay_shared::tablet_apart_file(kind.sdk_id());
+    let file = yestplay_shared::tablet_apart_file(kind.sdk_id());
     let path = dir.join(file);
     let partial = dir.join(format!("{file}.partial"));
-    std::fs::write(&partial, westplay_shared::write_marks(marks))?;
+    std::fs::write(&partial, yestplay_shared::write_marks(marks))?;
     // 暫存檔寫好後才改名覆蓋，插件不會讀到半成品。
     std::fs::rename(&partial, &path)
 }
@@ -468,7 +468,7 @@ fn hashed_words(text: &str) -> BTreeSet<u64> {
 
 /// 判斷車輛 id 是否在固定排除名單內。
 fn vehicle_is_set_apart(truck: &str) -> bool {
-    westplay_shared::vehicle_marked(truck, APART_VEHICLES)
+    yestplay_shared::vehicle_marked(truck, APART_VEHICLES)
 }
 
 // ===== 配件定義與材質文字 =====
@@ -922,8 +922,8 @@ fn build_shop_icon() -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use westplay_mapdata::buildings;
-    use westplay_mapdata::files::Mount;
+    use yestplay_mapdata::buildings;
+    use yestplay_mapdata::files::Mount;
 
     const HEIGHT: u32 = SCREEN_HEIGHT + 7;
 
@@ -1113,7 +1113,7 @@ mod tests {
             assert!(winding(piece).chunks_exact(2).all(|pair| pair[0] != pair[1]), "piece {piece}");
         }
 
-        let width = 1280.0 / westplay_shared::page_height(westplay_shared::tablet_layout()) as f32;
+        let width = 1280.0 / yestplay_shared::page_height(yestplay_shared::tablet_layout()) as f32;
         assert!((GLASS_WIDTH / GLASS_HEIGHT - width).abs() < 0.01);
     }
 
@@ -1130,8 +1130,8 @@ mod tests {
             String::from_utf8(pmd[at..at + end].to_vec()).unwrap()
         };
         assert!(pmd[92..0x6c].iter().all(|&byte| byte == 0), "attribute table zeroed");
-        assert_eq!(material(0), "/vehicle/truck/upgrade/westplay_tablet/body.mat");
-        assert_eq!(material(1), "/vehicle/truck/upgrade/westplay_tablet/screen.mat");
+        assert_eq!(material(0), "/vehicle/truck/upgrade/yestplay_tablet/body.mat");
+        assert_eq!(material(1), "/vehicle/truck/upgrade/yestplay_tablet/screen.mat");
         assert_eq!(pmd.len(), 0x6c + 8 + read_u32_word(&pmd, 8).unwrap() as usize);
     }
 
@@ -1144,7 +1144,7 @@ mod tests {
 
     #[test]
     fn every_truck_gets_one_at_its_hanging_items_and_one_as_its_own_dashboard_set() {
-        let root = std::env::temp_dir().join(format!("westplay-tablet-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-tablet-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         for slot in [
             "daf.xf/accessory/toyhang",
@@ -1171,39 +1171,39 @@ mod tests {
             ]
         );
         let pitches = BTreeMap::from([("daf.xf".to_owned(), -5.0)]);
-        let files = files(&spots, &pitches, "/material/ui/westplay/screen_tablet.tobj", HEIGHT).unwrap();
+        let files = files(&spots, &pitches, "/material/ui/yestplay/screen_tablet.tobj", HEIGHT).unwrap();
         let defs: Vec<&str> =
             files.iter().map(|(path, _)| path.as_str()).filter(|path| path.starts_with("def/")).collect();
         assert_eq!(
             defs,
             [
-                "def/vehicle/addon_hookup_storage.westplay.sii",
-                "def/vehicle/truck/daf.xf/accessory/toyhang/westplay_tablet.sii",
-                "def/vehicle/truck/daf.xf/accessory/set_dashbrd/westplay_tablet.sii",
-                "def/vehicle/truck/mercedes.actros2014/accessory/toyhang/westplay_tablet.sii",
-                "def/vehicle/truck/setradt531/accessory/toyhang/westplay_tablet.sii",
-                "def/vehicle/truck/setradt531/accessory/set_dashbrd/westplay_tablet.sii"
+                "def/vehicle/addon_hookup_storage.yestplay.sii",
+                "def/vehicle/truck/daf.xf/accessory/toyhang/yestplay_tablet.sii",
+                "def/vehicle/truck/daf.xf/accessory/set_dashbrd/yestplay_tablet.sii",
+                "def/vehicle/truck/mercedes.actros2014/accessory/toyhang/yestplay_tablet.sii",
+                "def/vehicle/truck/setradt531/accessory/toyhang/yestplay_tablet.sii",
+                "def/vehicle/truck/setradt531/accessory/set_dashbrd/yestplay_tablet.sii"
             ]
         );
         let text =
             |name: &str| String::from_utf8(files.iter().find(|(path, _)| path.contains(name)).unwrap().1.clone());
 
         let hanging = text("daf.xf/accessory/toyhang").unwrap();
-        assert!(hanging.contains("accessory_addon_data : wp_tablet.daf.xf.toyhang"));
+        assert!(hanging.contains("accessory_addon_data : yp_tablet.daf.xf.toyhang"));
         assert!(
-            hanging.contains("interior_model: \"/vehicle/truck/upgrade/westplay_tablet/westplay_tablet_hang_m50.pmd\"")
+            hanging.contains("interior_model: \"/vehicle/truck/upgrade/yestplay_tablet/yestplay_tablet_hang_m50.pmd\"")
         );
         let set = text("daf.xf/accessory/set_dashbrd").unwrap();
-        assert!(set.contains("accessory_addon_data : wp_tablet.daf.xf.set_dashbrd"));
-        assert!(set.contains("interior_model: \"/vehicle/truck/upgrade/westplay_tablet/westplay_tablet.pmd\""));
+        assert!(set.contains("accessory_addon_data : yp_tablet.daf.xf.set_dashbrd"));
+        assert!(set.contains("interior_model: \"/vehicle/truck/upgrade/yestplay_tablet/yestplay_tablet.pmd\""));
         for def in [&hanging, &set] {
             assert!(!def.contains("exterior_model") && !def.contains("accessory_addon_int_data"), "{def}");
         }
 
-        let hookup = text("addon_hookup_storage.westplay.sii").unwrap();
-        assert!(hookup.contains("accessory_hookup_int_data : wp_tablet.addon_hookup"));
+        let hookup = text("addon_hookup_storage.yestplay.sii").unwrap();
+        assert!(hookup.contains("accessory_hookup_int_data : yp_tablet.addon_hookup"));
         assert!(hookup.contains("suitable_for[]: \"set_dashbrd\""));
-        assert!(hookup.contains("model: \"/vehicle/truck/upgrade/westplay_tablet/westplay_tablet_slot.pmd\""));
+        assert!(hookup.contains("model: \"/vehicle/truck/upgrade/yestplay_tablet/yestplay_tablet_slot.pmd\""));
 
         for (path, text) in files.iter().filter(|(path, _)| path.starts_with("def/")) {
             let text = String::from_utf8_lossy(text);
@@ -1211,27 +1211,27 @@ mod tests {
             assert!(unit.split('.').all(|part| string_to_token(part).is_some()), "{path}: {unit}");
         }
 
-        for model in ["westplay_tablet", "westplay_tablet_slot", "westplay_tablet_hang", "westplay_tablet_hang_m50"] {
+        for model in ["yestplay_tablet", "yestplay_tablet_slot", "yestplay_tablet_hang", "yestplay_tablet_hang_m50"] {
             for kind in ["pmg", "pmd"] {
-                let path = format!("vehicle/truck/upgrade/westplay_tablet/{model}.{kind}");
+                let path = format!("vehicle/truck/upgrade/yestplay_tablet/{model}.{kind}");
                 assert!(files.iter().any(|(file, _)| *file == path), "{path}");
             }
         }
         let screen = files.iter().find(|(path, _)| path.ends_with("screen.mat")).unwrap();
-        assert!(String::from_utf8_lossy(&screen.1).contains("source : \"/material/ui/westplay/screen_tablet.tobj\""));
+        assert!(String::from_utf8_lossy(&screen.1).contains("source : \"/material/ui/yestplay/screen_tablet.tobj\""));
 
         let lit = String::from_utf8_lossy(&screen.1);
         assert!(lit.contains("luminance_output : 1500.000000") && lit.contains("luminance_night : 10.000000"), "{lit}");
 
         let icon =
-            &files.iter().find(|(path, _)| path.ends_with("westplay_tablet.dds") && path.contains("ui")).unwrap().1;
+            &files.iter().find(|(path, _)| path.ends_with("yestplay_tablet.dds") && path.contains("ui")).unwrap().1;
         assert_eq!((read_u32_word(icon, 3).unwrap(), read_u32_word(icon, 4).unwrap()), (256, 256));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn the_mods_trucks_with_hanging_items_get_it_too_and_a_built_mod_says_which_it_has() {
-        let root = std::env::temp_dir().join(format!("westplay-tablet-mods-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-tablet-mods-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let folder = |name: &str, slots: &[&str]| {
             for slot in slots {
@@ -1281,12 +1281,12 @@ mod tests {
         let (mod_trucks, marks) = mod_trucks_and_marks(&mods);
 
         for id in [first.as_str(), second.as_str(), "man.coach", "new.coach"] {
-            assert!(westplay_shared::vehicle_marked(id, &marks), "{id}");
+            assert!(yestplay_shared::vehicle_marked(id, &marks), "{id}");
         }
         assert!(APART_VEHICLES.iter().all(|mark| marks.contains(mark)));
 
-        assert!(!westplay_shared::vehicle_marked(&veiled(&[0x2e, 0x6b, 0x6c, 0x29, 0x32, 0x3e]), &marks));
-        assert!(!westplay_shared::vehicle_marked("vehicle.daf.xf", &marks));
+        assert!(!yestplay_shared::vehicle_marked(&veiled(&[0x2e, 0x6b, 0x6c, 0x29, 0x32, 0x3e]), &marks));
+        assert!(!yestplay_shared::vehicle_marked("vehicle.daf.xf", &marks));
 
         for id in [
             "vehicle.scania.touring_23",
@@ -1296,7 +1296,7 @@ mod tests {
             "vehicle.man.tgx_2020",
             "vehicle.volvo.fh_2021",
         ] {
-            assert!(!westplay_shared::vehicle_marked(id, &marks), "{id}");
+            assert!(!yestplay_shared::vehicle_marked(id, &marks), "{id}");
         }
         let hanging = |trucks: &[&str]| trucks.iter().map(|truck| Spot::new(truck, Slot::Hanging)).collect::<Vec<_>>();
         assert_eq!(mod_trucks, hanging(&["daf.xf", "hw.actros_l", "jasper.daf_2021"]));
@@ -1308,15 +1308,15 @@ mod tests {
         assert_eq!(
             written,
             [
-                "def/vehicle/truck/daf.xf/accessory/toyhang/westplay_tablet.sii",
-                "def/vehicle/truck/setradt531/accessory/toyhang/westplay_tablet.sii"
+                "def/vehicle/truck/daf.xf/accessory/toyhang/yestplay_tablet.sii",
+                "def/vehicle/truck/setradt531/accessory/toyhang/yestplay_tablet.sii"
             ]
         );
 
         let files = GameFiles::new(vec![Mount::Folder(game)]);
         let (bytes, built) = crate::game_mod::build(&files, &mod_trucks, &crate::cab_mark::Marks::default()).unwrap();
-        assert!(built.patched.contains(&westplay_shared::TABLET));
-        let built_at = root.join("westplay.scs");
+        assert!(built.patched.contains(&yestplay_shared::TABLET));
+        let built_at = root.join("yestplay.scs");
         std::fs::write(&built_at, bytes).unwrap();
         assert_eq!(trucks_in_mod(&built_at), hanging(&["daf.xf", "hw.actros_l", "jasper.daf_2021"]));
         assert!(trucks_in_mod(&root.join("none.scs")).is_empty());
@@ -1327,15 +1327,15 @@ mod tests {
         assert_eq!(Slot::Hanging.folder(), "toyhang");
         assert_eq!(Slot::DashboardSet.folder(), "set_dashbrd");
         assert!(Spot::new("daf.xf", Slot::Hanging) < Spot::new("daf.xf", Slot::DashboardSet));
-        assert_eq!(suspended_model_name(0), "westplay_tablet_hang");
-        assert_eq!(suspended_model_name(80), "westplay_tablet_hang_p80");
-        assert_eq!(suspended_model_name(-34), "westplay_tablet_hang_m34");
+        assert_eq!(suspended_model_name(0), "yestplay_tablet_hang");
+        assert_eq!(suspended_model_name(80), "yestplay_tablet_hang_p80");
+        assert_eq!(suspended_model_name(-34), "yestplay_tablet_hang_m34");
         assert_eq!(pitch_tenths(8.04), 80);
         assert_eq!(pitch_tenths(-3.44), -34);
         assert_eq!(pitch_tenths(0.0), 0);
         assert_eq!(
             accessory_definition_path(&Spot::new("daf.xf", Slot::Hanging)),
-            "def/vehicle/truck/daf.xf/accessory/toyhang/westplay_tablet.sii"
+            "def/vehicle/truck/daf.xf/accessory/toyhang/yestplay_tablet.sii"
         );
     }
 

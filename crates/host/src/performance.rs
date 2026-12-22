@@ -25,7 +25,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_PROCESS_KIND_RENDERER, ICoreWebView2Environment, ICoreWebView2Environment13,
     ICoreWebView2ProcessExtendedInfo, ICoreWebView2ProcessExtendedInfoCollection,
 };
-use westplay_setup::places::registry_text;
+use yestplay_setup::places::registry_text;
 use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::Graphics::Gdi::{
     DEVMODEW, DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, DISPLAY_DEVICEW, ENUM_CURRENT_SETTINGS, EnumDisplayDevicesW,
@@ -77,7 +77,7 @@ pub struct Sample {
 }
 
 pub struct Meter {
-    /// 駕駛室頁面的主機名（`westplay.cabin`，或開發伺服器的），用來認出其渲染程序。
+    /// 駕駛室頁面的主機名（`yestplay.cabin`，或開發伺服器的），用來認出其渲染程序。
     cab_host: String,
     /// 正在量度的窗口；遊戲未運行時為空。
     tally: Option<Tally>,
@@ -154,7 +154,7 @@ impl Meter {
             let line = self.compose_line(now, &sample);
             // 向頁面取自上一行以來的幀數、遲到幀與顯示過的畫面（取走後其計數重新開始，
             // 見 state/frameMeter.ts）；問不到就照樣寫一行，只是沒有頁面數字。
-            let asked = cab.run_script("window.westplayReport?.() ?? null", {
+            let asked = cab.run_script("window.yestplayReport?.() ?? null", {
                 let line = line.clone();
                 move |json| {
                     let report = serde_json::from_str::<PageTally>(&json).ok();
@@ -431,7 +431,7 @@ fn hosts_in_frames(info: &ICoreWebView2ProcessExtendedInfo) -> Vec<String> {
     hosts
 }
 
-/// 地址的主機名部分（`https://westplay.cabin/index.html` → `westplay.cabin`）。
+/// 地址的主機名部分（`https://yestplay.cabin/index.html` → `yestplay.cabin`）。
 pub fn host_of(address: &str) -> Option<String> {
     let (_, rest) = address.split_once("://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -758,14 +758,14 @@ mod tests {
 
     #[test]
     fn pages_are_named_by_what_they_are() {
-        assert_eq!(host_of("https://westplay.cabin/index.html").as_deref(), Some("westplay.cabin"));
+        assert_eq!(host_of("https://yestplay.cabin/index.html").as_deref(), Some("yestplay.cabin"));
         assert_eq!(host_of("http://localhost:5173/?game=off").as_deref(), Some("localhost"));
         assert_eq!(host_of("about:blank"), None);
         let hosts = |list: &[&str]| list.iter().map(|host| host.to_string()).collect::<Vec<_>>();
-        assert_eq!(renderer_role(&hosts(&["westplay.cabin"]), "westplay.cabin"), "cab page");
-        assert_eq!(renderer_role(&hosts(&["www.youtube.com"]), "westplay.cabin"), "YouTube");
-        assert_eq!(renderer_role(&hosts(&["music.youtube.com"]), "westplay.cabin"), "YouTube");
-        assert_eq!(renderer_role(&hosts(&["accounts.google.com"]), "westplay.cabin"), "other pages");
+        assert_eq!(renderer_role(&hosts(&["yestplay.cabin"]), "yestplay.cabin"), "cab page");
+        assert_eq!(renderer_role(&hosts(&["www.youtube.com"]), "yestplay.cabin"), "YouTube");
+        assert_eq!(renderer_role(&hosts(&["music.youtube.com"]), "yestplay.cabin"), "YouTube");
+        assert_eq!(renderer_role(&hosts(&["accounts.google.com"]), "yestplay.cabin"), "other pages");
     }
 
     #[test]
@@ -845,8 +845,8 @@ mod tests {
     fn host_of_strips_userinfo_port_and_case() {
         assert_eq!(host_of("https://user:pw@Example.COM:8443/x?y#z").as_deref(), Some("example.com"));
         assert_eq!(host_of("https:///path-only"), None);
-        assert_eq!(host_of("westplay.cabin/index.html"), None);
-        assert_eq!(host_of("https://westplay.cabin").as_deref(), Some("westplay.cabin"));
+        assert_eq!(host_of("yestplay.cabin/index.html"), None);
+        assert_eq!(host_of("https://yestplay.cabin").as_deref(), Some("yestplay.cabin"));
     }
 
     #[test]

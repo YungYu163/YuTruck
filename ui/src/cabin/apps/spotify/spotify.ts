@@ -146,7 +146,7 @@ const SKIP_DIRECTION_MS = 4000
 /** 預覽模式的起始音量。 */
 const PREVIEW_VOLUME = 0.8
 /** 音量持久化鍵名沿用舊值，令已存的音量繼續有效。 */
-const VOLUME_KEY = 'westplay.spotify.volume'
+const VOLUME_KEY = 'yestplay.spotify.volume'
 
 // ---- 模組內部可變狀態 -----------------------------------------------------
 
@@ -707,7 +707,7 @@ export function useSpotifySource(): { source: MediaSource; artwork: string | nul
     if (!playback || !track) return null
     return {
       source: {
-        id: 'westplay-spotify',
+        id: 'yestplay-spotify',
         service: 'spotify',
         title: track.name,
         artist: track.artists.map((artist) => artist.name).join(', '),

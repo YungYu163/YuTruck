@@ -1476,8 +1476,8 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let video = std::env::var("WESTPLAY_YOUTUBE_WARNED").unwrap_or_else(|_| "kzOXY8Kj_xc".to_owned());
-        let profile_dir = std::env::temp_dir().join(format!("westplay-youtube-music-warned-{}", std::process::id()));
+        let video = std::env::var("YESTPLAY_YOUTUBE_WARNED").unwrap_or_else(|_| "kzOXY8Kj_xc".to_owned());
+        let profile_dir = std::env::temp_dir().join(format!("yestplay-youtube-music-warned-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let music_player = YouTubeMusic::start(&stage, 1280, 720, &profile_dir).unwrap();
         music_player.page_view.set_muted(true).unwrap();
@@ -1551,7 +1551,7 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let profile_dir = std::env::temp_dir().join(format!("westplay-youtube-music-picture-{}", std::process::id()));
+        let profile_dir = std::env::temp_dir().join(format!("yestplay-youtube-music-picture-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let music_player = YouTubeMusic::start(&stage, 1280, 720, &profile_dir).unwrap();
         music_player.page_view.set_muted(true).unwrap();
@@ -1602,7 +1602,7 @@ mod tests {
             )
             .unwrap();
         println!("playing a video: {playing_video}\n{measured}");
-        if let Some(folder) = std::env::var_os("WESTPLAY_CAPTURE") {
+        if let Some(folder) = std::env::var_os("YESTPLAY_CAPTURE") {
             let path = std::path::PathBuf::from(folder).join("youtube-music-video.png");
             music_player.page_view.capture_png(&path).unwrap();
             println!("photographed: {}", path.display());
@@ -1618,7 +1618,7 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let profile_dir = std::env::temp_dir().join(format!("westplay-youtube-music-{}", std::process::id()));
+        let profile_dir = std::env::temp_dir().join(format!("yestplay-youtube-music-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let music_player = YouTubeMusic::start(&stage, 1280, 720, &profile_dir).unwrap();
 

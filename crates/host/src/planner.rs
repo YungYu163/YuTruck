@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 
-use westplay_mapdata::routing::{self, Graph, Kind, Plan};
+use yestplay_mapdata::routing::{self, Graph, Kind, Plan};
 
 use crate::handover::Hold;
 
@@ -397,8 +397,8 @@ fn plan_label(plan: Plan) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use westplay_mapdata::routing::{Kind, Node, Way};
-    use westplay_mapdata::world::RoadClass;
+    use yestplay_mapdata::routing::{Kind, Node, Way};
+    use yestplay_mapdata::world::RoadClass;
 
     #[test]
     fn a_route_starts_ahead_of_the_truck_and_comes_as_its_nodes() {
@@ -502,16 +502,16 @@ mod tests {
     #[ignore = "reads a player's map and recorded routes"]
     fn replays_a_go_on_a_players_map() {
         let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
-        let path = PathBuf::from(var("WESTPLAY_GRAPH"));
+        let path = PathBuf::from(var("YESTPLAY_GRAPH"));
         let manifest = path.parent().and_then(Path::parent).and_then(locate_graph);
         let scale = manifest.map_or(routing::DEFAULT_SCALE, |(_, scale)| scale);
         let graph = load_graph(&path, scale).expect("the graph");
-        let case = var("WESTPLAY_CASE");
+        let case = var("YESTPLAY_CASE");
         let words: Vec<&str> = case.split_whitespace().collect();
         let number: u32 = words[0].parse().unwrap();
         let (x, z): (f32, f32) = (words[1].parse().unwrap(), words[2].parse().unwrap());
         let to = u64::from_str_radix(words[3], 16).unwrap();
-        let game = recorded_route(&var("WESTPLAY_ROUTES"), number);
+        let game = recorded_route(&var("YESTPLAY_ROUTES"), number);
         let first = game[0];
         let on = game.iter().find(|node| (node.1 - first.1).hypot(node.2 - first.2) > 50.0).unwrap();
         let length = (on.1 - first.1).hypot(on.2 - first.2);

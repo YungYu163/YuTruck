@@ -925,9 +925,9 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // SAFETY: 在此測試自己的執行緒上初始化 COM 一次，先於任何使用。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let own = std::env::var_os("WESTPLAY_APPLE_MUSIC_PROFILE").map(std::path::PathBuf::from);
+        let own = std::env::var_os("YESTPLAY_APPLE_MUSIC_PROFILE").map(std::path::PathBuf::from);
         let user_data = own.clone().unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("westplay-apple-music-timing-{}", std::process::id()))
+            std::env::temp_dir().join(format!("yestplay-apple-music-timing-{}", std::process::id()))
         });
         let stage = Stage::new(1280, 720).unwrap();
         let music = AppleMusic::start(&stage, 1280, 720, &user_data).unwrap();
@@ -970,7 +970,7 @@ mod tests {
         music.cab(speakers::in_truck("scania.s_2016"), head, false, 0.0, Equalizer::default(), false).unwrap();
         music
             .command(&Command::Play {
-                id: Some(std::env::var("WESTPLAY_ALBUM").unwrap_or_else(|_| "albums:499332675".into())),
+                id: Some(std::env::var("YESTPLAY_ALBUM").unwrap_or_else(|_| "albums:499332675".into())),
                 songs: None,
                 index: None,
                 shuffle: Some(false),
@@ -1025,9 +1025,9 @@ mod tests {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         // SAFETY: 在此測試自己的執行緒上初始化 COM 一次，先於任何使用。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let own = std::env::var_os("WESTPLAY_APPLE_MUSIC_PROFILE").map(std::path::PathBuf::from);
+        let own = std::env::var_os("YESTPLAY_APPLE_MUSIC_PROFILE").map(std::path::PathBuf::from);
         let user_data = own.clone().unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("westplay-apple-music-resume-{}", std::process::id()))
+            std::env::temp_dir().join(format!("yestplay-apple-music-resume-{}", std::process::id()))
         });
         let stage = Stage::new(1280, 720).unwrap();
         let music = AppleMusic::start(&stage, 1280, 720, &user_data).unwrap();
@@ -1064,7 +1064,7 @@ mod tests {
         }
         assert!(ready, "the web player said nothing");
         music.command(&Command::Volume { percent: 2.0 }).unwrap();
-        let album = std::env::var("WESTPLAY_ALBUM").unwrap_or_else(|_| "albums:499332675".into());
+        let album = std::env::var("YESTPLAY_ALBUM").unwrap_or_else(|_| "albums:499332675".into());
         music.command(&Command::Play { id: Some(album), songs: None, index: None, shuffle: Some(false) }).unwrap();
         pump(14.6, &mut said, &mut ready);
         println!("pause");
@@ -1202,7 +1202,7 @@ mod tests {
         // SAFETY: 在此測試自己的執行緒上初始化 COM 一次，先於任何使用。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data =
-            std::path::PathBuf::from(std::env::var_os("WESTPLAY_APPLE_MUSIC_PROFILE").expect("a signed-in profile"));
+            std::path::PathBuf::from(std::env::var_os("YESTPLAY_APPLE_MUSIC_PROFILE").expect("a signed-in profile"));
         let stage = Stage::new(1280, 720).unwrap();
         let music = AppleMusic::start(&stage, 1280, 720, &user_data).unwrap();
         music.web_view.set_muted(true).unwrap();

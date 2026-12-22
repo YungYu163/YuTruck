@@ -775,7 +775,7 @@ export function useAppleMusicSource(): { source: MediaSource; artwork: string | 
     const repeatMode: Record<Repeat, 'track' | 'list' | 'off'> = { one: 'track', all: 'list', off: 'off' }
     return {
       source: {
-        id: 'westplay-apple-music',
+        id: 'yestplay-apple-music',
         service: 'appleMusic',
         title: track.name,
         artist: track.artist,

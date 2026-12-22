@@ -1,4 +1,4 @@
-//! 探測子程序（見 `westplay_shared::probe`）：在本程序內於一個隱藏視窗上
+//! 探測子程序（見 `yestplay_shared::probe`）：在本程序內於一個隱藏視窗上
 //! 建立用完即棄的 D3D11 裝置與交換鏈，逐行印出插件要掛鉤的各函數位置，
 //! 每個都須落在 Windows 本身的 `dxgi.dll` 或 `d3d11.dll` 之內。由插件在
 //! 遊戲啟動時執行，以免為了探測而在遊戲程序內建立任何東西。
@@ -11,7 +11,7 @@
 
 use std::io::Write;
 
-use westplay_shared::probe::{
+use yestplay_shared::probe::{
     self, Located, VTBL_CONTEXT_OM_SET_RENDER_TARGETS, VTBL_CONTEXT_OM_SET_RENDER_TARGETS_AND_UAVS,
     VTBL_CONTEXT_PS_SET_SHADER_RESOURCES, VTBL_DEVICE_CREATE_SHADER_RESOURCE_VIEW, VTBL_DEVICE_CREATE_TEXTURE2D,
     VTBL_SWAPCHAIN_PRESENT, VTBL_SWAPCHAIN1_PRESENT1,
@@ -34,7 +34,7 @@ fn main() {
     let found = match locate_all() {
         Ok(found) => found,
         Err((code, why)) => {
-            eprintln!("westplay-probe: {why}");
+            eprintln!("yestplay-probe: {why}");
             std::process::exit(code);
         }
     };
@@ -97,7 +97,7 @@ unsafe fn create_hidden_window() -> Result<HWND, String> {
         CreateWindowExW(
             WINDOW_EX_STYLE(0),
             w!("STATIC"),
-            w!("westplay-probe"),
+            w!("yestplay-probe"),
             WS_OVERLAPPEDWINDOW,
             0,
             0,

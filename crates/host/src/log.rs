@@ -1,5 +1,5 @@
 //! 應用程式日誌：每一行同時印出（開發時的主控台）並寫入
-//! `Documents\WestPlay\logs\app.log`，與插件的 `plugin.log` 並列，每次啟動重新建立。
+//! `Documents\YestPlay\logs\app.log`，與插件的 `plugin.log` 並列，每次啟動重新建立。
 //! 正式版沒有主控台，沒有這個檔案的話，主機的訊息（服務失敗、找不到遊戲記憶體等）
 //! 便會遺失。Documents 拒絕寫入時改存自家資料夾，並在日誌中說明原因。
 //! 上一次執行的日誌保留為 `app.old.log`，避免玩家在程式關閉後重新開啟，
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use westplay_shared::crash;
+use yestplay_shared::crash;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{FlushFileBuffers, WriteFile};
 use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, SetStdHandle};
@@ -29,16 +29,16 @@ static CRASH_HANDLE: AtomicIsize = AtomicIsize::new(0);
 
 const PREVIOUS_LOG: &str = "app.old.log";
 
-/// 日誌存放位置：`Documents\WestPlay\logs`；找不到 Documents 時為 `None`。
+/// 日誌存放位置：`Documents\YestPlay\logs`；找不到 Documents 時為 `None`。
 pub fn dir() -> Option<PathBuf> {
-    Some(westplay_setup::places::documents()?.join("WestPlay").join("logs"))
+    Some(yestplay_setup::places::documents()?.join("YestPlay").join("logs"))
 }
 
-/// Documents 拒絕寫入時的後備位置：自家資料夾（`%LOCALAPPDATA%\app.westplay`），
+/// Documents 拒絕寫入時的後備位置：自家資料夾（`%LOCALAPPDATA%\app.yestplay`），
 /// 瀏覽器與地圖都在那裡，程式能運行便能寫入。勒索軟件防護曾令遊戲能寫
 /// Documents 而本程式不能，結果沒有日誌也沒有原因，故設此後備。
 fn reserve_dir() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("app.westplay").join("logs"))
+    Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("app.yestplay").join("logs"))
 }
 
 /// 本輪 `app.log` 的位置（供「關於」頁顯示）；到處都建不了時為 `None`。
@@ -178,10 +178,10 @@ mod tests {
 
     #[test]
     fn keeps_a_native_crash_and_rusts_last_words_in_the_file() {
-        if let (Ok(how), Ok(path)) = (std::env::var("WESTPLAY_CRASH_TEST"), std::env::var("WESTPLAY_CRASH_LOG")) {
+        if let (Ok(how), Ok(path)) = (std::env::var("YESTPLAY_CRASH_TEST"), std::env::var("YESTPLAY_CRASH_LOG")) {
             end_process_here(&how, Path::new(&path));
         }
-        let dir = std::env::temp_dir().join(format!("westplay-log-crash-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-log-crash-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let ways = [
             ("access", "YestPlay crashed: access violation (0xC0000005) at "),
@@ -192,8 +192,8 @@ mod tests {
             let path = dir.join(format!("{how}.log"));
             let status = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", CRASH_CASE, "--nocapture", "--test-threads=1"])
-                .env("WESTPLAY_CRASH_TEST", how)
-                .env("WESTPLAY_CRASH_LOG", &path)
+                .env("YESTPLAY_CRASH_TEST", how)
+                .env("YESTPLAY_CRASH_LOG", &path)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status()
@@ -238,17 +238,17 @@ mod tests {
     #[test]
     fn keeps_a_panic_in_the_file_with_its_thread_and_place() {
         let _turn = SERIAL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("westplay-log-panic-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-log-panic-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("app.log");
         *LOG_FILE.lock().unwrap() = Some(File::create(&path).unwrap());
         install_panic_hook();
-        let thread = std::thread::Builder::new().name("westplay-test".into()).spawn(|| panic!("a test's panic"));
+        let thread = std::thread::Builder::new().name("yestplay-test".into()).spawn(|| panic!("a test's panic"));
         assert!(thread.unwrap().join().is_err());
         drop(std::panic::take_hook());
         *LOG_FILE.lock().unwrap() = None;
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("panic in thread westplay-test: "), "not logged: {text}");
+        assert!(text.contains("panic in thread yestplay-test: "), "not logged: {text}");
         assert!(text.contains("a test's panic"), "no message: {text}");
         assert!(text.contains("log.rs:"), "no place: {text}");
         fs::remove_dir_all(dir).unwrap();
@@ -256,7 +256,7 @@ mod tests {
 
     #[test]
     fn keeps_the_log_in_documents_when_it_can() {
-        let root = std::env::temp_dir().join(format!("westplay-log-documents-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-log-documents-test-{}", std::process::id()));
         let (documents, fallback) = (root.join("Documents").join("logs"), root.join("fallback"));
         let (made, refused) = open_log(Some(documents.clone()), Some(fallback.clone()));
         assert_eq!(made.map(|(_, path)| path), Some(documents.join("app.log")));
@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn keeps_the_log_in_its_own_folder_saying_why_when_documents_refuses() {
-        let root = std::env::temp_dir().join(format!("westplay-log-refused-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-log-refused-test-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join("Documents"), "").unwrap();
         let (documents, fallback) = (root.join("Documents").join("logs"), root.join("fallback"));
@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn keeps_the_run_befores_log_beside_this_runs() {
-        let dir = std::env::temp_dir().join(format!("westplay-log-old-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-log-old-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("app.log"), "the run before").unwrap();
@@ -304,7 +304,7 @@ mod tests {
     #[test]
     fn keeps_each_line_in_the_file_with_the_time() {
         let _turn = SERIAL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = std::env::temp_dir().join(format!("westplay-log-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-log-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("app.log");
         *LOG_FILE.lock().unwrap() = Some(File::create(&path).unwrap());

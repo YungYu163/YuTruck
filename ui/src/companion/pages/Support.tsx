@@ -5,8 +5,8 @@ import type { PageProps } from './page'
 import './Support.css'
 
 /**
- * YestPlay companion 重寫第二頁：支持原作者。
- * 入口與行為保留原有做法——按鈕在瀏覽器開啟原作者的 Kreosus 頁；
+ * YestPlay companion 重寫第二頁：支持 YestPlay。
+ * 按鈕經 host 開啟支援頁（網址由 host 設定，未設定時不開啟任何頁面）；
  * 頁面另加地區支援政策說明，讓玩家一眼看清支援範圍。
  * 預覽房間螢幕維持 Home，與原頁一致。
  */

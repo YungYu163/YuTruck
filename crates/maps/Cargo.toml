@@ -1,22 +1,21 @@
 [package]
-name = "westplay-maps"
+name = "yestplay-maps"
 description = "YestPlay 地圖建置子程序：按主程式要求，在獨立程序內建置單一設定檔的地圖"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "westplay-maps"
+name = "yestplay-maps"
 path = "src/main.rs"
 
 [dependencies]
 # 加速建置用的記憶體配置器（map_builder.rs）：Windows 本身的堆會拖慢所有執行緒。
 mimalloc = { version = "=0.1.48", default-features = false }
 serde_json = "1"
-westplay-mapdata = { path = "../mapdata" }
-westplay-setup = { path = "../setup" }
-westplay-shared = { path = "../shared" }
+yestplay-mapdata = { path = "../mapdata" }
+yestplay-setup = { path = "../setup" }
+yestplay-shared = { path = "../shared" }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_Debug", "Win32_System_Environment", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 [lints]

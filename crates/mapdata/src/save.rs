@@ -826,7 +826,7 @@ mod tests {
     #[test]
     fn finds_the_newest_save_of_the_profile_asked_for() {
         // 兩個個人檔案的存檔：W 的比 Eren 的新（Eren 載入後未再存檔）。
-        let root = std::env::temp_dir().join(format!("westplay-latest-of-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("yestplay-latest-of-{}", std::process::id()));
         let documents = root.join("documents");
         let save = |folder: &str, slot: &str| {
             let dir = documents.join("profiles").join(folder).join("save").join(slot);
@@ -875,36 +875,36 @@ mod tests {
         b.end()
     }
 
-    fn westplay(entry: &str) -> bool {
-        entry.split('|').next() == Some("westplay")
+    fn yestplay(entry: &str) -> bool {
+        entry.split('|').next() == Some("yestplay")
     }
 
     /// 移除模組後其餘逐位元組不變；沒列出的檔案原封不動（回 None）。
     #[test]
     fn takes_a_mod_out_of_a_binary_profile_and_nothing_else() {
-        let before = binary_profile(&["promods|ProMods", "westplay|WestPlay", "rta|Real Traffic"]);
-        let after = without_mods(&before, westplay).unwrap().expect("changed");
+        let before = binary_profile(&["promods|ProMods", "yestplay|WestPlay", "rta|Real Traffic"]);
+        let after = without_mods(&before, yestplay).unwrap().expect("changed");
         assert_eq!(after, binary_profile(&["promods|ProMods", "rta|Real Traffic"]));
         let units = read(&after).unwrap();
         assert_eq!(active_mods(&units), ["promods|ProMods", "rta|Real Traffic"]);
         assert_eq!(units[0].get("cached_experience"), read(&before).unwrap()[0].get("cached_experience"));
-        assert_eq!(without_mods(&after, westplay).unwrap(), None);
-        assert_eq!(without_mods(&binary_profile(&[]), westplay).unwrap(), None);
-        assert_eq!(without_mods(&binary_profile(&["westplay|WestPlay"]), westplay).unwrap(), Some(binary_profile(&[])));
+        assert_eq!(without_mods(&after, yestplay).unwrap(), None);
+        assert_eq!(without_mods(&binary_profile(&[]), yestplay).unwrap(), None);
+        assert_eq!(without_mods(&binary_profile(&["yestplay|WestPlay"]), yestplay).unwrap(), Some(binary_profile(&[])));
     }
 
     #[test]
     fn takes_a_mod_out_of_a_text_profile_numbering_the_rest_again() {
         let before = "SiiNunit\r\n{\r\nuser_profile : _nameless.1 {\r\n profile_name: Western\r\n active_mods: 3\r\n \
-             active_mods[0]: \"promods|ProMods\"\r\n active_mods[1]: \"westplay|WestPlay\"\r\n \
+             active_mods[0]: \"promods|ProMods\"\r\n active_mods[1]: \"yestplay|WestPlay\"\r\n \
              active_mods[2]: \"rta|Real Traffic\"\r\n cached_experience: 12\r\n}\r\n\r\n}\r\n";
-        let after = String::from_utf8(without_mods(before.as_bytes(), westplay).unwrap().unwrap()).unwrap();
+        let after = String::from_utf8(without_mods(before.as_bytes(), yestplay).unwrap().unwrap()).unwrap();
         assert_eq!(
             after,
             "SiiNunit\r\n{\r\nuser_profile : _nameless.1 {\r\n profile_name: Western\r\n active_mods: 2\r\n \
              active_mods[0]: \"promods|ProMods\"\r\n active_mods[1]: \"rta|Real Traffic\"\r\n cached_experience: 12\r\n}\r\n\r\n}\r\n"
         );
-        assert_eq!(without_mods(after.as_bytes(), westplay).unwrap(), None);
+        assert_eq!(without_mods(after.as_bytes(), yestplay).unwrap(), None);
     }
 
     /// 二進位存檔：garage 結構（status、vehicles 陣列、size 序數）加 player，
@@ -1209,8 +1209,8 @@ mod tests {
     #[test]
     fn without_mods_edges() {
         // 文字版 LF 換行、[] 寫法與縮排保留；總數行跟著改。
-        let text = "SiiNunit\n{\nuser_profile : _nameless.1 {\n\tactive_mods: 2\n\tactive_mods[]: \"westplay|W\"\n\tactive_mods[]: \"a|A\"\n}\n}\n";
-        let after = String::from_utf8(without_mods(text.as_bytes(), westplay).unwrap().unwrap()).unwrap();
+        let text = "SiiNunit\n{\nuser_profile : _nameless.1 {\n\tactive_mods: 2\n\tactive_mods[]: \"yestplay|W\"\n\tactive_mods[]: \"a|A\"\n}\n}\n";
+        let after = String::from_utf8(without_mods(text.as_bytes(), yestplay).unwrap().unwrap()).unwrap();
         assert_eq!(
             after,
             "SiiNunit\n{\nuser_profile : _nameless.1 {\n\tactive_mods: 1\n\tactive_mods[0]: \"a|A\"\n}\n}\n"
@@ -1218,26 +1218,26 @@ mod tests {
         // 加密包文字、二進位皆可移除；加密包二進位結果與直接二進位相同。
         let sealed_text = encrypted(text.as_bytes());
         assert_eq!(
-            without_mods(&sealed_text, westplay).unwrap(),
-            without_mods(text.as_bytes(), westplay).unwrap()
+            without_mods(&sealed_text, yestplay).unwrap(),
+            without_mods(text.as_bytes(), yestplay).unwrap()
         );
-        let profile = binary_profile(&["westplay|W", "a|A"]);
+        let profile = binary_profile(&["yestplay|W", "a|A"]);
         assert_eq!(
-            without_mods(&encrypted(&profile), westplay).unwrap(),
-            without_mods(&profile, westplay).unwrap()
+            without_mods(&encrypted(&profile), yestplay).unwrap(),
+            without_mods(&profile, yestplay).unwrap()
         );
         // 二進位：active_mods 不是字串陣列型別時不視作列表（回 None 而非錯誤）；
         // 非 user_profile 的同名欄位亦然。
         let mut b = Builder::binary(3);
         b.define(1, "user_profile", &[(0x01, "active_mods", &[])]);
-        b.u32(1).byte(0).text("westplay|W");
-        assert_eq!(without_mods(&b.end(), westplay).unwrap(), None);
+        b.u32(1).byte(0).text("yestplay|W");
+        assert_eq!(without_mods(&b.end(), yestplay).unwrap(), None);
         let mut b = Builder::binary(3);
         b.define(1, "something_else", &[(0x02, "active_mods", &[])]);
-        b.u32(1).byte(0).u32(1).text("westplay|W");
-        assert_eq!(without_mods(&b.end(), westplay).unwrap(), None);
+        b.u32(1).byte(0).u32(1).text("yestplay|W");
+        assert_eq!(without_mods(&b.end(), yestplay).unwrap(), None);
         // 全部移除後個數歸零且檔案仍讀得懂。
-        let emptied = without_mods(&binary_profile(&["westplay|W"]), |_| true).unwrap().unwrap();
+        let emptied = without_mods(&binary_profile(&["yestplay|W"]), |_| true).unwrap().unwrap();
         assert!(active_mods(&read(&emptied).unwrap()).is_empty());
     }
 
@@ -1254,7 +1254,7 @@ mod tests {
             Some(PathBuf::from("57/profile.sii"))
         );
         // 不存在的文件資料夾：latest 回 None，不慌。
-        let nowhere = std::env::temp_dir().join("westplay-no-such-documents-xyz");
+        let nowhere = std::env::temp_dir().join("yestplay-no-such-documents-xyz");
         assert_eq!(latest(&nowhere, None, "227300"), None);
         assert_eq!(latest_of(&nowhere, Some(&nowhere), "227300", |_| false), None);
     }

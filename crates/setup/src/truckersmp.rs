@@ -74,7 +74,7 @@ fn is_own_pack(pack: &Path) -> bool {
 /// 本產品自家的螢幕 mod：插件每場都掛，不算 TruckersMP 的封包。
 fn is_own_screens_mod(pack: &Path) -> bool {
     let name = pack.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
-    name.starts_with("westplay") && name.ends_with(".scs")
+    name.starts_with("yestplay") && name.ends_with(".scs")
 }
 
 /// 日誌一行若是掛進 mod pool 的記錄，取出其裝置路徑。
@@ -158,14 +158,14 @@ mod tests {
 00:00:03.363 : [fs] device C:\Users\someone\AppData\Roaming\TruckersMP\installation/data/ets2/mods/hq_final.mp mounted to mod pool.
 00:00:03.513 : [ufs] mod pool: 25 packs, 15514 files, 2540 dirs
 00:00:12.784 : [fs] device D:/Games/Euro Truck Simulator 2/dlc_east.scs mounted to scs pool.
-00:00:29.354 : [fs] device C:/Users/someone/Documents/WestPlay/westplay.scs mounted to mod pool.
+00:00:29.354 : [fs] device C:/Users/someone/Documents/WestPlay/yestplay.scs mounted to mod pool.
 ";
 
     // ProMods 伺服器上：ProMods 封存檔自玩家 mod 資料夾掛入，與 TruckersMP 自家的並列。
     const PROMODS_LOG: &str = r"00:00:02.327 : [fs] device C:\Users\someone\AppData\Roaming\TruckersMP\installation/data/ets2/mods/data1.mp mounted to mod pool.
 00:00:02.901 : [fs] device C:/Users/someone/Documents/Euro Truck Simulator 2/mod/promods-eu-map-v284.scs mounted to mod pool.
 00:00:02.955 : [fs] device C:/Users/someone/Documents/Euro Truck Simulator 2/mod/promods-eu-models-v284.scs mounted to mod pool.
-00:00:29.354 : [fs] device C:/Users/someone/Documents/WestPlay/westplay.scs mounted to mod pool.
+00:00:29.354 : [fs] device C:/Users/someone/Documents/WestPlay/yestplay.scs mounted to mod pool.
 ";
 
     #[test]
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn finds_the_installation_and_its_packs() {
-        let roaming = std::env::temp_dir().join(format!("westplay-tmp-{}", std::process::id()));
+        let roaming = std::env::temp_dir().join(format!("yestplay-tmp-{}", std::process::id()));
         let data = roaming.join("TruckersMP").join("installation").join("data");
         for (folder, file) in [
             ("ets2", "hq_final.mp"),
@@ -260,12 +260,12 @@ mod tests {
         assert_eq!(mounted(""), None);
         // 只有本產品自家的螢幕 mod，不算 TruckersMP 場次。
         assert_eq!(
-            mounted("00:00:29.354 : [fs] device C:/Users/someone/Documents/WestPlay/westplay.scs mounted to mod pool.\n"),
+            mounted("00:00:29.354 : [fs] device C:/Users/someone/Documents/WestPlay/yestplay.scs mounted to mod pool.\n"),
             None
         );
         assert!(!promods(&[]));
         // 保存檔不存在或內容損壞，都當從未保存。
-        let missing = std::env::temp_dir().join(format!("westplay-tmp-missing-{}.json", std::process::id()));
+        let missing = std::env::temp_dir().join(format!("yestplay-tmp-missing-{}.json", std::process::id()));
         let _ = std::fs::remove_file(&missing);
         assert_eq!(remembered(&missing), None);
         std::fs::write(&missing, "not json").unwrap();

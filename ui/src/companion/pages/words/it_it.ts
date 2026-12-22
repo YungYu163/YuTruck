@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Mappa',
     setup: 'Configurazione',
     about: 'Informazioni',
-    support: 'Autore originale',
+    support: 'Supporto',
   },
   brand: {
     tagline: 'Nuova via in cabina',
-    fork: 'Fork GPL non ufficiale basato su WestPlay 2.4.1 · Copyright e avvisi di licenza originali conservati',
+    fork: 'YestPlay è un progetto indipendente di YUX2004.',
     reeferTitle: 'Frigo integrato',
     reeferText:
       'Temperature, setpoint, accensione, modalità, sbrinamento e preraffreddamento dalla Home, integrato nella cabina.',
@@ -263,7 +263,7 @@ export const words: CompanionWords = {
       map: 'Una mappa costruita dal tuo gioco, aggiornata quando cambiano il gioco o le tue mod mappa.',
       setup: 'Vedi dove è installato YestPlay, oltre a Reinstalla e Disinstalla quando servono.',
       about: 'Dettagli di versione e un rapporto copiabile quando qualcosa sembra anomalo.',
-      support: 'Sostieni l’autore originale di WestPlay, sul cui lavoro GPL è costruito YestPlay.',
+      support: 'Sostieni YestPlay e seguine lo sviluppo.',
     },
     finish: 'Fine',
   },
@@ -318,7 +318,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Qualsiasi immagine va bene. Perché uno sfondo segua Chiaro e Scuro, tieni accanto una copia scura con .dark aggiunto al nome: harbour.jpg accanto a harbour.dark.jpg, per esempio. Aggiungerne una porta entrambe.',
     icons: 'Icone app',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} icone su 8',
     addFolder: 'Aggiungi da cartella',
     addZip: 'Aggiungi da .zip',
@@ -369,9 +369,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Sostieni l’autore originale',
-    sub: 'YestPlay è un fork GPL non ufficiale. Le donazioni tramite questo pulsante vanno all’autore originale di WestPlay su Kreosus, non a YUX2004.',
-    button: 'Sostieni WestPlay su Kreosus',
-    note: 'Kreosus si apre nel browser.',
+    title: 'Sostieni YestPlay',
+    sub: 'YestPlay è un progetto indipendente di YUX2004. Il tuo sostegno aiuta a proseguirne lo sviluppo.',
+    button: 'Scopri YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
-use westplay_shared::{KEYBIND_COUNT, Keybind, keybind_value};
+use yestplay_shared::{KEYBIND_COUNT, Keybind, keybind_value};
 
 /// 可用處理器執行緒數；查詢失敗時保守地當作單執行緒。
 fn processor_threads() -> usize {
@@ -716,7 +716,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_file_is_set_aside() {
-        let dir = std::env::temp_dir().join(format!("westplay-settings-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-settings-test-{}", std::process::id()));
         let file = SettingsFile::in_dir(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("settings.json"), "{ not json").unwrap();

@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use tauri::{AppHandle, Emitter, State, WebviewWindow};
-use westplay_host::customize::{self, Added, Customizations};
-use westplay_setup::pick;
+use yestplay_host::customize::{self, Added, Customizations};
+use yestplay_setup::pick;
 
 use crate::SettingsStore;
 
@@ -152,7 +152,7 @@ fn announce_adding(window: &WebviewWindow) {
 fn clear_look_reference(
     store: &SettingsStore,
     app: &AppHandle,
-    change: impl FnOnce(&mut westplay_host::settings::LookSettings),
+    change: impl FnOnce(&mut yestplay_host::settings::LookSettings),
 ) -> Result<(), String> {
     let mut settings = store.shared.get();
     let before = settings.look.clone();

@@ -44,7 +44,7 @@ export function screenState(status: HostStatus | null): ScreenState {
   // 或根本沒有 YestPlay 螢幕），不論是否身在駕駛室。
   if (status.truckSupported === false) return 'unsupported'
   if (!status.screenDrawing) return 'notInCab'
-  return status.westplayOpen === false ? 'original' : 'live'
+  return status.yestplayOpen === false ? 'original' : 'live'
 }
 
 /** 地圖等待記憶體釋放時的說明：需要多少、尚有多少，以 GB 計並按玩家語言的寫法顯示。 */

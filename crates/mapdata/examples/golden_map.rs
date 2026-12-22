@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::{json, Value};
-use westplay_mapdata::routing::{Graph, Plan};
+use yestplay_mapdata::routing::{Graph, Plan};
 
 const FORMAT: u64 = 1;
 

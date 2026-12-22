@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     setup: 'Configuració',
     about: 'Quant a',
     customize: 'Personalitza',
-    support: 'Autor original',
+    support: 'Suport',
   },
   brand: {
     tagline: 'Via nova a cabina',
-    fork: 'Derivació GPL no oficial basada en WestPlay 2.4.1 · S’hi conserven els avisos originals de copyright i llicència',
+    fork: 'YestPlay és un projecte independent de YUX2004.',
     reeferTitle: 'Control frigorífic integrat',
     reeferText:
       'Consulta temperatures i consignes i fes funcionar alimentació, mode, desgel i prerefredament des de l’Inici, integrat a la cabina.',
@@ -263,7 +263,7 @@ export const words: CompanionWords = {
       map: 'Un mapa creat des del teu joc, actualitzat sempre que canvien el joc o els mods de mapa.',
       setup: 'Mira on és instal·lat YestPlay, a més de Reinstal·la i Desinstal·la quan els necessitis.',
       about: 'Detalls de versió i un informe copiable per quan alguna cosa sembli estranya.',
-      support: 'Dona suport a l’autor original de WestPlay, sobre l’obra GPL del qual es construeix YestPlay.',
+      support: 'Dona suport a YestPlay i segueix-ne el desenvolupament.',
     },
     finish: 'Fet',
   },
@@ -318,7 +318,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Qualsevol imatge serveix. Perquè un fons segueixi Clar i Fosc, guarda una còpia fosca al costat amb .dark afegit al nom: harbour.jpg al costat de harbour.dark.jpg, per exemple. Afegir-ne una porta totes dues.',
     icons: 'Icones d’aplicació',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} de 8 icones',
     addFolder: 'Afegeix des d’una carpeta',
     addZip: 'Afegeix des d’un .zip',
@@ -369,9 +369,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Dona suport a l’autor original',
-    sub: 'YestPlay és una derivació GPL no oficial. Les donacions d’aquest botó van a l’autor original de WestPlay a Kreosus, no a YUX2004.',
-    button: 'Dona suport a WestPlay a Kreosus',
-    note: 'Kreosus s’obre al navegador.',
+    title: 'Dona suport a YestPlay',
+    sub: 'YestPlay és un projecte independent de YUX2004. El teu suport ajuda a mantenir-ne el desenvolupament.',
+    button: 'Descobreix YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }

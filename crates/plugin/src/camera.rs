@@ -140,9 +140,9 @@ pub fn position() -> Option<[f32; 3]> {
 mod tests {
     use super::*;
 
-    /// 在 `WESTPLAY_GAME_EXES` 點名的每個遊戲版本（ETS2 的、ATS 的）裏找到的鏡頭位置，印出來。
+    /// 在 `YESTPLAY_GAME_EXES` 點名的每個遊戲版本（ETS2 的、ATS 的）裏找到的鏡頭位置，印出來。
     #[test]
-    #[ignore = "needs game executables: WESTPLAY_GAME_EXES"]
+    #[ignore = "needs game executables: YESTPLAY_GAME_EXES"]
     fn camera_found_in_each_game_build() {
         for (exe, image) in crate::navigation::game_exes() {
             let base = image.as_ptr() as usize;

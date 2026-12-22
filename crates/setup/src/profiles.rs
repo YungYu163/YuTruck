@@ -14,9 +14,9 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use westplay_mapdata::archive::Archive;
-use westplay_mapdata::save;
-use westplay_mapdata::sii::Unit;
+use yestplay_mapdata::archive::Archive;
+use yestplay_mapdata::save;
+use yestplay_mapdata::sii::Unit;
 
 use crate::game::{Game, Kind};
 
@@ -712,7 +712,7 @@ mod tests {
 
     #[test]
     fn picks_a_workshop_items_package_for_the_game_version() {
-        let units = westplay_mapdata::sii::parse(
+        let units = yestplay_mapdata::sii::parse(
             "SiiNunit\n{\npackage_version_info : .144.content {\n package_name: \"144_content\"\n compatible_versions[]: \"1.44.*\"\n}\npackage_version_info : .universal {\n package_name: \"universal\"\n}\n}",
         );
         let packages = packages_by_version(&units);
@@ -736,7 +736,7 @@ mod tests {
 
     /// 一個載有 `files`（路徑、內容）的模組資料夾。
     fn mod_folder(name: &str, files: &[(&str, &str)]) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("westplay-setup-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("yestplay-setup-{name}-{}", std::process::id()));
         for (path, contents) in files {
             let path = dir.join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -815,7 +815,7 @@ mod tests {
     }
 
     /// 真實環境：這部電腦上的每個存檔與其模組。
-    /// `cargo test -p westplay-setup -- --ignored --nocapture`
+    /// `cargo test -p yestplay-setup -- --ignored --nocapture`
     #[test]
     #[ignore = "looks at the PC's profiles"]
     fn finds_the_profiles_on_this_pc() {

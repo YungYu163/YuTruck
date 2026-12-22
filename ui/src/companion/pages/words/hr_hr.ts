@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Karta',
     setup: 'Postavljanje',
     about: 'O programu',
-    support: 'Izvorni autor',
+    support: 'Podrška',
   },
   brand: {
     tagline: 'Novi put do kabine',
-    fork: 'Neslužbeni GPL fork na temelju WestPlaya 2.4.1 · Izvorna autorska prava i napomene o licenci sačuvani',
+    fork: 'YestPlay je neovisni projekt autora YUX2004.',
     reeferTitle: 'Upravljanje hladnjačom, ugrađeno',
     reeferText:
       'Provjeravajte temperature i zadane vrijednosti te upravljajte napajanjem, načinom rada, odleđivanjem i predhlađenjem izravno s Početne — ugrađeno u kabinu.',
@@ -264,7 +264,7 @@ export const words: CompanionWords = {
       map: 'Karta izgrađena iz vaše igre, osvježavana kad god se igra ili vaši modovi s kartama promijene.',
       setup: 'Pogledajte gdje je YestPlay instaliran, uz ponovnu instalaciju i deinstalaciju kad vam zatrebaju.',
       about: 'Podaci o verziji i izvješće za kopiranje kad nešto izgleda pogrešno.',
-      support: 'Podržite izvornog autora WestPlaya, na čijem je GPL radu YestPlay izgrađen.',
+      support: 'Podržite YestPlay i pratite njegov razvoj.',
     },
     finish: 'Gotovo',
   },
@@ -322,7 +322,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Bilo koja slika radi. Da pozadina prati svijetli i tamni način, držite tamnu kopiju uz nju s .dark dodanim imenu — na primjer harbour.jpg uz harbour.dark.jpg. Dodavanje bilo koje od njih unosi obje.',
     icons: 'Ikone aplikacija',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} od 8 ikona',
     addFolder: 'Dodaj iz mape',
     addZip: 'Dodaj iz .zipa',
@@ -376,9 +376,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Podržite izvornog autora',
-    sub: 'YestPlay je neslužbeni GPL fork. Donacije putem ovog gumba idu izvornom autoru WestPlaya na Kreosusu, a ne YUX2004.',
-    button: 'Podržite WestPlay na Kreosusu',
-    note: 'Kreosus se otvara u vašem pregledniku.',
+    title: 'Podržite YestPlay',
+    sub: 'YestPlay je neovisni projekt autora YUX2004. Vaša podrška pomaže nastaviti razvoj.',
+    button: 'Saznajte više o YestPlayu',
+    note: 'YestPlay by YUX2004.',
   },
 }

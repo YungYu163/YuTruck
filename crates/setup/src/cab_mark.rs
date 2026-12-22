@@ -12,16 +12,16 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use westplay_mapdata::archive::Archive;
-use westplay_mapdata::files::{GameFiles, Mount};
-use westplay_mapdata::sii;
+use yestplay_mapdata::archive::Archive;
+use yestplay_mapdata::files::{GameFiles, Mount};
+use yestplay_mapdata::sii;
 
 use crate::tablet::{self, Spot};
 
 /// 標記貼圖的名字，與畫面貼圖放在同一目錄。
 pub(crate) const TEXTURE: &str = "cab_mark";
 /// 模組內記錄已標記腳本路徑的清單檔（一行一條），供新舊比對。
-pub(crate) const LIST: &str = "material/ui/westplay/cab_marks.txt";
+pub(crate) const LIST: &str = "material/ui/yestplay/cab_marks.txt";
 
 /// 一輪標記的結果：已標記的腳本，以及原樣保留的腳本與原因。
 #[derive(Debug, Default, PartialEq)]
@@ -164,7 +164,7 @@ mod tests {
 
     impl Fixture {
         fn new(name: &str, files: &[(&str, &str)]) -> Self {
-            let root = std::env::temp_dir().join(format!("westplay-cab-mark-{name}-{}", std::process::id()));
+            let root = std::env::temp_dir().join(format!("yestplay-cab-mark-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             for (path, text) in files {
                 let path = root.join(path);
@@ -217,10 +217,10 @@ mod tests {
         let text = String::from_utf8(text.clone()).unwrap();
         assert!(
             text.contains(
-                "my_children: 2\n my_children[0]: _nameless._.bckg\n my_children[1]: _nameless.westplay.cab\n"
+                "my_children: 2\n my_children[0]: _nameless._.bckg\n my_children[1]: _nameless.yestplay.cab\n"
             )
         );
-        assert!(text.contains("<img src=/material/ui/westplay/cab_mark.mat xscale=stretch yscale=stretch>"));
+        assert!(text.contains("<img src=/material/ui/yestplay/cab_mark.mat xscale=stretch yscale=stretch>"));
     }
 
     #[test]
@@ -236,15 +236,15 @@ mod tests {
         let found = collect_marks(&game.mount(), &[], &BTreeSet::from(["scania.r"]), &[]);
         let (bytes, built) = crate::game_mod::build(&game.mount(), &[], &found).unwrap();
         assert_eq!(built.cab_marks, 1);
-        let at = game.0.join("westplay.scs");
+        let at = game.0.join("yestplay.scs");
         std::fs::write(&at, bytes).unwrap();
         let archive = Archive::open(&at).unwrap();
         let read = |path: &str| archive.read(path).unwrap();
         assert_eq!(read(LIST), Some(b"ui/dashboard/scania.sii\n".to_vec()));
         assert_eq!(read("ui/dashboard/scania.sii"), Some(found.scripts[0].1.clone()));
         // 標記貼圖：全透明，尺寸正確。
-        let dds = read("material/ui/westplay/cab_mark.dds").unwrap();
-        assert_eq!(dds.len(), 148 + westplay_shared::CAB_MARK_WIDTH as usize * 4);
+        let dds = read("material/ui/yestplay/cab_mark.dds").unwrap();
+        assert_eq!(dds.len(), 148 + yestplay_shared::CAB_MARK_WIDTH as usize * 4);
         assert!(dds[148..].iter().all(|&byte| byte == 0));
         drop(archive);
         assert!(current(&found, &at));
@@ -324,7 +324,7 @@ mod tests {
         // 已安裝但無檔案啟用：標記遊戲那份。
         let found = collect_marks(&game.mount(), &mods, &trucks, &[vec![truck_files.clone()], vec![]]);
         assert_eq!(found.left, []);
-        assert!(marked(&found).contains("white.mat") && marked(&found).contains("westplay.cab"));
+        assert!(marked(&found).contains("white.mat") && marked(&found).contains("yestplay.cab"));
         // 在每個檔案或其中一個檔案啟用：載入的是模組副本，保留原樣。
         let both = vec![truck_files.clone(), dashboard_files.clone()];
         for profiles in [vec![both.clone(), vec![dashboard_files.clone()]], vec![both, vec![truck_files]]] {
@@ -339,7 +339,7 @@ mod tests {
     #[test]
     fn empty_marks_have_an_empty_list_and_missing_archive_is_not_current() {
         assert_eq!(Marks::default().list(), "");
-        let missing = std::env::temp_dir().join(format!("westplay-cab-mark-missing-{}.scs", std::process::id()));
+        let missing = std::env::temp_dir().join(format!("yestplay-cab-mark-missing-{}.scs", std::process::id()));
         assert!(!current(&Marks::default(), &missing));
     }
 
@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn unopenable_mod_and_non_utf8_script_are_handled() {
-        let missing = std::env::temp_dir().join(format!("westplay-cab-mark-no-mod-{}", std::process::id()));
+        let missing = std::env::temp_dir().join(format!("yestplay-cab-mark-no-mod-{}", std::process::id()));
         assert!(mount_single_mod(&missing).is_none());
         assert_eq!(apply_mark(&[0xff, 0xfe]).unwrap_err(), "not UTF-8 text");
     }

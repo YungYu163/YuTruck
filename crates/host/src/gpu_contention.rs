@@ -6,11 +6,11 @@
 //! 遊戲替身畫一遍昂貴的全屏像素運算，三幀排隊（如遊戲驅動的排隊方式），
 //! 調校至每幀約 25 ms；頁面替身在離屏 WebView 裡（如駕駛室頁面），
 //! 每個動畫幀以抗鋸齒畫大量三角形（像地圖那樣），並數自己的幀數。
-//! 兩者跑在同一張顯卡上：預設的那張，或 `WESTPLAY_CONTENTION_GPU` 指定的那張。
+//! 兩者跑在同一張顯卡上：預設的那張，或 `YESTPLAY_CONTENTION_GPU` 指定的那張。
 //!
 //! 2026-11-09 量度結果：在 RTX 4080 上完全沒有爭奪（不論優先級，頁面都是
 //! 75 Hz 滿幀，遊戲 34 fps）。在 7950X 的 Radeon 上
-//! （`WESTPLAY_CONTENTION_GPU=radeon`）：頁面獨自 32 fps，與遊戲並行跌至
+//! （`YESTPLAY_CONTENTION_GPU=radeon`）：頁面獨自 32 fps，與遊戲並行跌至
 //! 12 fps（即玩家所見的 5-15）；瀏覽器 GPU 優先級升至高於正常時頁面仍是
 //! 12 fps（遊戲由 23 跌至 22），升至高時頁面 14 fps（遊戲 20）：
 //! 提高優先級不是解法。
@@ -127,7 +127,7 @@ fn scan_adapters<T>(mut pick: impl FnMut(IDXGIAdapter1, LUID, String) -> Option<
     None
 }
 
-/// 名稱含有 `named` 的適配器（`WESTPLAY_CONTENTION_GPU` 指定）及其 LUID；
+/// 名稱含有 `named` 的適配器（`YESTPLAY_CONTENTION_GPU` 指定）及其 LUID；
 /// 沒有指定則回傳空，表示用預設適配器。
 fn find_adapter(named: Option<&str>) -> Option<(IDXGIAdapter1, LUID, String)> {
     let named = named?.to_lowercase();
@@ -400,8 +400,8 @@ fn a_page_beside_a_game_that_keeps_the_card_busy() {
     // SAFETY: 本測試執行緒上的 COM，只初始化一次，在任何使用之前。
     unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
 
-    // 兩者同一張顯卡：`WESTPLAY_CONTENTION_GPU` 指定的（`radeon`：弱的那張），否則預設。
-    let named = std::env::var("WESTPLAY_CONTENTION_GPU").ok();
+    // 兩者同一張顯卡：`YESTPLAY_CONTENTION_GPU` 指定的（`radeon`：弱的那張），否則預設。
+    let named = std::env::var("YESTPLAY_CONTENTION_GPU").ok();
     let chosen = find_adapter(named.as_deref());
     if let Some((_, luid, name)) = &chosen {
         println!("on {name}");
@@ -414,7 +414,7 @@ fn a_page_beside_a_game_that_keeps_the_card_busy() {
     }
     println!("the game stand-in: {} steps a pixel for about 25 ms a frame", game.steps.load(Ordering::Acquire));
 
-    let root = std::env::temp_dir().join(format!("westplay-contention-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("yestplay-contention-{}", std::process::id()));
     let stage = Stage::new(1040, 560).unwrap();
     let view = OffscreenWebView::new(&stage, 1040, 560, &root.join("profile")).unwrap();
     stage.add(&view, false).unwrap();

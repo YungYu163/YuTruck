@@ -9,11 +9,11 @@ export const words: CompanionWords = {
     map: 'Mapa',
     setup: 'Nastavenie',
     about: 'O aplikácii',
-    support: 'Pôvodný autor',
+    support: 'Podpora',
   },
   brand: {
     tagline: 'Nová cesta v kabíne',
-    fork: 'Neoficiálny GPL fork na základe WestPlay 2.4.1 · Pôvodné autorské práva a poznámky o licencii zachované',
+    fork: 'YestPlay je nezávislý projekt autora YUX2004.',
     reeferTitle: 'Ovládanie chladiarenského návesu, zabudované',
     reeferText:
       'Kontrolujte teploty a nastavené hodnoty a ovládajte napájanie, režim, odmrazovanie a predchladenie priamo z Domova — vstavané v kabíne.',
@@ -262,7 +262,7 @@ export const words: CompanionWords = {
       setup:
         'Pozrite sa, kde je YestPlay nainštalovaný, plus preinštalovanie a odinštalovanie, keď ich budete potrebovať.',
       about: 'Údaje o verzii a správa na kopírovanie, keď niečo vyzerá zle.',
-      support: 'Podporte pôvodného autora WestPlay, na ktorého GPL práci je YestPlay vybudovaný.',
+      support: 'Podporte YestPlay a sledujte jeho vývoj.',
     },
     finish: 'Hotovo',
   },
@@ -317,7 +317,7 @@ export const words: CompanionWords = {
     wallpapersNote:
       'Funguje každý obrázok. Aby tapeta nasledovala svetlý a tmavý režim, držte vedľa nej tmavú kópiu s .dark pridaným k názvu — napríklad harbour.jpg vedľa harbour.dark.jpg. Pridanie ktorejkoľvek z nich prinesie obe.',
     icons: 'Ikony aplikácií',
-    westplay: 'YestPlay',
+    yestplay: 'YestPlay',
     iconCount: '{n} z 8 ikon',
     addFolder: 'Pridať z priečinka',
     addZip: 'Pridať z .zip',
@@ -368,9 +368,9 @@ export const words: CompanionWords = {
     },
   },
   support: {
-    title: 'Podporte pôvodného autora',
-    sub: 'YestPlay je neoficiálny GPL fork. Dary cez toto tlačidlo idú pôvodnému autorovi WestPlay na Kreosus, nie YUX2004.',
-    button: 'Podporte WestPlay na Kreosus',
-    note: 'Kreosus sa otvorí vo vašom prehliadači.',
+    title: 'Podporte YestPlay',
+    sub: 'YestPlay je nezávislý projekt autora YUX2004. Vaša podpora pomáha pokračovať vo vývoji.',
+    button: 'Zistiť viac o YestPlay',
+    note: 'YestPlay by YUX2004.',
   },
 }
