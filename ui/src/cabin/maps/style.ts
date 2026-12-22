@@ -12,83 +12,96 @@ import { NO_ENTRY_ICON, PLACE_ICON_PREFIX, PLACE_ICON_SIZE, SHADOW_ROOM } from '
 import { pixelsPerMetre } from './projection'
 
 /**
- * The map's look, in the spirit of Apple Maps: calm ground, white streets with faint casings, fast roads in
- * a heavier grey (Apple's own, sampled from its light and dark maps: neutral grey by day, lavender-grey by
- * night), green only where the game says green. No yellow: ETS2 players read yellow roads as explored ones.
- * Blue is kept for the route and the puck: the route (the game's GPS route, route.ts) over the roads.
+ * 地圖樣式總覽
  *
- * Data (vector tiles from crates/mapdata, area.rs), in five layers: `sea`, the whole area under
- * everything (the page draws the sea on beyond it, as the game's world lies in the sea: `beyond`; or, where the
- * map has the game's picture of its world, the sea beyond the picture and the picture's own sea: `world-sea`); `land`
- * polygons over it (everything the sea doesn't cover); `water` polygons, painted by the game; `area` polygons with `color` (0 paved, 1 light, 2 dark, 3 green)
- * and `over`; `road` lines with `class` and `width` in metres. Labels are drawn by the page (MapLabels), in
- * WestPlay's own type.
+ * 本檔負責把瓦片資料翻成 MapLibre 樣式：地面與水體打底，遊戲劃定的區域色塊覆上，
+ * 道路按等級與高架層次逐層疊起，最後才放路線、交通、其他玩家、路牌與地點圖示。
+ * 配色走安靜克制的路線：街道以白色為主、快速道路用較重的灰，綠色只出現在遊戲
+ * 本身標示為綠地之處；黃色刻意不用，以免與玩家已探索道路的慣例混淆。藍色保留
+ * 給導航路線與玩家位置，讓駕駛時一眼分清。
+ *
+ * 瓦片圖層約定：海面鋪滿整個範圍、陸地覆於其上、水體按遊戲繪製、區域多邊形帶
+ * 顏色索引與是否高架的標記、道路線條帶等級與實際寬度。地名標籤不在此繪製，
+ * 由頁面以自家字體另行處理。
  */
 
+// ---------------------------------------------------------------------------
+// 來源識別與縮放門檻
+// ---------------------------------------------------------------------------
+
+/** 主地圖瓦片來源。 */
 export const MAP_SOURCE = 'westplay-map'
-/** The surfaces' tiles (crates/mapdata surface): the roads as they are, from where they're wide enough to see. */
+/** 道路表面瓦片來源：近距離時以道路真實形狀取代線條。 */
 export const SURFACE_SOURCE = 'westplay-surface'
-/** The zooms the surfaces' tiles have: further in they're overzoomed. Further out than the last only water in models
- * goes on: the road lines take over from SURFACE_ROADS_ZOOM. */
-const SURFACE_MIN_ZOOM = 13
-const SURFACE_MAX_ZOOM = 15
-/** The zoom the roads' surfaces take over: further out their lines, by class as Apple's, read better than true widths. */
-const SURFACE_ROADS_ZOOM = SURFACE_MAX_ZOOM
-/** Over how many zooms the lines, a little wider, fade out over the surfaces. */
-const LINES_FADE = 0.5
-/** The zoom the flat buildings come in. */
-const NEAR_ZOOM = 17.75
-/** Over how many zooms they come in. */
-const NEAR_FADE = 0.3
-/** The raised buildings' layer (`building` in the tiles: crates/mapdata buildings.rs). */
+
+/** 表面瓦片本身具備的縮放範圍；再拉近只作過度放大顯示。 */
+const SURFACE_TILE_MIN_ZOOM = 13
+const SURFACE_TILE_MAX_ZOOM = 15
+/** 道路表面接手線條的縮放點；更遠時按等級繪製的線條較易閱讀。 */
+const SURFACE_TAKEOVER_ZOOM = SURFACE_TILE_MAX_ZOOM
+/** 線條在表面之上淡出的縮放跨度。 */
+const LINE_FADE_SPAN = 0.5
+/** 平面建築輪廓開始出現的縮放點，以及其淡入跨度。 */
+const FLAT_BUILDING_ZOOM = 17.75
+const FLAT_BUILDING_FADE = 0.3
+
+/** 立體建築圖層識別。 */
 export const BUILDING_LAYER = 'building'
-/** The same outlines flat, those standing on the ground, while 3D buildings are off. */
+/** 關閉立體建築時，貼地建築的平面輪廓圖層識別。 */
 export const BUILDING_FLAT_LAYER = 'building-flat'
+
 /**
- * The light on the raised buildings: MapLibre's own direction, at 0.15 of full strength. At its default (0.5)
- * the walls came out near black (#656563 under #e9eae3 roofs, measured in the cab); at 0.15 they're a few steps
- * darker than the roofs (#cdcdc7 and #babab5 under #e9e9e2), as Apple's are.
+ * 立體建築的光照強度。預設強度會令牆面接近黑色；調低後牆面只比屋頂深幾階，
+ * 與平面建築的色階接近，駕駛室螢幕上較自然。
  */
 export const BUILDING_LIGHT_STRENGTH = 0.15
-/** Where the light comes from: distance, azimuth and polar angle, degrees (MapLibre's `position`). */
+/** 光源位置：距離、方位角與極角，單位為度。 */
 export const BUILDING_LIGHT_SPHERE: [number, number, number] = [1.15, 210, 30]
-const BUILDING_LIGHT: LightSpecification = {
+const BUILDING_LIGHTING: LightSpecification = {
   anchor: 'viewport',
   color: '#ffffff',
   intensity: BUILDING_LIGHT_STRENGTH,
   position: BUILDING_LIGHT_SPHERE,
 }
-/** The zoom the buildings rise from, fully there a zoom later. */
-const BUILDING_ZOOM = 15
-export const BUILDING_RISE_ZOOMS = [BUILDING_ZOOM, BUILDING_ZOOM + 1] as const
-/** The sea beyond the exported area, drawn by the page (no tiles needed for open sea all round). */
-const BEYOND_SOURCE = 'westplay-beyond'
-/** The game's picture of its world (`MapData.world`): its sea, over the page's ground and the sea beyond the picture,
- * under the tiles. */
-const WORLD_SOURCE = 'westplay-world'
-/** How far the sea beyond reaches, degrees: well past what the map shows from its widest zoom. */
-const BEYOND_REACH = 20
+/** 建築開始升起的縮放點，再拉近一級後完全顯現。 */
+const BUILDING_RISE_START = 15
+export const BUILDING_RISE_ZOOMS = [BUILDING_RISE_START, BUILDING_RISE_START + 1] as const
+
+/** 匯出範圍以外海面的來源，由頁面自行繪製，不需瓦片。 */
+const OUTSIDE_SEA_SOURCE = 'westplay-beyond'
+/** 遊戲世界全景圖的來源：其海面覆於地面之上、瓦片之下。 */
+const WORLD_PICTURE_SOURCE = 'westplay-world'
+/** 範圍外海面向外延伸的度數，足以蓋過最遠縮放下可見的區域。 */
+const OUTSIDE_SEA_REACH = 20
 
 /**
- * The sea beyond the area: a frame from `BEYOND_REACH` out to the area's `bounds` (or the game's picture of its
- * world's, which draws its own sea), overlapping the tiles' own sea (which reaches half a grid cell further), so
- * the two meet without a seam. What hasn't loaded yet within it shows as the page's ground: land, not sea.
+ * 範圍外海面的幾何：一個外框大矩形，中央挖出地圖範圍（或世界全景圖範圍，
+ * 因全景圖自帶海面）的洞。外框與瓦片自身的海面略為重疊，接縫不會露白；
+ * 洞內尚未載入之處顯示為地面色而非海色，避免把未載入的陸地誤認成海。
  */
-function beyondArea([west, south, east, north]: [number, number, number, number]): GeoJSONSourceSpecification['data'] {
-  const [w, s, e, n] = [west - BEYOND_REACH, south - BEYOND_REACH, east + BEYOND_REACH, north + BEYOND_REACH]
+function outsideSeaFrame([west, south, east, north]: [
+  number,
+  number,
+  number,
+  number,
+]): GeoJSONSourceSpecification['data'] {
+  const outerWest = west - OUTSIDE_SEA_REACH
+  const outerSouth = south - OUTSIDE_SEA_REACH
+  const outerEast = east + OUTSIDE_SEA_REACH
+  const outerNorth = north + OUTSIDE_SEA_REACH
   return {
     type: 'Feature',
     properties: {},
     geometry: {
       type: 'Polygon',
-      // The outer ring counter-clockwise and the hole clockwise (GeoJSON's rule, which MapLibre follows).
+      // 外環逆時針、內環（洞）順時針，依 GeoJSON 慣例。
       coordinates: [
         [
-          [w, s],
-          [e, s],
-          [e, n],
-          [w, n],
-          [w, s],
+          [outerWest, outerSouth],
+          [outerEast, outerSouth],
+          [outerEast, outerNorth],
+          [outerWest, outerNorth],
+          [outerWest, outerSouth],
         ],
         [
           [west, south],
@@ -102,197 +115,278 @@ function beyondArea([west, south, east, north]: [number, number, number, number]
   }
 }
 
-/** Road classes, quietest first: later ones draw on top. */
+// ---------------------------------------------------------------------------
+// 主題配色
+// ---------------------------------------------------------------------------
+
+/** 道路等級，由安靜到重要排列；較後者繪於較上層。 */
 export const ROAD_CLASSES = ['rail', 'minor', 'local', 'trunk', 'motorway'] as const
 export type RoadClass = (typeof ROAD_CLASSES)[number]
 
-interface Palette {
-  ground: string
-  /** Sea, lakes and rivers: ground the game paints with water. */
-  water: string
-  /** Map area colours by the game's index. */
-  areas: [string, string, string, string]
-  /** A service area's ground, so the place reads against the land from the driving zooms. */
-  service: string
-  /** The raised buildings' colour, set under the flat ones' (`areas[2]`) so that, lit by BUILDING_LIGHT, their
-   * roofs show as the flat ones are (measured in the cab: lit roofs come out about 7 steps brighter). */
-  buildings: string
-  roads: Record<RoadClass, { fill: string; casing: string }>
-  /** The roads further out, if they differ (Apple's dark map: light lines out to ROAD_NEAR_ZOOMS, dark bands
-   * closer in), eased into `roads` between those zooms. */
-  roadsFar?: Record<RoadClass, { fill: string; casing: string }>
-  /** A soft shadow under the roads, lifting them off the ground (white roads on pale ground vanish on the
-   * truck's screen without it). */
-  roadShadow: string
-  /** The edge of a road passing over another: what tells a bridge from the road under it, which has its colour. */
-  bridgeEdge: string
-  /** Roads in a tunnel (the tiles' `tunnel`): a faint band a shade off the ground, as Apple's, with no edge or
-   * shadow (sampled from the owner's screenshot of Apple Maps, 2026-10-22). */
-  tunnel: string
-  /** A tunnel further out, if it differs, eased in with `roadsFar`: the far roads are lines lighter than the ground, and
-   * one going to a shade off the ground would look cut. */
-  tunnelFar?: string
-  /** The GPS route over the roads, and its edge. */
-  route: { fill: string; casing: string }
-  /** A route offered but not picked (Directions), and its edge. */
-  offered: { fill: string; casing: string }
+/** 一組深色或淺色主題的全部顏色。 */
+interface ThemeColors {
+  /** 陸地底色。 */
+  landBase: string
+  /** 海、湖、河等水體顏色。 */
+  waterTone: string
+  /** 遊戲區域顏色，依其索引排列。 */
+  areaTones: [string, string, string, string]
+  /** 服務區地面色，令地點在駕駛縮放下仍能與陸地分辨。 */
+  serviceGround: string
+  /**
+   * 立體建築的底色。刻意壓得比平面建築深一點，經光照後屋頂亮度才與
+   * 平面建築相若，不會在切換立體顯示時跳色。
+   */
+  buildingTone: string
+  /** 近距離道路的填充與邊框色，按等級分。 */
+  roadTones: Record<RoadClass, { fill: string; casing: string }>
+  /**
+   * 遠距離道路顏色（如與近距離不同）：深色主題下遠處是淺色線條、近處是
+   * 深色帶狀，兩者在指定縮放區間內漸變銜接。
+   */
+  roadTonesFar?: Record<RoadClass, { fill: string; casing: string }>
+  /** 道路下方的柔和陰影，令白色道路在淺色地面上不致消失。 */
+  roadShadowTone: string
+  /** 高架道路的邊緣色，用來分辨橋面與其下道路。 */
+  bridgeEdgeTone: string
+  /** 隧道內道路色：與地面相近的淡帶，不帶邊框與陰影。 */
+  tunnelTone: string
+  /** 遠距離隧道色（如與近距離不同），隨遠距離道路色一同漸變。 */
+  tunnelFarTone?: string
+  /** 導航路線及其邊框。 */
+  routeTone: { fill: string; casing: string }
+  /** 未選取的候選路線及其邊框。 */
+  offeredTone: { fill: string; casing: string }
 }
 
-const PALETTES: Record<Appearance, Palette> = {
-  // Apple's light map (sampled from the owner's screenshots of it, 2026-10-22): cream ground, its buildings a
-  // little greyer, sky-blue water, green parks; the streets white at every zoom, with no edge (a
-  // sokak, a cadde, in Ankara's suburbs and its old town alike); motorways and national roads (Ankara Cd., the
-  // D.750) grey. The game's paved and light map areas (a service area's car park, a filling station's
-  // forecourt, a company's yard) Apple's grey for such ground (#eae9e3, by Ankara's lake), darker than the
-  // white roads through them: near white, they hid those roads (a service area's slip roads, which showed
-  // when paved was #d6d1c6 on #e6e2d9).
+const THEMES: Record<Appearance, ThemeColors> = {
+  // 淺色主題：奶油色地面、天藍水體、綠色公園；街道全程白色且不帶邊框，
+  // 高速與幹線道路用灰色。遊戲內的鋪裝與淺色區域（停車場、加油站前庭、
+  // 公司場地）用略深的灰，免得白色支路在其中消失。
   light: {
-    ground: '#f4f1eb',
-    water: '#8fdaf8',
-    areas: ['#eae9e3', '#eae9e3', '#e9e9e2', '#bee89c'],
-    service: '#e0ded6',
-    buildings: '#e2e2db',
-    roads: {
+    landBase: '#f4f1eb',
+    waterTone: '#8fdaf8',
+    areaTones: ['#eae9e3', '#eae9e3', '#e9e9e2', '#bee89c'],
+    serviceGround: '#e0ded6',
+    buildingTone: '#e2e2db',
+    roadTones: {
       rail: { fill: '#c4c2bb', casing: '#c4c2bb' },
       minor: { fill: '#ffffff', casing: '#ebe8e2' },
       local: { fill: '#ffffff', casing: '#ebe8e2' },
       trunk: { fill: '#b3b5b9', casing: '#aeb0b4' },
       motorway: { fill: '#b3b5b9', casing: '#aeb0b4' },
     },
-    // The soft shadow under the roads kept (owner 2026-10-22: white roads on the pale ground hard to see
-    // without it), as it was before Apple's colours.
-    roadShadow: 'rgb(50 42 25 / 0.42)',
-    bridgeEdge: '#aeb0b4',
-    tunnel: '#e0dbcd',
-    route: { fill: '#2f7cf6', casing: '#1559c9' },
-    offered: { fill: '#a9c7f5', casing: '#7d9fd6' },
+    // 道路陰影保留：白色道路在淺色地面上沒有陰影很難看清。
+    roadShadowTone: 'rgb(50 42 25 / 0.42)',
+    bridgeEdgeTone: '#aeb0b4',
+    tunnelTone: '#e0dbcd',
+    routeTone: { fill: '#2f7cf6', casing: '#1559c9' },
+    offeredTone: { fill: '#a9c7f5', casing: '#7d9fd6' },
   },
-  // Apple's dark map (sampled from the owner's screenshots of it, 2026-10-22): slate-blue ground, its
-  // buildings a lighter slate, deep blue water, teal parks; the roads light lines further out and dark
-  // bands closer in, darker than the ground, with no shadow.
+  // 深色主題：石板藍地面、較淺的石板色建築、深藍水體、青綠公園；
+  // 道路遠處為淺色線條、近處為比地面更深的帶狀，不帶陰影。
   dark: {
-    ground: '#374d64',
-    water: '#1b3479',
-    areas: ['#33465c', '#3b5169', '#4d6785', '#005d5b'],
-    service: '#2f3e52',
-    buildings: '#455f7d',
-    roads: {
+    landBase: '#374d64',
+    waterTone: '#1b3479',
+    areaTones: ['#33465c', '#3b5169', '#4d6785', '#005d5b'],
+    serviceGround: '#2f3e52',
+    buildingTone: '#455f7d',
+    roadTones: {
       rail: { fill: '#56667e', casing: '#56667e' },
       minor: { fill: '#2e343f', casing: '#29303a' },
       local: { fill: '#2e343f', casing: '#29303a' },
       trunk: { fill: '#2e343f', casing: '#29303a' },
       motorway: { fill: '#2e343f', casing: '#29303a' },
     },
-    roadsFar: {
+    roadTonesFar: {
       rail: { fill: '#56667e', casing: '#56667e' },
       minor: { fill: '#56667e', casing: '#334459' },
       local: { fill: '#63738b', casing: '#334459' },
       trunk: { fill: '#6d7e97', casing: '#334459' },
       motorway: { fill: '#7888a2', casing: '#334459' },
     },
-    roadShadow: 'rgb(0 0 0 / 0)',
-    bridgeEdge: '#56667e',
-    tunnel: '#334457',
-    tunnelFar: '#56667e',
-    route: { fill: '#3d8bff', casing: '#1b4a96' },
-    // Lighter than the ground (the old dark grey-blue vanished into the slate).
-    offered: { fill: '#7f9bcb', casing: '#45608f' },
+    roadShadowTone: 'rgb(0 0 0 / 0)',
+    bridgeEdgeTone: '#56667e',
+    tunnelTone: '#334457',
+    tunnelFarTone: '#56667e',
+    routeTone: { fill: '#3d8bff', casing: '#1b4a96' },
+    // 比地面亮，舊的灰藍色在石板色地面上會消失。
+    offeredTone: { fill: '#7f9bcb', casing: '#45608f' },
   },
 }
 
+/** 指定主題的地面色，供頁面背景與地圖銜接。 */
 export function groundColor(appearance: Appearance): string {
-  return PALETTES[appearance].ground
+  return THEMES[appearance].landBase
 }
 
-/** The route's lowest layer and the one over it: the roads drawn at their real heights (raisedRoads.ts) go under the
- * route, the route on them over it. */
+/**
+ * 路線最底圖層與其上一層的識別：以真實高度繪製的道路放在路線之下，
+ * 路線本身則壓在其上。
+ */
 export const ROUTE_LOWEST_LAYER = 'route-casing'
 export const OVER_ROUTE_LAYER = 'offered-casing'
 
-type Rgb = [number, number, number]
+// ---------------------------------------------------------------------------
+// 顏色換算與對外提供的顏色查詢
+// ---------------------------------------------------------------------------
 
-function rgb(hex: string): Rgb {
-  return [1, 3, 5].map((at) => parseInt(hex.slice(at, at + 2), 16) / 255) as Rgb
+type RgbTriple = [number, number, number]
+
+/** 把十六進位色碼拆成三個正規化分量。 */
+function hexToRgb(hex: string): RgbTriple {
+  return [1, 3, 5].map((offset) => parseInt(hex.slice(offset, offset + 2), 16) / 255) as RgbTriple
 }
 
-/** The route's width at `zoom`, pixels, as its layers have it. */
+/** 路線在各縮放下的螢幕寬度（像素）：略寬於高速公路，掃視時易認。 */
+const ROUTE_SCREEN_WIDTHS: [zoom: number, pixels: number][] = [
+  [9, 4],
+  [13, 6],
+  [15, 9],
+  [16, 12],
+  [17, 16],
+  [18, 22],
+  [20, 50],
+]
+
+/** 路線在指定縮放下的寬度（像素），與圖層實際繪製一致。 */
 export function routeWidth(zoom: number): number {
-  const after = ROUTE_WIDTHS.findIndex(([from]) => from > zoom)
-  if (after <= 0) return (after === 0 ? ROUTE_WIDTHS[0] : ROUTE_WIDTHS[ROUTE_WIDTHS.length - 1])[1]
-  const [[z0, w0], [z1, w1]] = [ROUTE_WIDTHS[after - 1], ROUTE_WIDTHS[after]]
+  const nextIndex = ROUTE_SCREEN_WIDTHS.findIndex(([from]) => from > zoom)
+  if (nextIndex <= 0)
+    return (nextIndex === 0 ? ROUTE_SCREEN_WIDTHS[0] : ROUTE_SCREEN_WIDTHS[ROUTE_SCREEN_WIDTHS.length - 1])[1]
+  const [[z0, w0], [z1, w1]] = [ROUTE_SCREEN_WIDTHS[nextIndex - 1], ROUTE_SCREEN_WIDTHS[nextIndex]]
   return w0 + ((w1 - w0) * (2 ** (zoom - z0) - 1)) / (2 ** (z1 - z0) - 1)
 }
 
-/** The route's colours, as `routeWidth`. */
-export function routeColours(appearance: Appearance): { fill: Rgb; casing: Rgb } {
-  const { route } = PALETTES[appearance]
-  return { fill: rgb(route.fill), casing: rgb(route.casing) }
+/** 路線的填充與邊框色。 */
+export function routeColours(appearance: Appearance): { fill: RgbTriple; casing: RgbTriple } {
+  const { routeTone } = THEMES[appearance]
+  return { fill: hexToRgb(routeTone.fill), casing: hexToRgb(routeTone.casing) }
 }
 
-/** The colours of the roads at their real heights at `zoom`, as the flat map's: by their kinds in the files (crates/mapdata
- * surface/raised.rs), the water back under them, how far past them that goes (pixels: over the edge and the shadow the flat map
- * gives a road), and their sides. */
-/** The raised buildings' colour (buildingMeshes.ts: in their real shapes). */
-export function buildingColour(appearance: Appearance): Rgb {
-  return rgb(PALETTES[appearance].buildings)
+/** 立體建築（真實形狀繪製時）的顏色。 */
+export function buildingColour(appearance: Appearance): RgbTriple {
+  return hexToRgb(THEMES[appearance].buildingTone)
 }
 
-/** The flat buildings' colour (the game's dark map areas, as the flat buildings close by: `surface-building`), for the
- * real shapes lying flat while 3D buildings are off (buildingMeshes.ts). */
-export function flatBuildingColour(appearance: Appearance): Rgb {
-  return rgb(PALETTES[appearance].areas[2])
+/** 平面建築的顏色，即遊戲深色區域色，與近旁平面建築一致。 */
+export function flatBuildingColour(appearance: Appearance): RgbTriple {
+  return hexToRgb(THEMES[appearance].areaTones[2])
 }
 
+/** 除鐵路外、以線條繪製的道路等級。 */
+type PaintedRoadClass = Exclude<RoadClass, 'rail'>
+
+/**
+ * 遠距離道路色漸變為近距離道路色的縮放區間。深色主題下遠處是淺色線條、
+ * 近處是深色帶狀，轉換發生在這段區間內。
+ */
+const FAR_TO_NEAR_ZOOMS = [15, 16] as const
+
+/**
+ * 以真實高度繪製的道路在指定縮放下的顏色：按其在資料中的種類排列，
+ * 附水體色、水體向外延伸的像素數，以及道路側面色，全部與平面地圖一致。
+ */
 export function raisedColours(
   appearance: Appearance,
   zoom: number,
-): { kinds: Rgb[]; water: Rgb; past: number; side: Rgb } {
-  const palette = PALETTES[appearance]
-  const t = Math.min(Math.max((zoom - ROAD_NEAR_ZOOMS[0]) / (ROAD_NEAR_ZOOMS[1] - ROAD_NEAR_ZOOMS[0]), 0), 1)
-  const road = (roadClass: DrawnClass): Rgb => {
-    const near = rgb(palette.roads[roadClass].fill)
-    const far = palette.roadsFar ? rgb(palette.roadsFar[roadClass].fill) : near
-    return near.map((part, i) => far[i] + (part - far[i]) * t) as Rgb
+): { kinds: RgbTriple[]; water: RgbTriple; past: number; side: RgbTriple } {
+  const theme = THEMES[appearance]
+  const blend = Math.min(Math.max((zoom - FAR_TO_NEAR_ZOOMS[0]) / (FAR_TO_NEAR_ZOOMS[1] - FAR_TO_NEAR_ZOOMS[0]), 0), 1)
+  const roadToneAtZoom = (roadClass: PaintedRoadClass): RgbTriple => {
+    const near = hexToRgb(theme.roadTones[roadClass].fill)
+    const far = theme.roadTonesFar ? hexToRgb(theme.roadTonesFar[roadClass].fill) : near
+    return near.map((part, i) => far[i] + (part - far[i]) * blend) as RgbTriple
   }
   return {
-    kinds: [road('minor'), road('local'), road('trunk'), road('motorway'), rgb(palette.roads.rail.fill)],
-    water: rgb(palette.water),
+    kinds: [
+      roadToneAtZoom('minor'),
+      roadToneAtZoom('local'),
+      roadToneAtZoom('trunk'),
+      roadToneAtZoom('motorway'),
+      hexToRgb(theme.roadTones.rail.fill),
+    ],
+    water: hexToRgb(theme.waterTone),
     past: appearance === 'light' ? 7 : 2.5,
-    side: rgb(palette.bridgeEdge),
+    side: hexToRgb(theme.bridgeEdgeTone),
   }
 }
 
-type DrawnClass = Exclude<RoadClass, 'rail'>
+// ---------------------------------------------------------------------------
+// 表達式小工具
+// ---------------------------------------------------------------------------
 
-/** Where a palette's far roads (`roadsFar`) turn into its near ones: Apple's dark map has light lines at
- * zoom 14.8 and dark bands from 16.4 (measured on the owner's screenshots by their spans). */
-const ROAD_NEAR_ZOOMS = [15, 16] as const
+/** 隨縮放線性插值的表達式；停靠點以「縮放、數值」成對傳入。 */
+function zoomCurve(...stops: (number | string | ExpressionSpecification)[]): ExpressionSpecification {
+  return ['interpolate', ['linear'], ['zoom'], ...stops] as ExpressionSpecification
+}
 
-/** A road class's fill or edge colour: the near one, eased in from the far one where the palette has it; with
- * `tunnels`, the palette's tunnel colour in a tunnel instead (a far line's edge stays). The tunnel's choice goes inside
- * the zoom's: a zoom curve may only be an expression's outermost (wrapped in the tunnel's `case`, the dark palette's
- * style failed whole, and the cab drew no map). */
-function roadColor(
-  palette: Palette,
+/** 隨縮放指數插值的表達式，與地圖比例的變化方式一致。 */
+function zoomCurveExponential(...stops: (number | ExpressionSpecification)[]): ExpressionSpecification {
+  return ['interpolate', ['exponential', 2], ['zoom'], ...stops] as ExpressionSpecification
+}
+
+/** 路線寬度表達式，可額外加寬（邊框層用）。 */
+function routeWidthExpression(extra: number): ExpressionSpecification {
+  return zoomCurveExponential(...ROUTE_SCREEN_WIDTHS.flatMap(([zoom, pixels]) => [zoom, pixels + extra]))
+}
+
+/** 一條圓頭圓角的線圖層；可選的篩選條件放在版面設定之前。 */
+function roundLineLayer(
+  id: string,
+  source: string,
+  color: string | ExpressionSpecification,
+  width: ExpressionSpecification,
+  filter?: ExpressionSpecification,
+): LayerSpecification {
+  return {
+    id,
+    type: 'line',
+    source,
+    ...(filter ? { filter } : {}),
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': color, 'line-width': width },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 道路顏色與寬度
+// ---------------------------------------------------------------------------
+
+/** 路段是否在隧道內，依瓦片標記判斷。 */
+const IS_TUNNEL: ExpressionSpecification = ['==', ['coalesce', ['get', 'tunnel'], false], true]
+
+/**
+ * 某等級道路的填充或邊框色：有遠距離顏色時隨縮放漸變到近距離顏色；
+ * 要求處理隧道時，隧道內改用隧道色（遠距離線條的邊框除外，保持原色）。
+ * 隧道的選擇必須放在縮放曲線之內，因為縮放曲線只能是表達式最外層；
+ * 若反過來包裹，整個樣式會被拒絕、地圖一片空白。
+ */
+function roadPaintColor(
+  theme: ThemeColors,
   roadClass: RoadClass,
   part: 'fill' | 'casing',
   tunnels = false,
 ): string | ExpressionSpecification {
-  const near = palette.roads[roadClass][part]
-  const far = palette.roadsFar?.[roadClass][part]
-  const open = (color: string, tunnel: string): string | ExpressionSpecification =>
-    tunnels ? ['case', IN_TUNNEL, tunnel, color] : color
-  if (!far || far === near) return open(near, palette.tunnel)
-  const farTunnel = part === 'casing' ? far : (palette.tunnelFar ?? palette.tunnel)
-  return ['interpolate', ['linear'], ['zoom'], ROAD_NEAR_ZOOMS[0], open(far, farTunnel), ROAD_NEAR_ZOOMS[1], open(near, palette.tunnel)]
+  const near = theme.roadTones[roadClass][part]
+  const far = theme.roadTonesFar?.[roadClass][part]
+  const withTunnel = (color: string, tunnel: string): string | ExpressionSpecification =>
+    tunnels ? ['case', IS_TUNNEL, tunnel, color] : color
+  if (!far || far === near) return withTunnel(near, theme.tunnelTone)
+  const farTunnel = part === 'casing' ? far : (theme.tunnelFarTone ?? theme.tunnelTone)
+  return zoomCurve(
+    FAR_TO_NEAR_ZOOMS[0],
+    withTunnel(far, farTunnel),
+    FAR_TO_NEAR_ZOOMS[1],
+    withTunnel(near, theme.tunnelTone),
+  )
 }
 
 /**
- * Road widths on screen, in pixels at each zoom, for a typical road of each class: like Apple's, by what
- * the road is rather than its true size, so the network reads at a glance (MapLibre interpolates between
- * zooms, exponentially like the scale).
+ * 各等級典型道路在各縮放下的螢幕寬度（像素）。寬度按道路性質而非真實
+ * 尺寸訂定，令路網掃視時層次分明；縮放之間由 MapLibre 指數插值。
  */
-const CLASS_WIDTHS: Record<DrawnClass, [zoom: number, pixels: number][]> = {
+const CLASS_SCREEN_WIDTHS: Record<PaintedRoadClass, [zoom: number, pixels: number][]> = {
   motorway: [
     [10, 2],
     [13, 3.5],
@@ -331,84 +425,84 @@ const CLASS_WIDTHS: Record<DrawnClass, [zoom: number, pixels: number][]> = {
   ],
 }
 
-/** The true width (m) of the typical road each class's widths are for (crates/mapdata: RoadClass::typical_width,
- * the width roads drawn far out are given). */
-const TYPICAL_WIDTH: Record<DrawnClass, number> = { motorway: 16, trunk: 12, local: 8, minor: 6 }
+/** 各等級典型道路的真實寬度（米），與資料產生端的定義一致。 */
+const CLASS_TYPICAL_METRES: Record<PaintedRoadClass, number> = { motorway: 16, trunk: 12, local: 8, minor: 6 }
 
 /**
- * A road's width on screen: its class's width, made wider or narrower for its lanes (a one-lane slip
- * road is slimmer than the motorway it leaves, gently: by the square root, and junctions' many-lane
- * middles only a little wider), but never thinner than its
- * true width once zoomed right in. Plus `extra` pixels (the casing's edge).
+ * 道路的螢幕寬度：以等級寬度為基礎，按實際車道寬度溫和調整（取平方根，
+ * 令單車道匝道比主線纖細、路口多車道中段只略寬），但拉近後不得窄於
+ * 真實寬度。額外像素供邊框層使用，可隨縮放變化。
  */
-function roadWidth(
-  roadClass: DrawnClass,
+function roadScreenWidth(
+  roadClass: PaintedRoadClass,
   extra: number | ((zoom: number) => number),
 ): DataDrivenPropertyValueSpecification<number> {
   const extraAt = typeof extra === 'number' ? () => extra : extra
-  const lanes: ExpressionSpecification = [
+  const laneFactor: ExpressionSpecification = [
     'min',
     1.2,
-    ['max', 0.55, ['sqrt', ['/', ['get', 'width'], TYPICAL_WIDTH[roadClass]]]],
+    ['max', 0.55, ['sqrt', ['/', ['get', 'width'], CLASS_TYPICAL_METRES[roadClass]]]],
   ]
-  const stops = CLASS_WIDTHS[roadClass].flatMap(([zoom, pixels]) => [
+  const stops = CLASS_SCREEN_WIDTHS[roadClass].flatMap(([zoom, pixels]) => [
     zoom,
     [
       '+',
-      ['max', ['*', pixels, lanes], ['*', ['get', 'width'], pixelsPerMetre(zoom)]],
+      ['max', ['*', pixels, laneFactor], ['*', ['get', 'width'], pixelsPerMetre(zoom)]],
       extraAt(zoom),
     ] as ExpressionSpecification,
   ])
-  return ['interpolate', ['exponential', 2], ['zoom'], ...stops] as ExpressionSpecification
+  return zoomCurveExponential(...stops)
 }
 
+// ---------------------------------------------------------------------------
+// 建築與道路表面
+// ---------------------------------------------------------------------------
+
 /**
- * The buildings, raised to their height (a canopy as a roof over its lanes), in the colour the flat ones
- * already have, as Apple Maps does (owner 2026-10-22): the game's dark map areas. From BUILDING_ZOOM, faded
- * in over a zoom; their sides shaded by MapLibre's light. Under the route and everything above it.
+ * 立體建築：按高度升起（雨棚成為車道上方的屋頂），顏色與平面建築一致，
+ * 牆面由光照著色。自指定縮放起淡入，位於路線與其上所有圖層之下。
  */
-function buildingLayer(palette: Palette): LayerSpecification {
+function raisedBuildingLayer(theme: ThemeColors): LayerSpecification {
   return {
     layout: { visibility: 'visible' },
     id: BUILDING_LAYER,
     type: 'fill-extrusion',
     source: MAP_SOURCE,
     'source-layer': 'building',
-    minzoom: BUILDING_ZOOM,
+    minzoom: BUILDING_RISE_START,
     paint: {
-      'fill-extrusion-color': palette.buildings,
+      'fill-extrusion-color': theme.buildingTone,
       'fill-extrusion-height': ['get', 'height'],
       'fill-extrusion-base': ['get', 'base'],
-      'fill-extrusion-opacity': ['interpolate', ['linear'], ['zoom'], BUILDING_ZOOM, 0, BUILDING_ZOOM + 1, 1],
+      'fill-extrusion-opacity': zoomCurve(BUILDING_RISE_START, 0, BUILDING_RISE_START + 1, 1),
       'fill-extrusion-vertical-gradient': true,
     },
   }
 }
 
 /**
- * The raised outlines that stand on the ground (a structure set's hall), flat, while 3D buildings are off (liveMap.ts
- * showBuildings): in the flat buildings' colour, from where they'd rise. What's lifted off the ground (a filling
- * station's roof over its forecourt) isn't drawn flat, as the road under it is.
+ * 貼地建築的平面輪廓，在關閉立體建築時顯示。離地升起的結構（例如加油站
+ * 前庭上方的屋頂）不畫平面輪廓，免得遮住其下道路。
  */
-function buildingFlatLayer(palette: Palette): LayerSpecification {
+function flatBuildingLayer(theme: ThemeColors): LayerSpecification {
   return {
     id: BUILDING_FLAT_LAYER,
     type: 'fill',
     source: MAP_SOURCE,
     'source-layer': 'building',
-    minzoom: BUILDING_ZOOM,
+    minzoom: BUILDING_RISE_START,
     filter: ['<=', ['get', 'base'], 0],
     layout: { visibility: 'none' },
     paint: {
-      'fill-color': palette.areas[2],
-      'fill-opacity': ['interpolate', ['linear'], ['zoom'], BUILDING_ZOOM, 0, BUILDING_ZOOM + 1, 1],
+      'fill-color': theme.areaTones[2],
+      'fill-opacity': zoomCurve(BUILDING_RISE_START, 0, BUILDING_RISE_START + 1, 1),
     },
   }
 }
 
-/** A surface's road colour by its class (the tiles' `class`), as `roadColor` by zoom where the palette has far colours. */
-function surfaceRoadColor(palette: Palette, part: 'fill' | 'casing'): string | ExpressionSpecification {
-  const by = (roads: Palette['roads']): ExpressionSpecification => [
+/** 道路表面按等級取色；有遠距離顏色時隨縮放漸變，與線條道路一致。 */
+function surfaceRoadPaint(theme: ThemeColors, part: 'fill' | 'casing'): string | ExpressionSpecification {
+  const byClass = (roads: ThemeColors['roadTones']): ExpressionSpecification => [
     'match',
     ['get', 'class'],
     'motorway',
@@ -419,24 +513,24 @@ function surfaceRoadColor(palette: Palette, part: 'fill' | 'casing'): string | E
     roads.local[part],
     roads.minor[part],
   ]
-  if (!palette.roadsFar) return by(palette.roads)
-  return ['interpolate', ['linear'], ['zoom'], ROAD_NEAR_ZOOMS[0], by(palette.roadsFar), ROAD_NEAR_ZOOMS[1], by(palette.roads)]
+  if (!theme.roadTonesFar) return byClass(theme.roadTones)
+  return zoomCurve(FAR_TO_NEAR_ZOOMS[0], byClass(theme.roadTonesFar), FAR_TO_NEAR_ZOOMS[1], byClass(theme.roadTones))
 }
 
-/** Nothing of a road on the flat map once the road itself is drawn at its height (raisedRoads.ts). */
-const GONE_WHEN_RAISED: ExpressionSpecification = ['case', ['boolean', ['feature-state', 'raised'], false], 0, 1]
+/** 道路已以真實高度繪製時，平面地圖上對應部分完全隱藏。 */
+const HIDDEN_WHEN_RAISED: ExpressionSpecification = ['case', ['boolean', ['feature-state', 'raised'], false], 0, 1]
 
 /**
- * One level's surfaces: quiet ground; the roads' edges, then their fills over them, so roads and junction pieces join
- * with no seam. Above the ground a level has only what passes over something, and its edges are the tiles' own: a raised
- * stretch goes on as the same road where it's cut.
+ * 某一高架層次的道路表面：先鋪安靜地面，再畫道路邊框、最後填充，
+ * 令道路與路口拼件之間不留接縫。地面以上只畫跨越他物的部分，邊緣
+ * 採用瓦片本身的邊線，令高架路段在截斷處仍像同一條路延續下去。
  */
-function surfaceLayers(palette: Palette, level: number): LayerSpecification[] {
-  const near: ExpressionSpecification = ['interpolate', ['linear'], ['zoom'], NEAR_ZOOM - NEAR_FADE, 0, NEAR_ZOOM, 1]
-  const here: ExpressionSpecification = ['==', ['coalesce', ['get', 'level'], 0], level]
-  const kind = (name: string): ExpressionSpecification => ['all', here, ['==', ['get', 'kind'], name]]
+function surfaceLevelLayers(theme: ThemeColors, level: number): LayerSpecification[] {
+  const nearFade = zoomCurve(FLAT_BUILDING_ZOOM - FLAT_BUILDING_FADE, 0, FLAT_BUILDING_ZOOM, 1)
+  const atThisLevel: ExpressionSpecification = ['==', ['coalesce', ['get', 'level'], 0], level]
+  const ofKind = (name: string): ExpressionSpecification => ['all', atThisLevel, ['==', ['get', 'kind'], name]]
   const suffix = level === 0 ? '' : `-${level}`
-  const fill = (id: string, filter: ExpressionSpecification, paint: Record<string, unknown>, minzoom?: number) =>
+  const surfaceFill = (id: string, filter: ExpressionSpecification, paint: Record<string, unknown>, minzoom?: number) =>
     ({
       id: `${id}${suffix}`,
       type: 'fill',
@@ -446,51 +540,74 @@ function surfaceLayers(palette: Palette, level: number): LayerSpecification[] {
       ...(minzoom === undefined ? {} : { minzoom }),
       paint,
     }) as LayerSpecification
-  const road = kind('road')
+  const roadKind = ofKind('road')
   if (level > 0) {
     return [
-      fill('surface-quiet', kind('quiet'), { 'fill-color': palette.areas[0], 'fill-opacity': GONE_WHEN_RAISED }),
+      surfaceFill('surface-quiet', ofKind('quiet'), {
+        'fill-color': theme.areaTones[0],
+        'fill-opacity': HIDDEN_WHEN_RAISED,
+      }),
       {
         id: `surface-edge${suffix}`,
         type: 'line',
         source: SURFACE_SOURCE,
         'source-layer': 'surface_edge',
-        filter: here,
+        filter: atThisLevel,
         layout: { 'line-join': 'round', 'line-cap': 'butt' },
         paint: {
-          'line-color': palette.bridgeEdge,
-          'line-width': ['interpolate', ['linear'], ['zoom'], 14, 2, 18, 4],
-          'line-opacity': GONE_WHEN_RAISED,
+          'line-color': theme.bridgeEdgeTone,
+          'line-width': zoomCurve(14, 2, 18, 4),
+          'line-opacity': HIDDEN_WHEN_RAISED,
         },
       },
-      fill('surface-road', road, { 'fill-color': surfaceRoadColor(palette, 'fill'), 'fill-opacity': GONE_WHEN_RAISED }),
+      surfaceFill('surface-road', roadKind, {
+        'fill-color': surfaceRoadPaint(theme, 'fill'),
+        'fill-opacity': HIDDEN_WHEN_RAISED,
+      }),
     ]
   }
   return [
-    fill('surface-water', kind('water'), { 'fill-color': palette.water, 'fill-antialias': true }),
-    fill('surface-quiet', kind('quiet'), { 'fill-color': palette.areas[0], 'fill-opacity': GONE_WHEN_RAISED }),
-    { id: 'surface-service', type: 'fill', source: SURFACE_SOURCE, 'source-layer': 'service', paint: { 'fill-color': palette.service } },
-    fill('surface-building', kind('building'), { 'fill-color': palette.areas[2], 'fill-opacity': near }, NEAR_ZOOM - NEAR_FADE),
-    fill('surface-rail', kind('rail'), { 'fill-color': palette.roads.rail.fill, 'fill-opacity': GONE_WHEN_RAISED }),
-    fill('surface-tunnel', kind('tunnel'), {
-      'fill-color': palette.tunnelFar
-        ? ['interpolate', ['linear'], ['zoom'], ROAD_NEAR_ZOOMS[0], palette.tunnelFar, ROAD_NEAR_ZOOMS[1], palette.tunnel]
-        : palette.tunnel,
+    surfaceFill('surface-water', ofKind('water'), { 'fill-color': theme.waterTone, 'fill-antialias': true }),
+    surfaceFill('surface-quiet', ofKind('quiet'), {
+      'fill-color': theme.areaTones[0],
+      'fill-opacity': HIDDEN_WHEN_RAISED,
+    }),
+    {
+      id: 'surface-service',
+      type: 'fill',
+      source: SURFACE_SOURCE,
+      'source-layer': 'service',
+      paint: { 'fill-color': theme.serviceGround },
+    },
+    surfaceFill(
+      'surface-building',
+      ofKind('building'),
+      { 'fill-color': theme.areaTones[2], 'fill-opacity': nearFade },
+      FLAT_BUILDING_ZOOM - FLAT_BUILDING_FADE,
+    ),
+    surfaceFill('surface-rail', ofKind('rail'), {
+      'fill-color': theme.roadTones.rail.fill,
+      'fill-opacity': HIDDEN_WHEN_RAISED,
+    }),
+    surfaceFill('surface-tunnel', ofKind('tunnel'), {
+      'fill-color': theme.tunnelFarTone
+        ? zoomCurve(FAR_TO_NEAR_ZOOMS[0], theme.tunnelFarTone, FAR_TO_NEAR_ZOOMS[1], theme.tunnelTone)
+        : theme.tunnelTone,
     }),
     {
       id: 'surface-road-shadow',
       type: 'line',
       source: SURFACE_SOURCE,
       'source-layer': 'surface',
-      filter: road,
+      filter: roadKind,
       layout: { 'line-join': 'round' },
       paint: {
-        'line-color': palette.roadShadow,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1, 15, 3, 17, 7],
-        'line-blur': ['interpolate', ['linear'], ['zoom'], 13, 0.5, 15, 2, 17, 5],
+        'line-color': theme.roadShadowTone,
+        'line-width': zoomCurve(13, 1, 15, 3, 17, 7),
+        'line-blur': zoomCurve(13, 0.5, 15, 2, 17, 5),
         'line-translate': [0, 2],
         'line-translate-anchor': 'viewport',
-        'line-opacity': GONE_WHEN_RAISED,
+        'line-opacity': HIDDEN_WHEN_RAISED,
       },
     },
     {
@@ -498,183 +615,208 @@ function surfaceLayers(palette: Palette, level: number): LayerSpecification[] {
       type: 'line',
       source: SURFACE_SOURCE,
       'source-layer': 'surface',
-      filter: road,
+      filter: roadKind,
       layout: { 'line-join': 'round' },
-      paint: { 'line-color': surfaceRoadColor(palette, 'casing'), 'line-width': 2, 'line-opacity': GONE_WHEN_RAISED },
+      paint: { 'line-color': surfaceRoadPaint(theme, 'casing'), 'line-width': 2, 'line-opacity': HIDDEN_WHEN_RAISED },
     },
-    fill('surface-road', road, { 'fill-color': surfaceRoadColor(palette, 'fill'), 'fill-opacity': GONE_WHEN_RAISED }),
+    surfaceFill('surface-road', roadKind, {
+      'fill-color': surfaceRoadPaint(theme, 'fill'),
+      'fill-opacity': HIDDEN_WHEN_RAISED,
+    }),
   ]
 }
 
-/** The game's map areas. Its paved and light ones are rough outlines of a yard or a service area, lawns and all: with
- * `surfaces` they go where the exact ones take over. */
-function areaLayers(palette: Palette, over: boolean, surfaces: boolean): LayerSpecification[] {
-  return palette.areas.map((color, index) => ({
+/**
+ * 遊戲的區域色塊。鋪裝與淺色區域只是場地或服務區的粗略輪廓（草地亦在
+ * 其中）；有道路表面時，它們在精確表面接手之處淡出。
+ */
+function mapAreaLayers(theme: ThemeColors, over: boolean, surfaces: boolean): LayerSpecification[] {
+  return theme.areaTones.map((color, index) => ({
     id: `area-${index}${over ? '-over' : ''}`,
     type: 'fill',
     source: MAP_SOURCE,
     'source-layer': 'area',
     filter: ['all', ['==', ['get', 'color'], index], ['==', ['get', 'over'], over]],
-    ...(surfaces && index < 2 ? { maxzoom: SURFACE_ROADS_ZOOM + LINES_FADE } : {}),
+    ...(surfaces && index < 2 ? { maxzoom: SURFACE_TAKEOVER_ZOOM + LINE_FADE_SPAN } : {}),
     paint: {
       'fill-color': color,
       'fill-antialias': true,
       ...(surfaces && index < 2
-        ? { 'fill-opacity': ['interpolate', ['linear'], ['zoom'], SURFACE_ROADS_ZOOM, 1, SURFACE_ROADS_ZOOM + LINES_FADE, 0] }
+        ? { 'fill-opacity': zoomCurve(SURFACE_TAKEOVER_ZOOM, 1, SURFACE_TAKEOVER_ZOOM + LINE_FADE_SPAN, 0) }
         : {}),
     },
   })) as LayerSpecification[]
 }
 
+// ---------------------------------------------------------------------------
+// 道路線條（按高架層次）
+// ---------------------------------------------------------------------------
+
 /**
- * The levels roads are drawn on, the ground first: a stretch of road over another (a bridge) is drawn a
- * level above it, shadow, edge and all (crates/mapdata area.rs road_levels: the tiles' `level`, none on the
- * ground).
+ * 道路繪製的層次数目，地面為第一層。跨越另一條路的路段（橋樑）畫在
+ * 高一層，連陰影與邊框一併抬升。
  */
 export const ROAD_LEVELS = 4
 
-/** The roads: rail lines (under every road), and each level's roads (levelLayers), the ground's first. `surfaces`: on
- * a map with surfaces, which take over from them. */
-function roadLayers(palette: Palette, surfaces: boolean): { rail: LayerSpecification; levels: LayerSpecification[][] } {
-  const roads = ROAD_CLASSES.filter((c): c is DrawnClass => c !== 'rail')
+/** 全部道路：鐵路線在所有道路之下，其後逐層道路，地面層最先。 */
+function allRoadLayers(
+  theme: ThemeColors,
+  surfaces: boolean,
+): { rail: LayerSpecification; levels: LayerSpecification[][] } {
+  const paintedClasses = ROAD_CLASSES.filter((c): c is PaintedRoadClass => c !== 'rail')
   const rail: LayerSpecification = {
     id: 'road-rail',
     type: 'line',
     source: MAP_SOURCE,
     'source-layer': 'road',
     filter: ['==', ['get', 'class'], 'rail'],
-    paint: { 'line-color': palette.roads.rail.fill, 'line-width': 1.5, 'line-dasharray': [3, 2] },
+    paint: { 'line-color': theme.roadTones.rail.fill, 'line-width': 1.5, 'line-dasharray': [3, 2] },
   }
-  const levels = Array.from({ length: ROAD_LEVELS }, (_, level) => levelLayers(palette, roads, level, surfaces))
+  const levels = Array.from({ length: ROAD_LEVELS }, (_, level) =>
+    roadLevelLayers(theme, paintedClasses, level, surfaces),
+  )
   return { rail, levels }
 }
 
-/** A road stretch in a tunnel (crates/mapdata area.rs mark_tunnels: the tiles' `tunnel`). */
-const IN_TUNNEL: ExpressionSpecification = ['==', ['coalesce', ['get', 'tunnel'], false], true]
-
-/** One level's roads: shadows, then edges (casings), then fills, each by class, quietest first. Its tunnels in
- * the palette's tunnel colour, edge and all, with no shadow, under the roads they run on from. With `surfaces`, faded out
- * over those from SURFACE_ROADS_ZOOM. */
-function levelLayers(palette: Palette, roads: DrawnClass[], level: number, surfaces: boolean): LayerSpecification[] {
-  const filter = (roadClass: RoadClass): ExpressionSpecification => [
+/**
+ * 單一層次的道路：先陰影、再邊框、最後填充，每組內按等級由安靜到重要。
+ * 隧道段用隧道色且不帶陰影，排在與其相連的露天路段之下。有道路表面時，
+ * 線條在表面接手後淡出。
+ */
+function roadLevelLayers(
+  theme: ThemeColors,
+  roads: PaintedRoadClass[],
+  level: number,
+  surfaces: boolean,
+): LayerSpecification[] {
+  const classFilter = (roadClass: RoadClass): ExpressionSpecification => [
     'all',
     ['==', ['get', 'class'], roadClass],
     ['==', ['coalesce', ['get', 'level'], 0], level],
   ]
-  const color = (roadClass: RoadClass, part: 'fill' | 'casing') => roadColor(palette, roadClass, part, true)
-  const fadeOut = surfaces ? [SURFACE_ROADS_ZOOM, 1, SURFACE_ROADS_ZOOM + LINES_FADE, 0] : []
-  const faded = surfaces
-    ? { 'line-opacity': ['interpolate', ['linear'], ['zoom'], ...fadeOut] as ExpressionSpecification }
-    : {}
-  const lines = surfaces ? { maxzoom: SURFACE_ROADS_ZOOM + LINES_FADE } : {}
+  const paintOf = (roadClass: RoadClass, part: 'fill' | 'casing') => roadPaintColor(theme, roadClass, part, true)
+  const fadeStops = surfaces ? [SURFACE_TAKEOVER_ZOOM, 1, SURFACE_TAKEOVER_ZOOM + LINE_FADE_SPAN, 0] : []
+  const faded = surfaces ? { 'line-opacity': zoomCurve(...fadeStops) } : {}
+  const lineZoomLimit = surfaces ? { maxzoom: SURFACE_TAKEOVER_ZOOM + LINE_FADE_SPAN } : {}
   const suffix = level === 0 ? '' : `-${level}`
-  // A raised stretch goes on as the same road on the ground below (or the level below): its edges and
-  // shadow end square where it does, under its round end, rather than ringing round across that road.
-  const cap = level === 0 ? 'round' : 'butt'
-  // A soft shadow under each road, a touch below it (screen down), like the lift on Apple's roads.
+  // 高架路段在下方道路之上延續為同一條路：邊框與陰影在截斷處以平頭收尾，
+  // 藏在圓頭之下，不會繞過下方道路形成一圈。
+  const capStyle = level === 0 ? 'round' : 'butt'
+  const tunnelSortKey = (): ExpressionSpecification => ['case', IS_TUNNEL, 0, 1]
+
+  // 每條路下方的柔和陰影，略向螢幕下方偏移，營造浮起感；縮遠時幾乎
+  // 不可見，免得整個路網糊成一片，街道層級起才完全顯現。
   const shadows: LayerSpecification[] = roads.map((roadClass) => ({
     id: `road-${roadClass}-shadow${suffix}`,
     type: 'line',
     source: MAP_SOURCE,
     'source-layer': 'road',
-    ...lines,
-    filter: ['all', filter(roadClass), ['!', IN_TUNNEL]],
-    layout: { 'line-cap': cap, 'line-join': 'round' },
+    ...lineZoomLimit,
+    filter: ['all', classFilter(roadClass), ['!', IS_TUNNEL]],
+    layout: { 'line-cap': capStyle, 'line-join': 'round' },
     paint: {
-      'line-color': palette.roadShadow,
-      // Barely there zoomed out (a whole network of shadows turns to smudge), full from street level.
-      'line-width': roadWidth(roadClass, (zoom) => Math.min(7, Math.max(0, (zoom - 11) * 1.75))),
-      'line-blur': ['interpolate', ['linear'], ['zoom'], 11, 0.5, 15, 5],
-      'line-opacity': ['interpolate', ['linear'], ['zoom'], 9, 0, 12, 1, ...fadeOut],
+      'line-color': theme.roadShadowTone,
+      'line-width': roadScreenWidth(roadClass, (zoom) => Math.min(7, Math.max(0, (zoom - 11) * 1.75))),
+      'line-blur': zoomCurve(11, 0.5, 15, 5),
+      'line-opacity': zoomCurve(9, 0, 12, 1, ...fadeStops),
       'line-translate': [0, 2],
       'line-translate-anchor': 'viewport',
     },
   }))
-  // All of a level's casings below all its fills, so road pieces (and junction segments) join without seams.
+  // 同層所有邊框都在所有填充之下，路段與路口拼件才不會留接縫。
   const casings: LayerSpecification[] = roads.map((roadClass) => ({
     id: `road-${roadClass}-casing${suffix}`,
     type: 'line',
     source: MAP_SOURCE,
     'source-layer': 'road',
-    ...lines,
-    filter: filter(roadClass),
-    layout: { 'line-cap': cap, 'line-join': 'round', 'line-sort-key': ['case', IN_TUNNEL, 0, 1] },
-    paint: { 'line-color': color(roadClass, 'casing'), 'line-width': roadWidth(roadClass, 2), ...faded },
+    ...lineZoomLimit,
+    filter: classFilter(roadClass),
+    layout: { 'line-cap': capStyle, 'line-join': 'round', 'line-sort-key': tunnelSortKey() },
+    paint: { 'line-color': paintOf(roadClass, 'casing'), 'line-width': roadScreenWidth(roadClass, 2), ...faded },
   }))
   const fills: LayerSpecification[] = roads.map((roadClass) => ({
     id: `road-${roadClass}${suffix}`,
     type: 'line',
     source: MAP_SOURCE,
     'source-layer': 'road',
-    ...lines,
-    filter: filter(roadClass),
-    layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': ['case', IN_TUNNEL, 0, 1] },
-    paint: { 'line-color': color(roadClass, 'fill'), 'line-width': roadWidth(roadClass, 0), ...faded },
+    ...lineZoomLimit,
+    filter: classFilter(roadClass),
+    layout: { 'line-cap': 'round', 'line-join': 'round', 'line-sort-key': tunnelSortKey() },
+    paint: { 'line-color': paintOf(roadClass, 'fill'), 'line-width': roadScreenWidth(roadClass, 0), ...faded },
   }))
   return [...shadows, ...casings, ...fills]
 }
 
+// ---------------------------------------------------------------------------
+// 地點圖示與路牌
+// ---------------------------------------------------------------------------
+
+/** 地點、公司與交通樞紐各自開始顯示的縮放點；瓦片中出現得略早。 */
+const PLACE_SHOW_ZOOM = 12
+const COMPANY_SHOW_ZOOM = 13
+const TRANSIT_SHOW_ZOOM = 10
+
 /**
- * Places (placeIcons.ts), from street level, companies a step closer (there are many), ferry ports, train
- * terminals and border crossings from much further out (few, and routes run through them): upright to the screen whatever
- * the tilt, the badge on the place and its name beside it, none over another (ports and terminals win, then
- * garages, dealers, services, recruitment agencies, hotels, border crossings and toll gates, weigh
- * stations, companies, fuel, resting places), their size
- * easing in as the map comes closer. Where a name has no room, the place keeps its badge, as on Apple's
- * map: the named places are placed first (the upper layer), then the bare badges of the rest where they
- * fit (a place already shown named has its own badge in the way).
+ * 地點圖示：街道層級起顯示，公司因數量多而稍遲，渡輪碼頭、火車站與
+ * 邊境關口因數量少且路線常經此而早得多。圖示保持直立不受地圖傾斜影響，
+ * 徽章落在地點上、名稱在其旁，彼此不重疊；優先次序為碼頭與車站、車庫、
+ * 經銷商、服務站、招聘與酒店及邊境與收費站、地磅、公司、加油與休息處。
+ * 名稱放不下時只留徽章：先排帶名稱者，再把其餘徽章填入空位。
  */
-function placeLayers(): LayerSpecification[] {
-  return [placeLayer('places-badges', placeImage([], false)), placeLayer('places', placeImage([], true))]
+function placeIconLayers(): LayerSpecification[] {
+  return [
+    singlePlaceLayer('places-badges', placeIconExpression([], false)),
+    singlePlaceLayer('places', placeIconExpression([], true)),
+  ]
 }
 
 /**
- * A place's image name (placeIcons.ts placeIconName), named or bare: a garage in one of `ownedGarages`'s
- * cities is the player's, any other is for sale (its tiles' `sale_name`: what one for sale is called).
+ * 地點圖示的名稱表達式，帶名稱或只有徽章。位於玩家擁有車庫城市的車庫
+ * 是玩家的車庫，其餘為待售車庫，名稱取其待售名稱。
  */
-function placeImage(ownedGarages: string[], named: boolean): ExpressionSpecification {
-  const owned: ExpressionSpecification = [
+function placeIconExpression(ownedGarages: string[], named: boolean): ExpressionSpecification {
+  const isOwnedGarage: ExpressionSpecification = [
     'all',
     ['==', ['get', 'kind'], 'garage'],
     ['in', ['coalesce', ['get', 'city'], ''], ['literal', ownedGarages]],
   ]
-  const forSale: ExpressionSpecification = ['all', ['==', ['get', 'kind'], 'garage'], ['!', owned]]
-  const kind: ExpressionSpecification = ['case', forSale, 'garage-sale', ['get', 'kind']]
-  const name: ExpressionSpecification = ['case', forSale, ['get', 'sale_name'], ['get', 'name']]
+  const isForSaleGarage: ExpressionSpecification = ['all', ['==', ['get', 'kind'], 'garage'], ['!', isOwnedGarage]]
+  const kind: ExpressionSpecification = ['case', isForSaleGarage, 'garage-sale', ['get', 'kind']]
+  const name: ExpressionSpecification = ['case', isForSaleGarage, ['get', 'sale_name'], ['get', 'name']]
   return ['concat', PLACE_ICON_PREFIX, kind, named ? ['case', ['to-boolean', name], ['concat', '|', name], ''] : '']
 }
 
-/** The place layers' images for the garages the player owns, to apply to a live map as they change. */
+/** 依玩家擁有的車庫更新地點圖示，供即時套用到已載入的地圖。 */
 export function placeImagesFor(ownedGarages: string[]): { layer: string; value: ExpressionSpecification }[] {
   return [
-    { layer: 'places-badges', value: placeImage(ownedGarages, false) },
-    { layer: 'places', value: placeImage(ownedGarages, true) },
+    { layer: 'places-badges', value: placeIconExpression(ownedGarages, false) },
+    { layer: 'places', value: placeIconExpression(ownedGarages, true) },
   ]
 }
 
-/** A layer of place icons: `image`, their images' names (placeIcons.ts placeIconName). */
-function placeLayer(id: string, image: ExpressionSpecification): LayerSpecification {
+/** 一層地點圖示，圖像名稱由上述表達式決定。 */
+function singlePlaceLayer(id: string, image: ExpressionSpecification): LayerSpecification {
   return {
     id,
     type: 'symbol',
     source: MAP_SOURCE,
     'source-layer': 'place',
-    minzoom: TRANSIT_MIN_ZOOM,
+    minzoom: TRANSIT_SHOW_ZOOM,
     filter: [
       'match',
       ['get', 'kind'],
       ['ferry', 'train', 'border'],
       true,
       'company',
-      ['>=', ['zoom'], COMPANY_MIN_ZOOM],
-      ['>=', ['zoom'], PLACE_MIN_ZOOM],
+      ['>=', ['zoom'], COMPANY_SHOW_ZOOM],
+      ['>=', ['zoom'], PLACE_SHOW_ZOOM],
     ],
     layout: {
       'icon-image': image,
-      // The badge on the place, its name to the right.
+      // 徽章壓在地點上，名稱在其右。
       'icon-anchor': 'left',
       'icon-offset': [-(SHADOW_ROOM + PLACE_ICON_SIZE / 2), 0],
-      'icon-size': ['interpolate', ['linear'], ['zoom'], TRANSIT_MIN_ZOOM, 0.7, PLACE_MIN_ZOOM, 0.8, 15, 1],
+      'icon-size': zoomCurve(TRANSIT_SHOW_ZOOM, 0.7, PLACE_SHOW_ZOOM, 0.8, 15, 1),
       'icon-padding': 6,
       'icon-pitch-alignment': 'viewport',
       'icon-rotation-alignment': 'viewport',
@@ -703,148 +845,24 @@ function placeLayer(id: string, image: ExpressionSpecification): LayerSpecificat
   }
 }
 
-/** The GPS route (route.ts): the part of it on the span the truck is on (`head`, redrawn as the truck
- * moves) and the rest, as GeoJSON lines the live map fills in. */
-export const ROUTE_SOURCE = 'westplay-route'
-export const ROUTE_HEAD_SOURCE = 'westplay-route-head'
-/** The routes offered before Go (Directions): lines with `picked` true for the one picked. */
-export const OFFERED_SOURCE = 'westplay-offered'
-
-/** The traffic on the route previewed (traffic.ts, TruckersMP): lines with `level` 'slow' or 'jammed'. */
-export const TRAFFIC_SOURCE = 'westplay-traffic'
-/** TruckersMP's other players (truckersmp.ts): points. */
-export const PLAYERS_SOURCE = 'westplay-players'
-
-/** The traffic over the route previewed: yellow where it's slow, red where it's jammed, as Apple's. The
- * same colours in light and dark. */
-function trafficLayers(): LayerSpecification[] {
-  return [
-    {
-      id: 'traffic',
-      type: 'line',
-      source: TRAFFIC_SOURCE,
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: {
-        'line-color': ['match', ['get', 'level'], 'jammed', '#ff3b30', '#ffcc00'],
-        'line-width': [
-          'interpolate',
-          ['exponential', 2],
-          ['zoom'],
-          ...ROUTE_WIDTHS.flatMap(([zoom, pixels]) => [zoom, pixels]),
-        ] as ExpressionSpecification,
-      },
-    },
-  ]
-}
-
-/** The other players' trucks: small dots in Apple's blue with a white edge, see-through so they hide nothing
- * under them (owner 2026-10-21), the same on either appearance, under the road numbers and places. */
-function playerLayers(): LayerSpecification[] {
-  return [
-    {
-      id: 'players',
-      type: 'circle',
-      source: PLAYERS_SOURCE,
-      paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, 2.5, 13, 4, 16, 6, 18, 9],
-        'circle-color': '#0a84ff',
-        'circle-opacity': 0.7,
-        'circle-stroke-color': '#ffffff',
-        'circle-stroke-opacity': 0.7,
-        'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 9, 1, 16, 2],
-      },
-    },
-  ]
-}
-
-/** The routes offered, as Apple's: the others pale, the one picked in the route's blue over them. */
-function offeredLayers(palette: Palette): LayerSpecification[] {
-  const width = (extra: number): ExpressionSpecification =>
-    [
-      'interpolate',
-      ['exponential', 2],
-      ['zoom'],
-      ...ROUTE_WIDTHS.flatMap(([zoom, pixels]) => [zoom, pixels + extra]),
-    ] as ExpressionSpecification
-  const layer = (id: string, picked: boolean, color: string, extra: number): LayerSpecification => ({
-    id,
-    type: 'line',
-    source: OFFERED_SOURCE,
-    filter: ['==', ['get', 'picked'], picked],
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': color, 'line-width': width(extra) },
-  })
-  return [
-    layer('offered-casing', false, palette.offered.casing, 4),
-    layer('offered', false, palette.offered.fill, 0),
-    layer('offered-picked-casing', true, palette.route.casing, 4),
-    layer('offered-picked', true, palette.route.fill, 0),
-  ]
-}
-
-/** The route's width on screen, pixels at each zoom: a little wider than a motorway, so it reads at a
- * glance over whatever road it follows. */
-const ROUTE_WIDTHS: [zoom: number, pixels: number][] = [
-  [9, 4],
-  [13, 6],
-  [15, 9],
-  [16, 12],
-  [17, 16],
-  [18, 22],
-  [20, 50],
-]
+/** 道路編號牌的圖集識別，以及開始顯示的縮放點（瓦片中略早出現）。 */
+const SIGN_SPRITE_ID = 'signs'
+const SIGN_SHOW_ZOOM = 10
 
 /**
- * The route in Apple's blue, with a darker edge, over every road and bridge whichever way it passes them (owner
- * 2026-10-31: the line is never cut), under the road numbers and the places. Both edges below both fills, so the
- * head and the rest join without a seam.
+ * 道路編號牌，按遊戲自身的牌面樣式（各國不同）：保持直立，隨拉近略為
+ * 放大，位於地點之下，彼此不重疊。
  */
-function routeLayers(palette: Palette): LayerSpecification[] {
-  const width = (extra: number): ExpressionSpecification =>
-    [
-      'interpolate',
-      ['exponential', 2],
-      ['zoom'],
-      ...ROUTE_WIDTHS.flatMap(([zoom, pixels]) => [zoom, pixels + extra]),
-    ] as ExpressionSpecification
-  const layer = (id: string, source: string, color: string, extra: number): LayerSpecification => ({
-    id,
-    type: 'line',
-    source,
-    layout: { 'line-cap': 'round', 'line-join': 'round' },
-    paint: { 'line-color': color, 'line-width': width(extra) },
-  })
-  return [
-    layer('route-casing', ROUTE_SOURCE, palette.route.casing, 4),
-    layer('route-head-casing', ROUTE_HEAD_SOURCE, palette.route.casing, 4),
-    layer('route', ROUTE_SOURCE, palette.route.fill, 0),
-    layer('route-head', ROUTE_HEAD_SOURCE, palette.route.fill, 0),
-  ]
-}
-
-/** No route yet. */
-const NO_LINE: GeoJSONSourceSpecification['data'] = { type: 'FeatureCollection', features: [] }
-
-/** The sprite of road number signs, and the zoom they show from (the tiles have them a step earlier,
- * crates/mapdata area.rs SIGN_ZOOM). */
-const SIGN_SPRITE = 'signs'
-const SIGN_MIN_ZOOM = 10
-
-/**
- * Road numbers where the game shows them, as the game's own signs (each country's own: Germany's blue A,
- * France's red, the green E roads): upright to the screen whatever the tilt, growing a little as the map
- * comes closer, under the places (which win where they'd meet) and never over one another.
- */
-function signLayer(): LayerSpecification {
+function roadSignLayer(): LayerSpecification {
   return {
     id: 'road-signs',
     type: 'symbol',
     source: MAP_SOURCE,
     'source-layer': 'sign',
-    minzoom: SIGN_MIN_ZOOM,
+    minzoom: SIGN_SHOW_ZOOM,
     layout: {
-      'icon-image': ['concat', `${SIGN_SPRITE}:`, ['get', 'sign']],
-      'icon-size': ['interpolate', ['linear'], ['zoom'], SIGN_MIN_ZOOM, 0.9, 15, 1.25],
+      'icon-image': ['concat', `${SIGN_SPRITE_ID}:`, ['get', 'sign']],
+      'icon-size': zoomCurve(SIGN_SHOW_ZOOM, 0.9, 15, 1.25),
       'icon-padding': 3,
       'icon-pitch-alignment': 'viewport',
       'icon-rotation-alignment': 'viewport',
@@ -852,23 +870,23 @@ function signLayer(): LayerSpecification {
   }
 }
 
-/** The zoom no-entry signs show from (the tiles have them a step earlier, crates/mapdata area.rs NO_ENTRY_ZOOM). */
-const NO_ENTRY_MIN_ZOOM = 15
+/** 禁止進入標誌開始顯示的縮放點（瓦片中略早出現）。 */
+const NO_ENTRY_SHOW_ZOOM = 15
 
 /**
- * A no-entry sign at the entrance of each road the game leaves off its own map (crates/mapdata no_entry.rs; owner
- * 2026-11-01): upright to the screen whatever the tilt, under the places and road numbers, none over another.
+ * 禁止進入標誌，立於遊戲自身地圖未收錄的道路入口：保持直立，位於地點
+ * 與道路編號牌之下，彼此不重疊。
  */
-function noEntryLayer(): LayerSpecification {
+function noEntrySignLayer(): LayerSpecification {
   return {
     id: 'no-entry',
     type: 'symbol',
     source: MAP_SOURCE,
     'source-layer': 'no_entry',
-    minzoom: NO_ENTRY_MIN_ZOOM,
+    minzoom: NO_ENTRY_SHOW_ZOOM,
     layout: {
       'icon-image': NO_ENTRY_ICON,
-      'icon-size': ['interpolate', ['linear'], ['zoom'], NO_ENTRY_MIN_ZOOM, 0.6, 18, 0.85],
+      'icon-size': zoomCurve(NO_ENTRY_SHOW_ZOOM, 0.6, 18, 0.85),
       'icon-padding': 2,
       'icon-pitch-alignment': 'viewport',
       'icon-rotation-alignment': 'viewport',
@@ -876,112 +894,214 @@ function noEntryLayer(): LayerSpecification {
   }
 }
 
-/** The zoom places show from (the tiles have them a little earlier, crates/mapdata area.rs PLACE_ZOOM and
- * TRANSIT_ZOOM). */
-const PLACE_MIN_ZOOM = 12
-const COMPANY_MIN_ZOOM = 13
-const TRANSIT_MIN_ZOOM = 10
+// ---------------------------------------------------------------------------
+// 路線、候選路線、交通與其他玩家
+// ---------------------------------------------------------------------------
 
-/** The map's style, drawing `data`'s tiles (`null`: no source, for reading paint properties alone, of a map with
- * `surfaces` or not). */
-export function mapStyle(appearance: Appearance, data: MapData | null, surfaces = Boolean(data?.surfaces)): StyleSpecification {
-  const palette = PALETTES[appearance]
-  const roads = roadLayers(palette, surfaces)
-  const [ground, ...raised] = roads.levels
+/**
+ * 導航路線來源：貨車所在路段的部分（隨行駛重繪）與其餘部分，
+ * 均為即時填入的 GeoJSON 線條。
+ */
+export const ROUTE_SOURCE = 'westplay-route'
+export const ROUTE_HEAD_SOURCE = 'westplay-route-head'
+/** 出發前提供的候選路線來源，線條帶是否已選取的標記。 */
+export const OFFERED_SOURCE = 'westplay-offered'
+/** 預覽路線上的交通狀況來源，線條帶緩慢或擠塞的等級標記。 */
+export const TRAFFIC_SOURCE = 'westplay-traffic'
+/** 其他玩家的貨車位置來源，為點資料。 */
+export const PLAYERS_SOURCE = 'westplay-players'
+
+/** 尚無路線時的空資料。 */
+const EMPTY_LINE_DATA: GeoJSONSourceSpecification['data'] = { type: 'FeatureCollection', features: [] }
+
+/** 預覽路線上的交通：緩慢為黃、擠塞為紅，深淺主題一致。 */
+function trafficLineLayers(): LayerSpecification[] {
+  return [
+    roundLineLayer(
+      'traffic',
+      TRAFFIC_SOURCE,
+      ['match', ['get', 'level'], 'jammed', '#ff3b30', '#ffcc00'] as ExpressionSpecification,
+      routeWidthExpression(0),
+    ),
+  ]
+}
+
+/**
+ * 其他玩家的貨車：藍色小點配白邊，半透明以免遮住其下內容，深淺主題
+ * 一致，位於道路編號牌與地點之下。
+ */
+function playerDotLayers(): LayerSpecification[] {
+  return [
+    {
+      id: 'players',
+      type: 'circle',
+      source: PLAYERS_SOURCE,
+      paint: {
+        'circle-radius': zoomCurve(9, 2.5, 13, 4, 16, 6, 18, 9),
+        'circle-color': '#0a84ff',
+        'circle-opacity': 0.7,
+        'circle-stroke-color': '#ffffff',
+        'circle-stroke-opacity': 0.7,
+        'circle-stroke-width': zoomCurve(9, 1, 16, 2),
+      },
+    },
+  ]
+}
+
+/** 候選路線：未選取者淡色，已選取者以路線藍色壓在其上。 */
+function offeredRouteLayers(theme: ThemeColors): LayerSpecification[] {
+  const candidate = (id: string, picked: boolean, color: string, extra: number): LayerSpecification =>
+    roundLineLayer(id, OFFERED_SOURCE, color, routeWidthExpression(extra), [
+      '==',
+      ['get', 'picked'],
+      picked,
+    ] as ExpressionSpecification)
+  return [
+    candidate('offered-casing', false, theme.offeredTone.casing, 4),
+    candidate('offered', false, theme.offeredTone.fill, 0),
+    candidate('offered-picked-casing', true, theme.routeTone.casing, 4),
+    candidate('offered-picked', true, theme.routeTone.fill, 0),
+  ]
+}
+
+/**
+ * 導航路線：藍色線身配深色邊框，壓在所有道路與橋樑之上不被截斷，
+ * 位於道路編號牌與地點之下。兩段邊框都在兩段填充之下，接縫不露痕。
+ */
+function routeLineLayers(theme: ThemeColors): LayerSpecification[] {
+  return [
+    roundLineLayer('route-casing', ROUTE_SOURCE, theme.routeTone.casing, routeWidthExpression(4)),
+    roundLineLayer('route-head-casing', ROUTE_HEAD_SOURCE, theme.routeTone.casing, routeWidthExpression(4)),
+    roundLineLayer('route', ROUTE_SOURCE, theme.routeTone.fill, routeWidthExpression(0)),
+    roundLineLayer('route-head', ROUTE_HEAD_SOURCE, theme.routeTone.fill, routeWidthExpression(0)),
+  ]
+}
+
+// ---------------------------------------------------------------------------
+// 樣式組裝與即時換色
+// ---------------------------------------------------------------------------
+
+/** 依地圖資料建立全部來源；插入次序與圖層引用保持一致。 */
+function buildSources(data: MapData): StyleSpecification['sources'] {
+  return {
+    [MAP_SOURCE]: {
+      type: 'vector',
+      tiles: [data.tiles],
+      minzoom: data.minzoom,
+      maxzoom: data.maxzoom,
+      bounds: data.bounds,
+    },
+    ...(data.surfaces
+      ? {
+          [SURFACE_SOURCE]: {
+            type: 'vector',
+            tiles: [data.surfaces],
+            minzoom: SURFACE_TILE_MIN_ZOOM,
+            maxzoom: SURFACE_TILE_MAX_ZOOM,
+            bounds: data.bounds,
+          },
+        }
+      : {}),
+    [OUTSIDE_SEA_SOURCE]: { type: 'geojson', data: outsideSeaFrame(data.world?.bounds ?? data.bounds) },
+    ...(data.world ? { [WORLD_PICTURE_SOURCE]: { type: 'geojson' as const, data: data.world.url } } : {}),
+    [ROUTE_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
+    [ROUTE_HEAD_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
+    [OFFERED_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
+    [TRAFFIC_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
+    [PLAYERS_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
+  }
+}
+
+/**
+ * 地圖樣式，繪製指定資料的瓦片。資料為空時不設來源，只供讀取繪製
+ * 屬性之用（可指定是否按有道路表面的地圖計算）。
+ */
+export function mapStyle(
+  appearance: Appearance,
+  data: MapData | null,
+  surfaces = Boolean(data?.surfaces),
+): StyleSpecification {
+  const theme = THEMES[appearance]
+  const roads = allRoadLayers(theme, surfaces)
+  const [groundLevel, ...raisedLevels] = roads.levels
   return {
     version: 8,
     transition: TRANSITION,
-    light: BUILDING_LIGHT,
-    // The game's own road number signs (crates/mapdata signs.rs), as `signs:<name>` images.
-    ...(data?.signs ? { sprite: [{ id: SIGN_SPRITE, url: data.signs }] } : {}),
-    sources: data
-      ? {
-          [MAP_SOURCE]: {
-            type: 'vector',
-            tiles: [data.tiles],
-            minzoom: data.minzoom,
-            maxzoom: data.maxzoom,
-            bounds: data.bounds,
-          },
-          ...(data.surfaces
-            ? {
-                [SURFACE_SOURCE]: {
-                  type: 'vector',
-                  tiles: [data.surfaces],
-                  minzoom: SURFACE_MIN_ZOOM,
-                  maxzoom: SURFACE_MAX_ZOOM,
-                  bounds: data.bounds,
-                },
-              }
-            : {}),
-          [BEYOND_SOURCE]: { type: 'geojson', data: beyondArea(data.world?.bounds ?? data.bounds) },
-          ...(data.world ? { [WORLD_SOURCE]: { type: 'geojson' as const, data: data.world.url } } : {}),
-          [ROUTE_SOURCE]: { type: 'geojson', data: NO_LINE },
-          [ROUTE_HEAD_SOURCE]: { type: 'geojson', data: NO_LINE },
-          [OFFERED_SOURCE]: { type: 'geojson', data: NO_LINE },
-          [TRAFFIC_SOURCE]: { type: 'geojson', data: NO_LINE },
-          [PLAYERS_SOURCE]: { type: 'geojson', data: NO_LINE },
-        }
-      : {},
+    light: BUILDING_LIGHTING,
+    // 遊戲自身的道路編號牌圖集。
+    ...(data?.signs ? { sprite: [{ id: SIGN_SPRITE_ID, url: data.signs }] } : {}),
+    sources: data ? buildSources(data) : {},
     layers: [
-      // Plain ground where nothing has loaded yet (not sea: a tile still on its way isn't open water).
-      { id: 'ground', type: 'background', paint: { 'background-color': palette.ground } },
-      { id: 'beyond', type: 'fill', source: BEYOND_SOURCE, paint: { 'fill-color': palette.water } },
+      // 尚未載入任何資料之處顯示平地色而非海色：瓦片在途不等於外海。
+      { id: 'ground', type: 'background', paint: { 'background-color': theme.landBase } },
+      { id: 'beyond', type: 'fill', source: OUTSIDE_SEA_SOURCE, paint: { 'fill-color': theme.waterTone } },
       ...(data?.world
-        ? [{ id: 'world-sea', type: 'fill' as const, source: WORLD_SOURCE, paint: { 'fill-color': palette.water } }]
+        ? [
+            {
+              id: 'world-sea',
+              type: 'fill' as const,
+              source: WORLD_PICTURE_SOURCE,
+              paint: { 'fill-color': theme.waterTone },
+            },
+          ]
         : []),
       {
         id: 'sea',
         type: 'fill',
         source: MAP_SOURCE,
         'source-layer': 'sea',
-        paint: { 'fill-color': palette.water, 'fill-antialias': false },
+        paint: { 'fill-color': theme.waterTone, 'fill-antialias': false },
       },
       {
         id: 'land',
         type: 'fill',
         source: MAP_SOURCE,
         'source-layer': 'land',
-        paint: { 'fill-color': palette.ground, 'fill-antialias': true },
+        paint: { 'fill-color': theme.landBase, 'fill-antialias': true },
       },
       {
         id: 'water',
         type: 'fill',
         source: MAP_SOURCE,
         'source-layer': 'water',
-        paint: { 'fill-color': palette.water, 'fill-antialias': true },
+        paint: { 'fill-color': theme.waterTone, 'fill-antialias': true },
       },
-      ...areaLayers(palette, false, surfaces),
+      ...mapAreaLayers(theme, false, surfaces),
       roads.rail,
-      ...ground,
-      ...(data?.surfaces ? surfaceLayers(palette, 0) : []),
-      ...areaLayers(palette, true, surfaces),
-      // Each raised level's roads over everything on the levels below.
-      ...raised.flatMap((level, index) => [...level, ...(data?.surfaces ? surfaceLayers(palette, index + 1) : [])]),
-      // Over those: a flat road goes under what stands over it, and what stands under a road stops under it (raised.rs).
-      buildingFlatLayer(palette),
-      buildingLayer(palette),
-      ...routeLayers(palette),
-      ...(data ? [...offeredLayers(palette), ...trafficLayers(), ...playerLayers()] : []),
-      noEntryLayer(),
-      signLayer(),
-      ...placeLayers(),
+      ...groundLevel,
+      ...(data?.surfaces ? surfaceLevelLayers(theme, 0) : []),
+      ...mapAreaLayers(theme, true, surfaces),
+      // 每層高架道路壓在所有較低層次之上。
+      ...raisedLevels.flatMap((level, index) => [
+        ...level,
+        ...(data?.surfaces ? surfaceLevelLayers(theme, index + 1) : []),
+      ]),
+      // 其上：平面道路藏在跨越它的結構之下，路下結構亦止於路邊。
+      flatBuildingLayer(theme),
+      raisedBuildingLayer(theme),
+      ...routeLineLayers(theme),
+      ...(data ? [...offeredRouteLayers(theme), ...trafficLineLayers(), ...playerDotLayers()] : []),
+      noEntrySignLayer(),
+      roadSignLayer(),
+      ...placeIconLayers(),
     ],
   }
 }
 
-/** Every paint property of the style for `appearance`, to restyle a live map (at once, see TRANSITION). */
-export function paintFor(appearance: Appearance, surfaces = true): { layer: string; property: string; value: unknown }[] {
-  // With the layers only a map with its data has (the routes offered, traffic, players), too: they'd keep
-  // the appearance the map was made in otherwise (owner 2026-10-21: the other routes offered stayed dark
-  // in light mode).
-  const palette = PALETTES[appearance]
+/** 指定主題的全部繪製屬性，供即時重設已載入地圖的配色。 */
+export function paintFor(
+  appearance: Appearance,
+  surfaces = true,
+): { layer: string; property: string; value: unknown }[] {
+  // 連同只有帶資料地圖才有的圖層（候選路線、交通、其他玩家）一併處理，
+  // 否則它們會保留地圖建立時的配色。
+  const theme = THEMES[appearance]
   const layers = [
     ...mapStyle(appearance, null, surfaces).layers,
-    ...(surfaces ? Array.from({ length: ROAD_LEVELS }, (_, level) => surfaceLayers(palette, level)).flat() : []),
-    ...offeredLayers(palette),
-    ...trafficLayers(),
-    ...playerLayers(),
+    ...(surfaces ? Array.from({ length: ROAD_LEVELS }, (_, level) => surfaceLevelLayers(theme, level)).flat() : []),
+    ...offeredRouteLayers(theme),
+    ...trafficLineLayers(),
+    ...playerDotLayers(),
   ]
   return layers.flatMap((layer) =>
     Object.entries(('paint' in layer ? layer.paint : undefined) ?? {}).map(([property, value]) => ({
@@ -992,6 +1112,5 @@ export function paintFor(appearance: Appearance, surfaces = true): { layer: stri
   )
 }
 
-/** Paint changes (light ↔ dark) are instant: the whole screen crossfades as the appearance changes, the map
- * with it (state/launch.ts). */
+/** 配色切換即時生效，不作漸變：整個畫面在主題切換時一併交叉淡化。 */
 export const TRANSITION = { duration: 0, delay: 0 }
