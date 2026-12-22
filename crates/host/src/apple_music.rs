@@ -1,20 +1,11 @@
-//! Apple Music: its own web player (music.apple.com), in a WebView of its own, hidden under the cabin page.
-//! The Music app the player sees is WestPlay's own (ui/src/cabin/apps/music); the web player plays (MusicKit,
-//! Apple's own player, which the page runs) and answers the app's questions, from its own page: a script in
-//! it (`apple_music.js`) asks Apple Music's API through MusicKit, with the page's own tokens, and plays
-//! through MusicKit's queue, as the page itself does.
+//! Apple Music 駕駛室播放核心（YestPlay 自家實現）。
 //!
-//! Signing in is Apple Music's own: its web player's sign-in dialog, in a window on the PC's desktop
-//! (`signin.rs`), on this WebView's profile (one of its own: signing out forgets Apple's cookies alone); signed
-//! in there, the web player here loads again, signed in. Nothing of the account passes through WestPlay: the
-//! page's tokens stay in the page; what comes out is what the app shows (names, covers, what plays), only the fields below
-//! (anything else the page might say is dropped here), and whether it's signed in. Nothing of it is kept or
-//! logged.
-//!
-//! Its sound comes from the truck's own speakers, as YouTube's does (`cab_sound.js`, told the truck's speakers,
-//! the driver's head and the camera by the host): Apple Music's songs are protected, but unlike Spotify's,
-//! the browser lets a page's own sound processing have them (measured on a signed-in account, 2026-10-16).
-//! Signed out, or without a subscription, Apple Music plays each song's preview (90 seconds).
+//! 播放本身交給隱藏的 Apple Music 網頁播放器（music.apple.com）與其 MusicKit；
+//! 本模組只負責三件事：把駕駛室應用的指令轉交頁面、把頁面回報的狀態／答案／
+//! 播放進度過濾成應用可顯示的欄位、以及把車廂喇叭與駕駛位置等聲音環境通知頁面。
+//! 登入走 Apple 自己的登入視窗（signin 模組），帳戶憑證與權杖不經過本模組，
+//! 亦不記錄、不保存；登出只清除此 WebView 設定檔內的 Apple cookie。
+//! 未登入或無訂閱時，Apple Music 播放每首歌的試聽片段，此為其網頁播放器行為。
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -24,26 +15,20 @@ use crate::signin::{self, Confirming, Progress, SignInWindow};
 use crate::speakers::{self, Equalizer, Head, Speaker};
 use crate::webview::{self, OffscreenWebView, Stage};
 
-/// Apple Music's web player.
+/// Apple Music 網頁播放器首頁。
 pub const HOME: &str = "https://music.apple.com/";
 
-/// What the cabin page asks of Apple Music (`appleMusic` in ui/src/shared/host.ts).
+/// 駕駛室應用向 Apple Music 發出的指令（協定鍵與欄位順序固定）。
 #[derive(Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Command {
-    /// Run (hidden), saying whether it's signed in: the Music app is open.
     Start,
-    /// Apple Music's sign-in, in a window on the desktop.
     SignIn,
-    /// Forget the sign-in, and start again signed out.
     SignOut,
-    /// A question for Apple Music, answered with the same `id`.
     Ask {
         id: u32,
         question: Question,
     },
-    /// Play an album, playlist, station, artist or song (`id`), or a list of songs (`songs`), from the song at
-    /// `index`; with neither, play on.
     Play {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
@@ -60,7 +45,6 @@ pub enum Command {
     Seek {
         seconds: f64,
     },
-    /// The page's player's volume, 0 to 100.
     Volume {
         percent: f64,
     },
@@ -70,34 +54,28 @@ pub enum Command {
     Repeat {
         mode: Repeat,
     },
-    /// A song of the queue, `offset` songs after the one playing.
     Jump {
         offset: u32,
     },
-    /// A song favourited (`on`), or not.
     Favorite {
         id: String,
         on: bool,
     },
-    /// An album, playlist or song added to the Library.
     Add {
         id: String,
     },
 }
 
 impl Command {
-    /// For Apple Music's page (all but the host's own: running, and signing in).
-    fn for_page(&self) -> bool {
+    fn goes_to_page(&self) -> bool {
         !matches!(self, Command::Start | Command::SignIn)
     }
 }
 
-/// What the host tells Apple Music's page of the cab (never the cabin page's to send): the truck's speakers
-/// (`None`: as it is, a truck whose speakers aren't known), the driver's head, and the camera outside (its
-/// distance, metres; 0: not known). As YouTube's (youtube.rs).
+/// 主機通知頁面的車廂聲音環境（駕駛室頁面無權發送此類訊息）。
 #[derive(Debug, PartialEq, serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
-enum Cab {
+enum CabNotice {
     Speakers {
         speakers: Option<Vec<Speaker>>,
     },
@@ -109,55 +87,46 @@ enum Cab {
         on: bool,
         distance: f32,
     },
-    /// The player's tone (the cab's Settings › Sound): bass, mid and treble, dB each.
     Equalizer {
         #[serde(flatten)]
         equalizer: Equalizer,
     },
-    /// The music's spectrum wanted (the cab's Equalizer open) or not: the page says it as it plays.
     Spectrum {
         on: bool,
     },
 }
 
-/// What the page was told last of the cab (sent again to a page that loaded anew): the truck's speakers (none:
-/// its sound as it is), and the speakers, head, camera and tone messages.
+/// 上次通知頁面的車廂狀態快照；頁面重新載入時按原訊息重播。
 #[derive(Debug, Default)]
-struct Told {
-    speakers: Option<Option<Vec<Speaker>>>,
-    head: Option<Head>,
-    camera: Option<(bool, f32)>,
-    equalizer: Option<Equalizer>,
-    spectrum: Option<bool>,
-    messages: [Option<String>; 5],
+struct CabSnapshot {
+    last_speakers: Option<Option<Vec<Speaker>>>,
+    last_head: Option<Head>,
+    last_camera: Option<(bool, f32)>,
+    last_equalizer: Option<Equalizer>,
+    last_spectrum: Option<bool>,
+    replay_messages: [Option<String>; 5],
 }
 
-/// What the Music app asks Apple Music.
+/// 音樂應用向 Apple Music 提出的問題。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "ask", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Question {
-    /// Home, signed in: what was played lately, and Apple Music's picks.
     Home,
     New,
     Radio,
-    /// Search's start: Apple Music's categories.
     Browse,
-    /// A category's page.
     Curator {
         id: String,
     },
     Search {
         query: String,
     },
-    /// An album's or playlist's page.
     Collection {
         id: String,
     },
     Artist {
         id: String,
     },
-    /// A list of the Library: sorted by `sort` (one of the sorts it said it has), a folder's (playlists), the
-    /// sorts' names in `language` (the cab's: `en`, `tr`).
     Library {
         shelf: Shelf,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -167,47 +136,57 @@ pub enum Question {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         language: Option<String>,
     },
-    /// A song's words (`songs:…`, or the Library's `library-songs:…`).
     Lyrics {
         id: String,
     },
 }
 
+/// 文字長度落在範圍內且每個位元組都合規，才准進入頁面請求的網址。
+fn bounded_text(value: &str, min: usize, max: usize, allowed: impl Fn(u8) -> bool) -> bool {
+    (min..=max).contains(&value.len()) && value.bytes().all(allowed)
+}
+
+fn keep_sort_name(sort: String) -> Option<String> {
+    bounded_text(&sort, 1, 40, |b| b.is_ascii_alphabetic() || b == b'-' || b == b'.').then_some(sort)
+}
+
+fn keep_folder_id(folder: String) -> Option<String> {
+    let acceptable = folder
+        .strip_prefix("library-playlist-folders:")
+        .is_some_and(|id| bounded_text(id, 1, 64, |b| b.is_ascii_alphanumeric() || b == b'.'));
+    acceptable.then_some(folder)
+}
+
+fn lyric_id_acceptable(id: &str) -> bool {
+    if let Some(key) = id.strip_prefix("songs:") {
+        return bounded_text(key, 1, 20, |b| b.is_ascii_digit());
+    }
+    match id.strip_prefix("library-songs:") {
+        Some(key) => bounded_text(key, 1, 64, |b| b.is_ascii_alphanumeric() || b == b'.'),
+        None => false,
+    }
+}
+
 impl Question {
-    /// The question with only what Apple Music's page may put into its requests' addresses: a sort's name
-    /// (letters, `-`, `.`), a folder of the Library's own (`library-playlist-folders:…`), a language tag (the
-    /// cab's locale: `de-DE`). Anything else is left out (the list then comes as Apple Music sorts it, from the top).
-    fn checked(self) -> Self {
+    /// 只保留可安全放入頁面請求網址的部分：排序名稱、資料庫資料夾、語言標籤與歌曲識別碼；
+    /// 不合規者一律剔除（歌詞識別碼不合規時清空，即不查歌詞）。
+    fn sanitized(self) -> Self {
         match self {
             Question::Library { shelf, sort, folder, language } => Question::Library {
                 shelf,
-                sort: sort.filter(|sort| {
-                    (1..=40).contains(&sort.len())
-                        && sort.bytes().all(|b| b.is_ascii_alphabetic() || b == b'-' || b == b'.')
-                }),
-                folder: folder.filter(|folder| {
-                    folder.strip_prefix("library-playlist-folders:").is_some_and(|id| {
-                        (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
-                    })
-                }),
-                language: language.filter(|language| crate::is_language_tag(language)),
+                sort: sort.and_then(keep_sort_name),
+                folder: folder.and_then(keep_folder_id),
+                language: language.filter(|tag| crate::is_language_tag(tag)),
             },
-            // A song of Apple Music's (its number) or of the Library (`i.` and letters); else none (no words).
-            Question::Lyrics { id } => {
-                let sound = id
-                    .strip_prefix("songs:")
-                    .is_some_and(|key| !key.is_empty() && key.len() <= 20 && key.bytes().all(|b| b.is_ascii_digit()))
-                    || id.strip_prefix("library-songs:").is_some_and(|key| {
-                        (1..=64).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.')
-                    });
-                Question::Lyrics { id: if sound { id } else { String::new() } }
-            }
+            Question::Lyrics { id } => Question::Lyrics {
+                id: if lyric_id_acceptable(&id) { id } else { String::new() },
+            },
             other => other,
         }
     }
 }
 
-/// A list of the Library.
+/// 資料庫清單類別。
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Shelf {
@@ -218,6 +197,7 @@ pub enum Shelf {
     Songs,
 }
 
+/// 重複播放模式。
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Repeat {
@@ -226,6 +206,7 @@ pub enum Repeat {
     One,
 }
 
+/// 卡片或列所代表的內容種類。
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
@@ -235,12 +216,10 @@ pub enum Kind {
     Station,
     Song,
     Curator,
-    /// A folder of the Library's playlists.
     Folder,
 }
 
-/// A card or row: what it is (its id, Apple Music's type and own id: `albums:1440…`), its name, who it's by,
-/// its editors' note, its cover (and a wide picture, if Apple's editors made one) and the cover's colour.
+/// 卡片或列：識別碼、名稱、出處、編輯備註、封面與封面顏色。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Item {
     pub id: String,
@@ -259,16 +238,13 @@ pub struct Item {
     pub explicit: bool,
     #[serde(default)]
     pub live: bool,
-    /// A big card's label ("UPDATED PLAYLIST").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
-    /// A favourite (the Library's lists say).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub favorite: Option<bool>,
 }
 
-/// A song: its name, artist, album (and their pages), cover, length (seconds), number on its album, and
-/// whether it's explicit or a favourite.
+/// 歌曲：名稱、歌手、專輯、封面、長度與收藏狀態。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
@@ -295,17 +271,17 @@ pub struct Track {
     pub favorite: Option<bool>,
 }
 
+/// 頁面區塊的呈現樣式。
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Style {
-    /// Big cards with Apple's editors' pictures.
     Hero,
     Shelf,
-    /// What was played lately (Home's first, untitled).
     Recent,
     Songs,
 }
 
+/// 頁面的一個區塊（標題、樣式、卡片與歌曲）。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Section {
     #[serde(default)]
@@ -317,14 +293,14 @@ pub struct Section {
     pub songs: Vec<Track>,
 }
 
-/// Home, New, Radio or a category: its sections, in order.
+/// 首頁／新發行／電台／分類頁：依序排列的區塊。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Page {
     #[serde(default)]
     pub sections: Vec<Section>,
 }
 
-/// An album's or playlist's page.
+/// 專輯或播放清單頁。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Collection {
     pub item: Item,
@@ -338,7 +314,7 @@ pub struct Collection {
     pub tracks: Vec<Track>,
 }
 
-/// An artist's page: their top songs, then their albums and more.
+/// 歌手頁：熱門歌曲與其後區塊。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct ArtistPage {
     pub item: Item,
@@ -348,7 +324,7 @@ pub struct ArtistPage {
     pub sections: Vec<Section>,
 }
 
-/// A search's results.
+/// 搜尋結果分組。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Results {
     #[serde(default)]
@@ -365,8 +341,7 @@ pub struct Results {
     pub stations: Vec<Item>,
 }
 
-/// A list of the Library: its cards, or its songs; the sorts it has (Apple Music's, named in the cab's
-/// language; a playlist's, named by the cab) and the one it's in.
+/// 資料庫清單：卡片或歌曲，連同可用排序與目前排序。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct LibraryShelf {
     #[serde(default)]
@@ -379,6 +354,7 @@ pub struct LibraryShelf {
     pub sort: Option<String>,
 }
 
+/// 一個排序選項（識別碼與顯示名稱）。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct SortOption {
     pub id: String,
@@ -386,8 +362,7 @@ pub struct SortOption {
     pub label: String,
 }
 
-/// Apple Music's answer to the app's question `answer` (its id), under the question's name; `failed` when
-/// Apple Music didn't answer.
+/// 對問題的回覆；failed 表示 Apple Music 未能回覆。
 #[derive(Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Answer {
     #[serde(rename(serialize = "id"))]
@@ -416,7 +391,7 @@ pub struct Answer {
     pub failed: bool,
 }
 
-/// Where a song plays from (as the app asked for it).
+/// 歌曲播放來源（應用請求時所指的專輯／清單等）。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Context {
     pub id: String,
@@ -425,8 +400,7 @@ pub struct Context {
     pub kind: Kind,
 }
 
-/// What Apple Music plays: the song, where from, how far (seconds), whether it's the song's preview, the
-/// options, the volume and the songs to come.
+/// 目前播放：歌曲、來源、進度、試聽與否、選項、音量與後續歌曲。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Playback {
     #[serde(default)]
@@ -434,7 +408,6 @@ pub struct Playback {
     #[serde(default)]
     pub context: Option<Context>,
     pub playing: bool,
-    /// Playing as asked, its sound not come yet (loading, waiting for its stream, seeking).
     #[serde(default)]
     pub loading: bool,
     #[serde(default)]
@@ -446,15 +419,13 @@ pub struct Playback {
     #[serde(default)]
     pub shuffle: bool,
     pub repeat: Repeat,
-    /// The page's player's volume, 0 to 1.
     #[serde(default)]
     pub volume: Option<f64>,
     #[serde(default)]
     pub next: Vec<Track>,
 }
 
-/// Whether the page is signed in (and the account's picture, its Apple Music profile's, on Apple's own image
-/// hosts only), and playing.
+/// 頁面登入與播放狀態；頭像僅限 Apple 圖片主機。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
@@ -465,138 +436,137 @@ pub struct State {
 }
 
 impl State {
-    /// Only a picture on Apple's image hosts passes, and only while signed in.
-    fn checked(mut self) -> Self {
-        if !self.signed_in || !self.avatar.as_deref().is_some_and(is_apple_image) {
+    /// 頭像只在已登入且位於 Apple 圖片主機時保留，其餘一律清除。
+    fn sanitized(mut self) -> Self {
+        let keep = self.signed_in && self.avatar.as_deref().is_some_and(on_apple_image_host);
+        if !keep {
             self.avatar = None;
         }
         self
     }
 }
 
-/// An image on Apple's own image hosts (`https://is1-ssl.mzstatic.com/…`).
-fn is_apple_image(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix("https://is") else { return false };
-    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-    digits > 0 && rest[digits..].starts_with("-ssl.mzstatic.com/")
+/// 是否為 Apple 圖片主機的 https 網址（is 加數字編號，再接固定主機尾段）。
+fn on_apple_image_host(url: &str) -> bool {
+    let Some(after_is) = url.strip_prefix("https://is") else { return false };
+    let digit_count = after_is.bytes().take_while(u8::is_ascii_digit).count();
+    digit_count > 0 && after_is[digit_count..].starts_with("-ssl.mzstatic.com/")
 }
 
+/// 本模組向主機回報的事件。
 #[derive(Debug, PartialEq)]
 pub enum Report {
-    /// The music's spectrum, while the cab's Equalizer asks for it ([`speakers::read_spectrum`]).
     Spectrum(Vec<u8>),
     State(State),
-    /// The sign-in window opened (`true`) or closed.
     SignInWindow(bool),
-    /// Signed in in its window, and Apple Music's page here is yet to say it's signed in (`true`), or it has
-    /// (or took too long: `false`).
     Confirming(bool),
     Answer(Box<Answer>),
-    /// What plays (`None`: nothing).
     Playback(Option<Box<Playback>>),
-    /// How long a play, next or previous took.
     Timing(Timing),
 }
 
-/// How long a play (or a next, a previous) took, in milliseconds: until MusicKit had it, until the song
-/// sounded (`None`: not in 20 s); a full song or a preview. Times only, for the log.
+/// 一次播放／下一首／上一首的耗時（毫秒），僅供記錄。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Timing {
     pub action: &'static str,
     pub queued: u64,
     pub sounding: Option<u64>,
     pub full: bool,
-    /// Its steps and their times (`licence> 120, licence 4980, canplay 5010`): kinds of steps only.
     pub steps: String,
 }
 
-/// A play's steps as the page said them, only what a step is made of (its kind's letters, its time's digits,
-/// `> ! :` and the separators), and not too long.
-fn steps_of(said: &str) -> String {
-    said.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | ',' | '>' | '!' | ':')).take(2400).collect()
+/// 播放步驟只保留種類字母、時間數字與少數符號，並截斷長度，避免頁面夾帶其他內容。
+fn scrub_steps(reported: &str) -> String {
+    reported
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | ',' | '>' | '!' | ':'))
+        .take(2400)
+        .collect()
 }
 
-/// A play slower than this logs its steps.
-const SLOW_MS: u64 = 3000;
+/// 慢於此毫秒數（或一直無聲）才在記錄中附上步驟明細。
+const SLOW_PLAY_MS: u64 = 3000;
 
 impl Timing {
-    /// `[apple music] next, a full song: ready in 120 ms, sound in 5030 ms`
+    /// 組裝一行耗時記錄；步驟明細只在緩慢時附上，指出時間花在哪一步。
     pub fn line(&self) -> String {
-        let kind = if self.full { "a full song" } else { "a preview" };
-        let sound = self.sounding.map_or_else(|| "no sound in 20 s".to_string(), |ms| format!("sound in {ms} ms"));
-        // The steps only when it was slow: where the time went.
-        let slow = self.sounding.is_none_or(|ms| ms > SLOW_MS);
-        let steps = if slow && !self.steps.is_empty() { format!(" (steps: {})", self.steps) } else { String::new() };
+        let kind = match self.full {
+            true => "a full song",
+            false => "a preview",
+        };
+        let (sound, slow) = match self.sounding {
+            Some(ms) => (format!("sound in {ms} ms"), ms > SLOW_PLAY_MS),
+            None => ("no sound in 20 s".to_string(), true),
+        };
+        let steps = match (slow, self.steps.is_empty()) {
+            (true, false) => format!(" (steps: {})", self.steps),
+            _ => String::new(),
+        };
         format!("[apple music] {}, {kind}: ready in {} ms, {sound}{steps}", self.action, self.queued)
     }
 }
 
+/// Apple Music 隱藏播放器主體。
 pub struct AppleMusic {
-    view: OffscreenWebView,
-    sign_in: RefCell<Option<SignInWindow>>,
-    /// Signed in in its window, until the page here says it's signed in.
-    confirming: Confirming,
-    pending: RefCell<Vec<Report>>,
-    /// The app's questions not answered yet: asked again as the page is ready anew (a page that loads again,
-    /// its country changed or signed in, misses what was sent while it loaded).
-    unanswered: RefCell<Unanswered>,
-    /// The cab as the page was told it ([`AppleMusic::cab`]).
-    told: RefCell<Told>,
+    web_view: OffscreenWebView,
+    sign_in_window: RefCell<Option<SignInWindow>>,
+    awaiting_confirmation: Confirming,
+    queued_reports: RefCell<Vec<Report>>,
+    pending_questions: RefCell<PendingQuestions>,
+    cab_snapshot: RefCell<CabSnapshot>,
 }
 
-/// Questions asked of the page, by id, until answered (the latest `MOST`: the app gives up on older ones).
+/// 尚未收到回覆的問題（依編號保存，頁面重載後重問）。
 #[derive(Debug, Default)]
-struct Unanswered(BTreeMap<u32, String>);
+struct PendingQuestions(BTreeMap<u32, String>);
 
-impl Unanswered {
-    const MOST: usize = 32;
+impl PendingQuestions {
+    const CAP: usize = 32;
 
-    fn asked(&mut self, id: u32, sent: String) {
+    /// 記錄已送出的問題；超出上限時由最舊的開始淘汰。
+    fn record(&mut self, id: u32, sent: String) {
         self.0.insert(id, sent);
-        while self.0.len() > Self::MOST {
+        while self.0.len() > Self::CAP {
             self.0.pop_first();
         }
     }
 
-    fn answered(&mut self, id: u32) {
+    fn resolve(&mut self, id: u32) {
         self.0.remove(&id);
     }
 
-    /// What to ask again, oldest first.
-    fn all(&self) -> Vec<String> {
+    /// 全部待回覆問題的送出內容，由舊至新。
+    fn snapshot(&self) -> Vec<String> {
         self.0.values().cloned().collect()
     }
 }
 
 impl AppleMusic {
-    /// Its WebView (performance.rs counts its processes).
+    /// 底層 WebView（供效能統計其程序）。
     pub fn view(&self) -> &OffscreenWebView {
-        &self.view
+        &self.web_view
     }
 
-    /// Opens Apple Music's web player in a WebView of `stage`'s frame (`width` x `height`), hidden under the
-    /// cabin page.
+    /// 在舞台上建立隱藏的 Apple Music WebView：先注入車廂聲音腳本，再注入頁面腳本，最後載入首頁。
     pub fn start(stage: &Stage, width: u32, height: u32, user_data: &Path) -> Result<Self, webview::Error> {
         let view = OffscreenWebView::new(stage, width, height, user_data)?;
         view.log_as("apple music")?;
         view.show(false)?;
         stage.add(&view, false)?;
-        // The truck speakers' sound first: the page's script makes its own of it.
         view.add_startup_script(concat!(include_str!("cab_sound.js"), "\n", include_str!("apple_music.js")))?;
         view.navigate(HOME)?;
         Ok(Self {
-            view,
-            sign_in: RefCell::new(None),
-            confirming: Confirming::default(),
-            pending: RefCell::new(Vec::new()),
-            unanswered: RefCell::default(),
-            told: RefCell::default(),
+            web_view: view,
+            sign_in_window: RefCell::new(None),
+            awaiting_confirmation: Confirming::default(),
+            queued_reports: RefCell::new(Vec::new()),
+            pending_questions: RefCell::default(),
+            cab_snapshot: RefCell::default(),
         })
     }
 
-    /// The truck's speakers (none: its sound plays as it is), the driver's head, and whether the camera is outside
-    /// the cab and how far (metres; 0: not known): the page is told the speakers as they change, the head as it moves,
-    /// the camera as it goes in or out or a quarter metre further, the tone as it's set and the spectrum as it's wanted (as YouTube's: youtube.rs).
+    /// 通知頁面車廂聲音環境：只在有變化時送出（頭部位置先行，因喇叭音量依其位置設定；
+    /// 相機距離以四分一米為單位取整，未在車外時歸零）。
     pub fn cab(
         &self,
         speakers: Option<&[Speaker]>,
@@ -606,146 +576,157 @@ impl AppleMusic {
         equalizer: Equalizer,
         spectrum: bool,
     ) -> windows::core::Result<()> {
-        let mut told = self.told.borrow_mut();
-        // The head first: the speakers' loudness is set from where it is as they're placed.
-        if told.head != Some(head) && head.is_sound() {
-            told.head = Some(head);
-            let message = serde_json::to_string(&Cab::Head { head }).unwrap_or_default();
-            told.messages[1] = Some(message.clone());
-            self.view.post_json(&message)?;
+        let mut snapshot = self.cab_snapshot.borrow_mut();
+        if snapshot.last_head != Some(head) && head.is_sound() {
+            snapshot.last_head = Some(head);
+            self.dispatch_cab_notice(&mut snapshot, 1, &CabNotice::Head { head })?;
         }
-        if told.speakers.as_ref().map(Option::as_deref) != Some(speakers) {
-            let speakers = speakers.map(<[_]>::to_vec);
-            told.speakers = Some(speakers.clone());
-            let message = serde_json::to_string(&Cab::Speakers { speakers }).unwrap_or_default();
-            told.messages[0] = Some(message.clone());
-            self.view.post_json(&message)?;
+        if snapshot.last_speakers.as_ref().map(Option::as_deref) != Some(speakers) {
+            let owned = speakers.map(<[_]>::to_vec);
+            snapshot.last_speakers = Some(owned.clone());
+            self.dispatch_cab_notice(&mut snapshot, 0, &CabNotice::Speakers { speakers: owned })?;
         }
         let camera = (outside, if outside { (distance * 4.0).round() / 4.0 } else { 0.0 });
-        if told.camera != Some(camera) && camera.1.is_finite() {
-            told.camera = Some(camera);
-            let message = serde_json::to_string(&Cab::Outside { on: camera.0, distance: camera.1 }).unwrap_or_default();
-            told.messages[2] = Some(message.clone());
-            self.view.post_json(&message)?;
+        if snapshot.last_camera != Some(camera) && camera.1.is_finite() {
+            snapshot.last_camera = Some(camera);
+            let notice = CabNotice::Outside { on: camera.0, distance: camera.1 };
+            self.dispatch_cab_notice(&mut snapshot, 2, &notice)?;
         }
-        if told.equalizer != Some(equalizer) {
-            told.equalizer = Some(equalizer);
-            let message = serde_json::to_string(&Cab::Equalizer { equalizer }).unwrap_or_default();
-            told.messages[3] = Some(message.clone());
-            self.view.post_json(&message)?;
+        if snapshot.last_equalizer != Some(equalizer) {
+            snapshot.last_equalizer = Some(equalizer);
+            self.dispatch_cab_notice(&mut snapshot, 3, &CabNotice::Equalizer { equalizer })?;
         }
-        if told.spectrum != Some(spectrum) {
-            told.spectrum = Some(spectrum);
-            let message = serde_json::to_string(&Cab::Spectrum { on: spectrum }).unwrap_or_default();
-            told.messages[4] = Some(message.clone());
-            self.view.post_json(&message)?;
+        if snapshot.last_spectrum != Some(spectrum) {
+            snapshot.last_spectrum = Some(spectrum);
+            self.dispatch_cab_notice(&mut snapshot, 4, &CabNotice::Spectrum { on: spectrum })?;
         }
         Ok(())
     }
 
+    /// 序列化一則車廂通知、存入重播槽位，再送往頁面。
+    fn dispatch_cab_notice(
+        &self,
+        snapshot: &mut CabSnapshot,
+        slot: usize,
+        notice: &CabNotice,
+    ) -> windows::core::Result<()> {
+        let message = serde_json::to_string(notice).unwrap_or_default();
+        snapshot.replay_messages[slot] = Some(message.clone());
+        self.web_view.post_json(&message)
+    }
+
+    /// 執行駕駛室指令：登入開桌面視窗，提問先過濾並登記待回覆，其餘轉交頁面。
     pub fn command(&self, command: &Command) -> windows::core::Result<()> {
         match command {
             Command::SignIn => {
-                self.open_sign_in();
+                self.show_sign_in_window();
                 Ok(())
             }
             Command::Ask { id, question } => {
-                let checked = Command::Ask { id: *id, question: question.clone().checked() };
-                let sent = serde_json::to_string(&checked).unwrap_or_default();
-                self.unanswered.borrow_mut().asked(*id, sent.clone());
-                self.view.post_json(&sent)
+                let sanitized = Command::Ask { id: *id, question: question.clone().sanitized() };
+                let sent = serde_json::to_string(&sanitized).unwrap_or_default();
+                self.pending_questions.borrow_mut().record(*id, sent.clone());
+                self.web_view.post_json(&sent)
             }
-            _ if command.for_page() => self.view.post_json(&serde_json::to_string(command).unwrap_or_default()),
+            _ if command.goes_to_page() => self.web_view.post_json(&serde_json::to_string(command).unwrap_or_default()),
             _ => Ok(()),
         }
     }
 
-    /// Apple Music's sign-in window, opened (or brought forward if it is).
-    fn open_sign_in(&self) {
-        let mut sign_in = self.sign_in.borrow_mut();
-        if let Some(window) = sign_in.as_ref() {
+    /// 開啟 Apple 登入視窗；已開啟時只把它帶到前景。
+    fn show_sign_in_window(&self) {
+        let mut sign_in_window = self.sign_in_window.borrow_mut();
+        if let Some(window) = sign_in_window.as_ref() {
             window.bring_forward();
             return;
         }
-        match SignInWindow::open(self.view.environment(), &signin::APPLE_MUSIC) {
+        match SignInWindow::open(self.web_view.environment(), &signin::APPLE_MUSIC) {
             Ok(window) => {
-                *sign_in = Some(window);
-                self.pending.borrow_mut().push(Report::SignInWindow(true));
+                *sign_in_window = Some(window);
+                self.queued_reports.borrow_mut().push(Report::SignInWindow(true));
             }
             Err(e) => crate::startup::mark(&format!("host: the Apple Music sign-in window couldn't open: {e}")),
         }
     }
 
-    /// What Apple Music's page said since the last call, and the sign-in window opening or closing (signed in,
-    /// the web player here loads again, signed in).
+    /// 取走自上次呼叫以來累積的全部回報（登入視窗開關、頁面狀態／答案／播放／頻譜／耗時）。
     pub fn take_reports(&self) -> Vec<Report> {
-        let mut reports = std::mem::take(&mut *self.pending.borrow_mut());
-        let progress = self.sign_in.borrow().as_ref().map(SignInWindow::progress);
-        if let Some(progress @ (Progress::SignedIn | Progress::Closed)) = progress {
-            self.sign_in.borrow_mut().take();
-            reports.push(Report::SignInWindow(false));
-            if progress == Progress::SignedIn {
-                let _ = self.view.navigate(HOME);
-                self.confirming.start();
-                reports.push(Report::Confirming(true));
-            }
-        }
-        for message in self.view.take_page_messages() {
+        let mut reports = std::mem::take(&mut *self.queued_reports.borrow_mut());
+        self.poll_sign_in_window(&mut reports);
+        for message in self.web_view.take_page_messages() {
             if let Some(bars) = speakers::read_spectrum(&message) {
                 reports.push(Report::Spectrum(bars));
                 continue;
             }
-            match read_message(&message) {
-                Some(Message::SignedOut) => {
-                    let _ = self.view.delete_cookies();
-                    let _ = self.view.navigate(HOME);
-                }
-                Some(Message::Timing(timing)) => reports.push(Report::Timing(timing)),
-                Some(Message::Ready) => {
-                    // A page loaded anew: the cab as it is (speakers, head, camera), and the questions it missed.
-                    for told in self.told.borrow().messages.iter().flatten() {
-                        let _ = self.view.post_json(told);
-                    }
-                    for sent in self.unanswered.borrow().all() {
-                        let _ = self.view.post_json(&sent);
-                    }
-                }
-                Some(Message::State(state)) => reports.push(Report::State(state)),
-                Some(Message::Answer(answer)) => {
-                    self.unanswered.borrow_mut().answered(answer.answer);
-                    reports.push(Report::Answer(answer));
-                }
-                Some(Message::Playback(playback)) => reports.push(Report::Playback(playback)),
-                None => {}
+            if let Some(event) = decode_page_event(&message) {
+                self.apply_page_event(event, &mut reports);
             }
         }
-        let signed_in = reports.iter().rev().find_map(|report| match report {
+        let latest_signed_in = reports.iter().rev().find_map(|report| match report {
             Report::State(state) => Some(state.signed_in),
             _ => None,
         });
-        if self.confirming.ended(signed_in) {
+        if self.awaiting_confirmation.ended(latest_signed_in) {
             reports.push(Report::Confirming(false));
         }
         reports
     }
 
-    /// Whether the WebView failed since the last call (it's then closed and started again when needed).
-    pub fn failed(&self) -> bool {
-        self.view.take_failure().is_some()
+    /// 登入視窗已關閉或完成登入時收尾；完成登入後重新載入播放器並開始等待頁面確認。
+    fn poll_sign_in_window(&self, reports: &mut Vec<Report>) {
+        let progress = self.sign_in_window.borrow().as_ref().map(SignInWindow::progress);
+        let Some(progress @ (Progress::SignedIn | Progress::Closed)) = progress else { return };
+        self.sign_in_window.borrow_mut().take();
+        reports.push(Report::SignInWindow(false));
+        if progress == Progress::SignedIn {
+            let _ = self.web_view.navigate(HOME);
+            self.awaiting_confirmation.start();
+            reports.push(Report::Confirming(true));
+        }
     }
 
-    /// Takes the WebView off the frame; it closes as it's dropped.
+    fn apply_page_event(&self, event: PageEvent, reports: &mut Vec<Report>) {
+        match event {
+            PageEvent::SignedOut => {
+                let _ = self.web_view.delete_cookies();
+                let _ = self.web_view.navigate(HOME);
+            }
+            PageEvent::Ready => self.replay_to_fresh_page(),
+            PageEvent::Timing(timing) => reports.push(Report::Timing(timing)),
+            PageEvent::State(state) => reports.push(Report::State(state)),
+            PageEvent::Answer(answer) => {
+                self.pending_questions.borrow_mut().resolve(answer.answer);
+                reports.push(Report::Answer(answer));
+            }
+            PageEvent::Playback(playback) => reports.push(Report::Playback(playback)),
+        }
+    }
+
+    /// 頁面重新載入後：重播車廂狀態，再重問尚未收到回覆的問題。
+    fn replay_to_fresh_page(&self) {
+        for replayed in self.cab_snapshot.borrow().replay_messages.iter().flatten() {
+            let _ = self.web_view.post_json(replayed);
+        }
+        for sent in self.pending_questions.borrow().snapshot() {
+            let _ = self.web_view.post_json(&sent);
+        }
+    }
+
+    /// WebView 自上次查詢後是否失敗（失敗後由主機關閉並在需要時重啟）。
+    pub fn failed(&self) -> bool {
+        self.web_view.take_failure().is_some()
+    }
+
+    /// 把 WebView 移出舞台；本體釋放時一併關閉。
     pub fn close(self, stage: &Stage) {
-        let _ = stage.remove(&self.view);
+        let _ = stage.remove(&self.web_view);
     }
 }
 
-/// A message of Apple Music's page (`apple_music.js`).
+/// 頁面回報訊息解碼後的事件。
 #[derive(Debug, PartialEq)]
-enum Message {
-    /// MusicKit forgot the account: Apple's cookies next, and the page again.
+enum PageEvent {
     SignedOut,
-    /// The page is ready (loaded anew).
     Ready,
     Timing(Timing),
     State(State),
@@ -753,57 +734,67 @@ enum Message {
     Playback(Option<Box<Playback>>),
 }
 
-fn read_message(message: &str) -> Option<Message> {
+/// 解碼頁面訊息；只認既定欄位，其餘內容一律丟棄，無法辨識者回傳 None。
+fn decode_page_event(message: &str) -> Option<PageEvent> {
     let value: serde_json::Value = serde_json::from_str(message).ok()?;
-    if value.get("signedOut").and_then(serde_json::Value::as_bool) == Some(true) {
-        return Some(Message::SignedOut);
+    let flag = |key: &str| value.get(key).and_then(serde_json::Value::as_bool) == Some(true);
+    if flag("signedOut") {
+        return Some(PageEvent::SignedOut);
     }
-    if value.get("ready").and_then(serde_json::Value::as_bool) == Some(true) {
-        return Some(Message::Ready);
+    if flag("ready") {
+        return Some(PageEvent::Ready);
     }
     if let Some(timing) = value.get("timing") {
-        let action = match timing.get("action").and_then(serde_json::Value::as_str) {
-            Some("next") => "next",
-            Some("previous") => "previous",
-            _ => "play",
-        };
-        return Some(Message::Timing(Timing {
-            action,
-            queued: timing.get("queued")?.as_u64()?,
-            sounding: timing.get("sounding").and_then(serde_json::Value::as_u64),
-            full: timing.get("full").and_then(serde_json::Value::as_bool).unwrap_or(false),
-            steps: steps_of(timing.get("steps").and_then(serde_json::Value::as_str).unwrap_or("")),
-        }));
+        return parse_timing(timing).map(PageEvent::Timing);
     }
     if value.get("answer").is_some() {
-        return match serde_json::from_value::<Answer>(value.clone()) {
-            Ok(mut answer) => {
-                answer.lyrics = answer.lyrics.map(crate::lyrics::Lyrics::checked);
-                Some(Message::Answer(Box::new(answer)))
-            }
-            // An answer that doesn't read (Apple Music changed what it says): failed, so the app isn't left
-            // waiting.
-            Err(_) => {
-                let id = value.get("answer").and_then(serde_json::Value::as_u64)?;
-                Some(Message::Answer(Box::new(Answer {
-                    answer: u32::try_from(id).ok()?,
-                    failed: true,
-                    ..Default::default()
-                })))
-            }
-        };
+        return parse_answer(value).map(|answer| PageEvent::Answer(Box::new(answer)));
     }
     if let Some(playback) = value.get("playback") {
-        if playback.is_null() {
-            return Some(Message::Playback(None));
-        }
-        return serde_json::from_value::<Playback>(playback.clone()).ok().map(|p| Message::Playback(Some(Box::new(p))));
+        return parse_playback(playback);
     }
-    serde_json::from_value::<State>(value).ok().map(|state| Message::State(state.checked()))
+    serde_json::from_value::<State>(value).ok().map(|state| PageEvent::State(state.sanitized()))
 }
 
-/// `{"type":"appleMusic","signedIn":true,"playing":false,"signingIn":false,"avatar":…}` for the cabin page
-/// (`null` fields when Apple Music isn't running).
+fn parse_timing(timing: &serde_json::Value) -> Option<Timing> {
+    let action = match timing.get("action").and_then(serde_json::Value::as_str) {
+        Some("next") => "next",
+        Some("previous") => "previous",
+        _ => "play",
+    };
+    Some(Timing {
+        action,
+        queued: timing.get("queued")?.as_u64()?,
+        sounding: timing.get("sounding").and_then(serde_json::Value::as_u64),
+        full: timing.get("full").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        steps: scrub_steps(timing.get("steps").and_then(serde_json::Value::as_str).unwrap_or("")),
+    })
+}
+
+/// 答案無法解析時（Apple 更改了回報格式）以 failed 回覆，免得應用一直等待。
+fn parse_answer(value: serde_json::Value) -> Option<Answer> {
+    match serde_json::from_value::<Answer>(value.clone()) {
+        Ok(mut answer) => {
+            answer.lyrics = answer.lyrics.map(crate::lyrics::Lyrics::checked);
+            Some(answer)
+        }
+        Err(_) => {
+            let id = value.get("answer").and_then(serde_json::Value::as_u64)?;
+            Some(Answer { answer: u32::try_from(id).ok()?, failed: true, ..Default::default() })
+        }
+    }
+}
+
+fn parse_playback(playback: &serde_json::Value) -> Option<PageEvent> {
+    if playback.is_null() {
+        return Some(PageEvent::Playback(None));
+    }
+    serde_json::from_value::<Playback>(playback.clone())
+        .ok()
+        .map(|parsed| PageEvent::Playback(Some(Box::new(parsed))))
+}
+
+/// 組裝給駕駛室頁面的登入／播放狀態訊息。
 pub fn state_message(state: Option<&State>, signing_in: bool) -> String {
     serde_json::json!({
         "type": "appleMusic",
@@ -815,14 +806,14 @@ pub fn state_message(state: Option<&State>, signing_in: bool) -> String {
     .to_string()
 }
 
-/// `{"type":"appleMusicAnswer","id":…,"new":{…}}`: Apple Music's answer to the app's question.
+/// 組裝給駕駛室頁面的問題回覆訊息。
 pub fn answer_message(answer: &Answer) -> String {
     let mut message = serde_json::to_value(answer).unwrap_or_default();
     message["type"] = "appleMusicAnswer".into();
     message.to_string()
 }
 
-/// `{"type":"appleMusicPlayback","playback":{…}}` (`null`: nothing plays).
+/// 組裝給駕駛室頁面的播放狀態訊息。
 pub fn playback_message(playback: Option<&Playback>) -> String {
     serde_json::json!({ "type": "appleMusicPlayback", "playback": playback }).to_string()
 }
@@ -877,25 +868,22 @@ mod tests {
             .unwrap(),
             r#"{"action":"play","songs":["songs:1"],"index":0}"#
         );
-        // Signing out is MusicKit's own, in the page; signing in, Apple's window.
-        assert!(ask.for_page() && Command::SignOut.for_page());
-        assert!(!Command::Start.for_page() && !Command::SignIn.for_page());
+        assert!(ask.goes_to_page() && Command::SignOut.goes_to_page());
+        assert!(!Command::Start.goes_to_page() && !Command::SignIn.goes_to_page());
     }
 
-    /// Only a song's id of Apple Music's shapes reaches the page's request for its words.
     #[test]
     fn passes_the_page_only_a_songs_id_for_its_words() {
-        let checked = |id: &str| match (Question::Lyrics { id: id.into() }).checked() {
+        let sanitized = |id: &str| match (Question::Lyrics { id: id.into() }).sanitized() {
             Question::Lyrics { id } => id,
             other => panic!("{other:?}"),
         };
-        assert_eq!(checked("songs:1440818839"), "songs:1440818839");
-        assert_eq!(checked("library-songs:i.4ZqWbGRCo0k6"), "library-songs:i.4ZqWbGRCo0k6");
-        assert_eq!(checked("songs:1/../me"), "");
-        assert_eq!(checked("albums:1"), "");
+        assert_eq!(sanitized("songs:1440818839"), "songs:1440818839");
+        assert_eq!(sanitized("library-songs:i.4ZqWbGRCo0k6"), "library-songs:i.4ZqWbGRCo0k6");
+        assert_eq!(sanitized("songs:1/../me"), "");
+        assert_eq!(sanitized("albums:1"), "");
     }
 
-    /// Only a sort's name, a folder of the Library's and a language tag reach the page's requests.
     #[test]
     fn passes_the_page_only_safe_parts_of_a_librarys_question() {
         let asked = |sort: &str, folder: &str, language: &str| {
@@ -905,7 +893,7 @@ mod tests {
                 folder: Some(folder.into()),
                 language: Some(language.into()),
             }
-            .checked()
+            .sanitized()
         };
         assert_eq!(
             asked("-dateAdded", "library-playlist-folders:p.Ab12", "tr"),
@@ -931,24 +919,19 @@ mod tests {
         );
     }
 
-    /// How long playing takes in the hidden WebView, Apple Music's previews (signed out): a play, then next
-    /// and previous, each timed from the page's command to the song's time moving.
     #[test]
     #[ignore = "plays from music.apple.com"]
     fn times_playing_in_the_hidden_web_player() {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // SAFETY: 在此測試自己的執行緒上初始化 COM 一次，先於任何使用。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        // A signed-in profile to time full songs with (WESTPLAY_APPLE_MUSIC_PROFILE, the player's own: never
-        // deleted), or a fresh one, signed out (previews), deleted after.
         let own = std::env::var_os("WESTPLAY_APPLE_MUSIC_PROFILE").map(std::path::PathBuf::from);
         let user_data = own.clone().unwrap_or_else(|| {
             std::env::temp_dir().join(format!("westplay-apple-music-timing-{}", std::process::id()))
         });
         let stage = Stage::new(1280, 720).unwrap();
         let music = AppleMusic::start(&stage, 1280, 720, &user_data).unwrap();
-        // Never heard: the WebView makes no sound (the page still makes it, and measures it).
-        music.view.set_muted(true).unwrap();
+        music.web_view.set_muted(true).unwrap();
         let mut timings = Vec::new();
         let mut ready = false;
         let pump = |seconds: u64, timings: &mut Vec<Timing>, ready: &mut bool| {
@@ -963,7 +946,6 @@ mod tests {
                             timings.push(timing);
                         }
                         Report::State(_) => *ready = true,
-                        // What the app is told as a song starts: loading (its time held), then sounding.
                         Report::Playback(Some(playback)) => println!(
                             "  playback: {} playing={} loading={} at {:.2} s",
                             playback.track.as_ref().map_or("-", |t| t.name.as_str()),
@@ -976,7 +958,6 @@ mod tests {
                 }
             }
         };
-        // The first load of the web player, on a fresh profile.
         for _ in 0..30 {
             pump(1, &mut timings, &mut ready);
             if ready {
@@ -985,7 +966,6 @@ mod tests {
         }
         assert!(ready, "the web player said nothing");
         music.command(&Command::Volume { percent: 2.0 }).unwrap();
-        // Through a Scania S's speakers, heard from the driver's seat (the way the cab plays it).
         let head = Head { x: -0.47, y: 1.33, z: 0.32, heading: 0.0, pitch: 0.0 };
         music.cab(speakers::in_truck("scania.s_2016"), head, false, 0.0, Equalizer::default(), false).unwrap();
         music
@@ -1009,7 +989,6 @@ mod tests {
         if own.is_none() {
             let _ = std::fs::remove_dir_all(&user_data);
         }
-        // A play and two nexts (the previous, late in a song, goes back to its start: not timed).
         assert_eq!(timings.len(), 3, "{timings:?}");
         for timing in &timings {
             assert!(timing.sounding.is_some(), "{} never sounded", timing.action);
@@ -1017,38 +996,34 @@ mod tests {
         }
     }
 
-    /// The page is told the cab as YouTube's is: the speakers by the host's own table, the head flat.
     #[test]
     fn tells_the_page_the_cab() {
         let head = Head { x: 0.0, y: 0.3, z: 0.1, heading: 0.0, pitch: 0.0 };
         assert_eq!(
-            serde_json::to_string(&Cab::Head { head }).unwrap(),
+            serde_json::to_string(&CabNotice::Head { head }).unwrap(),
             r#"{"action":"head","x":0.0,"y":0.3,"z":0.1,"heading":0.0,"pitch":0.0}"#
         );
         assert_eq!(
-            serde_json::to_string(&Cab::Speakers { speakers: None }).unwrap(),
+            serde_json::to_string(&CabNotice::Speakers { speakers: None }).unwrap(),
             r#"{"action":"speakers","speakers":null}"#
         );
         assert!(
-            serde_json::to_string(&Cab::Speakers { speakers: speakers::in_truck("scania.s_2016").map(<[_]>::to_vec) })
+            serde_json::to_string(&CabNotice::Speakers { speakers: speakers::in_truck("scania.s_2016").map(<[_]>::to_vec) })
                 .unwrap()
                 .starts_with(r#"{"action":"speakers","speakers":[{"#)
         );
         assert_eq!(
-            serde_json::to_string(&Cab::Outside { on: true, distance: 6.25 }).unwrap(),
+            serde_json::to_string(&CabNotice::Outside { on: true, distance: 6.25 }).unwrap(),
             r#"{"action":"outside","on":true,"distance":6.25}"#
         );
-        // Not the cabin page's to send.
         assert!(serde_json::from_str::<Command>(r#"{"action":"speakers","speakers":null}"#).is_err());
     }
 
-    /// Paused mid-second and played on, the song's time carries on from where it paused: the page never says
-    /// a time behind it (nor a whole second for a time between).
     #[test]
     #[ignore = "plays from music.apple.com"]
     fn plays_on_from_where_it_paused() {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // SAFETY: 在此測試自己的執行緒上初始化 COM 一次，先於任何使用。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let own = std::env::var_os("WESTPLAY_APPLE_MUSIC_PROFILE").map(std::path::PathBuf::from);
         let user_data = own.clone().unwrap_or_else(|| {
@@ -1056,9 +1031,7 @@ mod tests {
         });
         let stage = Stage::new(1280, 720).unwrap();
         let music = AppleMusic::start(&stage, 1280, 720, &user_data).unwrap();
-        // Never heard: the WebView makes no sound (the page still makes it, and measures it).
-        music.view.set_muted(true).unwrap();
-        // Every time the page says, with when it said it.
+        music.web_view.set_muted(true).unwrap();
         let started = std::time::Instant::now();
         let mut said: Vec<(f64, bool, bool, f64)> = Vec::new();
         let mut ready = false;
@@ -1106,7 +1079,6 @@ mod tests {
         if own.is_none() {
             let _ = std::fs::remove_dir_all(&user_data);
         }
-        // Where it paused, and every time said after it while playing: none behind it.
         let paused = said.iter().find(|(_, playing, ..)| !playing).expect("it paused").3;
         let after: Vec<f64> = said.iter().skip_while(|(_, playing, ..)| *playing).map(|said| said.3).collect();
         for position in &after {
@@ -1114,30 +1086,28 @@ mod tests {
         }
     }
 
-    /// Questions are held until answered, to be asked again of a page loaded anew; only the latest.
     #[test]
     fn holds_the_questions_not_answered_yet() {
-        let mut unanswered = Unanswered::default();
-        unanswered.asked(1, "one".into());
-        unanswered.asked(2, "two".into());
-        unanswered.answered(1);
-        assert_eq!(unanswered.all(), vec!["two".to_string()]);
+        let mut pending_questions = PendingQuestions::default();
+        pending_questions.record(1, "one".into());
+        pending_questions.record(2, "two".into());
+        pending_questions.resolve(1);
+        assert_eq!(pending_questions.snapshot(), vec!["two".to_string()]);
         for id in 3..60 {
-            unanswered.asked(id, id.to_string());
+            pending_questions.record(id, id.to_string());
         }
-        assert_eq!(unanswered.all().len(), Unanswered::MOST);
-        assert_eq!(unanswered.all().last().map(String::as_str), Some("59"));
-        assert_eq!(read_message(r#"{"ready":true}"#), Some(Message::Ready));
+        assert_eq!(pending_questions.snapshot().len(), PendingQuestions::CAP);
+        assert_eq!(pending_questions.snapshot().last().map(String::as_str), Some("59"));
+        assert_eq!(decode_page_event(r#"{"ready":true}"#), Some(PageEvent::Ready));
         assert_eq!(
-            read_message(
+            decode_page_event(
                 r#"{"timing":{"action":"next","queued":420,"sounding":1830,"full":true,"steps":"licence> 12, licence 5020, <b>https://x/?t=1</b>"}}"#
             ),
-            Some(Message::Timing(Timing {
+            Some(PageEvent::Timing(Timing {
                 action: "next",
                 queued: 420,
                 sounding: Some(1830),
                 full: true,
-                // Only a step's letters, digits and signs: no address, nothing else the page might say.
                 steps: "licence> 12, licence 5020, b>https:xt1b>".into(),
             }))
         );
@@ -1149,36 +1119,32 @@ mod tests {
 
     #[test]
     fn reads_apple_musics_page() {
-        assert_eq!(read_message(r#"{"signedOut":true}"#), Some(Message::SignedOut));
+        assert_eq!(decode_page_event(r#"{"signedOut":true}"#), Some(PageEvent::SignedOut));
         assert_eq!(
-            read_message(r#"{"signedIn":true,"playing":false}"#),
-            Some(Message::State(State { signed_in: true, playing: false, avatar: None }))
+            decode_page_event(r#"{"signedIn":true,"playing":false}"#),
+            Some(PageEvent::State(State { signed_in: true, playing: false, avatar: None }))
         );
-        assert_eq!(read_message(r#"{"playback":null}"#), Some(Message::Playback(None)));
-        assert_eq!(read_message("not json"), None);
+        assert_eq!(decode_page_event(r#"{"playback":null}"#), Some(PageEvent::Playback(None)));
+        assert_eq!(decode_page_event("not json"), None);
     }
 
-    /// Only the fields the app shows pass: whatever else the page says (here, an account's storefront and
-    /// token) is dropped.
     #[test]
     fn passes_on_only_what_the_app_shows() {
         let page = r##"{"answer":4,"library":{"items":[{"id":"library-playlists:p.1","kind":"playlist","name":"Road",
             "by":"","image":null,"color":"#2c2c2e","storefront":"tr","owner":"someone"}],"songs":[]},
             "musicUserToken":"secret"}"##;
-        let Some(Message::Answer(answer)) = read_message(page) else { panic!("not an answer") };
+        let Some(PageEvent::Answer(answer)) = decode_page_event(page) else { panic!("not an answer") };
         assert_eq!(
             answer_message(&answer),
             r##"{"id":4,"library":{"items":[{"by":"","color":"#2c2c2e","explicit":false,"id":"library-playlists:p.1","image":null,"kind":"playlist","live":false,"name":"Road","note":"","wide":null}],"songs":[],"sort":null,"sorts":[]},"type":"appleMusicAnswer"}"##
         );
     }
 
-    /// The account's picture passes only from Apple's image hosts, and only signed in; nothing else of the
-    /// account does (here, a name).
     #[test]
     fn passes_on_only_the_accounts_picture() {
         let picture = "https://is1-ssl.mzstatic.com/image/thumb/a/160x160bb.jpg";
-        let Some(Message::State(state)) =
-            read_message(&format!(r#"{{"signedIn":true,"playing":false,"avatar":"{picture}","name":"Someone"}}"#))
+        let Some(PageEvent::State(state)) =
+            decode_page_event(&format!(r#"{{"signedIn":true,"playing":false,"avatar":"{picture}","name":"Someone"}}"#))
         else {
             panic!("not a state")
         };
@@ -1190,15 +1156,15 @@ mod tests {
             "https://is1-ssl.mzstatic.com.evil.example/a.jpg",
             "http://is1-ssl.mzstatic.com/a.jpg",
         ] {
-            let Some(Message::State(state)) =
-                read_message(&format!(r#"{{"signedIn":true,"playing":false,"avatar":"{elsewhere}"}}"#))
+            let Some(PageEvent::State(state)) =
+                decode_page_event(&format!(r#"{{"signedIn":true,"playing":false,"avatar":"{elsewhere}"}}"#))
             else {
                 panic!("not a state")
             };
             assert_eq!(state.avatar, None, "{elsewhere}");
         }
-        let Some(Message::State(state)) =
-            read_message(&format!(r#"{{"signedIn":false,"playing":false,"avatar":"{picture}"}}"#))
+        let Some(PageEvent::State(state)) =
+            decode_page_event(&format!(r#"{{"signedIn":false,"playing":false,"avatar":"{picture}"}}"#))
         else {
             panic!("not a state")
         };
@@ -1207,7 +1173,7 @@ mod tests {
 
     #[test]
     fn says_when_an_answer_doesnt_read() {
-        let Some(Message::Answer(answer)) = read_message(r#"{"answer":5,"new":{"sections":"not a list"}}"#) else {
+        let Some(PageEvent::Answer(answer)) = decode_page_event(r#"{"answer":5,"new":{"sections":"not a list"}}"#) else {
             panic!("not an answer")
         };
         assert_eq!(answer_message(&answer), r#"{"failed":true,"id":5,"type":"appleMusicAnswer"}"#);
@@ -1220,7 +1186,7 @@ mod tests {
             "number":1,"favorite":true},"context":{"id":"albums:499332675","name":"Ölürüm Sana","kind":"album"},"playing":true,
             "position":12.5,"duration":90,"preview":true,"shuffle":false,"repeat":"all","volume":0.5,"next":[],
             "storefront":"tr"}}"##;
-        let Some(Message::Playback(Some(playback))) = read_message(page) else { panic!("not a playback") };
+        let Some(PageEvent::Playback(Some(playback))) = decode_page_event(page) else { panic!("not a playback") };
         assert_eq!(playback.repeat, Repeat::All);
         assert!(playback.preview);
         let message = playback_message(Some(&playback));
@@ -1229,20 +1195,17 @@ mod tests {
         assert!(!message.contains("storefront"), "the account's storefront never passes: {message}");
     }
 
-    /// A song's words, asked of the hidden web player as the cab asks them: of the Library's songs (by their Apple
-    /// Music ones) and of Apple Music's (a search's). Muted; only whether they're synced and how many lines and
-    /// writers there are is printed (WESTPLAY_APPLE_MUSIC_PROFILE: a signed-in profile, the player's own).
     #[test]
     #[ignore = "asks music.apple.com"]
     fn answers_a_songs_words() {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // SAFETY: 在此測試自己的執行緒上初始化 COM 一次，先於任何使用。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data =
             std::path::PathBuf::from(std::env::var_os("WESTPLAY_APPLE_MUSIC_PROFILE").expect("a signed-in profile"));
         let stage = Stage::new(1280, 720).unwrap();
         let music = AppleMusic::start(&stage, 1280, 720, &user_data).unwrap();
-        music.view.set_muted(true).unwrap();
+        music.web_view.set_muted(true).unwrap();
         let ask = |id: u32, question: Question| -> Option<Box<Answer>> {
             music.command(&Command::Ask { id, question }).unwrap();
             let until = std::time::Instant::now() + std::time::Duration::from_secs(40);
@@ -1284,5 +1247,64 @@ mod tests {
         }
         assert!(with_words > 0, "none of {} songs had words", ids.len());
         music.close(&stage);
+    }
+
+    /// 邊界：歌詞識別碼與排序名稱的長度上限恰好通過、超出一格即剔除。
+    #[test]
+    fn sanitizes_at_the_length_boundaries() {
+        let lyric = |id: String| match (Question::Lyrics { id }).sanitized() {
+            Question::Lyrics { id } => id,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(lyric(format!("songs:{}", "1".repeat(20))), format!("songs:{}", "1".repeat(20)));
+        assert_eq!(lyric(format!("songs:{}", "1".repeat(21))), "");
+        assert_eq!(lyric("songs:".into()), "");
+        assert_eq!(lyric(format!("library-songs:{}", "a".repeat(64))), format!("library-songs:{}", "a".repeat(64)));
+        assert_eq!(lyric(format!("library-songs:{}", "a".repeat(65))), "");
+        let sort_of = |sort: String| match (Question::Library {
+            shelf: Shelf::Songs,
+            sort: Some(sort),
+            folder: None,
+            language: None,
+        })
+        .sanitized()
+        {
+            Question::Library { sort, .. } => sort,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(sort_of("a".repeat(40)), Some("a".repeat(40)));
+        assert_eq!(sort_of("a".repeat(41)), None);
+        assert_eq!(sort_of(String::new()), None);
+    }
+
+    /// 邊界：頭像主機編號可為多位數字，但不可缺數字；未運行時狀態訊息欄位為 null。
+    #[test]
+    fn guards_the_avatar_host_and_empty_state() {
+        assert!(on_apple_image_host("https://is12-ssl.mzstatic.com/a.jpg"));
+        assert!(!on_apple_image_host("https://is-ssl.mzstatic.com/a.jpg"));
+        assert!(!on_apple_image_host("https://is1-ssl.mzstatic.com"));
+        assert_eq!(
+            state_message(None, true),
+            r#"{"avatar":null,"playing":null,"signedIn":null,"signingIn":true,"type":"appleMusic"}"#
+        );
+        assert_eq!(playback_message(None), r#"{"playback":null,"type":"appleMusicPlayback"}"#);
+    }
+
+    /// 邊界：緩慢播放的記錄附上步驟，快速的則不附；同編號問題重送時取代舊內容。
+    #[test]
+    fn reports_slow_steps_and_replaces_pending_questions() {
+        let slow = Timing { action: "next", queued: 10, sounding: Some(3001), full: true, steps: "licence 9".into() };
+        assert_eq!(
+            slow.line(),
+            "[apple music] next, a full song: ready in 10 ms, sound in 3001 ms (steps: licence 9)"
+        );
+        let at_limit = Timing { sounding: Some(3000), ..slow.clone() };
+        assert_eq!(at_limit.line(), "[apple music] next, a full song: ready in 10 ms, sound in 3000 ms");
+        let mut pending = PendingQuestions::default();
+        pending.record(7, "old".into());
+        pending.record(7, "new".into());
+        assert_eq!(pending.snapshot(), vec!["new".to_string()]);
+        pending.resolve(7);
+        assert!(pending.snapshot().is_empty());
     }
 }
