@@ -4,7 +4,7 @@ import type { Language } from './layouts'
 import { initialKeyboard, type KeyboardState, press, withoutLastWord } from './editing'
 import type { Key, ReturnKind } from './layouts'
 
-/** The text field being typed into: how to read and change its text, and what its return key does. */
+/** 正在輸入的文字欄：如何讀寫其文字，以及其 Enter 鍵的作用。 */
 export interface Typing {
   id: string
   returnKind: ReturnKind
@@ -14,29 +14,30 @@ export interface Typing {
 }
 
 interface KeyboardStore {
-  /** The field the keyboard types into, `null` when the keyboard is away. */
+  /** 鍵盤正在輸入的欄；鍵盤收起時為 null。 */
   field: Typing | null
-  /** That field's selection: a number that changes with every selection (0: none), so the player's own
-   * keyboard types only into a field selected while the truck stood still (the game plugin decides). */
+  /** 該欄的選取編號：每次選取都變（0 表示無），令玩家自有鍵盤只輸入
+   * 車輛停定時選取的欄（由遊戲外掛決定）。 */
   selection: number
   keys: KeyboardState
-  /** The language the player switched the keyboard to (the globe key), for the rest of the session. */
+  /** 玩家以地球鍵切換到的語言，整個工作階段記住。 */
   chosen: Language | null
-  /** Whether the player's own keyboard types into the field (the host says). */
+  /** 玩家自有鍵盤是否正輸入該欄（主機告知）。 */
   physical: TypingState
-  /** The last character typed on the player's own keyboard, for its key to light up (a new `id` each). */
+  /** 玩家自有鍵盤最後打的字元，令其按鍵亮起（每次新 id）。 */
   flash: { char: string; id: number } | null
-  /** Starts typing into `field` (selecting it): the keyboard comes up, in `language` (the game's) unless
-   * the player switched it. */
+  /** 開始輸入 field（選取它）：鍵盤升起，用 language（遊戲語言），
+   * 除非玩家已切換過。 */
   attach(field: Typing, language: Language): void
-  /** Stops typing into the field `id`, if the keyboard types into it: the keyboard goes away. */
+  /** 停止輸入 id 欄（若鍵盤正輸入它）：鍵盤收起。 */
   detach(id: string): void
-  /** A key of the keyboard, pressed at `at` (ms). */
+  /** 按螢幕鍵盤一鍵（時間 at，毫秒）。 */
   press(key: Key, at?: number): void
-  /** What the player typed on their own keyboard. */
+  /** 玩家在自有鍵盤打的內容。 */
   typed(event: TypedEvent): void
 }
 
+// 選取編號計數：每次選取遞增，永不重用。
 let selections = 0
 
 export const useKeyboard = create<KeyboardStore>()((set, get) => ({
@@ -46,19 +47,22 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => ({
   chosen: null,
   physical: 'off',
   flash: null,
+
   attach: (field, language) => {
     const { field: current, chosen } = get()
-    // A newly selected field starts on the letters, in the player's language (or English, if they switched to
-    // it); one selected again keeps the keyboard as it was. Either way it's a new selection, which the
-    // player's own keyboard may type into.
+    // 新選取的欄由字母層開始，用玩家語言（或玩家切換到的英文）；
+    // 再次選取同一欄則保持鍵盤原狀。無論如何都是新選取，
+    // 玩家自有鍵盤可以輸入。
     const selection = ++selections
     const start = chosen === 'en' || chosen === language ? chosen : language
     if (current?.id === field.id) set({ field, selection })
     else set({ field, selection, keys: initialKeyboard(start, language) })
   },
+
   detach: (id) => {
     if (get().field?.id === id) set({ field: null, selection: 0 })
   },
+
   press: (key, at = performance.now()) => {
     const { field, keys } = get()
     if (!field) return
@@ -74,6 +78,7 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => ({
     if (outcome.text !== before) field.write(outcome.text)
     if (outcome.submit) field.submit()
   },
+
   typed: (event) => {
     const { field, flash } = get()
     if (!field) return
@@ -82,6 +87,7 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => ({
       set({ flash: { char: event.text.slice(-1), id: (flash?.id ?? 0) + 1 } })
       return
     }
+    // 功能鍵對應到螢幕鍵盤的同等按鍵（刪詞除外，直接改文字）。
     switch (event.key) {
       case 'backspace':
         get().press({ kind: 'delete' })

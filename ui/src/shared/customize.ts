@@ -1,9 +1,9 @@
 import type { AppIconRole } from './icons'
 
 /**
- * The player's own wallpapers and icon sets (the companion's Customize), as the app lists them
- * (`westplay_host::customize`). Their files' paths are relative to WestPlay's `customize` folder, served to
- * the cabin page at `https://westplay.customize/` and to the companion at its own address.
+ * 玩家自備的桌布與圖示集（同伴程式的自訂頁），即主機列出的清單
+ * （`westplay_host::customize`）。檔案路徑相對於自訂資料夾；
+ * 駕駛室頁面經 `https://westplay.customize/` 讀取，同伴程式經自家位址讀取。
  */
 export interface Customizations {
   wallpapers: CustomWallpaper[]
@@ -11,7 +11,7 @@ export interface Customizations {
 }
 
 export interface CustomWallpaper {
-  /** `custom:` and its file's name (a pair's: the name before `.dark`/`.light`). */
+  /** `custom:` 加檔案名稱（成對檔案取 `.dark`／`.light` 之前的名稱）。 */
   id: string
   name: string
   dark: string | null
@@ -20,22 +20,32 @@ export interface CustomWallpaper {
 
 export interface IconSet {
   name: string
-  /** The icons it has, by role, for a light screen and a dark one (the same file for both when it's one
-   * icon); a role (or a look) it leaves out keeps WestPlay's own icon. */
+  /**
+   * 此圖示集提供的圖示，按角色分，淺色與深色畫面各一份
+   * （只有一個檔案時兩者相同）；未提供的角色或外觀沿用內置圖示。
+   */
   icons: Partial<Record<AppIconRole, { light: string | null; dark: string | null }>>
 }
 
-/** Which of an icon's looks shows: as the screen is (`auto`), or always one. */
+/** 圖示採用哪種外觀：跟隨畫面（`auto`），或固定一種。 */
 export type IconStyle = 'auto' | 'light' | 'dark'
 
 export const NO_CUSTOMIZATIONS: Customizations = { wallpapers: [], iconSets: [] }
 
-/** Where the cabin page finds the player's files (the host maps the folder there). */
+/** 駕駛室頁面讀取玩家檔案的位址（主機把資料夾映射到此處）。 */
 export const CABIN_FILES = 'https://westplay.customize/'
-/** Where the companion finds them (the app's `westplay-customize` scheme, as WebView2 addresses it). */
+
+/** 同伴程式讀取玩家檔案的位址（`westplay-customize` 協定經 WebView2 的寫法）。 */
 export const COMPANION_FILES = 'http://westplay-customize.localhost/'
 
-/** A file's address at `base`: each part of its path encoded (names have spaces, brackets, any letters). */
+/**
+ * 檔案在 `base` 之下的完整位址：路徑逐段編碼，
+ * 因為檔案名稱可含空格、括號以至任何文字。
+ */
 export function fileUrl(base: string, path: string): string {
-  return base + path.split('/').map(encodeURIComponent).join('/')
+  const encoded: string[] = []
+  for (const segment of path.split('/')) {
+    encoded.push(encodeURIComponent(segment))
+  }
+  return base + encoded.join('/')
 }

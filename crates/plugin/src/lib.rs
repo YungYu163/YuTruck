@@ -1,8 +1,9 @@
-//! WestPlay SCS SDK plugin (`westplay.dll`).
+//! WestPlay SCS SDK 插件（`westplay.dll`）。
 //!
-//! Loaded by ETS2/ATS from `bin/win_x64/plugins`. The game calls `scs_telemetry_init` /
-//! `scs_telemetry_shutdown` on its main thread, possibly several times per process (`sdk reload`). Under
-//! TruckersMP its client loads it too, as one of its own plugins (`truckersmp_init`: `truckersmp`).
+//! 由 ETS2/ATS 從 `bin/win_x64/plugins` 載入。遊戲在其主執行緒呼叫
+//! `scs_telemetry_init` / `scs_telemetry_shutdown`，同一程序可能呼叫多次
+//! （`sdk reload`）。在 TruckersMP 之下，其客戶端亦會把它當作自己的
+//! 插件之一載入（`truckersmp_init`：`truckersmp`）。
 
 mod bridge;
 mod camera;
@@ -26,140 +27,160 @@ use std::sync::OnceLock;
 
 use scs::{SCS_LOG_TYPE_MESSAGE, SCS_RESULT_OK, SCS_RESULT_UNSUPPORTED, TelemetryInitParamsV100};
 
-/// The game's id, as the SDK gave it at the first load (`eut2`, `ats`): which game's mod and files are WestPlay's
-/// here.
-static GAME_ID: OnceLock<String> = OnceLock::new();
+/// 首次載入時 SDK 給的遊戲識別碼（`eut2`、`ats`）：
+/// 決定在此屬於 WestPlay 的是哪個遊戲的模組與檔案。
+static 遊戲識別碼: OnceLock<String> = OnceLock::new();
 
-/// The game's id ([`GAME_ID`]; empty before the plugin is loaded).
+/// 遊戲識別碼（[`遊戲識別碼`]；插件載入前為空字串）。
 pub fn game_id() -> &'static str {
-    GAME_ID.get().map_or("", String::as_str)
+    遊戲識別碼.get().map_or("", String::as_str)
 }
 
-/// Entry point called by the game when it activates the telemetry API. A panic on the way leaves the game as
-/// it was (no hooks) and declines.
+/// 遊戲啟用遙測介面時呼叫的進入點。途中若發生 panic，
+/// 遊戲保持原狀（不裝任何掛鉤）並回絕啟用。
 ///
-/// # Safety
-/// Called by the game with a valid `params` pointer for the negotiated `version`, on its main thread.
+/// # 安全前提
+/// 由遊戲在其主執行緒呼叫，`params` 為已協商 `version` 的有效指標。
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn scs_telemetry_init(version: u32, params: *const TelemetryInitParamsV100) -> i32 {
-    // SAFETY: as the game calls this (the contract above), so `init` is called.
-    let result = hooks::contained("scs_telemetry_init", None, || Some(unsafe { init(version, params) }));
-    result.unwrap_or_else(|| {
-        // SAFETY: on the game's main thread, no detour running: the hooks were made here, and never switched
-        // on if `init` didn't get that far.
+    // 安全前提：如遊戲呼叫本函數的方式（上述約定），故可呼叫初始化。
+    let 結果 = hooks::contained("scs_telemetry_init", None, || Some(unsafe { 初始化(version, params) }));
+    結果.unwrap_or_else(|| {
+        // 安全前提：在遊戲主執行緒、無轉接函數執行中：掛鉤在此建立，
+        // 若初始化未走到啟用那步，掛鉤從未開啟。
         unsafe { hooks::remove_all() };
         SCS_RESULT_UNSUPPORTED
     })
 }
 
-/// # Safety
-/// As [`scs_telemetry_init`].
-unsafe fn init(version: u32, params: *const TelemetryInitParamsV100) -> i32 {
-    // SAFETY: the game passes `params` for the negotiated `version` (checked first), on its main thread, its
-    // strings and log callback alive through the call (the SDK's contract); the plugin's own setup (its hooks,
-    // the camera's search) is meant for exactly this moment.
+/// # 安全前提
+/// 同 [`scs_telemetry_init`]。
+unsafe fn 初始化(version: u32, params: *const TelemetryInitParamsV100) -> i32 {
+    // 安全前提：遊戲傳入已協商 `version` 的 `params`（先檢查版本），
+    // 在其主執行緒呼叫，其字串與日誌回呼在呼叫期間存活（SDK 約定）；
+    // 插件自身的設定（掛鉤、鏡頭搜尋）正是為這一刻而設。
     unsafe {
         if version != scs::SCS_TELEMETRY_VERSION_1_01 && version != scs::SCS_TELEMETRY_VERSION_1_00 {
             return SCS_RESULT_UNSUPPORTED;
         }
-        let Some(params) = params.as_ref() else {
+        let Some(參數) = params.as_ref() else {
             return SCS_RESULT_UNSUPPORTED;
         };
 
         log::init();
-        let game_name = cstr(params.common.game_name);
-        let game_id = cstr(params.common.game_id);
-        let _ = GAME_ID.set(game_id.clone());
-        let game_version = params.common.game_version;
+        let 遊戲名稱 = 讀取C字串(參數.common.game_name);
+        let 遊戲編號 = 讀取C字串(參數.common.game_id);
+        let _ = 遊戲識別碼.set(遊戲編號.clone());
+        let 遊戲版本 = 參數.common.game_version;
         log!(
-            "westplay {} loaded: {game_name} ({game_id}), telemetry game version {}.{}, api {}.{}",
+            "westplay {} loaded: {遊戲名稱} ({遊戲編號}), telemetry game version {}.{}, api {}.{}",
             env!("CARGO_PKG_VERSION"),
-            scs::major_version(game_version),
-            scs::minor_version(game_version),
+            scs::major_version(遊戲版本),
+            scs::minor_version(遊戲版本),
             scs::major_version(version),
             scs::minor_version(version),
         );
 
-        telemetry::register(params);
+        telemetry::register(參數);
         camera::locate();
-        // WestPlay's screen mod, before the game mounts the profile's mods.
-        mod_mount::mount(&game_id);
+        // WestPlay 的畫面模組，須在遊戲掛載設定檔模組之前就位。
+        mod_mount::mount(&遊戲編號);
 
-        // Screen interaction is optional: without it the screens still work, they just can't be used.
-        if let Err(e) = input::install() {
-            log!("input hook install failed: {e}");
-        }
-        if let Err(e) = keyboard::install() {
-            log!("keyboard hook install failed: {e}");
-        }
-        let status = match d3d::install().and_then(|()| hooks::enable_all()) {
-            Ok(()) => {
-                log!("hooks enabled");
-                d3d::note_present_code();
-                "hooks installed".to_string()
-            }
-            Err(e) => {
-                log!("hook install failed: {e}");
-                format!("hook install failed: {e}")
-            }
-        };
-
-        if let Some(game_log) = params.common.log
-            && let Ok(message) = CString::new(format!("[westplay] {status}; log: {}", log::log_dir().display()))
-        {
-            game_log(SCS_LOG_TYPE_MESSAGE, message.as_ptr());
-        }
-
+        let 狀態 = 安裝互動與掛鉤();
+        通知遊戲日誌(參數, &狀態);
         SCS_RESULT_OK
     }
 }
 
-/// Called by the game when it deactivates the telemetry API (also on `sdk unload`).
+/// 安裝畫面互動與顯示掛鉤，回傳要寫入遊戲日誌的狀態文字。
+/// 畫面互動屬可選功能：沒有它畫面仍可運作，只是不能操作。
 ///
-/// # Safety
-/// Called by the game on its main thread, after a successful `scs_telemetry_init`.
-#[unsafe(no_mangle)]
-pub unsafe extern "system" fn scs_telemetry_shutdown() {
-    // SAFETY: as the game calls this (the contract above), so `shutdown` is called.
-    hooks::contained("scs_telemetry_shutdown", (), || unsafe { shutdown() });
+/// # 安全前提
+/// 同 [`初始化`]：在遊戲主執行緒、初始化期間呼叫。
+unsafe fn 安裝互動與掛鉤() -> String {
+    // 安全前提：呼叫者保證在遊戲主執行緒、初始化期間呼叫（見上）。
+    unsafe {
+    if let Err(錯誤) = input::install() {
+        log!("input hook install failed: {錯誤}");
+    }
+    if let Err(錯誤) = keyboard::install() {
+        log!("keyboard hook install failed: {錯誤}");
+    }
+    match d3d::install().and_then(|()| hooks::enable_all()) {
+        Ok(()) => {
+            log!("hooks enabled");
+            d3d::note_present_code();
+            "hooks installed".to_string()
+        }
+        Err(錯誤) => {
+            log!("hook install failed: {錯誤}");
+            format!("hook install failed: {錯誤}")
+        }
+    }
+    }
 }
 
-/// # Safety
-/// As [`scs_telemetry_shutdown`].
-unsafe fn shutdown() {
-    // SAFETY: on the game's main thread, after a successful init; a detour still running on the render
-    // thread is given time to return below, before the plugin can be unloaded.
+/// 把安裝狀態寫入遊戲自己的日誌（遊戲有提供日誌回呼時）。
+///
+/// # 安全前提
+/// 同 [`初始化`]：參數與其日誌回呼在呼叫期間存活。
+unsafe fn 通知遊戲日誌(參數: &TelemetryInitParamsV100, 狀態: &str) {
+    // 安全前提：呼叫者保證參數與日誌回呼存活（見上）。
+    unsafe {
+        if let Some(遊戲日誌) = 參數.common.log
+            && let Ok(訊息) = CString::new(format!("[westplay] {狀態}; log: {}", log::log_dir().display()))
+        {
+            遊戲日誌(SCS_LOG_TYPE_MESSAGE, 訊息.as_ptr());
+        }
+    }
+}
+
+/// 遊戲停用遙測介面時呼叫（`sdk unload` 時亦然）。
+///
+/// # 安全前提
+/// 由遊戲在其主執行緒呼叫，且在 `scs_telemetry_init` 成功之後。
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn scs_telemetry_shutdown() {
+    // 安全前提：如遊戲呼叫本函數的方式（上述約定），故可呼叫關閉程序。
+    hooks::contained("scs_telemetry_shutdown", (), || unsafe { 關閉() });
+}
+
+/// # 安全前提
+/// 同 [`scs_telemetry_shutdown`]。
+unsafe fn 關閉() {
+    // 安全前提：在遊戲主執行緒、初始化成功之後；渲染執行緒上仍在執行的
+    // 轉接函數會在下方獲得時間返回，之後插件才可卸載。
     unsafe {
         hooks::remove_all();
         d3d::on_unload();
     }
     log!("hooks removed");
-    if let Some(bridge) = bridge::get() {
-        // Tell the app the game is gone.
-        bridge.plugin.pid.store(0, std::sync::atomic::Ordering::Release);
-        bridge.plugin.game.store(0, std::sync::atomic::Ordering::Release);
-        bridge.plugin.screen_frame.store(0, std::sync::atomic::Ordering::Release);
-        bridge.plugin.cab_frame.store(0, std::sync::atomic::Ordering::Release);
-        bridge.plugin.parking_frame.store(0, std::sync::atomic::Ordering::Release);
-        bridge.plugin.truck_supported.store(0, std::sync::atomic::Ordering::Release);
-        bridge.plugin.screen_layout.store(0, std::sync::atomic::Ordering::Release);
-        bridge.plugin.pointer.active.store(0, std::sync::atomic::Ordering::Release);
+    if let Some(橋接) = bridge::get() {
+        // 通知主程式遊戲已離開：逐項清零（次序與原行為相同）。
+        橋接.plugin.pid.store(0, std::sync::atomic::Ordering::Release);
+        橋接.plugin.game.store(0, std::sync::atomic::Ordering::Release);
+        橋接.plugin.screen_frame.store(0, std::sync::atomic::Ordering::Release);
+        橋接.plugin.cab_frame.store(0, std::sync::atomic::Ordering::Release);
+        橋接.plugin.parking_frame.store(0, std::sync::atomic::Ordering::Release);
+        橋接.plugin.truck_supported.store(0, std::sync::atomic::Ordering::Release);
+        橋接.plugin.screen_layout.store(0, std::sync::atomic::Ordering::Release);
+        橋接.plugin.pointer.active.store(0, std::sync::atomic::Ordering::Release);
     }
-    // Give any render-thread call that is still inside a detour time to return before the DLL can be unloaded.
+    // 給仍在轉接函數內的渲染執行緒呼叫時間返回，之後 DLL 才可卸載。
     std::thread::sleep(std::time::Duration::from_millis(100));
-    // The log's thread runs the plugin's code: stopped before the plugin can be unloaded.
+    // 日誌執行緒執行的是插件的程式碼：須在插件卸載前停止。
     log::shutdown();
     log!("shutdown");
 }
 
-/// A C string's text (empty for none).
+/// 讀取 C 字串的文字（空指標時為空字串）。
 ///
-/// # Safety
-/// `ptr` is null or a nul-terminated string alive through the call.
-unsafe fn cstr(ptr: *const std::ffi::c_char) -> String {
+/// # 安全前提
+/// `ptr` 為空指標，或指向呼叫期間存活的以空字元結尾字串。
+unsafe fn 讀取C字串(ptr: *const std::ffi::c_char) -> String {
     if ptr.is_null() {
         return String::new();
     }
-    // SAFETY: a nul-terminated string, alive through the call (the caller's contract).
+    // 安全前提：以空字元結尾的字串，呼叫期間存活（呼叫者的約定）。
     unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
 }

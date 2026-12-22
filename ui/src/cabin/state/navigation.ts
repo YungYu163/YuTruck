@@ -1,34 +1,40 @@
 import { APP_IDS, type AppId, isReleasedApp } from './apps'
 
-/** Where the cabin screen is. */
+// 駕駛室導航：畫面現在在哪裏、最近用過甚麼、以及主畫面鍵的去向。
+// 規則仿 CarPlay：由應用按主畫面鍵，回到打開它時的那個基地畫面；
+// 在兩個基地之間按，則互換。
+
+/** 畫面現在所在的位置。 */
 export type Route = { kind: 'home' } | { kind: 'dashboard' } | { kind: 'app'; app: AppId }
 
-/** The two screens apps are opened from. */
+/** 兩個可以打開應用的基地畫面。 */
 export type BaseScreen = 'home' | 'dashboard'
 
 export interface NavigationState {
   route: Route
-  /** The apps in the order last used, newest first; the sidebar shows each kind's last ([`sidebarApps`]). */
+  /** 應用按最近使用排序，最新在前；側欄每類取最近的一個（`sidebarApps`）。 */
   recents: AppId[]
-  /** Home or the Dashboard, whichever was shown last: where the Home button leaves an app for. */
+  /** 主畫面與儀表板之中最後顯示的那個：主畫面鍵離開應用時去那裏。 */
   base: BaseScreen
 }
 
 export type NavigationAction =
   | { type: 'openApp'; app: AppId }
-  /** The sidebar's Home button, which behaves like CarPlay's (see `navigate`). */
+  /** 側欄的主畫面鍵，行為仿 CarPlay（見 `navigate`）。 */
   | { type: 'pressHome' }
   | { type: 'showDashboard' }
-  /** Home itself (the onboarding's demo: cabin/demo.ts), wherever the screen is; nothing if it's there. */
+  /** 直接去主畫面本身（教學示範用），不論現在在哪裏。 */
   | { type: 'showHome' }
 
-/** The apps kept in the order last used: all of them, so each sidebar slot knows its last used app however
- * many others were opened since. */
+/**
+ * 最近使用保留全部應用：側欄每個位置都要知道自己那類最近用的是哪個，
+ * 不論其後開過多少其他應用。
+ */
 export const RECENTS_LIMIT = APP_IDS.length
 
 /**
- * The sidebar's slots: one app of each kind, the last used of it: Maps, a music app, Reefer, and the
- * fourth Settings. Each slot's apps, its first shown until another is used.
+ * 側欄位置：每類一個，顯示該類最近用的——地圖、一個音樂應用、冷藏，
+ * 第四個是設定。每格列出候選，第一個是未用過同類時的預設。
  */
 const SIDEBAR_SLOTS: readonly (readonly AppId[])[] = [
   ['maps'],
@@ -37,17 +43,30 @@ const SIDEBAR_SLOTS: readonly (readonly AppId[])[] = [
   ['settings'],
 ]
 
-/** At most this many: the fourth (Settings) only where the screen has room
- * (`ScreenProfile.recents`). */
+/** 側欄最多這麼多格；第四格（設定）只在畫面有空位時出現。 */
 export const SIDEBAR_SLOT_COUNT = SIDEBAR_SLOTS.length
 
-/** The sidebar's apps: each slot's last used (`recents`, newest first) or its first, at most `room`. */
-export function sidebarApps(recents: readonly AppId[], room: number, hidden: ReadonlySet<AppId> = new Set()): AppId[] {
+/** 一格現在顯示哪個：該類已推出、未被隱藏之中最近用的，沒有就用第一個。 */
+function slotApp(
+  slot: readonly AppId[],
+  recents: readonly AppId[],
+  hidden: ReadonlySet<AppId>,
+): AppId | null {
+  const available = slot.filter((app) => isReleasedApp(app) && !hidden.has(app))
+  if (available.length === 0) return null
+  return recents.find((app) => available.includes(app)) ?? available[0]
+}
+
+/** 側欄的應用：每格一個，最多 `room` 格。 */
+export function sidebarApps(
+  recents: readonly AppId[],
+  room: number,
+  hidden: ReadonlySet<AppId> = new Set(),
+): AppId[] {
   const apps: AppId[] = []
   for (const slot of SIDEBAR_SLOTS) {
-    const released = slot.filter((app) => isReleasedApp(app) && !hidden.has(app))
-    if (released.length === 0) continue
-    apps.push(recents.find((app) => released.includes(app)) ?? released[0])
+    const app = slotApp(slot, recents, hidden)
+    if (app !== null) apps.push(app)
   }
   return apps.slice(0, Math.min(room, SIDEBAR_SLOT_COUNT))
 }
@@ -58,42 +77,37 @@ export const INITIAL_NAVIGATION: NavigationState = {
   base: 'dashboard',
 }
 
-/**
- * Where the Home button goes, after CarPlay's: from an app back to Home or the Dashboard, whichever it was
- * opened from; between those two, to the other. Its icon shows this destination.
- */
+/** 主畫面鍵按下去會去哪裏；它的圖標顯示的正是這個目的地。 */
 export function homeButtonTarget(state: NavigationState): BaseScreen {
-  switch (state.route.kind) {
-    case 'app':
-      return state.base
-    case 'home':
-      return 'dashboard'
-    case 'dashboard':
-      return 'home'
-  }
+  if (state.route.kind === 'app') return state.base
+  return state.route.kind === 'home' ? 'dashboard' : 'home'
 }
 
-/** Navigation rules, after CarPlay. Opening an app moves it to the front of the recents. */
+/** 去某個基地畫面，並把它記成新的基地。 */
+function goToBase(state: NavigationState, base: BaseScreen): NavigationState {
+  return { ...state, route: { kind: base }, base }
+}
+
+/** 開啟應用：它同時跳到最近使用的最前。 */
+function openApp(state: NavigationState, app: AppId): NavigationState {
+  const recents = [app, ...state.recents.filter((recent) => recent !== app)]
+  return { ...state, route: { kind: 'app', app }, recents: recents.slice(0, RECENTS_LIMIT) }
+}
+
 export function navigate(state: NavigationState, action: NavigationAction): NavigationState {
   switch (action.type) {
     case 'openApp':
-      return {
-        ...state,
-        route: { kind: 'app', app: action.app },
-        recents: [action.app, ...state.recents.filter((app) => app !== action.app)].slice(0, RECENTS_LIMIT),
-      }
-    case 'pressHome': {
-      const target = homeButtonTarget(state)
-      return { ...state, route: { kind: target }, base: target }
-    }
+      return openApp(state, action.app)
+    case 'pressHome':
+      return goToBase(state, homeButtonTarget(state))
     case 'showDashboard':
-      return { ...state, route: { kind: 'dashboard' }, base: 'dashboard' }
+      return goToBase(state, 'dashboard')
     case 'showHome':
-      return { ...state, route: { kind: 'home' }, base: 'home' }
+      return goToBase(state, 'home')
   }
 }
 
-/** A stable string for a route, e.g. for React keys. */
+/** 路線的穩定字串，例如用作 React key。 */
 export function routeKey(route: Route): string {
   return route.kind === 'app' ? `app:${route.app}` : route.kind
 }

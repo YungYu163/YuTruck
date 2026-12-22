@@ -3,27 +3,31 @@
 <head>
 <meta charset="utf-8">
 <style>
+  /* 測試頁配色與版面：固定 1280x720，狀態列在上、卡片格在下。 */
   :root { --bg: #07090d; --card: #141821; --text: #f4f6fa; --dim: #8b93a3; --blue: #0a84ff; --green: #30d158; --red: #ff453a; }
   * { box-sizing: border-box; }
   html, body { margin: 0; width: 1280px; height: 720px; overflow: hidden; background: var(--bg); color: var(--text);
                font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; }
+
   .status { position: absolute; top: 0; left: 0; right: 0; height: 64px; display: flex; align-items: center;
             justify-content: space-between; padding: 0 36px; font-size: 30px; font-weight: 600; }
   .status .dot { display: inline-block; width: 14px; height: 14px; border-radius: 50%; background: var(--red); margin-right: 12px; }
   .status .dot.on { background: var(--green); }
   .status .conn { font-size: 22px; color: var(--dim); font-weight: 500; }
+
   .grid { position: absolute; top: 88px; left: 36px; right: 36px; bottom: 36px; display: grid;
           grid-template-columns: 1.3fr 1fr; grid-template-rows: 1fr 1fr; gap: 24px; }
   .card { background: var(--card); border-radius: 28px; padding: 28px 32px; position: relative; overflow: hidden; }
   .label { font-size: 22px; color: var(--dim); font-weight: 600; letter-spacing: .02em; }
   .big { font-size: 120px; font-weight: 700; line-height: 1.05; margin-top: 8px; }
   .unit { font-size: 34px; color: var(--dim); font-weight: 600; margin-left: 8px; }
+  .mid { font-size: 64px; font-weight: 700; margin-top: 12px; }
+
   .speed { grid-row: span 2; }
   .limit { position: absolute; right: 32px; bottom: 32px; width: 120px; height: 120px; border-radius: 50%;
            background: #fff; border: 12px solid var(--red); color: #000; font-size: 46px; font-weight: 800;
            display: flex; align-items: center; justify-content: center; }
   .limit.hidden { display: none; }
-  .mid { font-size: 64px; font-weight: 700; margin-top: 12px; }
   .bar { position: absolute; left: 0; bottom: 0; height: 6px; background: linear-gradient(90deg, var(--blue), #5e5ce6); }
 </style>
 </head>
@@ -51,43 +55,64 @@
     </div>
   </div>
 <script>
-  const $ = (id) => document.getElementById(id);
-  const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  let last = 0;
+  // 內建測試頁：顯示遙測是否到達、幀是否持續送出。
+  const 元素 = (id) => document.getElementById(id);
+  const 星期 = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  const 補零 = (數值) => String(數值).padStart(2, '0');
+  let 上次遙測 = 0;
+
+  // 遊戲時間（分鐘）換成「星期 時:分」。
+  function 遊戲時鐘(遊戲時間) {
+    const 當日分鐘 = 遊戲時間 % 1440;
+    return `${星期[Math.floor(遊戲時間 / 1440) % 7]} ${補零(Math.floor(當日分鐘 / 60))}:${補零(當日分鐘 % 60)}`;
+  }
+
+  // 顯示檔位：前進檔為數字、倒檔加 R、空檔為 N。
+  function 檔位文字(顯示檔位) {
+    if (顯示檔位 > 0) return 顯示檔位;
+    if (顯示檔位 < 0) return 'R' + -顯示檔位;
+    return 'N';
+  }
+
+  // 導航摘要：有路線時顯示距離與時間，否則顯示無路線。
+  function 導航文字(遙測) {
+    if (遙測.navigationDistance <= 0) return 'No route';
+    return `${(遙測.navigationDistance / 1000).toFixed(1)} km · ${Math.round(遙測.navigationTime / 60)} min`;
+  }
+
+  function 更新遙測(遙測) {
+    上次遙測 = performance.now();
+    元素('conn').textContent = 遙測.paused ? 'game paused' : 'live from ETS2';
+    元素('dot').classList.toggle('on', 遙測.electricEnabled);
+    元素('clock').textContent = 遊戲時鐘(遙測.gameTime);
+    元素('speed').textContent = Math.round(Math.abs(遙測.speed) * 3.6);
+    元素('gear').textContent = 檔位文字(遙測.displayedGear);
+    元素('rpm').textContent = Math.round(遙測.engineRpm);
+    const 限速 = Math.round(遙測.navigationSpeedLimit * 3.6);
+    元素('limit').textContent = 限速;
+    元素('limit').classList.toggle('hidden', 限速 <= 0);
+    元素('nav').textContent = 導航文字(遙測);
+  }
 
   window.chrome.webview.addEventListener('message', (event) => {
     if (event.data.type !== 'telemetry') return;
-    const t = event.data.data;
-    last = performance.now();
-    $('conn').textContent = t.paused ? 'game paused' : 'live from ETS2';
-    $('dot').classList.toggle('on', t.electricEnabled);
-    const minutes = t.gameTime % 1440;
-    $('clock').textContent = `${days[Math.floor(t.gameTime / 1440) % 7]} ${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
-    $('speed').textContent = Math.round(Math.abs(t.speed) * 3.6);
-    $('gear').textContent = t.displayedGear > 0 ? t.displayedGear : t.displayedGear < 0 ? 'R' + -t.displayedGear : 'N';
-    $('rpm').textContent = Math.round(t.engineRpm);
-    const limit = Math.round(t.navigationSpeedLimit * 3.6);
-    $('limit').textContent = limit;
-    $('limit').classList.toggle('hidden', limit <= 0);
-    $('nav').textContent = t.navigationDistance > 0
-      ? `${(t.navigationDistance / 1000).toFixed(1)} km · ${Math.round(t.navigationTime / 60)} min`
-      : 'No route';
+    更新遙測(event.data.data);
   });
 
-  // Animation proves frames are live; the fps counter measures the page's own frame rate.
-  let frames = 0, windowStart = performance.now();
-  function tick(now) {
-    frames++;
-    if (now - windowStart >= 1000) {
-      $('fps').textContent = frames;
-      frames = 0;
-      windowStart = now;
+  // 動畫證明幀持續送出；fps 計數器量測頁面自身的幀率。
+  let 幀數 = 0, 視窗起點 = performance.now();
+  function 每幀(現在) {
+    幀數++;
+    if (現在 - 視窗起點 >= 1000) {
+      元素('fps').textContent = 幀數;
+      幀數 = 0;
+      視窗起點 = 現在;
     }
-    $('bar').style.width = ((now / 20) % 100) + '%';
-    if (last && now - last > 3000) $('conn').textContent = 'waiting for game…';
-    requestAnimationFrame(tick);
+    元素('bar').style.width = ((現在 / 20) % 100) + '%';
+    if (上次遙測 && 現在 - 上次遙測 > 3000) 元素('conn').textContent = 'waiting for game…';
+    requestAnimationFrame(每幀);
   }
-  requestAnimationFrame(tick);
+  requestAnimationFrame(每幀);
 </script>
 </body>
 </html>

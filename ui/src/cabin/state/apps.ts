@@ -1,7 +1,7 @@
 import type { AppIconRole } from '../../shared/icons'
 
-/** Every app YestPlay knows, in Home grid order. Phone, Messages, Calendar, Weather, Player and Safari were
- * removed (owner 2026-12-21): the cab keeps what driving uses. */
+// 駕駛室應用清單：次序即主畫面格子的次序。電話、訊息、日曆、天氣、
+// 播放器與 Safari 已於 2026-12-21 移除，車機只留行車真正用得上的。
 export const APP_IDS = [
   'maps',
   'music',
@@ -15,29 +15,35 @@ export const APP_IDS = [
 
 export type AppId = (typeof APP_IDS)[number]
 
-/** An app: its id and icon (its name is in the cabin's language: state/text.ts). */
+/** 一個應用的登記資料；顯示名稱不在這裏，隨駕駛室語言走（state/text.ts）。 */
 export interface AppDefinition {
   id: AppId
   icon: AppIconRole
 }
 
+function define(id: AppId): AppDefinition {
+  return { id, icon: id }
+}
+
 export const APPS: Record<AppId, AppDefinition> = {
-  maps: { id: 'maps', icon: 'maps' },
-  music: { id: 'music', icon: 'music' },
-  spotify: { id: 'spotify', icon: 'spotify' },
-  youtube: { id: 'youtube', icon: 'youtube' },
-  youtubeMusic: { id: 'youtubeMusic', icon: 'youtubeMusic' },
-  podcasts: { id: 'podcasts', icon: 'podcasts' },
-  reefer: { id: 'reefer', icon: 'reefer' },
-  settings: { id: 'settings', icon: 'settings' },
+  maps: define('maps'),
+  music: define('music'),
+  spotify: define('spotify'),
+  youtube: define('youtube'),
+  youtubeMusic: define('youtubeMusic'),
+  podcasts: define('podcasts'),
+  reefer: define('reefer'),
+  settings: define('settings'),
 }
 
 export function isAppId(value: unknown): value is AppId {
   return typeof value === 'string' && (APP_IDS as readonly string[]).includes(value)
 }
 
-/** Not in this release: Podcasts. Its id stays (its icon, players' icon sets), but it's not on Home, and a saved
- * screen or recent can't open it. */
+/**
+ * 尚未推出的應用：Podcasts。id 保留（圖標與玩家的圖標包仍認得它），
+ * 但不上主畫面，舊存檔的畫面或最近使用也不能把它打開。
+ */
 const NEXT_RELEASE: ReadonlySet<AppId> = new Set<AppId>(['podcasts'])
 
 export const RELEASED_APP_IDS: readonly AppId[] = APP_IDS.filter((id) => !NEXT_RELEASE.has(id))

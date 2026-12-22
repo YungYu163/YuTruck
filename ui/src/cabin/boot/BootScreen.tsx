@@ -6,10 +6,10 @@ import { logoBrands } from './brand'
 import './boot.css'
 
 /**
- * Full-screen boot visuals for the power phases before `on` (see state/power.ts):
- * - `splash`: the truck's own boot screen, its brand logo on black.
- * - `connecting`: the YestPlay intro: the Y mark appears, then "YestPlay" unrolls out of it to the right.
- * - `off`: black (the game hides the screen anyway while the electrics are off).
+ * 電源進入 `on` 之前的全屏開機畫面（見 state/power.ts）：
+ * - `splash`：貨車自身的開機畫面，黑底品牌標誌。
+ * - `connecting`：YestPlay 介紹動畫，Y 標記先出現，然後「YestPlay」由它向右展開。
+ * - `off`：全黑（電器關閉時遊戲本來也會隱藏畫面）。
  */
 export function BootScreen({ phase }: { phase: Exclude<PowerPhase, 'on'> }) {
   return (
@@ -20,49 +20,57 @@ export function BootScreen({ phase }: { phase: Exclude<PowerPhase, 'on'> }) {
   )
 }
 
-interface LogoSource {
+interface LogoCandidate {
   src: string
-  /** Shown in its own colours; otherwise drawn as a white silhouette, like most truck boot screens. */
+  /** 以原有顏色顯示；否則繪成白色剪影，如大多數貨車開機畫面。 */
   color: boolean
 }
 
 /**
- * Files tried in order for a truck's logo, named by brand id (its own, then the game's brand a modded truck
- * is a version of: `logoBrands`): `scania.color.png` keeps its colours (for logos whose detail is colour,
- * like Scania's griffin); `daf.svg` or `daf.png` is drawn white.
+ * 每個品牌 id 依序嘗試的標誌檔案：`scania.color.png` 保留原色（細節靠顏色呈現的
+ * 標誌，如 Scania 的獅鷲）；`daf.svg` 或 `daf.png` 則繪成白色。後綴與是否原色成對。
  */
-function logoSources(brandId: string, brand: string): LogoSource[] {
-  return logoBrands(brandId, brand).flatMap((id) => [
-    { src: `/brand-logos/${id}.color.svg`, color: true },
-    { src: `/brand-logos/${id}.color.png`, color: true },
-    { src: `/brand-logos/${id}.svg`, color: false },
-    { src: `/brand-logos/${id}.png`, color: false },
-  ])
+const LOGO_VARIANTS: ReadonlyArray<{ suffix: string; color: boolean }> = [
+  { suffix: '.color.svg', color: true },
+  { suffix: '.color.png', color: true },
+  { suffix: '.svg', color: false },
+  { suffix: '.png', color: false },
+]
+
+/**
+ * 依序嘗試的貨車標誌檔案，以品牌 id 命名（先是車輛自身的品牌，再是改裝車輛所屬的
+ * 遊戲內建品牌，見 `logoBrands`）。
+ */
+function logoCandidates(brandId: string, brand: string): LogoCandidate[] {
+  return logoBrands(brandId, brand).flatMap((id) =>
+    LOGO_VARIANTS.map(({ suffix, color }) => ({ src: `/brand-logos/${id}${suffix}`, color })),
+  )
 }
 
 /**
- * The truck brand's logo. Logos are their makers' trademarks, so they live outside the repository
- * (`public/brand-logos`, git-ignored); when a brand has none, its name is shown as a wordmark instead.
+ * 貨車品牌的標誌。標誌屬各廠商商標，故放在倉庫之外（`public/brand-logos`，已列入
+ * git 忽略）；某品牌沒有標誌檔時，改以品牌名稱字標顯示。
  */
 function BrandSplash() {
   const truck = useLive((state) => state.truck)
   const [attempt, setAttempt] = useState(0)
-  // For the host's startup log: the moment the logo is on the page.
+  // 供主機啟動記錄：標誌出現在頁面上的時刻。
   useEffect(() => {
     if (truck) postToHost({ type: 'startup', stage: 'truck logo shown' })
   }, [truck])
   if (!truck) return null
 
-  const sources = logoSources(truck.brandId, truck.brand)
+  const candidates = logoCandidates(truck.brandId, truck.brand)
+  const current = attempt < candidates.length ? candidates[attempt] : null
   return (
     <div className="boot-brand">
-      {attempt < sources.length ? (
+      {current ? (
         <img
-          key={sources[attempt].src}
-          className={sources[attempt].color ? 'boot-brand-logo color' : 'boot-brand-logo'}
-          src={sources[attempt].src}
+          key={current.src}
+          className={current.color ? 'boot-brand-logo color' : 'boot-brand-logo'}
+          src={current.src}
           alt=""
-          onError={() => setAttempt((current) => current + 1)}
+          onError={() => setAttempt((tried) => tried + 1)}
         />
       ) : (
         <span className="boot-brand-wordmark">{truck.brand}</span>
@@ -72,10 +80,9 @@ function BrandSplash() {
 }
 
 /**
- * The Y mark scales in at the centre, then glides left while "YestPlay" is revealed out of it to the
- * right, ending as a centred pair. The mark's starting offset is half the width the text adds, measured
- * before the first paint (and again once the web font has loaded), so the mark starts exactly at the
- * centre whatever the font renders.
+ * Y 標記在畫面中央縮放出現，然後向左滑動，同時「YestPlay」由它向右展開，最後兩者
+ * 居中成對。標記的起始偏移是文字所加寬度的一半，在首次繪製前量度（網頁字體載入後
+ * 再量一次），令標記不論字體如何渲染都準確由中央出發。
  */
 function YestPlayIntro() {
   const wordmark = useRef<HTMLSpanElement>(null)
@@ -89,7 +96,7 @@ function YestPlayIntro() {
       setShift((element.offsetWidth + gap) / 2)
     }
     measure()
-    // Measure again once the web font is in: a fallback font has a different width.
+    // 網頁字體到位後再量一次：後備字體的寬度不同。
     let active = true
     document.fonts.ready.then(() => active && measure())
     return () => {

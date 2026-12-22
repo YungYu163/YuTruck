@@ -1,9 +1,12 @@
-/** How far inside the frame's edge the cursor stays (page pixels): the game repeats the frame's outermost pixels
- * into a screen's rim (the Smart Dash's, `screen-rim` in shell.css: 2 px), and a cursor on them lit its margin
- * (owner 2026-11-03). */
+// 游標可顯示範圍的計算。
+//
+// 遊戲會把畫面最外圈像素延伸到螢幕邊框，游標若貼到最邊緣便會照亮
+// 那圈邊距，因此游標範圍一律向內收一點；圓角半徑亦同步縮減。
+
+/** 游標與畫面邊緣之間保留的距離（頁面像素）。 */
 export const CURSOR_INSET = 2
 
-/** A rectangle with round corners, in page pixels. */
+/** 帶圓角的矩形範圍，單位為頁面像素。 */
 export interface RoundedArea {
   left: number
   top: number
@@ -12,21 +15,36 @@ export interface RoundedArea {
   radius: number
 }
 
+interface FrameSize {
+  width: number
+  height: number
+}
+
+/** 交給車輛螢幕時採用的整個畫面範圍（方角，之後再統一內縮）。 */
+function wholeFrame(frame: FrameSize): RoundedArea {
+  return { left: 0, top: 0, right: frame.width, bottom: frame.height, radius: 0 }
+}
+
+/** 把範圍夾進畫面內縮後的邊界，圓角隨內縮量減少但不低於零。 */
+function insetWithin(edge: RoundedArea, frame: FrameSize): RoundedArea {
+  return {
+    left: Math.max(edge.left, CURSOR_INSET),
+    top: Math.max(edge.top, CURSOR_INSET),
+    right: Math.min(edge.right, frame.width - CURSOR_INSET),
+    bottom: Math.min(edge.bottom, frame.height - CURSOR_INSET),
+    radius: Math.max(0, edge.radius - CURSOR_INSET),
+  }
+}
+
 /**
- * Where the host's cursor may be seen (crates/host cursor.rs): `corners`, the CarPlay area's black corners'
- * rectangle and radius, a little inside the frame (`frame`, the page's size) and its corners as round less that;
- * the whole frame (square, that little inside) while the screen is handed to the truck (`handedOver`: WestPlay's
- * button is over the truck's screen). Owner 2026-11-03: the cursor goes under the black corners at all times.
+ * 游標可出現的範圍：
+ * 一般情況下以黑色圓角區域 `corners` 為準；畫面已交給車輛螢幕
+ * （`handedOver`）時改用整個畫面。兩者最後都向內收 `CURSOR_INSET`。
  */
 export function cursorArea(
   corners: RoundedArea,
   frame: { width: number; height: number },
   handedOver: boolean,
 ): RoundedArea {
-  const edge = handedOver ? { left: 0, top: 0, right: frame.width, bottom: frame.height, radius: 0 } : corners
-  const left = Math.max(edge.left, CURSOR_INSET)
-  const top = Math.max(edge.top, CURSOR_INSET)
-  const right = Math.min(edge.right, frame.width - CURSOR_INSET)
-  const bottom = Math.min(edge.bottom, frame.height - CURSOR_INSET)
-  return { left, top, right, bottom, radius: Math.max(0, edge.radius - CURSOR_INSET) }
+  return insetWithin(handedOver ? wholeFrame(frame) : corners, frame)
 }

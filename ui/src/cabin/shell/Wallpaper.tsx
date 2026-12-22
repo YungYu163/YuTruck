@@ -2,25 +2,24 @@ import { useEffect, useRef, useState } from 'react'
 import { useWallpapers } from '../state/looks'
 import { allWallpaperSources, prepareWallpaper } from '../wallpapers'
 
-/** Must match --motion-duration in shell.css: how long the outgoing wallpaper stays under the incoming one. */
+/** 須與 shell.css 的 --motion-duration 一致：舊桌布在新桌布之下保留多久。 */
 const TRANSITION_MS = 650
 
-interface Layer {
+interface WallpaperLayer {
   src: string
   key: number
 }
 
 /**
- * The wallpaper behind everything. A change of image crossfades: the incoming layer fades in on top of
- * the outgoing one, which is removed once the fade is over. Every wallpaper is prepared as a screen-sized
- * bitmap up front so the fade never stutters.
+ * 一切畫面背後的桌布。換圖時交叉淡化：新圖層在舊圖層之上淡入，淡化完成後移除舊
+ * 圖層。每張桌布都預先備妥為畫面大小的點陣圖，令淡化永不卡頓。
  */
 export function Wallpaper({ src }: { src: string }) {
-  const [layers, setLayers] = useState<Layer[]>([{ src, key: 0 }])
+  const [layers, setLayers] = useState<WallpaperLayer[]>([{ src, key: 0 }])
   const prepared = usePreparedWallpapers()
 
-  // A new image starts a crossfade. Adjusting state while rendering (instead of in an effect) is React's
-  // pattern for state that follows a prop: the new layer is there in the very first render with it.
+  // 新圖開始交叉淡化。在渲染期間調整狀態（而非在 effect 內）是 React 處理「狀態
+  // 跟隨 prop」的模式：新圖層在帶著新圖的首次渲染便已存在。
   const top = layers[layers.length - 1]
   if (top.src !== src) {
     setLayers([top, { src, key: top.key + 1 }])
@@ -41,8 +40,10 @@ export function Wallpaper({ src }: { src: string }) {
   )
 }
 
-/** Screen-sized bitmaps of every wallpaper image, by source; filled in as they become ready (each once, the
- * player's own too, as they're added). */
+/**
+ * 每張桌布圖片備妥的畫面大小點陣圖，以來源為鍵；備妥後逐一填入（每張只備一次，
+ * 玩家自訂的桌布加入時亦然）。
+ */
 function usePreparedWallpapers(): Record<string, string> {
   const wallpapers = useWallpapers()
   const [prepared, setPrepared] = useState<Record<string, string>>({})
@@ -53,9 +54,7 @@ function usePreparedWallpapers(): Record<string, string> {
   const key = sources.join('\n')
 
   useEffect(() => {
-    for (const source of sources) {
-      if (started.current.has(source)) continue
-      started.current.add(source)
+    const prepareOne = (source: string) => {
       prepareWallpaper(source, window.innerWidth, window.innerHeight)
         .then((url) => {
           urls.current.push(url)
@@ -63,7 +62,12 @@ function usePreparedWallpapers(): Record<string, string> {
         })
         .catch((error: unknown) => console.warn(`cannot prepare wallpaper ${source}`, error))
     }
-    // Keyed by the sources themselves: each is prepared once, whatever came before it.
+    for (const source of sources) {
+      if (started.current.has(source)) continue
+      started.current.add(source)
+      prepareOne(source)
+    }
+    // 以來源本身為鍵：每張只備一次，不受先前備過甚麼影響。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
   useEffect(() => {

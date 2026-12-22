@@ -1,5 +1,9 @@
-/* Boot sequence (BootScreen.tsx). Covers the whole screen, including the OEM strip. Durations below must
-   add up to SPLASH_MS (2400 ms) and CONNECTING_MS (2600 ms) in state/power.ts. */
+/* 開機序列（BootScreen.tsx）：覆蓋全屏（包括原車資訊條）。
+   兩段時長須與 state/power.ts 的 SPLASH_MS（2400 ms）與 CONNECTING_MS（2600 ms）對齊：
+   先品牌標誌淡入、停留、淡出，再 YestPlay 標誌引入。 */
+
+/* ===== 一、全屏覆蓋 ===== */
+
 .boot {
   position: absolute;
   inset: 0;
@@ -10,7 +14,7 @@
   color: #fff;
 }
 
-/* --- Brand splash: fades in, holds, fades out (2400 ms) ------------------------------------------- */
+/* ===== 二、品牌標誌階段 ===== */
 
 .boot-brand {
   display: grid;
@@ -18,16 +22,13 @@
   animation: brand 2400ms var(--motion-ease) both;
 }
 
-/* The logos and the wordmarks follow the Text Size, as the rest of the screen's text does (owner 2026-10-24). */
 .boot-brand-logo {
   width: calc(560px * var(--text-scale, 1));
   max-height: calc(260px * var(--text-scale, 1));
   object-fit: contain;
-  /* Truck boot screens show the logo white on black, whatever colour the logo file uses. */
   filter: brightness(0) invert(1);
 }
 
-/* Logos whose detail is colour (*.color.svg/png) keep it. */
 .boot-brand-logo.color {
   filter: none;
 }
@@ -38,27 +39,7 @@
   letter-spacing: 0.18em;
 }
 
-@keyframes brand {
-  0% {
-    opacity: 0;
-    transform: scale(0.96);
-  }
-  30%,
-  78% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(1);
-  }
-}
-
-/* --- YestPlay intro (2600 ms) ---------------------------------------------------------------------- */
-/*   0–500 ms    Y scales in at the centre
-     500–1200    Y glides left (by --mark-shift) while "YestPlay" is revealed out of it to the right
-     1200–2200   hold
-     2200–2600   the pair fades out; the CarPlay screen fades in after                                  */
+/* ===== 三、YestPlay 標誌引入 ===== */
 
 .boot-intro {
   display: flex;
@@ -69,7 +50,6 @@
 
 .boot-intro-mark {
   display: block;
-  /* In front of the wordmark, so the text appears to come out from behind the mark. */
   position: relative;
   z-index: 1;
   animation: mark-glide 700ms var(--motion-ease) 500ms both;
@@ -87,8 +67,27 @@
   font-size: calc(84px * var(--text-scale, 1));
   font-weight: 700;
   letter-spacing: -0.01em;
-  /* Sits behind the mark's starting position and wipes in from its left edge. */
   animation: wordmark-reveal 700ms var(--motion-ease) 500ms both;
+}
+
+/* ===== 四、動畫關鍵影格 ===== */
+
+@keyframes brand {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+
+  30%,
+  78% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
 }
 
 @keyframes mark-in {
@@ -102,6 +101,7 @@
   from {
     transform: translateX(var(--mark-shift));
   }
+
   to {
     transform: translateX(0);
   }
@@ -110,13 +110,14 @@
 @keyframes wordmark-reveal {
   from {
     clip-path: inset(0 100% 0 0);
-    transform: translateX(-40px);
     opacity: 0;
+    transform: translateX(-40px);
   }
+
   to {
     clip-path: inset(0 0 0 0);
-    transform: translateX(0);
     opacity: 1;
+    transform: translateX(0);
   }
 }
 

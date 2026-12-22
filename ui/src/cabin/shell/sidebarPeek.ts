@@ -1,6 +1,10 @@
+// 全螢幕播放時側邊欄的探出行為：
+// 指標移到畫面左緣中段時探出，停留在欄上或其旁時維持，
+// 移開或離開畫面後收回。判斷邏輯與 React 綁定分開，方便單獨驗證。
+
 import { type RefObject, useEffect, useState } from 'react'
 
-/** A box on the page, in page pixels (a `DOMRect`'s fields). */
+/** 頁面上的矩形範圍（頁面像素，欄位與 DOMRect 對應）。 */
 export interface Box {
   left: number
   top: number
@@ -8,19 +12,32 @@ export interface Box {
   height: number
 }
 
-/** How far in from the CarPlay area's left edge the pointer brings the sidebar out, as a share of its width. */
+/** 左緣觸發區的寬度，佔區域寬度的比例。 */
 export const EDGE_ZONE = 0.06
-/** The band of the edge that does it: the middle of its height (clear of the player's own corner buttons). */
+/** 觸發區的縱向範圍（高度比例）：取中段，避開播放器角落的按鈕。 */
 export const MIDDLE_FROM = 0.3
 export const MIDDLE_TO = 0.7
-/** Once out, it stays while the pointer is over it or this close beside it, page pixels. */
+/** 探出後，指標在此距離內（頁面像素）仍視為停留在欄旁。 */
 export const STAY_MARGIN = 48
 
+type Pointer = { x: number; y: number } | null
+
+/** 指標是否落在左緣中段的觸發區內。 */
+function inTriggerZone(relX: number, relY: number, area: Box): boolean {
+  return relX <= area.width * EDGE_ZONE && relY >= MIDDLE_FROM && relY <= MIDDLE_TO
+}
+
+/** 已探出時，指標是否仍在欄身或其旁的保留範圍內。 */
+function withinStayRange(peeking: boolean, pointerX: number, area: Box, sidebarRight: number): boolean {
+  const edge = Math.max(sidebarRight, area.left + area.width * EDGE_ZONE)
+  return peeking && pointerX <= edge + STAY_MARGIN
+}
+
 /**
- * Whether the sidebar is out over the full-screen player, as the pointer moves: brought out by pointing at
- * the left edge, near the middle; kept while the pointer is on it or just beside it; gone once the pointer
- * moves off to the right, or leaves the screen (`pointer` null: the player let go of the interaction key).
- * `sidebarRight` is where the sidebar ends while out.
+ * 側邊欄此刻應否探出：
+ * `pointer` 為 null（互動鍵已放開）或落在區域外時收回；
+ * 落在左緣中段時探出；其餘情況視乎先前狀態與保留範圍。
+ * `sidebarRight` 是探出時側邊欄的右緣位置。
  */
 export function sidebarPeeks(
   peeking: boolean,
@@ -29,16 +46,16 @@ export function sidebarPeeks(
   sidebarRight: number,
 ): boolean {
   if (!pointer) return false
-  const x = pointer.x - area.left
-  const y = (pointer.y - area.top) / area.height
-  if (x < 0 || y < 0 || y > 1) return false
-  if (x <= area.width * EDGE_ZONE && y >= MIDDLE_FROM && y <= MIDDLE_TO) return true
-  return peeking && pointer.x <= Math.max(sidebarRight, area.left + area.width * EDGE_ZONE) + STAY_MARGIN
+  const relX = pointer.x - area.left
+  const relY = (pointer.y - area.top) / area.height
+  if (relX < 0 || relY < 0 || relY > 1) return false
+  if (inTriggerZone(relX, relY, area)) return true
+  return withinStayRange(peeking, pointer.x, area, sidebarRight)
 }
 
 /**
- * The sidebar peeking out over the full-screen player (`watching`), from the pointer over `area` (the CarPlay
- * area, holding the `.sidebar`). Always `false` while not watching.
+ * 全螢幕播放（`watching`）時，依指標位置決定側邊欄是否探出；
+ * `area` 為包含 `.sidebar` 的區域。非播放狀態一律回傳 false。
  */
 export function useSidebarPeek(watching: boolean, area: RefObject<HTMLElement | null>): boolean {
   const [peeking, setPeeking] = useState(false)
@@ -46,7 +63,7 @@ export function useSidebarPeek(watching: boolean, area: RefObject<HTMLElement | 
   useEffect(() => {
     if (!watching) return
     let current = false
-    const update = (pointer: { x: number; y: number } | null) => {
+    const update = (pointer: Pointer) => {
       const element = area.current
       if (!element) return
       const sidebar = element.querySelector('.sidebar')
@@ -61,14 +78,14 @@ export function useSidebarPeek(watching: boolean, area: RefObject<HTMLElement | 
         setPeeking(next)
       }
     }
-    const move = (event: PointerEvent) => update({ x: event.clientX, y: event.clientY })
-    const leave = () => update(null)
-    window.addEventListener('pointermove', move)
-    document.documentElement.addEventListener('pointerleave', leave)
+    const onMove = (event: PointerEvent) => update({ x: event.clientX, y: event.clientY })
+    const onLeave = () => update(null)
+    window.addEventListener('pointermove', onMove)
+    document.documentElement.addEventListener('pointerleave', onLeave)
     return () => {
-      window.removeEventListener('pointermove', move)
-      document.documentElement.removeEventListener('pointerleave', leave)
-      // Back in the sidebar's place when the player closes: watching again starts with it aside.
+      window.removeEventListener('pointermove', onMove)
+      document.documentElement.removeEventListener('pointerleave', onLeave)
+      // 播放結束後回到收起狀態，下次播放由收起開始。
       setPeeking(false)
     }
   }, [watching, area])

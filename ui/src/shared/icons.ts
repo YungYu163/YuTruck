@@ -1,26 +1,36 @@
 /**
- * App icons by role. The UI only ever asks for a role (and a look, light or dark), so replacing the icon set
- * means changing this file.
+ * 按角色取應用圖示：介面只會指定角色與外觀（淺色／深色），
+ * 因此更換整套圖示只需改這一檔。
  *
- * WestPlay's own icons (public/icons/westplay), each in a light and a dark look: drawn in the logo's style, and
- * for the music services their companies' own marks, from their official files (on their own background in the
- * light look, on WestPlay's dark card in the dark look).
+ * 內置圖示放在 public/icons/westplay，每個角色各有淺、深兩款：
+ * 一般應用用標誌風格繪製，音樂服務用其公司的官方標誌
+ * （淺色款置於品牌底色、深色款置於深色卡片）。
  */
-export type AppIconRole = 'maps' | 'music' | 'spotify' | 'podcasts' | 'settings' | 'reefer' | 'youtube' | 'youtubeMusic'
+export type AppIconRole =
+  | 'maps'
+  | 'music'
+  | 'spotify'
+  | 'podcasts'
+  | 'settings'
+  | 'reefer'
+  | 'youtube'
+  | 'youtubeMusic'
 
-/** Each role's files' name. */
-const FILES: Record<AppIconRole, string> = {
-  maps: 'maps',
-  music: 'music',
-  spotify: 'spotify',
-  podcasts: 'podcasts',
-  settings: 'settings',
-  reefer: 'reefer',
-  youtube: 'youtube',
-  youtubeMusic: 'youtube-music',
-}
+/** 每個角色對應的檔案名稱（不含外觀後綴與副檔名）。 */
+const FILE_NAMES: ReadonlyArray<readonly [AppIconRole, string]> = [
+  ['maps', 'maps'],
+  ['music', 'music'],
+  ['spotify', 'spotify'],
+  ['podcasts', 'podcasts'],
+  ['settings', 'settings'],
+  ['reefer', 'reefer'],
+  ['youtube', 'youtube'],
+  ['youtubeMusic', 'youtube-music'],
+]
 
-/** WestPlay's own icon for `role`, for a light or a dark screen. */
+const FILES = Object.fromEntries(FILE_NAMES) as Record<AppIconRole, string>
+
+/** 內置圖示的路徑：`role` 在淺色或深色畫面所用的那一款。 */
 export function appIcon(role: AppIconRole, look: 'light' | 'dark' = 'light'): string {
   return `/icons/westplay/${FILES[role]}.${look}.svg`
 }

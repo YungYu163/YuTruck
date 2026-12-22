@@ -1,20 +1,26 @@
 import { routeKey } from './navigation'
 import { useCabin, useLive } from './store'
 
-/** A frame this long (ms) or longer counts as slow: the page waited (for the processor or the graphics card). */
+// 駕駛室頁面自己的幀時鐘，供主機的效能行使用：數動畫幀、其中遲到的
+// （頁面在等處理器或顯示卡）、以及每秒顯示的是哪個畫面；主機每寫一
+// 行效能記錄就取走一次（`westplayReport()`，取走後重新起數）。配合
+// Windows 擷取到的幀，可以分清畫面慢是頁面本身慢、還是擷取慢，
+// 以及是哪個畫面在慢。
+
+/** 幀間隔達這麼多毫秒或以上，算遲到：頁面等過處理器或顯示卡。 */
 const SLOW_MS = 50
 
-/** What the page says with each of the host's performance lines (`westplayReport()`). */
+/** 頁面隨主機每行效能記錄交出的數字（`westplayReport()`）。 */
 export interface FrameReport {
-  /** Its animation frames since the last line. */
+  /** 上一行以來的動畫幀數。 */
   frames: number
-  /** Of them, those that came [`SLOW_MS`] or more after the one before. */
+  /** 其中與上一幀相隔 `SLOW_MS` 或以上的。 */
   slow: number
-  /** The seconds each screen was shown (`maps`, `home`, `dashboard`, `off`, `truck`…). */
+  /** 每個畫面顯示了多少秒（`maps`、`home`、`dashboard`、`off`、`truck` 等）。 */
   screens: Record<string, number>
 }
 
-/** The screen the cab shows now, by name (an app by its own: `maps`). */
+/** 駕駛室現在顯示的畫面名稱（應用用自己的 id，例如 `maps`）。 */
 export function screenName(): string {
   const { power, truckScreen, navigation } = useCabin.getState()
   if (power.phase !== 'on') return 'off'
@@ -22,22 +28,15 @@ export function screenName(): string {
   return routeKey(navigation.route).replace(/^app:/, '')
 }
 
-/**
- * The cab page's own frame clock, for the host's performance line (crates/host performance.rs): its animation
- * frames counted while the game runs, those that came late (the page waiting for the processor or the graphics
- * card), and the screen shown each second; taken by the host with each line (`westplayReport()`, which starts the
- * counts again). Beside the frames Windows captured of the page, it says which is slow when the screen is: the page
- * itself, or Windows' capture of it (players' screens at a few frames a second, 2026-10-27); and which screen was
- * slow (a player's Maps, 2026-11-09).
- */
 export function meterFrames(): () => void {
   let frames = 0
   let slow = 0
   let screens: Record<string, number> = {}
-  // The loop counting now (each start is a new one; an older one stops at its next frame).
+  // 現在數幀的那一圈（每次啟動是新的一圈；舊圈在下一幀自行停下）。
   let loop = 0
   let running = false
   let shownEach: ReturnType<typeof setInterval> | undefined
+
   const follow = (on: boolean) => {
     if (on === running) return
     running = on
@@ -58,6 +57,7 @@ export function meterFrames(): () => void {
       screens[name] = (screens[name] ?? 0) + 1
     }, 1000)
   }
+
   const taker = window as { westplayReport?: () => FrameReport }
   taker.westplayReport = () => {
     const report = { frames, slow, screens }
@@ -66,6 +66,8 @@ export function meterFrames(): () => void {
     screens = {}
     return report
   }
+
+  // 只在遊戲運行（有遙測）時數幀。
   follow(useLive.getState().telemetry !== null)
   const stop = useLive.subscribe((live) => follow(live.telemetry !== null))
   return () => {

@@ -1,40 +1,48 @@
+// 游標下方明暗的判斷，用來決定游標要轉深色還是維持淺色。
+//
+// 圖片以其像素本身判斷，影片與地圖畫布無法由頁面讀取、視為無從判斷，
+// 其餘元素取第一個足夠不透明的背景色；全螢幕播放器一律當作深色。
+
 import { goesLight, luminance, pictureAt } from '../apps/music/contrast'
 
-/**
- * Whether the cursor is over something light, so it goes dark (as Apple Music's mini player does over light
- * covers): a picture by its own pixels where it points (a cover, the wallpaper), anything else by the first solid
- * background under it; YouTube's full-screen player as dark. A video elsewhere or the map (drawn where the page
- * can't read) says nothing: the cursor stays as it was.
- */
+/** 取出顏色字串尾端的透明度（0 至 1）；沒有寫明時回傳 null。 */
+function alphaOf(color: string): number | null {
+  const match = /^rgba?\([^)]*[,/]\s*([\d.]+)(%?)\s*\)$/i.exec(color.trim())
+  if (!match) return null
+  return Number(match[1]) / (match[2] ? 100 : 1)
+}
 
-/** A colour's luminance, if it's solid enough to be what's seen (more than half opaque). */
+/**
+ * 顏色的亮度，前提是它足夠不透明、確實是看得見的那一層
+ * （透明度須大於一半）；否則回傳 null。
+ */
 export function solidLuminance(color: string): number | null {
-  const alpha = /^rgba?\([^)]*[,/]\s*([\d.]+)(%?)\s*\)$/i.exec(color.trim())
-  if (alpha) {
-    const value = Number(alpha[1]) / (alpha[2] ? 100 : 1)
-    if (!(value > 0.5)) return null
-  }
+  const alpha = alphaOf(color)
+  if (alpha !== null && !(alpha > 0.5)) return null
   if (color === 'transparent') return null
   return luminance(color)
 }
 
-/** How light the page is at `x, y` (0 dark, 1 light); `null` if it can't be told there. */
+/** 單一元素在指定座標提供的亮度線索；undefined 表示繼續往下找。 */
+function clueFrom(element: Element, x: number, y: number): number | null | undefined {
+  if (element.closest('.yt-player')) return 0
+  if (element instanceof HTMLImageElement) return pictureAt(element, x, y)
+  if (element instanceof HTMLVideoElement || element instanceof HTMLCanvasElement) return null
+  const background = solidLuminance(getComputedStyle(element).backgroundColor)
+  return background !== null ? background : undefined
+}
+
+/** 座標處頁面的明暗（0 深、1 淺）；無從判斷時回傳 null。 */
 export function lightAt(x: number, y: number): number | null {
   for (const element of document.elementsFromPoint(x, y)) {
-    // YouTube's player, full screen: dark, as its own white controls take it to be, whatever the video. Its
-    // cover (the thumbnail dimmed on black, while a video loads) can't be read, and the cursor kept the
-    // dark it took from the light thumbnail that opened it.
-    if (element.closest('.yt-player')) return 0
-    if (element instanceof HTMLImageElement) return pictureAt(element, x, y)
-    if (element instanceof HTMLVideoElement || element instanceof HTMLCanvasElement) return null
-    const seen = solidLuminance(getComputedStyle(element).backgroundColor)
-    if (seen !== null) return seen
+    const clue = clueFrom(element, x, y)
+    if (clue !== undefined) return clue
   }
   return null
 }
 
-/** Points around the cursor's centre it's judged by (its ring's reach), page pixels. */
-const AROUND: [number, number][] = [
+/** 判斷時取樣的相對位置：中心加上下左右，距離約為游標圓環的 reach。 */
+const SAMPLE_OFFSETS: [number, number][] = [
   [0, 0],
   [-12, 0],
   [12, 0],
@@ -42,11 +50,15 @@ const AROUND: [number, number][] = [
   [0, 12],
 ]
 
-/** Whether to show the cursor dark at `x, y`, from how light it is around there and what showed (`null`:
- * nothing to tell by there, as it was). */
+/**
+ * 座標處是否應顯示深色游標：取周圍各點亮度的平均再交給門檻判斷，
+ * `wasLight` 為先前狀態；周圍完全無從判斷時回傳 null（維持原狀）。
+ */
 export function lightUnder(x: number, y: number, wasLight: boolean): boolean | null {
-  const seen = AROUND.map(([dx, dy]) => lightAt(x + dx, y + dy)).filter((each): each is number => each !== null)
-  if (seen.length === 0) return null
-  const average = seen.reduce((sum, each) => sum + each, 0) / seen.length
+  const readings = SAMPLE_OFFSETS.map(([dx, dy]) => lightAt(x + dx, y + dy)).filter(
+    (reading): reading is number => reading !== null,
+  )
+  if (readings.length === 0) return null
+  const average = readings.reduce((total, reading) => total + reading, 0) / readings.length
   return goesLight(average, wasLight)
 }

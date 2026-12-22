@@ -3,41 +3,46 @@ import { create } from 'zustand'
 import type { AppId } from './apps'
 import type { Route } from './navigation'
 
-/**
- * App launch and close animations, like iOS: an app grows out of the icon that opened it and shrinks back
- * into its Home icon when it closes. Built on the View Transitions API: the browser snapshots the screen
- * before and after a navigation and animates between them; elements that carry the same transition name in
- * both snapshots morph into each other (the icon into the app window, or back). The motion is in
- * shell/transitions.css.
- */
+// 應用開啟與關閉的動畫判定：應用由打開它的圖標長出來，關閉時縮回
+// 主畫面或側欄圖標。原本建基於 View Transitions：瀏覽器拍下導航前後
+// 兩張快照，帶相同轉場名的元素在兩張之間形變（圖標變應用視窗，或
+// 反過來），動態在 shell/transitions.css。
+// 注意：YestPlay v16 起快照會把駕駛室主區沖成白色（伴隨預覽正常、
+// 側欄與底部正常、游標消失），所以實際導航不再拍快照、直接執行，
+// 犧牲動畫換取看得見的畫面。下面的判定與狀態保留，令介面元件的
+// 寫法不用改，日後恢復動畫也不必重接。
 
-/** Where the player clicked to open an app. */
+/** 玩家在哪裏按下去打開應用。 */
 export type LaunchOrigin = 'home' | 'sidebar'
 
-/** An app window animating between an icon and its full size. */
+/** 一個正在圖標與全尺寸之間形變的應用視窗。 */
 export interface Launch {
   app: AppId
-  /** The icon it grows out of (`open`) or shrinks into (`close`). */
+  /** 它由哪個圖標長出來（`open`）或縮回哪個圖標（`close`）。 */
   origin: LaunchOrigin
   direction: 'open' | 'close'
 }
 
-/** What a navigation animates; `null` for a plain crossfade (Home and Dashboard, for one). */
+/**
+ * 這次導航要形變甚麼；`null` 表示普通交叉淡化（例如主畫面與儀表板互換）。
+ * 開啟：目標是應用、有點擊來源、且不是本來已開著的同一個應用。
+ * 關閉：由應用回到基地——回主畫面縮進主畫面圖標，回儀表板縮進側欄圖標。
+ */
 export function launchFor(before: Route, after: Route, origin: LaunchOrigin | null): Launch | null {
-  if (after.kind === 'app' && origin !== null && !(before.kind === 'app' && before.app === after.app)) {
-    return { app: after.app, origin, direction: 'open' }
+  if (after.kind === 'app') {
+    const alreadyThere = before.kind === 'app' && before.app === after.app
+    return origin !== null && !alreadyThere ? { app: after.app, origin, direction: 'open' } : null
   }
-  // Closing to Home, the app shrinks into its Home icon; to the Dashboard, into its sidebar icon.
-  if (before.kind === 'app' && after.kind !== 'app') {
+  if (before.kind === 'app') {
     return { app: before.app, origin: after.kind === 'home' ? 'home' : 'sidebar', direction: 'close' }
   }
   return null
 }
 
 /**
- * The kind of screen change, for its motion (`html[data-transition]` in shell/transitions.css): an app
- * opening or closing, or a crossfade. (Home and the Dashboard trade places without one: CabinApp's
- * `Screens`.)
+ * 畫面切換的種類，供其動態使用（shell/transitions.css 的
+ * `html[data-transition]`）：應用開啟、關閉，或交叉淡化。
+ * （主畫面與儀表板互換不經這裏，由 CabinApp 的 `Screens` 處理。）
  */
 export type TransitionKind = 'open' | 'close' | 'switch'
 
@@ -45,52 +50,53 @@ export function transitionKind(launch: Launch | null): TransitionKind {
   return launch?.direction ?? 'switch'
 }
 
-/** The transition name shared by the morphing icon and app window. */
+/** 形變中的圖標與應用視窗共用的轉場名。 */
 const APP_WINDOW = 'app-window'
 
-/** An element that can take part in a launch: an app's icon (on Home or in the sidebar), or its window. */
+/** 可以參與形變的元素：應用的圖標（主畫面或側欄），或它的視窗。 */
 export type LaunchRole = { kind: 'icon'; origin: LaunchOrigin } | { kind: 'window' }
 
 interface LaunchState {
   launch: Launch | null
-  /** Which snapshot is being prepared: before the navigation (`from`) or after it (`to`). */
+  /** 正在準備哪張快照：導航前（`from`）或導航後（`to`）。 */
   phase: 'from' | 'to'
 }
 
 const useLaunch = create<LaunchState>()(() => ({ launch: null, phase: 'from' }))
 
 /**
- * Whether this element is the morphing one in the snapshot being prepared. Opening, the icon is it before
- * the navigation and the window after; closing, the other way round. Only one element may carry a name in
- * each snapshot.
+ * 這個元素是否正在準備的那張快照裏的形變者。開啟時圖標在導航前、
+ * 視窗在導航後；關閉時相反。每張快照只容許一個元素帶轉場名。
  */
 export function carriesLaunch(state: LaunchState, app: AppId, role: LaunchRole): boolean {
   const { launch, phase } = state
   if (!launch || launch.app !== app) return false
   const iconPhase = launch.direction === 'open' ? 'from' : 'to'
-  if (role.kind === 'icon') return role.origin === launch.origin && phase === iconPhase
-  return phase !== iconPhase
+  const windowPhase = iconPhase === 'from' ? 'to' : 'from'
+  return role.kind === 'icon'
+    ? role.origin === launch.origin && phase === iconPhase
+    : phase === windowPhase
 }
 
-/** Whether this element is the morphing one in the snapshot being prepared (see `carriesLaunch`). */
+/** 這個元素是否正在準備的那張快照裏的形變者（見 `carriesLaunch`）。 */
 export function useCarriesLaunch(app: AppId, role: LaunchRole): boolean {
   return useLaunch((state) => carriesLaunch(state, app, role))
 }
 
-/** Style for an icon or app window: the shared transition name while it takes part in a launch. */
+/** 圖標或應用視窗的樣式：參與形變期間帶共用轉場名。 */
 export function useLaunchStyle(app: AppId, role: LaunchRole): CSSProperties | undefined {
   return useCarriesLaunch(app, role) ? LAUNCH_STYLE : undefined
 }
 
-/** What the morphing element wears. */
+/** 形變元素穿的樣式。 */
 export const LAUNCH_STYLE: CSSProperties = { viewTransitionName: APP_WINDOW }
 
+/** 正在播放的畫面切換；現行直接導航下恆為 `null`，保留給日後恢復動畫。 */
 let running: ViewTransition | null = null
 
 /**
- * Calls `next` once no screen change is animating any more: a running one is finished at once (it jumps to
- * its end), and `next` runs after its navigation has been applied, so it sees the current screen. Several
- * calls run in order.
+ * 等沒有畫面切換在播放才呼叫 `next`：播放中的立即跳到結尾，`next`
+ * 在其導航套用之後才跑，所以它看到的是目前畫面。多次呼叫按次序跑。
  */
 export function afterRunningTransition(next: () => void): void {
   if (!running) {
@@ -101,7 +107,7 @@ export function afterRunningTransition(next: () => void): void {
   running.updateCallbackDone.catch(() => {}).finally(next)
 }
 
-/** Calls `next` once the screen change animating now (if any) has finished, without hurrying it. */
+/** 等現在播放中的畫面切換（如有）自然播完才呼叫 `next`，不催促它。 */
 export function whenTransitionEnds(next: () => void): void {
   if (!running) {
     next()
@@ -111,25 +117,20 @@ export function whenTransitionEnds(next: () => void): void {
 }
 
 /**
- * Runs `update` (a navigation) as an animated transition. `update` must change the screen
- * synchronously. Without View Transitions support it just runs. Start it from `afterRunningTransition`, so
- * it begins from the current screen.
+ * 以動畫轉場執行 `update`（一次導航）；`update` 必須同步改變畫面。
+ * 現行不拍快照（見檔首）：清掉形變狀態後直接執行。應由
+ * `afterRunningTransition` 啟動，令它由目前畫面開始。
  */
 export function animateNavigation(launch: Launch | null, update: () => void): void {
-  // YestPlay v16: view-transition snapshots blew the cab main area out to white in the streamed
-  // frame (companion preview normal, sidebar/bottom normal, cursor hidden). Run navigations
-  // directly with no snapshot; animations are sacrificed for a visible screen.
   void launch
   useLaunch.setState({ launch: null, phase: 'from' })
   update()
 }
 
 /**
- * Runs `update` (a change of appearance) as one crossfade of the whole screen, the way iOS changes it: every
- * colour, the map and the wallpaper fade together, on Apple's curve (shell/transitions.css). A screen
- * change already animating keeps going, and the appearance just changes under it.
+ * 以整屏交叉淡化執行 `update`（外觀切換），如手機切換深淺色：所有
+ * 顏色、地圖與桌布一起淡。現行不拍快照，直接執行。
  */
 export function animateAppearance(update: () => void): void {
-  // YestPlay v16: no snapshot crossfade (see animateNavigation).
   update()
 }

@@ -25,48 +25,61 @@ import { useText } from './state/text'
 import { followTimeZone } from './state/timeZone'
 
 /**
- * Plain browser previews have no truck to power the screen; they show it as if the electrics were on.
- * `?power` simulates the real sequence there too (drive it with `useCabin.getState().powerEvent`).
+ * 純瀏覽器預覽沒有貨車為螢幕供電，畫面如電器已開啟般顯示；`?power` 則在預覽中
+ * 亦模擬真實電源程序（以 `useCabin.getState().powerEvent` 驅動）。
  */
 const FOLLOW_POWER = isInHost() || new URLSearchParams(location.search).has('power')
 
-/** The cab's music players. */
+/** 駕駛室的音樂播放器。 */
 const PLAYERS = [youtubePlayer, spotifyPlayer, appleMusicPlayer, youtubeMusicPlayer]
 
-/** The in-cabin screen: the shell around the screen for the current route, after the boot sequence. */
-export function CabinApp() {
-  const route = useCabin((state) => state.navigation.route)
-  const phase = useCabin((state) => state.power.phase)
+/**
+ * 駕駛室的背景服務，依開啟鏈的次序逐一啟動：先連接主機，再各播放器隨遊戲暫停、
+ * 同一時間只播一個、遊戲內按鍵、貨車所在時區、TruckersMP、幀率量度、導航記錄、
+ * 轉場點擊與拖曳捲動。每項各自一個 effect，卸載時各自清理。
+ */
+function useCabinServices() {
   useEffect(() => connectHost(), [])
-  // YouTube, Spotify, Apple Music and YouTube Music pause with the game (its menu, tabbing out) and play
-  // on after.
+  // YouTube、Spotify、Apple Music 與 YouTube Music 隨遊戲暫停（遊戲選單、切出
+  // 視窗），之後繼續播放。
   useEffect(() => pauseYouTubeWithGame(), [])
   useEffect(() => pauseSpotifyWithGame(), [])
   useEffect(() => pauseAppleMusicWithGame(), [])
   useEffect(() => pauseYouTubeMusicWithGame(), [])
-  // One of them at a time: the newest to start plays on, the others pause (apps/oneAtATime.ts).
+  // 同一時間只播一個：最新開始播放的繼續，其餘暫停（apps/oneAtATime.ts）。
   useEffect(() => oneAtATime(PLAYERS), [])
-  // The player's keybinds pressed in the game: the music's volume, or play/pause (apps/keybinds.ts).
+  // 玩家在遊戲中按下的自訂按鍵：音樂音量，或播放／暫停（apps/keybinds.ts）。
   useEffect(() => followKeybinds(), [])
-  // The clock where the truck is: its country's time zone, as the game's own clock (state/timeZone.ts).
+  // 貨車所在地的時鐘：其國家時區，與遊戲自身時鐘一致（state/timeZone.ts）。
   useEffect(() => followTimeZone(), [])
-  // TruckersMP: its other players, read while the game runs under it (the map's dots, a route's traffic).
+  // TruckersMP：遊戲在其下運行時讀取其他玩家（地圖上的點、路線的交通）。
   useEffect(() => followTruckersMp(), [])
-  // The page's own frames while the game runs, for the host's performance line (state/frameMeter.ts).
+  // 遊戲運行期間頁面自身的幀率，供主機效能記錄（state/frameMeter.ts）。
   useEffect(() => meterFrames(), [])
-  // The guidance shown, every 30 s with a route, for the host's log (maps/guidanceLog.ts).
+  // 有路線時每 30 秒把顯示中的導航指示記入主機記錄（maps/guidanceLog.ts）。
   useEffect(() => logGuidance(), [])
   useEffect(() => routeClicksDuringTransitions(), [])
-  // Lists follow a drag, as on a touch screen (the cab has a mouse).
+  // 清單可拖曳捲動，如觸控螢幕（駕駛室用的是滑鼠）。
   useEffect(() => installDragScroll(), [])
-  // The page's language, so text set in capitals follows its rules (Turkish: i to İ, not I).
+}
+
+/** 頁面語言，令全大寫文字跟隨其規則（土耳其語：i 變 İ 而非 I）。 */
+function useDocumentLanguage() {
   const { locale } = useText()
   useEffect(() => {
     document.documentElement.lang = locale
   }, [locale])
+}
+
+/** 駕駛室畫面：開機程序之後，目前路線的畫面置於外殼之內。 */
+export function CabinApp() {
+  const route = useCabin((state) => state.navigation.route)
+  const phase = useCabin((state) => state.power.phase)
+  useCabinServices()
+  useDocumentLanguage()
   usePowerClock()
   const entering = usePowerOnEntry(phase)
-  // For the host's startup log: when each boot screen comes up.
+  // 供主機啟動記錄：每個開機畫面出現的時刻。
   useEffect(() => postToHost({ type: 'startup', stage: `power ${phase}` }), [phase])
 
   const powered = !FOLLOW_POWER || phase === 'on'
@@ -77,20 +90,22 @@ export function CabinApp() {
       overlay={
         <>
           {FOLLOW_POWER && phase !== 'on' && <BootScreen phase={phase} />}
-          {/* In a plain browser the system cursor is there already. */}
+          {/* 純瀏覽器中本來已有系統游標。 */}
           {isInHost() && <Cursor />}
         </>
       }
     >
-      {/* The screen mounts when the power is on, and fades in after the boot. */}
+      {/* 畫面在電源開啟時掛載，並在開機後淡入。 */}
       {powered && <Screens route={route} />}
     </Shell>
   )
 }
 
-/** Acts on each keybind pressed in the game, for the cab's players, showing a volume it sets; the brightness keys
- * step the screen's brightness (as Settings' slider sets it), shown as the volume is. Returns the function that
- * stops it. */
+/**
+ * 處理玩家在遊戲中按下的每個自訂按鍵，作用於駕駛室播放器，並顯示它所設的音量；
+ * 亮度按鍵則逐格調整螢幕亮度（與設定中的滑桿相同），以音量的方式顯示。回傳
+ * 停止處理的函數。
+ */
 function followKeybinds(): () => void {
   const binds = keybinds(PLAYERS)
   const stop = useLive.subscribe((live, before) => {
@@ -112,13 +127,13 @@ function followKeybinds(): () => void {
   }
 }
 
-/** Must match --motion-duration in shell.css: how long the first screen takes to fade in. */
+/** 須與 shell.css 的 --motion-duration 一致：首個畫面淡入所需時間。 */
 const ENTRY_MS = 650
 
-/** True for the first moments after the power sequence ends, while the first screen fades in. */
+/** 電源程序結束後的最初時刻為真，期間首個畫面淡入。 */
 function usePowerOnEntry(phase: PowerPhase): boolean {
   const [entering, setEntering] = useState(false)
-  // Adjusting state during render: the phase is a prop-like value this state follows.
+  // 在渲染期間調整狀態：phase 是此狀態跟隨的 prop 類數值。
   const [lastPhase, setLastPhase] = useState(phase)
   if (phase !== lastPhase) {
     setLastPhase(phase)
@@ -132,9 +147,11 @@ function usePowerOnEntry(phase: PowerPhase): boolean {
   return entering
 }
 
-/** Advances timed power phases (splash, connecting) when their time is up. A timer may fire a little early
- * (browsers round its delay down to whole milliseconds), so its tick says the moment it was set for, at the
- * earliest: a tick that didn't advance the phase would leave it there, with no timer left to try again. */
+/**
+ * 有時限的電源階段（splash、connecting）到時推進。計時器可能稍早觸發（瀏覽器
+ * 把延遲向下取整至整毫秒），故其 tick 標示它所定的時刻為最早：若 tick 未能
+ * 推進階段，階段便會停在那裏，再沒有計時器重試。
+ */
 function usePowerClock() {
   const power = useCabin((state) => state.power)
   const powerEvent = useCabin((state) => state.powerEvent)
@@ -147,29 +164,32 @@ function usePowerClock() {
   }, [power, powerEvent])
 }
 
-/** Must match --switch-duration in shell/transitions.css. */
+/** 須與 shell/transitions.css 的 --switch-duration 一致。 */
 const SWITCH_MS = 420
 
+/** 正在離場的基礎畫面，及其去向。 */
+type LeavingScreen = { route: Route; to: 'home' | 'dashboard' }
+
 /**
- * The screen for the route. Home and the Dashboard trade places live: the old one stays a moment, moving
- * and fading out while the new one comes in (shell/transitions.css). Any other change swaps at once; app
- * launches are animated by View Transitions (state/launch.ts). A press during a switch starts the next one
- * from wherever things are.
+ * 路線對應的畫面。Home 與 Dashboard 即時互換位置：舊畫面多留一刻，移動並淡出，
+ * 新畫面同時進入（shell/transitions.css）。其他切換即時替換；應用開啟則由
+ * View Transitions 動畫處理（state/launch.ts）。切換期間再按，由當下位置開始
+ * 下一次切換。
  */
 function Screens({ route }: { route: Route }) {
   const [shown, setShown] = useState(route)
-  const [leaving, setLeaving] = useState<{ route: Route; to: 'home' | 'dashboard' } | null>(null)
+  const [leaving, setLeaving] = useState<LeavingScreen | null>(null)
 
-  // Adjusting state during render: the shown screen follows the route.
+  // 在渲染期間調整狀態：顯示中的畫面跟隨路線。
   if (routeKey(route) !== routeKey(shown)) {
     const betweenBases = shown.kind !== 'app' && route.kind !== 'app'
     setLeaving(betweenBases ? { route: shown, to: route.kind as 'home' | 'dashboard' } : null)
     setShown(route)
   }
 
-  // The switch ends when its animation does: it starts on the first frame after the change, which a busy
-  // page draws late (the Dashboard starting its map), so a timer from the change would cut it off before
-  // its end. The timer is there only for an animation that never runs.
+  // 切換在動畫結束時完結：動畫在切換後首幀才開始，忙碌的頁面遲繪該幀
+  // （Dashboard 啟動其地圖），由切換時刻起計的計時器會在動畫結束前把它截斷。
+  // 計時器只為動畫永不運行時而設。
   useEffect(() => {
     if (!leaving) return
     const timer = setTimeout(() => setLeaving(null), SWITCH_MS * 3)
@@ -187,7 +207,7 @@ function Screens({ route }: { route: Route }) {
       <div
         key={routeKey(shown)}
         className={leaving ? `screen-slot entering${switching}` : 'screen-slot'}
-        // Its own animation, not one of its icons' (theirs bubble up here too).
+        // 只認它自身的動畫，不是其圖標的（圖標的動畫亦會冒泡至此）。
         onAnimationEnd={(event) => {
           if (leaving && event.target === event.currentTarget) setLeaving(null)
         }}
@@ -198,14 +218,9 @@ function Screens({ route }: { route: Route }) {
   )
 }
 
-/** The screen of one route. */
+/** 一條路線的畫面。 */
 function RouteScreen({ route }: { route: Route }) {
-  switch (route.kind) {
-    case 'home':
-      return <Home />
-    case 'dashboard':
-      return <Dashboard />
-    case 'app':
-      return <AppScreen app={route.app} />
-  }
+  if (route.kind === 'home') return <Home />
+  if (route.kind === 'dashboard') return <Dashboard />
+  if (route.kind === 'app') return <AppScreen app={route.app} />
 }

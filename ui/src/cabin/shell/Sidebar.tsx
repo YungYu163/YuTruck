@@ -7,10 +7,55 @@ import { go, useCabin, useLive } from '../state/store'
 import { useText } from '../state/text'
 import { cabClock } from '../../shared/host'
 
+/** 可由玩家選擇顯示與否的音樂類應用；關閉顯示的不佔側欄位置。 */
+const TOGGLEABLE_MUSIC_APPS = ['music', 'spotify', 'youtube', 'youtubeMusic'] as const
+
+/** 側欄頂部的狀態列：遊戲時鐘與訊號。 */
+function StatusBlock({ timeLabel }: { timeLabel: string }) {
+  return (
+    <div className="status">
+      <div className="time">{timeLabel}</div>
+      {/* 電話遙控（規劃中）回報真實電話之前，先作佔位。 */}
+      <div className="signal">
+        <SignalBars /> 5G
+      </div>
+    </div>
+  )
+}
+
+/** 側欄底部的按鈕：返回貨車畫面（平板版除外）與 Home／Dashboard 切換。 */
+function SidebarActions({ tablet, homeTarget }: { tablet: boolean; homeTarget: 'home' | 'dashboard' }) {
+  return (
+    <div className="sidebar-actions">
+      {/* WestPlay 平板版不顯示：它不是任何貨車的畫面，沒有可交還的對象（車主 2026-11-11）。 */}
+      {!tablet && (
+        <button
+          type="button"
+          className="sidebar-button truck-button"
+          aria-label="Truck screen"
+          onClick={() => useCabin.getState().setTruckScreen(true)}
+        >
+          <TruckGlyph />
+        </button>
+      )}
+      {/* 圖標即去向：應用格（Home）或 Dashboard。 */}
+      <button
+        type="button"
+        className="sidebar-button home-button"
+        aria-label={homeTarget === 'home' ? 'Home' : 'Dashboard'}
+        onClick={() => go({ type: 'pressHome' })}
+      >
+        <GridGlyph shown={homeTarget === 'home'} />
+        <DashboardGlyph shown={homeTarget === 'dashboard'} />
+      </button>
+    </div>
+  )
+}
+
 /**
- * The CarPlay sidebar: clock and signal, an app of each kind (the last used maps app, music app...:
- * `sidebarApps`), and at the bottom the truck button (back to the truck's own screen, like CarPlay's car button)
- * and the Home button.
+ * CarPlay 側欄：時鐘與訊號、每類應用各一個（最近使用的地圖應用、音樂應用等，見
+ * `sidebarApps`），底部則是貨車按鈕（返回貨車自身畫面，如 CarPlay 的汽車按鈕）
+ * 與 Home 按鈕。
  */
 export function Sidebar() {
   const recents = useCabin((state) => state.navigation.recents)
@@ -18,58 +63,29 @@ export function Sidebar() {
   const homeTarget = useCabin((state) => homeButtonTarget(state.navigation))
   const gameTime = useLive((state) => (state.telemetry ? cabClock(state.telemetry, state.clockShift) : null))
   const appsShown = useLive((state) => state.appsShown)
-  const hidden = new Set<AppId>(
-    (['music', 'spotify', 'youtube', 'youtubeMusic'] as const).filter((app) => !appsShown[app]),
-  )
-  const apps = sidebarApps(recents, useScreenProfile().recents ?? 3, hidden)
+  const hidden = new Set<AppId>(TOGGLEABLE_MUSIC_APPS.filter((app) => !appsShown[app]))
+  const profile = useScreenProfile()
+  const apps = sidebarApps(recents, profile.recents ?? 3, hidden)
   const clock = useClockStyle(false)
   const tablet = useLive((state) => state.screenLayout === 'tablet')
 
   return (
-    // Its own transition name: it stays put while screens change (shell/transitions.css).
+    // 它有自己的轉場名稱：畫面切換時保持原位（shell/transitions.css）。
     <aside className="sidebar glass lg-system" style={{ viewTransitionName: 'sidebar' }}>
-      <div className="status">
-        <div className="time">{gameTime === null ? '--:--' : formatGameTime(gameTime, clock)}</div>
-        {/* Placeholder until the phone remote (planned) reports the real phone. */}
-        <div className="signal">
-          <SignalBars /> 5G
-        </div>
-      </div>
+      <StatusBlock timeLabel={gameTime === null ? '--:--' : formatGameTime(gameTime, clock)} />
       <nav className="recent" aria-label="Apps">
         {apps.map((app) => (
           <RecentApp key={app} app={app} current={route.kind === 'app' && route.app === app} />
         ))}
       </nav>
-      <div className="sidebar-actions">
-        {/* Not on WestPlay's tablet: it's no truck's screen, nothing to hand back to (owner 2026-11-11). */}
-        {!tablet && (
-          <button
-            type="button"
-            className="sidebar-button truck-button"
-            aria-label="Truck screen"
-            onClick={() => useCabin.getState().setTruckScreen(true)}
-          >
-            <TruckGlyph />
-          </button>
-        )}
-        {/* Its icon is where it goes: the app grid (Home) or the Dashboard. */}
-        <button
-          type="button"
-          className="sidebar-button home-button"
-          aria-label={homeTarget === 'home' ? 'Home' : 'Dashboard'}
-          onClick={() => go({ type: 'pressHome' })}
-        >
-          <GridGlyph shown={homeTarget === 'home'} />
-          <DashboardGlyph shown={homeTarget === 'dashboard'} />
-        </button>
-      </div>
+      <SidebarActions tablet={tablet} homeTarget={homeTarget} />
     </aside>
   )
 }
 
 /**
- * A sidebar app. Its icon has a transition name of its own, for the window growing out of it and shrinking back
- * into it. When it opens its app, the window grows out of a copy laid exactly over it for that moment.
+ * 側欄中的一個應用。其圖標有自己的轉場名稱，供視窗由它展開、再縮回它之中；
+ * 開啟應用時，視窗由一份正好疊在它之上的副本展開。
  */
 function RecentApp({ app, current }: { app: AppId; current: boolean }) {
   const launching = useCarriesLaunch(app, { kind: 'icon', origin: 'sidebar' })
@@ -88,12 +104,15 @@ function RecentApp({ app, current }: { app: AppId; current: boolean }) {
   )
 }
 
-/** Home: the app grid. */
+/** Home 圖標的九宮格座標（橫、直相同）。 */
+const GRID_POSITIONS = [4, 10.25, 16.5]
+
+/** Home：應用格。 */
 function GridGlyph({ shown }: { shown: boolean }) {
   return (
     <svg viewBox="0 0 24 24" width="34" height="34" className={shown ? 'shown' : undefined} aria-hidden>
-      {[4, 10.25, 16.5].flatMap((x) =>
-        [4, 10.25, 16.5].map((y) => (
+      {GRID_POSITIONS.flatMap((x) =>
+        GRID_POSITIONS.map((y) => (
           <rect key={`${x}-${y}`} x={x} y={y} width="3.5" height="3.5" rx="1" fill="currentColor" />
         )),
       )}
@@ -102,14 +121,13 @@ function GridGlyph({ shown }: { shown: boolean }) {
 }
 
 /**
- * The Dashboard: one rounded square, outlined, as CarPlay's (owner 2026-11-11, from their photo of it; it had been
- * one large tile and two small ones). As large as the app grid it trades places with (`GridGlyph`: 16 of its 24
- * units, at the same size, so it grows and shrinks with the sidebar as the grid does); drawn as in the photo, read
- * from its pixels, for its side of 45 there: the line 5 thick, the outside's corners rounded 10.5 and the inside's 5.5,
- * on the same centres.
+ * Dashboard：一個描邊圓角方框，如 CarPlay 的圖標（車主 2026-11-11，依其照片；
+ * 原本是一大兩小三塊）。大小與它互換位置的應用格相同（`GridGlyph`：24 單位中
+ * 佔 16，同尺寸，隨側欄一同放大縮小）；形狀按照片像素量度繪製——照片中邊長
+ * 45，線寬 5，外角圓角 10.5、內角 5.5，兩者同心。
  */
 function DashboardGlyph({ shown }: { shown: boolean }) {
-  // The photo's 45 pixels to the grid's 16 units.
+  // 照片的 45 像素對應格的 16 單位。
   const unit = 16 / 45
   const line = 5 * unit
   return (
@@ -128,7 +146,7 @@ function DashboardGlyph({ shown }: { shown: boolean }) {
   )
 }
 
-/** Back to the truck: the front of a truck cab (our own glyph, not CarPlay's car). */
+/** 返回貨車：貨車車頭正面（自家圖標，非 CarPlay 的汽車）。 */
 function TruckGlyph() {
   return (
     <svg
@@ -150,6 +168,7 @@ function TruckGlyph() {
   )
 }
 
+/** 訊號格：四條由矮至高的圓角棒。 */
 function SignalBars() {
   return (
     <svg viewBox="0 0 20 14" width="26" height="18" aria-hidden>

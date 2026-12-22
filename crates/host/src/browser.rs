@@ -1,19 +1,21 @@
-//! Web pages opened in the player's own browser, outside WestPlay.
+//! 在玩家自己的瀏覽器開啟網頁，離開 WestPlay 之外呈現。
 
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use windows::core::{HSTRING, PCWSTR, w};
 
-/// Opens `url` in the player's default browser. Only for addresses WestPlay itself names (each of the app's
-/// commands opens one fixed page), never one a page asks for.
+/// ShellExecute 的慣例：回傳值大於 32 才算成功，其餘皆為錯誤碼。
+const 成功門檻: usize = 32;
+
+/// 以玩家預設瀏覽器開啟 `url`。只用於 WestPlay 自己指定的固定地址
+/// （程式各指令各自開啟的固定頁面），絕不開啟頁面要求開啟的地址。
 pub fn open(url: &str) {
-    let address = HSTRING::from(url);
-    // SAFETY: the operation and the address are null-terminated wide strings that outlive the call; the
-    // parameters and the folder are null (none), and no window owns it.
-    let result = unsafe { ShellExecuteW(None, w!("open"), &address, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
-    // ShellExecute's convention: above 32 is success, the rest an error code.
-    let code = result.0 as usize;
-    if code <= 32 {
-        log!("[browser] {url} didn't open (ShellExecute {code})");
+    let 地址 = HSTRING::from(url);
+    // 安全前提：操作名稱與地址皆為以空字元結尾的寬字串，且存活至呼叫結束；
+    // 參數與資料夾傳空指標（表示無），亦無擁有者視窗。
+    let 結果 = unsafe { ShellExecuteW(None, w!("open"), &地址, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    let 錯誤碼 = 結果.0 as usize;
+    if 錯誤碼 <= 成功門檻 {
+        log!("[browser] {url} didn't open (ShellExecute {錯誤碼})");
     }
 }

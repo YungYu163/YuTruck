@@ -1,6 +1,6 @@
-//! Typing on the player's own keyboard (the bridge's `TypingBlock`): the page's field selection passed to the
-//! game plugin, and what the plugin's keys typed passed to the page, with Ctrl+V's paste filled in from the
-//! PC's clipboard (the plugin, in the game, doesn't read it).
+//! 玩家自己鍵盤的輸入（橋接區的 `TypingBlock`）：把頁面的欄位選取狀態
+//! 傳給遊戲插件，把插件按鍵打出的內容傳回頁面；Ctrl+V 的貼上內容
+//! 由電腦剪貼簿補上（插件在遊戲內不讀剪貼簿）。
 
 use westplay_shared::{TypedKey, TypingState};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL};
@@ -8,85 +8,112 @@ use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, Ope
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
-/// The most text a paste brings (the cabin's fields are a line long).
-const PASTE_MOST: usize = 500;
+/// 一次貼上最多帶入的文字量（駕駛室欄位只有一行長）。
+const 貼上上限: usize = 500;
 
-/// `{"type":"typed","events":[{"text":"ab"},{"key":"backspace"},...]}`: what the plugin's keys typed (`codes`,
-/// oldest first: characters run together, keys by name, a paste as the text `paste` gives), `None` for nothing.
-pub fn typed_message(codes: &[u32], paste: impl Fn() -> Option<String>) -> Option<String> {
-    let mut events: Vec<serde_json::Value> = Vec::new();
-    let mut text = String::new();
-    let flush = |text: &mut String, events: &mut Vec<serde_json::Value>| {
-        if !text.is_empty() {
-            events.push(serde_json::json!({ "text": std::mem::take(text) }));
-        }
-    };
-    for &code in codes {
-        if let Some(key) = TypedKey::from_code(code) {
-            flush(&mut text, &mut events);
-            match key {
-                TypedKey::Paste => {
-                    if let Some(pasted) = paste().map(|pasted| one_line(&pasted)).filter(|pasted| !pasted.is_empty()) {
-                        events.push(serde_json::json!({ "text": pasted }));
-                    }
-                }
-                TypedKey::Backspace => events.push(serde_json::json!({ "key": "backspace" })),
-                TypedKey::WordBackspace => events.push(serde_json::json!({ "key": "wordBackspace" })),
-                TypedKey::Enter => events.push(serde_json::json!({ "key": "enter" })),
-                TypedKey::Escape => events.push(serde_json::json!({ "key": "escape" })),
-            }
-        } else if let Some(character) = char::from_u32(code) {
-            text.push(character);
-        }
-    }
-    flush(&mut text, &mut events);
-    (!events.is_empty()).then(|| serde_json::json!({ "type": "typed", "events": events }).to_string())
+/// 累積中的輸入事件：連續字元先攢成一段文字，特殊鍵則各自成事件。
+#[derive(Default)]
+struct 事件收集 {
+    事件: Vec<serde_json::Value>,
+    文字: String,
 }
 
-/// `{"type":"typingState","state":"typing"}`: whether the player's keyboard types into the field selected
-/// (`off`: none selected; `paused`: selected, but the keys are the game's).
+impl 事件收集 {
+    /// 把攢著的文字收尾成一個文字事件（空文字不產生事件）。
+    fn 收尾文字(&mut self) {
+        if !self.文字.is_empty() {
+            self.事件.push(serde_json::json!({ "text": std::mem::take(&mut self.文字) }));
+        }
+    }
+
+    /// 加入一個具名按鍵事件；先收尾攢著的文字，保住先後次序。
+    fn 加入按鍵(&mut self, 名稱: &str) {
+        self.收尾文字();
+        self.事件.push(serde_json::json!({ "key": 名稱 }));
+    }
+}
+
+/// `{"type":"typed","events":[{"text":"ab"},{"key":"backspace"},...]}`：
+/// 插件按鍵打出的內容（`codes` 由舊到新：字元連成一段、按鍵以名稱表示、
+/// 貼上以 `paste` 給出的文字表示）；無內容時回傳 `None`。
+pub fn typed_message(codes: &[u32], paste: impl Fn() -> Option<String>) -> Option<String> {
+    let mut 收集 = 事件收集::default();
+    for &代碼 in codes {
+        match TypedKey::from_code(代碼) {
+            Some(TypedKey::Paste) => {
+                收集.收尾文字();
+                if let Some(貼上文字) = paste().map(|文字| 整理成一行(&文字)).filter(|文字| !文字.is_empty()) {
+                    收集.事件.push(serde_json::json!({ "text": 貼上文字 }));
+                }
+            }
+            Some(TypedKey::Backspace) => 收集.加入按鍵("backspace"),
+            Some(TypedKey::WordBackspace) => 收集.加入按鍵("wordBackspace"),
+            Some(TypedKey::Enter) => 收集.加入按鍵("enter"),
+            Some(TypedKey::Escape) => 收集.加入按鍵("escape"),
+            None => {
+                if let Some(字元) = char::from_u32(代碼) {
+                    收集.文字.push(字元);
+                }
+            }
+        }
+    }
+    收集.收尾文字();
+    (!收集.事件.is_empty()).then(|| serde_json::json!({ "type": "typed", "events": 收集.事件 }).to_string())
+}
+
+/// `{"type":"typingState","state":"typing"}`：玩家鍵盤是否輸入到選取的欄位
+/// （`off`：未選取；`paused`：已選取，但按鍵歸遊戲使用）。
 pub fn state_message(state: TypingState) -> String {
-    let state = match state {
+    let 狀態文字 = match state {
         TypingState::Off => "off",
         TypingState::Typing => "typing",
         TypingState::Paused => "paused",
     };
-    serde_json::json!({ "type": "typingState", "state": state }).to_string()
+    serde_json::json!({ "type": "typingState", "state": 狀態文字 }).to_string()
 }
 
-/// Pasted text as one line: line breaks and tabs as spaces, at most [`PASTE_MOST`] characters, no other
-/// control characters.
-fn one_line(text: &str) -> String {
-    let line: String = text
+/// 把貼上文字整理成一行：換行與定位字元改為空格、最多 [`貼上上限`] 字元、
+/// 去除其他控制字元，最後修剪首尾空白。
+fn 整理成一行(文字: &str) -> String {
+    let 一行: String = 文字
         .chars()
-        .map(|c| if c == '\r' || c == '\n' || c == '\t' { ' ' } else { c })
-        .filter(|c| !c.is_control())
-        .take(PASTE_MOST)
+        .map(|字元| if matches!(字元, '\r' | '\n' | '\t') { ' ' } else { 字元 })
+        .filter(|字元| !字元.is_control())
+        .take(貼上上限)
         .collect();
-    line.trim().to_owned()
+    一行.trim().to_owned()
 }
 
-/// The text on the PC's clipboard, if any.
+/// 電腦剪貼簿中的文字（如有）。
 pub fn clipboard_text() -> Option<String> {
-    // SAFETY: the clipboard is opened and closed on this thread around its data, which is read only while
-    // locked and only within the block's own size (its text ends at a nul, but another program's need not).
+    // 安全前提：剪貼簿在同一執行緒上開啟與關閉，資料只在鎖定期間讀取，
+    // 且只讀區塊自身大小之內（其文字以空字元結尾，但其他程式的未必）。
     unsafe {
         OpenClipboard(None).ok()?;
-        let text = (|| {
-            let HANDLE(data) = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
-            let memory = HGLOBAL(data);
-            let start = GlobalLock(memory) as *const u16;
-            if start.is_null() {
-                return None;
-            }
-            let units = GlobalSize(memory) / size_of::<u16>();
-            let length = (0..units).take_while(|&i| *start.add(i) != 0).count();
-            let text = String::from_utf16_lossy(std::slice::from_raw_parts(start, length));
-            let _ = GlobalUnlock(memory);
-            Some(text)
-        })();
+        let 文字 = 讀取剪貼簿文字();
         let _ = CloseClipboard();
-        text
+        文字
+    }
+}
+
+/// 讀取已開啟剪貼簿中的 Unicode 文字。
+///
+/// # 安全前提
+/// 呼叫者須已在本執行緒開啟剪貼簿，且在讀取期間保持開啟。
+unsafe fn 讀取剪貼簿文字() -> Option<String> {
+    // 安全前提：剪貼簿已開啟；資料只在鎖定期間、且只在區塊大小之內讀取。
+    unsafe {
+        let HANDLE(資料) = GetClipboardData(CF_UNICODETEXT.0 as u32).ok()?;
+        let 記憶體 = HGLOBAL(資料);
+        let 起點 = GlobalLock(記憶體) as *const u16;
+        if 起點.is_null() {
+            return None;
+        }
+        let 單位數 = GlobalSize(記憶體) / size_of::<u16>();
+        let 長度 = (0..單位數).take_while(|&索引| *起點.add(索引) != 0).count();
+        let 文字 = String::from_utf16_lossy(std::slice::from_raw_parts(起點, 長度));
+        let _ = GlobalUnlock(記憶體);
+        Some(文字)
     }
 }
 
@@ -94,36 +121,38 @@ pub fn clipboard_text() -> Option<String> {
 mod tests {
     use super::*;
 
-    fn codes(text: &str) -> Vec<u32> {
-        text.chars().map(u32::from).collect()
+    fn 代碼們(文字: &str) -> Vec<u32> {
+        文字.chars().map(u32::from).collect()
     }
 
     #[test]
-    fn passes_what_was_typed_to_the_page() {
-        let mut typed = codes("Kok");
-        typed.push(TypedKey::Backspace as u32);
-        typed.extend(codes("kola"));
-        typed.push(TypedKey::Enter as u32);
-        let message = typed_message(&typed, || None).unwrap();
+    fn 把打出的內容傳給頁面() {
+        let mut 輸入 = 代碼們("Kok");
+        輸入.push(TypedKey::Backspace as u32);
+        輸入.extend(代碼們("kola"));
+        輸入.push(TypedKey::Enter as u32);
+        let 訊息 = typed_message(&輸入, || None).unwrap();
         assert_eq!(
-            message,
+            訊息,
             r#"{"events":[{"text":"Kok"},{"key":"backspace"},{"text":"kola"},{"key":"enter"}],"type":"typed"}"#
         );
         assert_eq!(typed_message(&[], || None), None);
     }
 
     #[test]
-    fn pastes_the_clipboard_as_one_line() {
-        let paste = [TypedKey::Paste as u32];
-        let message = typed_message(&paste, || Some("  Never Gonna\r\nGive\tYou Up \n".into())).unwrap();
-        assert_eq!(message, r#"{"events":[{"text":"Never Gonna  Give You Up"}],"type":"typed"}"#);
-        // Nothing on the clipboard: nothing typed.
-        assert_eq!(typed_message(&paste, || None), None);
-        assert_eq!(one_line(&"x".repeat(900)).len(), PASTE_MOST);
+    fn 貼上剪貼簿時整理成一行() {
+        let 貼上 = [TypedKey::Paste as u32];
+        let 訊息 = typed_message(&貼上, || Some("  Never Gonna\r\nGive\tYou Up \n".into())).unwrap();
+        assert_eq!(訊息, r#"{"events":[{"text":"Never Gonna  Give You Up"}],"type":"typed"}"#);
+        // 剪貼簿無內容時不產生輸入。
+        assert_eq!(typed_message(&貼上, || None), None);
+        assert_eq!(整理成一行(&"x".repeat(900)).len(), 貼上上限);
     }
 
     #[test]
-    fn says_whether_the_keyboard_types() {
+    fn 說明鍵盤是否輸入中() {
         assert_eq!(state_message(TypingState::Paused), r#"{"state":"paused","type":"typingState"}"#);
+        assert_eq!(state_message(TypingState::Off), r#"{"state":"off","type":"typingState"}"#);
+        assert_eq!(state_message(TypingState::Typing), r#"{"state":"typing","type":"typingState"}"#);
     }
 }

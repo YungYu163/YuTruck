@@ -1,28 +1,57 @@
+// 挖洞遮罩：讓頁面下方播放的影片能從指定圓角矩形透出來，
+// 其餘位置維持顯示頁面本身（供影片類應用與外殼共用）。
+
 import type { Hole } from '../apps/youtube/youtube'
 
-/** A rounded rectangle as an image, for a CSS mask (its top corners rounded by `top` where that's given). */
-function shapeOf({ width, height, radius, top = radius }: Hole): string {
-  const [w, h] = [width, height]
-  const [t, b] = [Math.min(top, w / 2, h / 2), Math.min(radius, w / 2, h / 2)]
-  const path = `M${t} 0H${w - t}A${t} ${t} 0 0 1 ${w} ${t}V${h - b}A${b} ${b} 0 0 1 ${w - b} ${h}H${b}A${b} ${b} 0 0 1 0 ${h - b}V${t}A${t} ${t} 0 0 1 ${t} 0Z`
-  const shape = `<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'><path d='${path}'/></svg>`
-  return `url("data:image/svg+xml,${encodeURIComponent(shape)}")`
+/** 把半徑夾到不超過寬高一半，避免圓弧互相重疊。 */
+function cappedRadius(radius: number, width: number, height: number): number {
+  return Math.min(radius, width / 2, height / 2)
 }
 
-/**
- * A mask showing everything but `hole`, through which a video under the page shows (YouTube's and
- * YouTube Music's, Shell.tsx).
- */
-export function holeMask(hole: Hole): Record<string, string> {
-  const layers = [
-    { image: 'linear-gradient(#000 0 0)', at: null, op: 'exclude' },
-    { image: shapeOf(hole), at: hole, op: 'add' },
+/** 圓角矩形的 SVG 路徑；上方圓角可與下方不同。 */
+function roundedPath(width: number, height: number, topRadius: number, bottomRadius: number): string {
+  const t = cappedRadius(topRadius, width, height)
+  const b = cappedRadius(bottomRadius, width, height)
+  const w = width
+  const h = height
+  return (
+    `M${t} 0H${w - t}A${t} ${t} 0 0 1 ${w} ${t}` +
+    `V${h - b}A${b} ${b} 0 0 1 ${w - b} ${h}` +
+    `H${b}A${b} ${b} 0 0 1 0 ${h - b}` +
+    `V${t}A${t} ${t} 0 0 1 ${t} 0Z`
+  )
+}
+
+/** 把洞的形狀編成可作 CSS mask-image 的 data URI。 */
+function shapeImage({ width, height, radius, top = radius }: Hole): string {
+  const path = roundedPath(width, height, top, radius)
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='${width}' height='${height}'><path d='${path}'/></svg>`
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
+}
+
+interface MaskLayer {
+  image: string
+  at: Hole | null
+  composite: string
+}
+
+/** 兩層遮罩：全幅底層以 exclude 挖去洞形，洞形層本身以 add 補回。 */
+function maskLayers(hole: Hole): MaskLayer[] {
+  return [
+    { image: 'linear-gradient(#000 0 0)', at: null, composite: 'exclude' },
+    { image: shapeImage(hole), at: hole, composite: 'add' },
   ]
+}
+
+/** 產生顯示全部、唯獨挖空 `hole` 的 CSS mask 樣式物件。 */
+export function holeMask(hole: Hole): Record<string, string> {
+  const layers = maskLayers(hole)
+  const join = (pick: (layer: MaskLayer) => string) => layers.map(pick).join(', ')
   return {
-    maskImage: layers.map((layer) => layer.image).join(', '),
-    maskPosition: layers.map((layer) => (layer.at ? `${layer.at.x}px ${layer.at.y}px` : '0 0')).join(', '),
-    maskSize: layers.map((layer) => (layer.at ? `${layer.at.width}px ${layer.at.height}px` : '100% 100%')).join(', '),
-    maskRepeat: layers.map(() => 'no-repeat').join(', '),
-    maskComposite: layers.map((layer) => layer.op).join(', '),
+    maskImage: join((layer) => layer.image),
+    maskPosition: join((layer) => (layer.at ? `${layer.at.x}px ${layer.at.y}px` : '0 0')),
+    maskSize: join((layer) => (layer.at ? `${layer.at.width}px ${layer.at.height}px` : '100% 100%')),
+    maskRepeat: join(() => 'no-repeat'),
+    maskComposite: join((layer) => layer.composite),
   }
 }

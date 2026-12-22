@@ -1,25 +1,35 @@
 /**
- * What one of WestPlay's music players is playing (Apple Music, Spotify, YouTube Music), as Now Playing on the
- * Dashboard shows it, and its controls.
+ * 音樂播放器的現正播放狀態（Apple Music、Spotify、YouTube Music），
+ * 供儀表板的現正播放小工具顯示與控制。
  */
 
 export type MusicService = 'appleMusic' | 'spotify' | 'youTubeMusic'
 
 export interface MediaSource {
-  /** Which player it is (`westplay-apple-music`). */
+  /** 播放器的識別碼（例如 `westplay-apple-music`）。 */
   id: string
   service: MusicService
+
   title: string
   artist: string
   album: string
-  /** Key of the track's artwork; `null` when it has none. */
+  /** 曲目封面的鍵值；沒有封面時為 `null`。 */
   artwork: string | null
+
   status: 'playing' | 'paused' | 'stopped'
-  /** The position at `positionAt` (Unix ms); while playing, the clock runs on from there. */
+  /** 在 `positionAt`（Unix 毫秒）一刻的播放位置；播放中時時鐘由此往前走。 */
   positionMs: number
   positionAt: number
   durationMs: number
-  controls: { playPause: boolean; next: boolean; previous: boolean; shuffle: boolean; repeat: boolean }
+
+  /** 此播放器支援的控制。 */
+  controls: {
+    playPause: boolean
+    next: boolean
+    previous: boolean
+    shuffle: boolean
+    repeat: boolean
+  }
   shuffle: boolean | null
   repeat: 'off' | 'track' | 'list' | null
 }

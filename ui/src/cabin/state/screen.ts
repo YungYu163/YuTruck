@@ -1,11 +1,11 @@
 import type { TruckInfo } from '../../shared/host'
 import type { OemStripId } from './oem'
 
-/**
- * The kinds of in-cabin screen WestPlay is drawn on: the game's GPS layouts the mod patches, in the order of
- * crates/shared/screen_layouts.txt (the order sets each layout's screen texture size; a test checks it). The
- * plugin reports which one the game is drawing.
- */
+// 駕駛室畫面的種類與每種畫面的適配設定。
+// 佈局即遊戲 GPS 被修補的那些，次序跟 crates/shared/screen_layouts.txt
+// 一致（次序決定每種佈局的畫面紋理大小，有測試把關）；插件會報告遊戲
+// 正在畫哪一種。
+
 export const SCREEN_LAYOUT_IDS = [
   'generic',
   'daf-2021',
@@ -26,20 +26,16 @@ export function isScreenLayoutId(value: unknown): value is ScreenLayoutId {
   return SCREEN_LAYOUT_IDS.includes(value as ScreenLayoutId)
 }
 
-/** The app's frame size: the canvas every screen layout is designed on. */
+/** 應用畫格大小：所有佈局的設計畫布。 */
 export const SCREEN_WIDTH = 1280
 export const SCREEN_HEIGHT = 720
 
 /**
- * The height the page is laid out at on this layout's screen, its width SCREEN_WIDTH: the shape of the part of
- * the screen its display shows, so the UI fits it rather than being stretched to it (crates/shared `page_height`,
- * which the host lays the page out by; a test keeps the two the same). The page is squeezed into the frame's
- * SCREEN_HEIGHT rows, and the game stretches it back.
+ * 頁面在這種佈局畫面上排版的高度（闊度為 SCREEN_WIDTH）：取顯示部分
+ * 的形狀，讓介面貼合而不是被拉伸（crates/shared `page_height`，主機
+ * 按它排版，有測試保持兩邊一致）。頁面被壓進畫格的 SCREEN_HEIGHT 行，
+ * 遊戲再把它拉回來。未列出的佈局用畫格高度本身。
  */
-export function pageHeight(layout: ScreenLayoutId | null): number {
-  return (layout && PAGE_HEIGHTS[layout]) ?? SCREEN_HEIGHT
-}
-
 const PAGE_HEIGHTS: Partial<Record<ScreenLayoutId, number>> = {
   generic: 793,
   'scania-2025': 784,
@@ -47,107 +43,115 @@ const PAGE_HEIGHTS: Partial<Record<ScreenLayoutId, number>> = {
   'iveco-sway': 717,
   'volvo-fh': 731,
   tablet: 898,
-  // A bus not known yet: Oyuncuyusbis' tablet's (each bus's glass its own: the host lays the page out on it).
+  // 尚未逐部認識的巴士：先用 Oyuncuyusbis 平板的（每部巴士的玻璃各異，
+  // 主機按其形狀排版）。
   'ob-gps': 744,
   'scania-touring': 730,
   'man-lions-24': 784,
 }
 
-/** Frame pixels (SCREEN_WIDTH x SCREEN_HEIGHT, as a screen's script and the truck's strip are measured) as the
- * page's on this layout's screen, down the screen: across, they're the same. */
+export function pageHeight(layout: ScreenLayoutId | null): number {
+  const height = layout ? PAGE_HEIGHTS[layout] : undefined
+  return height ?? SCREEN_HEIGHT
+}
+
+/**
+ * 畫格像素（SCREEN_WIDTH x SCREEN_HEIGHT，畫面腳本與貨車邊條的量度）
+ * 換成這種佈局上的頁面像素，只計直向；橫向兩者相同。
+ */
 export function pageRows(rows: number, layout: ScreenLayoutId | null): number {
   return (rows * pageHeight(layout)) / SCREEN_HEIGHT
 }
 
-/** How WestPlay fits one truck's screen. */
+/** 車機怎樣貼合某一部貨車的畫面。 */
 export interface ScreenProfile {
-  /** For development notices, e.g. "Scania Smart Dash". */
+  /** 開發提示用的名稱，例如 "Scania Smart Dash"。 */
   name: string
-  /** The truck's own strip that stays on screen around CarPlay (Glass style), if any. */
+  /** 留在車機四周的貨車原廠邊條（玻璃風格），沒有就 `null`。 */
   oemStrip: OemStripId | null
   /**
-   * Size of the CarPlay UI. Physically larger screens use less than 1, so icons and text keep a similar
-   * real-world size and more fits on screen, like CarPlay on a bigger display (the Home grid gains columns).
+   * 車機介面的縮放。實體較大的畫面用小於 1，令圖標與文字保持相近的
+   * 真實大小、同時放得下更多（主畫面格子會多一欄）。
    */
   scale: number
-  /** How much larger the sidebar's app icons are than every other screen's (1 when not set). */
+  /** 側欄應用圖標比其他畫面大多少倍（不設即 1）。 */
   sidebarIcons?: number
-  /** How large the sidebar's buttons (Home and Dashboard, the truck) are, their symbols with them, against their first
-   * size ([`SIDEBAR_BUTTONS`] when not set): each stays as far from the sidebar's bottom at any size. */
+  /**
+   * 側欄按鈕（主畫面、儀表板、貨車）連同符號的大小，相對其最初尺寸
+   * （不設即 `SIDEBAR_BUTTONS`）；不論多大，離側欄底部的距離不變。
+   */
   sidebarButtons?: number
-  /** How many of the sidebar's app slots fit (three when not set; `sidebarApps`, four at most): a tall screen's
-   * has room for the fourth, a short one's for fewer. */
+  /** 側欄放得下幾個應用格（不設即三個，最多四個）：高畫面放得下第四個，矮的更少。 */
   recents?: number
-  /** A short sidebar's spacing (page units), tighter than every other screen's so its apps stay in its middle clear of
-   * the clock and the buttons: between the apps (shell.css: 18), the Home symbol from the bottom (58.67), and between
-   * the truck and Home buttons' symbols (36). */
+  /**
+   * 矮側欄的間距（頁面單位），比其他畫面緊，令應用留在中間、避開時鐘
+   * 與按鈕：應用之間（shell.css: 18）、主畫面符號離底部（58.67）、
+   * 貨車與主畫面按鈕符號之間（36）。
+   */
   sidebarGaps?: { apps?: number; homeBottom?: number; buttons?: number }
   /**
-   * Where WestPlay's button sits while the screen is handed to the truck (its centre, in frame pixels), if
-   * the default spot (the CarPlay area's top-left corner) covers part of the truck's own screen.
+   * 畫面交回貨車時，車機按鈕坐在哪裏（中心，畫格像素）；只在預設位置
+   * （車機範圍左上角）會遮住原廠畫面時才需要指定。
    */
   returnButton?: { x: number; y: number }
   /**
-   * The screen is larger than the image on it, and the game fills the rest, a rim round it, by repeating the
-   * image's outermost pixels outwards: keep them this colour (a CSS colour; a cursor in a corner would
-   * otherwise light the rim).
+   * 畫面比影像大，遊戲以重覆影像最外圈像素填滿餘下的一圈邊：把那圈
+   * 保持這個顏色（CSS 顏色），免得角落的游標把邊點亮。
    */
   rim?: string
-  /**
-   * The margin round CarPlay, its sidebar and screens (frame pixels; shell.css's `--edge`, 16 when not set: every
-   * screen's, owner 2026-11-03).
-   */
+  /** 車機、側欄與各畫面四周的邊距（畫格像素；shell.css 的 `--edge`，不設即 16）。 */
   edge?: number
 }
 
-/** The WestPlay button's size, and its margin from the CarPlay area's corner (shell.css --edge). */
+/** 車機按鈕的大小；它離車機範圍角落的邊距見下。 */
 export const RETURN_BUTTON_SIZE = 72
 const RETURN_BUTTON_MARGIN = 32
 
-/** The WestPlay button's centre while the screen is handed to the truck, in the page's pixels on `layout`'s
- * screen. `areaLeft`: where CarPlay starts. */
+/**
+ * 畫面交回貨車時，車機按鈕的中心（這種佈局上的頁面像素）。
+ * `areaLeft` 是車機範圍的左邊起點。
+ */
 export function returnButtonCentre(
   profile: ScreenProfile,
   areaLeft: number,
   layout: ScreenLayoutId | null,
 ): { x: number; y: number } {
-  const half = RETURN_BUTTON_SIZE / 2
   const spot = profile.returnButton
-  return spot
-    ? { x: spot.x, y: pageRows(spot.y, layout) }
-    : { x: areaLeft + RETURN_BUTTON_MARGIN + half, y: RETURN_BUTTON_MARGIN + half }
+  if (spot) return { x: spot.x, y: pageRows(spot.y, layout) }
+  const inset = RETURN_BUTTON_MARGIN + RETURN_BUTTON_SIZE / 2
+  return { x: areaLeft + inset, y: inset }
 }
 
 export interface ProfileEntry {
   layout: ScreenLayoutId
-  /** Only these truck models (SDK model ids without the `vehicle.` prefix, e.g. `scania.s_2016`). */
+  /** 只適用於這些貨車型號（SDK 型號 id，不連 `vehicle.` 前綴，例如 `scania.s_2016`）。 */
   models?: readonly string[]
   profile: ScreenProfile
 }
 
-/** The Scania Smart Dash (10.1", 23.4 x 14.3 cm): tuned in the cab. */
+/** Scania Smart Dash（10.1 吋，23.4 x 14.3 cm）：在駕駛室裏調校過。 */
 const SMART_DASH: ScreenProfile = {
   name: 'Scania Smart Dash',
   oemStrip: 'scania-2025',
-  // A larger display than the DAF's: everything a little smaller, so the Home grid gets a fifth column.
+  // 比 DAF 的顯示大：全部略為縮小，主畫面格子因此多一欄。
   scale: 0.9,
-  // The stock map has round buttons in a column right of the strip (menu and search at the top, recentre
-  // below; ui/dashboard/scania_2025_gps.sii, x 137-197 of 1440): WestPlay's goes in the free stretch
-  // between them, like one of the dash's own.
+  // 原廠地圖在邊條右邊有一列圓按鈕（上方選單與搜尋、下方回中；
+  // ui/dashboard/scania_2025_gps.sii，1440 中 x 137-197）：車機按鈕
+  // 放在它們之間的空位，像儀表板自己的一顆。
   returnButton: { x: 148, y: 308 },
-  // Its rim (the screen beyond the image) in the colour of the dash's own strip below the screen
-  // (scania_2025_gps.sii: FF130F0D, alpha-blue-green-red, on white).
+  // 畫面超出影像的那圈邊，用儀表板邊條下方的顏色
+  // （scania_2025_gps.sii: FF130F0D，alpha-blue-green-red，白底上）。
   rim: '#0d0f13',
 }
 
 /**
- * Screens tuned in the cab, truck by truck. An entry with `models` applies to those trucks only and wins
- * over the entry for its layout alone (one layout can sit in several trucks with different screen sizes).
+ * 逐部貨車在駕駛室調校過的畫面。帶 `models` 的條目只適用於那些貨車，
+ * 並勝過只按佈局的條目（同一佈局可坐在幾部貨車上，畫面大小各異）。
  */
 const PROFILES: readonly ProfileEntry[] = [
-  // Its sidebar ends above the DAF's strip, short for three apps in its middle (owner 2026-11-13) and both buttons: the
-  // apps, the buttons and the Home button from the bottom closer, chosen by eye from several, so the apps stay in the
-  // middle, the truck nearer the Home button than them, and the Home button clear of the round end.
+  // 側欄在 DAF 邊條上方結束，短得只放三個應用與兩個按鈕：應用之間、
+  // 按鈕之間、主畫面鍵離底部都收緊（幾款之中目測選定），令應用留在
+  // 中間、貨車鍵貼近主畫面鍵、主畫面鍵避開圓角末端。
   {
     layout: 'daf-2021',
     profile: {
@@ -163,13 +167,11 @@ const PROFILES: readonly ProfileEntry[] = [
     profile: {
       name: 'Scania 7"',
       oemStrip: null,
-      // A small screen (about 15 cm across) shown at 254 x 157 pixels of the game's: everything about 1.7
-      // times larger, for the same real size of text as on the DAF's screen (the Home grid has fewer columns).
+      // 小畫面（約 15 cm 闊），在遊戲裏只佔 254 x 157 像素：全部放大约
+      // 1.7 倍，文字真實大小才跟 DAF 畫面相近（主畫面欄數因此較少）。
+      // 側欄三個應用，如其他畫面；邊距與面板間距比其他畫面的 16 小，
+      // 騰出空間。
       scale: 1.7,
-      // Three sidebar apps, as every screen's (owner 2026-11-13: "clearly enough space"; two since 2026-10-21, when
-      // its sidebar's buttons and spacing took more).
-      // Its margin and the gaps between its panels smaller than every other screen's 16, for the room (owner
-      // 2026-11-03).
       edge: 10,
     },
   },
@@ -179,28 +181,27 @@ const PROFILES: readonly ProfileEntry[] = [
     profile: {
       ...SMART_DASH,
       name: 'Scania Smart Dash Advanced',
-      // The same screen's script on a larger display (12.9", 31.5 x 17.5 cm: 1.35 times as wide, 1.22 as
-      // tall). The 10.1"'s 0.9 by the screens' diagonals (0.78) would be 0.7, the same real size; at that,
-      // Maps' small print was too small to read (owner 2026-10-21), so a little larger than the 10.1".
+      // 同一畫面腳本坐在更大的顯示上（12.9 吋，31.5 x 17.5 cm：闊 1.35
+      // 倍、高 1.22 倍）。按對角線比例由 10.1 吋的 0.9 換算是 0.7，
+      // 真實大小相同；但那樣地圖小字太細看不清，所以比 10.1 吋略大。
       scale: 0.78,
-      // Its sidebar is taller in the UI's own units: room for all four.
+      // 側欄在介面單位裏更高：四格全放得下。
       recents: 4,
     },
   },
-  // Volvo FH 2021 and 2024: the whole screen, at the DAF's sizing until tuned in the cab (owner 2026-10-21).
+  // Volvo FH 2021 與 2024：全畫面，先用 DAF 的尺寸，待在駕駛室調校。
   { layout: 'volvo-fh', profile: { name: 'Volvo FH', oemStrip: null, scale: 1 } },
-  // WestPlay's tablet, in any truck: an iPad Air's glass, 23.2 x 16.3 cm, the page laid out at its 1.425:1
-  // (crates/shared page_height), at the DAF's sizing. Its glass shows the frame whole. Its sidebar's icons a quarter
-  // larger and its Home button twice the size, chosen by the owner from drawings of it (2026-11-11: smaller than a
-  // finger could touch).
+  // 車機平板，任何貨車可用：iPad Air 的玻璃，23.2 x 16.3 cm，頁面按其
+  // 1.425:1 排版，用 DAF 的尺寸，玻璃完整顯示畫格。側欄圖標大四分之
+  // 一、主畫面鍵兩倍大，是看圖選定的（原本小得手指按不到）。
   {
     layout: 'tablet',
     profile: { name: 'YestPlay tablet', oemStrip: null, scale: 1, sidebarIcons: 1.25, sidebarButtons: 2 },
   },
-  // Oyuncuyusbis' coaches (mods), each on its Gps part (owner 2026-11-16: "all four busses get them in their GPS tablet
-  // part just like Setra"): the Setra S 516 HD/2's and the Travego's tablet (20.1 x 12.2 cm), the Setra S 531 DT's
-  // GPS (17.6 x 10.8 cm), the MAN Lion's Coach's the game's portable navigator (13.1 x 7.3 cm). The host lays the page
-  // out on each one's glass, in its shape (crates/shared page_place): at the DAF's sizing until tuned in the cab.
+  // Oyuncuyusbis 的巴士（mod），各坐在其 GPS 部件上：Setra S 516 HD/2
+  // 與 Travego 的平板（20.1 x 12.2 cm）、Setra S 531 DT 的 GPS
+  // （17.6 x 10.8 cm）、MAN Lion's Coach 的遊戲便攜導航（13.1 x 7.3 cm）。
+  // 主機按每部車玻璃的形狀排版；先用 DAF 的尺寸，待在駕駛室調校。
   { layout: 'ob-gps', models: ['setra516hd'], profile: { name: 'Setra S 516 HD/2', oemStrip: null, scale: 1 } },
   {
     layout: 'ob-gps',
@@ -209,26 +210,26 @@ const PROFILES: readonly ProfileEntry[] = [
   },
   { layout: 'ob-gps', models: ['setradt531'], profile: { name: 'Setra S 531 DT', oemStrip: null, scale: 1 } },
   { layout: 'ob-gps', models: ['manlions'], profile: { name: "MAN Lion's Coach", oemStrip: null, scale: 1 } },
-  // The Coaches DLC's (owner 2026-11-12: their real ones have CarPlay), each on its own screen, the page laid out at
-  // its display's shape (crates/shared page_height). The Scania Touring's 19.4 x 11.1 cm at the DAF's sizing, as the
-  // Volvo FH's of its size.
+  // Coaches DLC 的巴士（真車有 CarPlay），各用自己的畫面，頁面按顯示
+  // 形狀排版。Scania Touring 19.4 x 11.1 cm，用同尺寸 Volvo FH 的 DAF 尺寸。
   { layout: 'scania-touring', profile: { name: 'Scania Touring', oemStrip: null, scale: 1 } },
-  // The MAN Lion's Coach's 15.7 x 9.6 cm: at the DAF's 1 everything too small, at its real size (1.43) far too large
-  // (owner 2026-11-12, 13). At 1.2, chosen by eye in the cab preview: three columns of apps. Two sidebar apps (owner
-  // 2026-11-13, after seeing three).
+  // MAN Lion's Coach 15.7 x 9.6 cm：DAF 的 1 倍全部太小，真實大小 1.43
+  // 又太大。1.2 是在駕駛室預覽裏目測選定：主畫面三欄、側欄兩個應用。
   { layout: 'man-lions-24', profile: { name: "MAN Lion's Coach (2024)", oemStrip: null, scale: 1.2, recents: 2 } },
 ]
 
-/** The sidebar's buttons on every screen: the tablet's twice their first size (owner 2026-11-11: smaller than a finger
- * could touch), then every screen's (owner 2026-11-12: "too small globally"). At twice, beside a sidebar app of the
- * first size their symbols were as large as it ("fucking huge", owner 2026-11-13): 1.6, as the tablet's to its icons a
- * quarter larger, and about CarPlay's (reference/carplay-photos: its Home symbol half its icons). */
+/**
+ * 所有畫面的側欄按鈕倍率：先是平板的兩倍（小得手指按不到），其後推廣
+ * 到所有畫面（整體太小）；兩倍時符號跟側欄應用一樣大，太誇張，定為
+ * 1.6——跟平板圖標大四分之一的比例相稱，也接近 CarPlay 的（其主畫面
+ * 符號約圖標一半）。
+ */
 export const SIDEBAR_BUTTONS = 1.6
 
-/** Screens not tuned yet: CarPlay on the whole screen, its layout adapting to the space (responsive). */
+/** 未調校的畫面：車機佔滿全畫面，佈局隨空間適應。 */
 export const FALLBACK_PROFILE: ScreenProfile = { name: 'Default', oemStrip: null, scale: 1 }
 
-/** The profile for the screen the game draws WestPlay on (`layout` is null until it has drawn one). */
+/** 遊戲正在畫的那種畫面的設定檔（`layout` 未畫出前為 `null`）。 */
 export function screenProfile(layout: ScreenLayoutId | null, truck: TruckInfo | null): ScreenProfile {
   return findProfile(PROFILES, layout, truck)
 }
@@ -240,13 +241,20 @@ export function findProfile(
 ): ScreenProfile {
   if (layout === null) return FALLBACK_PROFILE
   const model = truck ? modelId(truck) : null
-  const candidates = entries.filter((entry) => entry.layout === layout)
-  const forModel = candidates.find((entry) => model !== null && entry.models?.includes(model))
-  const forLayout = candidates.find((entry) => entry.models === undefined)
-  return (forModel ?? forLayout)?.profile ?? FALLBACK_PROFILE
+  let forLayout: ProfileEntry | undefined
+  for (const entry of entries) {
+    if (entry.layout !== layout) continue
+    if (entry.models === undefined) {
+      forLayout ??= entry
+    } else if (model !== null && entry.models.includes(model)) {
+      // 型號專屬條目勝過佈局條目，不論它在表中排第幾。
+      return entry.profile
+    }
+  }
+  return forLayout?.profile ?? FALLBACK_PROFILE
 }
 
-/** `vehicle.scania.s_2016` -> `scania.s_2016` (the SDK reports the id with or without the prefix). */
+/** `vehicle.scania.s_2016` 變 `scania.s_2016`（SDK 報告的 id 有時帶前綴、有時不帶）。 */
 function modelId(truck: TruckInfo): string {
   return truck.id.replace(/^vehicle\./, '')
 }

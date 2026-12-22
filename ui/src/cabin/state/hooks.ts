@@ -13,8 +13,12 @@ import { cabClock } from '../../shared/host'
 import type { ClockStyle } from '../../shared/format'
 import { useText } from './text'
 
-/** How the clock reads, as set in Settings › Date & Time: 12-hour times with their AM or PM (`timeOfDay`), but
- * the sidebar's without (as iOS's status bar). */
+// 給元件用的讀取鈎子：把 store 裏的原始狀態，整理成畫面直接能用的形狀。
+
+/**
+ * 時鐘怎樣讀，按設定 › 日期與時間：12 小時制帶上午／下午（`timeOfDay`），
+ * 側欄的則不帶，如手機狀態列。
+ */
 export function useClockStyle(timeOfDay = true): ClockStyle {
   const hours24 = useCabin((state) => state.hours24)
   const text = useText()
@@ -22,20 +26,20 @@ export function useClockStyle(timeOfDay = true): ClockStyle {
 }
 
 export interface ResolvedLook {
-  /** The appearance the UI uses (follows the wallpaper variant actually shown). */
+  /** 介面實際用的外觀（跟隨實際顯示的桌布變體）。 */
   appearance: Appearance
   wallpaperSrc: string
 }
 
-/** The look on the screen, which follows the wanted one (`useLookChanges`); `null` until the shell is up. */
+/** 畫面上現在的外觀，跟隨想要的外觀（`useLookChanges`）；外殼起來之前為 `null`。 */
 const useShownLook = create<{ look: ResolvedLook | null }>()(() => ({ look: null }))
 
-/** Appearance and wallpaper image, from the appearance mode, the truck (time, headlights) and the wallpaper. */
+/** 由外觀模式、貨車（時間、車頭燈）與桌布，算出想要的外觀與桌布圖。 */
 function useWantedLook(): ResolvedLook {
   const mode = useCabin((state) => state.appearanceMode)
   const wallpaperId = useCabin((state) => state.wallpaperId)
   const wallpapers = useWallpapers()
-  // Select primitives: telemetry arrives ~20 times a second, but these only change every game minute.
+  // 只選基本值：遙測每秒來約二十次，但這兩項每遊戲分鐘才變一次。
   const gameTime = useLive((state) => (state.telemetry ? cabClock(state.telemetry, state.clockShift) : null))
   const lowBeam = useLive((state) => state.telemetry?.lowBeam ?? false)
 
@@ -46,15 +50,15 @@ function useWantedLook(): ResolvedLook {
   }, [mode, wallpaperId, wallpapers, gameTime, lowBeam])
 }
 
-/** The appearance and wallpaper image on the screen: everything draws in this one, so it changes as one. */
+/** 畫面上的外觀與桌布圖：所有東西都按這一份畫，令它整體一起變。 */
 export function useLook(): ResolvedLook {
   const wanted = useWantedLook()
   return useShownLook((state) => state.look) ?? wanted
 }
 
 /**
- * For the shell alone: brings the screen to the wanted look. A new appearance crossfades the whole screen
- * (state/launch.ts); a new wallpaper in the same appearance fades in on its own (Wallpaper.tsx).
+ * 只給外殼用：把畫面帶到想要的外觀。外觀變了就整屏交叉淡化
+ * （state/launch.ts）；同一外觀下換桌布，桌布自己淡入（Wallpaper.tsx）。
  */
 export function useLookChanges(): void {
   const wanted = useWantedLook()
@@ -68,8 +72,8 @@ export function useLookChanges(): void {
 }
 
 /**
- * An app's icon, in the look the icon style asks for (`auto`: the screen's own): the chosen icon set's, or
- * YestPlay's own where the set has none for that look.
+ * 應用的圖標，按圖標風格要求的外觀（`auto`：畫面自己的）：
+ * 選了的圖標包的圖，包裏沒有那種外觀的就用自家的。
  */
 export function useAppIcon(role: AppIconRole): string {
   const { appearance } = useLook()
@@ -81,14 +85,14 @@ export function useAppIcon(role: AppIconRole): string {
   return own ?? appIcon(role, look)
 }
 
-/** How WestPlay fits the screen the game draws it on (screen layout + truck model). */
+/** 車機怎樣貼合遊戲畫它的那種畫面（佈局加貨車型號）。 */
 export function useScreenProfile(): ScreenProfile {
   const layout = useLive((state) => state.screenLayout)
   const truck = useLive((state) => state.truck)
   return useMemo(() => screenProfile(layout, truck), [layout, truck])
 }
 
-/** The OEM strip to draw around CarPlay, if any. */
+/** 要在車機四周畫的原廠邊條，如有。 */
 export function useOemStrip(): OemStripId | null {
   const mode = useCabin((state) => state.oemMode)
   return resolveOemStrip(mode, useScreenProfile().oemStrip)

@@ -1,36 +1,37 @@
-//! The player's camera settings in the game, for YouTube's sound to turn with the camera as the game turns
-//! it: with the steering ("steering-follow camera rotation", on or off, and its multiplier). The game keeps
-//! them in the player's profile, `config_local.cfg` (`uset g_cam_steering "1"`,
-//! `uset g_cam_steering_value "1.0"`); the profile in use is the one written last. Read again now and then:
-//! a change in the game's menu applies.
+//! 玩家在遊戲中的鏡頭設定，讓 YouTube 的聲音隨遊戲轉動鏡頭而轉向：
+//! 鏡頭隨方向盤轉動（「steering-follow camera rotation」開關與其倍率）。
+//! 遊戲把這些設定存在玩家設定檔的 `config_local.cfg` 中
+//! （`uset g_cam_steering "1"`、`uset g_cam_steering_value "1.0"`）；
+//! 使用中的設定檔是最後寫入的那個。每隔一段時間重新讀取，
+//! 讓遊戲選單中的變更能即時生效。
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-/// How far the game turns the interior camera at full lock, at a multiplier of 100% (degrees). The game
-/// doesn't say: as it looked in the game (45 each way).
+/// 倍率為 100% 時，方向盤打滿讓車內鏡頭轉動的角度（度）。
+/// 遊戲未公開此數值，依遊戲內實際觀感取 45（左右各 45 度）。
 pub const STEERING_LOOK_DEGREES: f32 = 45.0;
 
-/// How often the settings are read again.
-const EVERY: Duration = Duration::from_secs(5);
+/// 重新讀取設定的間隔。
+const 重讀間隔: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CameraSettings {
-    /// Whether the camera turns with the steering, and how much (1.0: the game's 100%).
+    /// 鏡頭是否隨方向盤轉動，以及轉動幅度（1.0 即遊戲的 100%）。
     pub steering: bool,
     pub steering_multiplier: f32,
 }
 
 impl Default for CameraSettings {
-    /// The game's own defaults.
+    /// 遊戲本身的預設值。
     fn default() -> Self {
         Self { steering: true, steering_multiplier: 1.0 }
     }
 }
 
 impl CameraSettings {
-    /// How far the camera is turned for this steering (the SDK's: -1 to 1, counterclockwise), in turns
-    /// counterclockwise (as the head's heading).
+    /// 此方向盤角度下鏡頭轉了多少（SDK 的值域 -1 至 1，逆時針為正），
+    /// 以逆時針圈數表示（與頭部朝向同一口徑）。
     pub fn steering_turn(&self, steering: f32) -> f32 {
         if !self.steering || !steering.is_finite() {
             return 0.0;
@@ -38,73 +39,86 @@ impl CameraSettings {
         steering.clamp(-1.0, 1.0) * self.steering_multiplier * STEERING_LOOK_DEGREES / 360.0
     }
 
-    /// The settings in a profile's config (`uset name "value"` lines); the defaults where it doesn't say.
-    fn read(text: &str) -> Self {
-        let mut settings = Self::default();
-        for line in text.lines() {
-            let mut words = line.split_whitespace();
-            if words.next() != Some("uset") {
-                continue;
-            }
-            let (Some(name), Some(value)) = (words.next(), words.next()) else { continue };
-            let value = value.trim_matches('"');
-            match name {
-                "g_cam_steering" => settings.steering = value != "0",
+    /// 從設定檔文字（`uset 名稱 "值"` 逐行）讀出設定；未提及處用預設值。
+    fn 從文字讀取(文字: &str) -> Self {
+        let mut 設定 = Self::default();
+        for 行 in 文字.lines() {
+            let Some((名稱, 值)) = 解析設定行(行) else { continue };
+            match 名稱 {
+                "g_cam_steering" => 設定.steering = 值 != "0",
                 "g_cam_steering_value" => {
-                    if let Ok(multiplier) = value.parse::<f32>()
-                        && multiplier.is_finite()
-                    {
-                        settings.steering_multiplier = multiplier.clamp(0.0, 4.0);
+                    if let Some(倍率) = 解析倍率(值) {
+                        設定.steering_multiplier = 倍率;
                     }
                 }
                 _ => {}
             }
         }
-        settings
+        設定
     }
 }
 
-/// The settings, read again every [`EVERY`].
+/// 解析一行 `uset 名稱 "值"`；不符合此形狀的行回傳 `None`。
+/// 值兩端的引號會被去掉（與原行為相同：去掉所有首尾引號字元）。
+fn 解析設定行(行: &str) -> Option<(&str, &str)> {
+    let mut 詞 = 行.split_whitespace();
+    if 詞.next() != Some("uset") {
+        return None;
+    }
+    let (名稱, 值) = (詞.next()?, 詞.next()?);
+    Some((名稱, 值.trim_matches('"')))
+}
+
+/// 解析倍率：必須是有限浮點數，並夾在 0.0 至 4.0 之間；否則回傳 `None`。
+fn 解析倍率(值: &str) -> Option<f32> {
+    let 倍率 = 值.parse::<f32>().ok()?;
+    倍率.is_finite().then(|| 倍率.clamp(0.0, 4.0))
+}
+
+/// 設定持有者：每隔 [`重讀間隔`] 重新讀取一次。
 pub struct GameSettings {
-    settings: CameraSettings,
-    read_at: Option<Instant>,
+    目前設定: CameraSettings,
+    上次讀取: Option<Instant>,
 }
 
 impl GameSettings {
     pub fn new() -> Self {
-        Self { settings: CameraSettings::default(), read_at: None }
+        Self { 目前設定: CameraSettings::default(), 上次讀取: None }
     }
 
+    /// 取得目前鏡頭設定；距上次讀取夠久時先重新讀取。
+    /// 讀不到設定檔時保留先前設定（但仍更新讀取時間，與原行為相同）。
     pub fn camera(&mut self) -> CameraSettings {
-        if self.read_at.is_none_or(|at| at.elapsed() >= EVERY) {
-            self.read_at = Some(Instant::now());
-            if let Some(text) = latest_profile_config().and_then(|path| std::fs::read_to_string(path).ok()) {
-                self.settings = CameraSettings::read(&text);
+        if self.上次讀取.is_none_or(|時刻| 時刻.elapsed() >= 重讀間隔) {
+            self.上次讀取 = Some(Instant::now());
+            if let Some(文字) = 最新設定檔路徑().and_then(|路徑| std::fs::read_to_string(路徑).ok()) {
+                self.目前設定 = CameraSettings::從文字讀取(&文字);
             }
         }
-        self.settings
+        self.目前設定
     }
 }
 
-/// The `config_local.cfg` written last, of every profile of either game (ETS2's, ATS's; Steam's and local).
-fn latest_profile_config() -> Option<PathBuf> {
-    // Wherever Documents is: Windows' and OneDrive's may both hold a game's folder.
-    let mut latest: Option<(SystemTime, PathBuf)> = None;
-    for game in westplay_setup::game::Kind::ALL {
-        for documents in westplay_setup::places::documents_folders(game) {
-            for kind in ["steam_profiles", "profiles"] {
-                let Ok(profiles) = std::fs::read_dir(documents.join(game.name()).join(kind)) else { continue };
-                for profile in profiles.flatten() {
-                    let config = profile.path().join("config_local.cfg");
-                    let Ok(written) = std::fs::metadata(&config).and_then(|m| m.modified()) else { continue };
-                    if latest.as_ref().is_none_or(|(at, _)| written > *at) {
-                        latest = Some((written, config));
+/// 兩個遊戲（ETS2、ATS；Steam 與本機）所有設定檔中，
+/// 最後寫入的那個 `config_local.cfg`。
+fn 最新設定檔路徑() -> Option<PathBuf> {
+    // 文件資料夾位置不一：Windows 的與 OneDrive 的都可能放有遊戲資料夾。
+    let mut 最新: Option<(SystemTime, PathBuf)> = None;
+    for 遊戲 in westplay_setup::game::Kind::ALL {
+        for 文件夾 in westplay_setup::places::documents_folders(遊戲) {
+            for 類別 in ["steam_profiles", "profiles"] {
+                let Ok(設定檔們) = std::fs::read_dir(文件夾.join(遊戲.name()).join(類別)) else { continue };
+                for 設定檔 in 設定檔們.flatten() {
+                    let 設定路徑 = 設定檔.path().join("config_local.cfg");
+                    let Ok(寫入時刻) = std::fs::metadata(&設定路徑).and_then(|資料| 資料.modified()) else { continue };
+                    if 最新.as_ref().is_none_or(|(時刻, _)| 寫入時刻 > *時刻) {
+                        最新 = Some((寫入時刻, 設定路徑));
                     }
                 }
             }
         }
     }
-    latest.map(|(_, path)| path)
+    最新.map(|(_, 路徑)| 路徑)
 }
 
 #[cfg(test)]
@@ -112,18 +126,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_steering_camera_from_a_profiles_config() {
-        let config =
+    fn 從設定檔讀出方向盤鏡頭設定() {
+        let 設定文字 =
             "uset g_cam_steering_reverse \"1\"\nuset g_cam_steering_value \"0.5\"\nuset g_cam_steering \"1\"\n";
-        let settings = CameraSettings::read(config);
-        assert_eq!(settings, CameraSettings { steering: true, steering_multiplier: 0.5 });
-        // Full left lock (counterclockwise): half the full turn, to the left.
-        assert!((settings.steering_turn(1.0) - STEERING_LOOK_DEGREES / 2.0 / 360.0).abs() < 1e-6);
-        assert!(settings.steering_turn(-1.0) < 0.0);
-        // Off: no turn.
-        assert_eq!(CameraSettings::read("uset g_cam_steering \"0\"").steering_turn(1.0), 0.0);
-        // Not said: the game's defaults.
-        assert_eq!(CameraSettings::read(""), CameraSettings::default());
-        assert_eq!(CameraSettings::read("uset g_cam_steering_value \"nan\"").steering_multiplier, 1.0);
+        let 設定 = CameraSettings::從文字讀取(設定文字);
+        assert_eq!(設定, CameraSettings { steering: true, steering_multiplier: 0.5 });
+        // 左打滿（逆時針）：全幅轉動的一半，向左。
+        assert!((設定.steering_turn(1.0) - STEERING_LOOK_DEGREES / 2.0 / 360.0).abs() < 1e-6);
+        assert!(設定.steering_turn(-1.0) < 0.0);
+        // 關閉時不轉動。
+        assert_eq!(CameraSettings::從文字讀取("uset g_cam_steering \"0\"").steering_turn(1.0), 0.0);
+        // 未提及時用遊戲預設值。
+        assert_eq!(CameraSettings::從文字讀取(""), CameraSettings::default());
+        assert_eq!(CameraSettings::從文字讀取("uset g_cam_steering_value \"nan\"").steering_multiplier, 1.0);
+    }
+
+    #[test]
+    fn 倍率夾限與異常值() {
+        assert_eq!(CameraSettings::從文字讀取("uset g_cam_steering_value \"9\"").steering_multiplier, 4.0);
+        assert_eq!(CameraSettings::從文字讀取("uset g_cam_steering_value \"-2\"").steering_multiplier, 0.0);
+        assert_eq!(CameraSettings::從文字讀取("uset g_cam_steering_value \"inf\"").steering_multiplier, 1.0);
+        assert_eq!(CameraSettings::default().steering_turn(f32::NAN), 0.0);
+        assert_eq!(CameraSettings::default().steering_turn(2.0), CameraSettings::default().steering_turn(1.0));
     }
 }

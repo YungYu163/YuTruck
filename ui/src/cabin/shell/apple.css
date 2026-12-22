@@ -1,14 +1,12 @@
-/* Apple's iOS 26 colours, for the apps in Apple's look (Settings, Maps, Music…; YouTube has its own), in the
-   shell's dark (default) and light appearances. Apple's names, as `--apple-*`.
+/* 系統色票：供採用蘋果式外觀的應用（設定、地圖、音樂等）取用，YouTube 另有自家配色。
+   變數一律以 --apple- 開頭，深色為預設、淺色以 .appearance-light 覆寫同名變數；
+   分組次序為底色與卡片、文字標籤、分隔線、填充、色相、灰階，兩種外觀一一對應。 */
 
-   - System colours and greys: Apple's Human Interface Guidelines, "Color" (the values updated June 9, 2025,
-     with iOS 26: blue is 0 136 255 now, not 0 122 255).
-   - Backgrounds, labels, separators and fills: UIKit's semantic colours (unchanged since iOS 13), as listed in
-     sarunw.com's "Dark color cheat sheet" and Flutter's CupertinoColors, matching iOS 26's Settings. */
+/* ===== 一、深色外觀 ===== */
 
 .shell {
-  /* Grouped lists (Settings): the page, the cards on it, and what's layered on a card. */
   --apple-background: #000;
+
   --apple-card: #1c1c1e;
   --apple-card-raised: #2c2c2e;
 
@@ -46,8 +44,11 @@
   --apple-gray-6: rgb(28 28 30);
 }
 
+/* ===== 二、淺色外觀 ===== */
+
 .shell.appearance-light {
   --apple-background: #f2f2f7;
+
   --apple-card: #fff;
   --apple-card-raised: #f2f2f7;
 

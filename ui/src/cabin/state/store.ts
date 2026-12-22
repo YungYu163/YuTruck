@@ -55,51 +55,55 @@ import { INITIAL_POWER, power, type PowerEvent, type PowerState } from './power'
 import { isScreenLayoutId, type ScreenLayoutId } from './screen'
 import { DEFAULT_TEXT_SIZE, STEPS_ADDED_BELOW, toTextSize } from './textSize'
 
-/** The Dashboard's widgets the player can turn off (turn-by-turn always shows while there's a route). */
+// 駕駛室的兩個 store：
+// - useCabin：介面按它繪製的狀態與玩家選擇，一部分會持久保存；
+// - useLive：遊戲即時資料，遙測每秒更新多達二十次，元件只訂閱自己
+//   需要的欄位。
+// 另加主機訊息的入口（connectHost）與帶動畫判定的導航（go）。
+
+/** 儀表板上可關閉的小工具（有路線時逐向指示恆常顯示，不在此列）。 */
 export type DashboardWidget = 'nowPlaying' | 'destination'
 
 export const DASHBOARD_WIDGETS: readonly DashboardWidget[] = ['nowPlaying', 'destination']
 
-/**
- * Cabin state that the UI renders from. Telemetry lives in its own store (`useLive`) because it updates
- * up to 20 times a second; components subscribe to just the fields they need.
- */
 interface CabinState {
   navigation: NavigationState
   appearanceMode: AppearanceMode
   wallpaperId: string
-  /** The Dashboard's widgets shown (Settings, Dashboard). */
+  /** 儀表板顯示哪些小工具（設定 › 儀表板）。 */
   dashboardWidgets: Record<DashboardWidget, boolean>
-  /** Album art on Now Playing and in Music (Settings, Now Playing): off, a plain note instead. */
+  /** 正在播放與音樂裏的專輯封面（設定 › 正在播放）；關閉就只顯示音符。 */
   albumArt: boolean
-  /** The Dashboard's map filling it while driving, the screen left alone (Settings › Dashboard; owner
-   * 2026-11-03): off, the widgets always shown. */
+  /** 行車時地圖在儀表板裏放大佔滿、畫面其餘不動（設定 › 儀表板）；關閉就恆常顯示小工具。 */
   mapGrows: boolean
-  /** The clock in 24-hour time (Settings › Date & Time; owner 2026-10-28): off, 12-hour with AM and PM. */
+  /** 時鐘用 24 小時制（設定 › 日期與時間）；關閉就 12 小時制帶上午／下午。 */
   hours24: boolean
-  /** The apps' text size, a step of `TEXT_SIZES` (Settings › Appearance › Text Size). */
+  /** 應用文字大小，`TEXT_SIZES` 的一級（設定 › 外觀 › 文字大小）。 */
   textSize: number
-  /** Every glass surface flat and solid, nothing behind it showing through (Settings › Appearance, as iOS's
-   * Accessibility one; owner 2026-11-16: "make the sidebar and any liquid glass element flat"). */
+  /** 所有玻璃表面變平、實心，不透出背後（設定 › 外觀，如手機的輔助功能選項）。 */
   reduceTransparency: boolean
-  /** The truck's own strip: kept (`auto`) or not, as set in the companion window (the host sends it). */
+  /** 貨車原廠邊條保留（`auto`）與否，在伴隨視窗設定，由主機送來。 */
   oemMode: OemMode
-  /** Whether the map's buildings rise from it, as set in the companion window (the host sends it). */
+  /** 地圖的建築物是否立體升起，在伴隨視窗設定，由主機送來。 */
   mapBuildings: boolean
-  /** Whether its roads rise to their real heights, as set there too. */
+  /** 地圖的道路是否升到真實高度，同樣在那裏設定。 */
   mapRoads: boolean
-  /** The player's own tone curve (Settings › Equalizer), and whether it plays (Custom) or the speakers as tuned
-   * (Recommended, flat): kept with WestPlay's settings, the host sends them. */
+  /**
+   * 玩家自己的音調曲線（設定 › 等化器），以及它是否生效（自訂）還是
+   * 用喇叭原調（建議、平直）：跟車機設定一起保存，由主機送來。
+   */
   equalizer: Equalizer
   equalizerCustom: boolean
-  /** The screen's brightness (Settings › Appearance): the slider's place, 0 to 1, full at 1. The host scales the
-   * light of everything on the screen by it (owner 2026-11-11: "real brightness. Not just a black overlay"). */
+  /**
+   * 畫面亮度（設定 › 外觀）：滑桿位置，0 至 1，1 最光。主機按它縮放
+   * 畫面所有光線——真亮度，不是蓋一層黑。
+   */
   brightness: number
   power: PowerState
   /**
-   * The screen is handed back to the truck (its stock screen shows, with WestPlay's button to come back),
-   * like CarPlay's car button. Not kept: WestPlay comes back with every power-up, like CarPlay reconnecting.
-   * Never on WestPlay's tablet, which is no truck's screen: nothing would show there (owner 2026-11-11).
+   * 畫面已交回貨車（顯示原廠畫面，留一顆車機按鈕回來），如 CarPlay 的
+   * 車輛鍵。不保存：每次開電車機都回來，如 CarPlay 重新連接。平板上
+   * 永不開啟——那不是貨車的畫面，交回去甚麼都不會顯示。
    */
   truckScreen: boolean
   navigate(action: NavigationAction): void
@@ -111,22 +115,21 @@ interface CabinState {
   setHours24(on: boolean): void
   setTextSize(step: number): void
   setReduceTransparency(on: boolean): void
-  /** One band of the curve, set in Settings › Equalizer (choosing Custom): played by every player, and kept with
-   * WestPlay's settings. */
+  /** 設定曲線的其中一頻段（設定 › 等化器，同時選了自訂）：所有播放器都按它播，並跟車機設定保存。 */
   setEqualizerBand(band: keyof Equalizer, db: number): void
-  /** Custom (the curve plays) or Recommended (flat), the curve kept either way. */
+  /** 自訂（曲線生效）或建議（平直）；曲線本身兩者都保留。 */
   chooseEqualizer(custom: boolean): void
-  /** The curve flat again. */
+  /** 曲線回復平直。 */
   resetEqualizer(): void
   setBrightness(level: number): void
   setOemMode(mode: OemMode): void
-  /** The player's choice, in Settings: applied, and kept with WestPlay's settings. */
+  /** 玩家在設定裏的選擇：即時套用，並跟車機設定保存。 */
   chooseOemMode(mode: OemMode): void
   powerEvent(event: PowerEvent): void
   setTruckScreen(shown: boolean): void
 }
 
-/** What survives a restart of the app: where you were and your choices, never the power state. */
+/** 重啟後保留下來的：你在哪裏、你的選擇；電源狀態永不保留。 */
 type Persisted = Pick<
   CabinState,
   | 'navigation'
@@ -142,6 +145,21 @@ type Persisted = Pick<
 >
 
 const ALL_WIDGETS: Record<DashboardWidget, boolean> = { nowPlaying: true, destination: true }
+
+/** 把數值夾在 0 至 1 之間。 */
+function clamp01(value: number): number {
+  return Math.max(0, Math.min(1, value))
+}
+
+/** 在主機裏才把訊息送給主機；純瀏覽器預覽沒有主機可送。 */
+function postIfHost(message: Parameters<typeof postToHost>[0]): void {
+  if (isInHost()) postToHost(message)
+}
+
+/** 把等化器現況告訴主機，跟車機設定一起保存。 */
+function postEqualizer(custom: boolean, equalizer: Equalizer): void {
+  postIfHost({ type: 'equalizer', custom, ...equalizer })
+}
 
 export const useCabin = create<CabinState>()(
   persist(
@@ -166,8 +184,8 @@ export const useCabin = create<CabinState>()(
       setAppearanceMode: (appearanceMode) => set({ appearanceMode }),
       setWallpaper: (id) => {
         set({ wallpaperId: id })
-        // Kept with WestPlay's settings, where the companion's Customize sees it.
-        if (isInHost()) postToHost({ type: 'wallpaper', id })
+        // 跟車機設定一起保存，伴隨視窗的自訂頁看得見。
+        postIfHost({ type: 'wallpaper', id })
       },
       setDashboardWidget: (widget, shown) =>
         set((state) => ({ dashboardWidgets: { ...state.dashboardWidgets, [widget]: shown } })),
@@ -179,25 +197,26 @@ export const useCabin = create<CabinState>()(
       setEqualizerBand: (band, db) => {
         const equalizer = toEqualizer({ ...useCabin.getState().equalizer, [band]: db })
         set({ equalizer, equalizerCustom: true })
-        if (isInHost()) postToHost({ type: 'equalizer', custom: true, ...equalizer })
+        postEqualizer(true, equalizer)
       },
       chooseEqualizer: (custom) => {
         set({ equalizerCustom: custom })
-        if (isInHost()) postToHost({ type: 'equalizer', custom, ...useCabin.getState().equalizer })
+        postEqualizer(custom, useCabin.getState().equalizer)
       },
       resetEqualizer: () => {
         set({ equalizer: FLAT })
-        if (isInHost()) postToHost({ type: 'equalizer', custom: useCabin.getState().equalizerCustom, ...FLAT })
+        postEqualizer(useCabin.getState().equalizerCustom, FLAT)
       },
-      setBrightness: (level) => set({ brightness: Number.isFinite(level) ? Math.max(0, Math.min(1, level)) : 1 }),
+      setBrightness: (level) => set({ brightness: Number.isFinite(level) ? clamp01(level) : 1 }),
       setOemMode: (oemMode) => set({ oemMode }),
       chooseOemMode: (oemMode) => {
         set({ oemMode })
-        if (isInHost()) postToHost({ type: 'truckStrip', strip: oemMode })
+        postIfHost({ type: 'truckStrip', strip: oemMode })
       },
       powerEvent: (event) =>
         set((state) => {
           const next = power(state.power, event)
+          // 關電同時收回交給貨車的畫面：下次開電車機自己回來。
           return { power: next, truckScreen: next.phase === 'off' ? false : state.truckScreen }
         }),
       truckScreen: false,
@@ -205,55 +224,64 @@ export const useCabin = create<CabinState>()(
         set({ truckScreen: truckScreen && useLive.getState().screenLayout !== 'tablet' }),
     }),
     {
-      // The onboarding's demo keeps its own: it never changes the player's.
+      // 教學示範有自己的一份，永不改動玩家的。
       name: IS_DEMO ? 'westplay.cabin.demo' : 'westplay.cabin',
-      // 2: Text Size's steps moved larger (2026-10-24): a step kept from before means another size now, so each
-      // player starts on the new default. 3: two smaller steps added below them (the same day): a step kept is the
-      // same size two steps further on.
+      // 2：文字大小級別整體移向較大，舊級別代表另一尺寸，所以由新預設
+      // 起步。3：其下加插兩級較小的，舊級別順延兩級仍是同一尺寸。
       version: 3,
-      migrate: (stored, version) => {
-        const kept = (stored ?? {}) as Partial<Persisted>
-        if (version < 2) return { ...kept, textSize: DEFAULT_TEXT_SIZE }
-        if (version < 3 && typeof kept.textSize === 'number') {
-          return { ...kept, textSize: kept.textSize + STEPS_ADDED_BELOW }
-        }
-        return kept
-      },
+      migrate: migratePersisted,
       storage: createJSONStorage(() => localStorage),
-      partialize: (state): Persisted => ({
-        navigation: state.navigation,
-        appearanceMode: state.appearanceMode,
-        wallpaperId: state.wallpaperId,
-        dashboardWidgets: state.dashboardWidgets,
-        albumArt: state.albumArt,
-        mapGrows: state.mapGrows,
-        hours24: state.hours24,
-        textSize: state.textSize,
-        reduceTransparency: state.reduceTransparency,
-        brightness: state.brightness,
-      }),
-      // Stored data comes from an earlier version of WestPlay (or was edited): keep only what is valid.
+      partialize: pickPersisted,
+      // 存下的資料來自舊版本（或被改過）：只保留合法的。
       merge: (stored, current) => ({ ...current, ...sanitize(stored as Partial<Persisted> | undefined) }),
     },
   ),
 )
 
+function migratePersisted(stored: unknown, version: number): Partial<Persisted> {
+  const kept = (stored ?? {}) as Partial<Persisted>
+  if (version < 2) return { ...kept, textSize: DEFAULT_TEXT_SIZE }
+  if (version < 3 && typeof kept.textSize === 'number') {
+    return { ...kept, textSize: kept.textSize + STEPS_ADDED_BELOW }
+  }
+  return kept
+}
+
+function pickPersisted(state: CabinState): Persisted {
+  return {
+    navigation: state.navigation,
+    appearanceMode: state.appearanceMode,
+    wallpaperId: state.wallpaperId,
+    dashboardWidgets: state.dashboardWidgets,
+    albumArt: state.albumArt,
+    mapGrows: state.mapGrows,
+    hours24: state.hours24,
+    textSize: state.textSize,
+    reduceTransparency: state.reduceTransparency,
+    brightness: state.brightness,
+  }
+}
+
+/** 存下的導航是否可用；基地畫面缺失時按路線推斷（舊版本未記下它）。 */
+function sanitizeNavigation(stored: NavigationState): NavigationState {
+  const { route, recents, base } = stored
+  return {
+    route,
+    recents: recents.filter(isReleasedApp),
+    base: base === 'home' || base === 'dashboard' ? base : route.kind === 'home' ? 'home' : 'dashboard',
+  }
+}
+
 function sanitize(stored: Partial<Persisted> | undefined): Partial<Persisted> {
   if (!stored) return {}
   const result: Partial<Persisted> = {}
   if (stored.navigation && isRoute(stored.navigation.route) && Array.isArray(stored.navigation.recents)) {
-    const { route, recents, base } = stored.navigation
-    result.navigation = {
-      route,
-      recents: recents.filter(isReleasedApp),
-      // Saved before WestPlay remembered it: the screen shown, or the Dashboard (where it starts).
-      base: base === 'home' || base === 'dashboard' ? base : route.kind === 'home' ? 'home' : 'dashboard',
-    }
+    result.navigation = sanitizeNavigation(stored.navigation)
   }
   if (stored.appearanceMode === 'auto' || stored.appearanceMode === 'dark' || stored.appearanceMode === 'light') {
     result.appearanceMode = stored.appearanceMode
   }
-  // Any id: one of the player's wallpapers is only known once the host lists them (one gone shows the default).
+  // 任何 id 都收：玩家自己的桌布要等主機列出才知道，找不回的顯示預設。
   if (typeof stored.wallpaperId === 'string') result.wallpaperId = stored.wallpaperId
   if (typeof stored.dashboardWidgets === 'object' && stored.dashboardWidgets !== null) {
     const widgets = stored.dashboardWidgets as Partial<Record<DashboardWidget, unknown>>
@@ -267,7 +295,7 @@ function sanitize(stored: Partial<Persisted> | undefined): Partial<Persisted> {
   if (stored.textSize !== undefined) result.textSize = toTextSize(stored.textSize)
   if (typeof stored.reduceTransparency === 'boolean') result.reduceTransparency = stored.reduceTransparency
   if (typeof stored.brightness === 'number' && Number.isFinite(stored.brightness)) {
-    result.brightness = Math.max(0, Math.min(1, stored.brightness))
+    result.brightness = clamp01(stored.brightness)
   }
   return result
 }
@@ -278,76 +306,81 @@ function isRoute(route: unknown): route is Route {
   return kind === 'home' || kind === 'dashboard' || (kind === 'app' && isReleasedApp(app))
 }
 
-/** Live data from the game. */
+/** 來自遊戲的即時資料。 */
 export interface LiveState {
   telemetry: Telemetry | null
   truck: TruckInfo | null
-  /** The player's job (`null`: none). */
+  /** 玩家的任務（`null`：沒有）。 */
   job: JobInfo | null
-  /** The kind of screen the game draws WestPlay on; `null` until it has drawn one. */
+  /** 遊戲把車機畫在哪種畫面上；未畫出前為 `null`。 */
   screenLayout: ScreenLayoutId | null
-  /** The cities whose garages the player owns, and their headquarters' (none until the host has read their
-   * save). */
+  /** 玩家擁有車庫的城市與總部所在城市（主機未讀存檔前沒有）。 */
   ownedGarages: string[]
   headquarters: string | null
-  /** The player plays on a map by HVT, which WestPlay doesn't allow: the game's language to say so in.
-   * `null`: not (or not known yet). */
+  /** 玩家在用 HVT 的地圖，車機不容許：要用哪種遊戲語言說明。`null`：不是，或未知道。 */
   hvtMap: { language: string | null } | null
-  /** The game's language (its `g_lang_init`, e.g. `tr_tr`; `null` until the host has read it). */
+  /** 遊戲語言（其 `g_lang_init`，例如 `tr_tr`；主機未讀到前為 `null`）。 */
   gameLanguage: string | null
-  /** The language the player chose in the companion, over the game's (a game code); `null`: the game's. */
+  /** 玩家在伴隨視窗選的語言，蓋過遊戲的（遊戲代碼）；`null`：跟遊戲。 */
   chosenLanguage: string | null
-  /** The player's profile has the game's time zones on (its `g_time_zones`): the clock is the time where
-   * the truck is (state/timeZone.ts). */
+  /** 玩家檔案開了遊戲時區（其 `g_time_zones`）：時鐘是貨車所在地的時間（state/timeZone.ts）。 */
   timeZones: boolean
-  /** The player's profile is in miles and mph (its `g_mph`, Options › Regional settings): every speed and
-   * distance shown in them; else kilometres and km/h. */
+  /** 玩家檔案用英里與 mph（其 `g_mph`）：所有速度與距離按它顯示；否則公里與 km/h。 */
   mph: boolean
-  /** How far the clock where the truck is runs from the game's time, minutes: its country's time zone with
-   * the profile's time zones on, else 0 (state/timeZone.ts). Every clock shown adds it (`cabClock`). */
+  /**
+   * 貨車所在地時鐘與遊戲時間相差多少分鐘：開了時區就是所在國時區的
+   * 偏移，否則 0（state/timeZone.ts）。所有顯示的時鐘都加上它（`cabClock`）。
+   */
   clockShift: number
-  /** The route the game's GPS plans (`null`: none): its map nodes, each one's distance left to the
-   * destination (as the game counts distances), the ways through its junctions and the turns there (by the
-   * node each starts at, once the host has found them), how far right of its way it runs at its nodes on
-   * roads (on the carriageway it drives on), and the node ahead of the truck along it. */
+  /**
+   * 遊戲 GPS 規劃的路線（`null`：沒有）：地圖節點、每節點離目的地還剩
+   * 多少（按遊戲計距離的方式）、穿過路口的走法與轉向（按起點節點，
+   * 主機找到之後）、在道路節點上偏右多少（在行車的那邊車道上）。
+   */
   route: {
     id: number
     nodes: RouteNode[]
     distances: number[]
-    /** How high each node is in the game, metres. */
+    /** 每節點在遊戲裏的高度，米。 */
     heights: number[]
     paths: ReadonlyMap<number, Point[]>
     maneuvers: Maneuver[]
     shifts: ReadonlyMap<number, number>
   } | null
+  /** 路線上下一個在貨車前方的節點。 */
   routeNext: number
-  /** The player's stops along the route: their map nodes' indices in it, ascending. */
+  /** 玩家在路線上的停靠點：其地圖節點在路線中的索引，升序。 */
   routeStops: readonly number[]
-  /** The routes offered for the `routes` request `id` that the host has read so far, drawn as the game's route is, by
-   * their place among them. */
+  /**
+   * 為 `routes` 請求 `id` 已讀到的候選路線，按次序排列，畫法跟遊戲
+   * 路線一樣。
+   */
   offeredLines: { id: number; lines: (Point[] | undefined)[] } | null
-  /** Whether the game's window shows, in front or not (no game: as if it did). */
+  /** 遊戲視窗是否顯示中，不論前後（沒有遊戲時當作顯示中）。 */
   gameShown: boolean
-  /** The game's menu gone while it's still paused (the music comes back then, not 1.5 s later). */
+  /** 遊戲選單已消失但仍暫停中（音樂那時就回來，不等 1.5 秒後）。 */
   menuGone: boolean
-  /** The keybind last pressed in the game, and how many so far (each press a new one). */
+  /** 最近在遊戲按下的綁定鍵，以及至今按了多少次（每次按下都是新的一次）。 */
   keybind: { action: KeybindAction; count: number } | null
-  /** Whether the game runs under TruckersMP. */
+  /** 遊戲是否在 TruckersMP 下運行。 */
   truckersmp: boolean
-  /** Which game it runs (`null`: not known): only that game's servers are the player's. */
+  /** 運行的是哪個遊戲（`null`：未知道）：只有該遊戲的伺服器是玩家的。 */
   truckersmpGame: 'ets2' | 'ats' | null
-  /** Under TruckersMP, the players around the player from its SDK, as the host last said (`null`: none). */
+  /** TruckersMP 下主機最後告知的周邊玩家（`null`：沒有）。 */
   nearby: Nearby | null
-  /** The music's spectrum as the host last said it (Settings › Equalizer's, `HostMessage` `spectrum`). */
+  /** 主機最後告知的音樂頻譜（設定 › 等化器用的，`HostMessage` 的 `spectrum`）。 */
   spectrum: readonly number[]
-  /** The host draws the screen's cursor (`cursor` message): the page draws none of its own then. */
+  /** 主機在畫畫面的游標（`cursor` 訊息）：那時頁面不畫自己的。 */
   cursorByHost: boolean
-  /** Which overlapping music/video apps show on Home (companion Customize). */
+  /** 重疊的音樂／影片應用哪些在主畫面顯示（伴隨視窗自訂頁）。 */
   appsShown: AppShow
 }
 
-/** TruckersMP's players around the player, from its SDK: its game server's id, the player's own number on it,
- * the others (number, world x and z, heading in turns), and when it came (page clock, ms). */
+/**
+ * TruckersMP 下玩家周邊的玩家，來自其 SDK：遊戲伺服器 id、玩家自己
+ * 在伺服器上的編號、其他人（編號、世界 x 與 z、朝向以圈計），
+ * 以及它何時到達（頁面時鐘，毫秒）。
+ */
 export interface Nearby {
   server: number
   local: number
@@ -383,44 +416,51 @@ export const useLive = create<LiveState>()(() => ({
   appsShown: ALL_APPS_SHOWN,
 }))
 
-/** Plain browser previews have no game to report the screen: `?layout=scania-2025` stands in for it. */
-/** In a browser, `?truck=scania.s_2016` drives that truck (its screen profile). */
+function previewParam(name: string): string | null {
+  return new URLSearchParams(location.search).get(name)
+}
+
+/** 純瀏覽器預覽沒有遊戲報告貨車：`?truck=scania.s_2016` 就駕駛那部（用它的畫面設定檔）。 */
 function previewTruck(): TruckInfo | null {
   if (isInHost()) return null
-  const model = new URLSearchParams(location.search).get('truck')
+  const model = previewParam('truck')
   if (!model) return null
   const brandId = model.split('.')[0]
   return { brandId, brand: brandId, id: `vehicle.${model}`, name: model }
 }
 
+/** 純瀏覽器預覽沒有遊戲報告畫面：`?layout=scania-2025` 代替它。 */
 function previewLayout(): ScreenLayoutId | null {
   if (isInHost()) return null
-  const layout = new URLSearchParams(location.search).get('layout')
+  const layout = previewParam('layout')
   return isScreenLayoutId(layout) ? layout : null
 }
 
 /**
- * Feeds host messages into the stores, and tells the host whether WestPlay is open on the truck's screen
- * (as the page connects, and whenever it opens or closes). Returns the unsubscribe function; call once at
- * startup. The power sequence follows the truck's electrics (and only changes when they change).
+ * 把主機訊息餵進各 store，並告訴主機車機是否開在貨車畫面上（頁面
+ * 連上時，以及每次開關時）。回傳取消訂閱函數；啟動時呼叫一次。
+ * 電源時序跟隨貨車電門，只在電門變化時才變。
  */
 export function connectHost(now: () => number = () => performance.now()): () => void {
   const stopMessages = subscribeHostMessages(receiveHostMessage(now))
-  const report = () => postToHost({ type: 'westplay', open: !useCabin.getState().truckScreen })
-  report()
-  // The screen's brightness, for the host to scale the frame's light by: as the page connects, and as it changes.
+
+  const reportOpen = () => postToHost({ type: 'westplay', open: !useCabin.getState().truckScreen })
+  reportOpen()
+  // 畫面亮度，給主機按它縮放畫格光線：連上時報一次，其後每次變化再報。
   const reportBrightness = () => postToHost({ type: 'brightness', level: useCabin.getState().brightness })
   reportBrightness()
   const stopReports = useCabin.subscribe((state, previous) => {
-    if (state.truckScreen !== previous.truckScreen) report()
+    if (state.truckScreen !== previous.truckScreen) reportOpen()
     if (state.brightness !== previous.brightness) reportBrightness()
   })
-  // The field selected, for the player's own keyboard to type into (the host passes it to the game plugin).
+
+  // 選取的欄位，給玩家自己的鍵盤打字（主機轉交遊戲插件）。
   const reportSelection = () => postToHost({ type: 'typing', selection: useKeyboard.getState().selection })
   reportSelection()
   const stopSelections = useKeyboard.subscribe((state, previous) => {
     if (state.selection !== previous.selection) reportSelection()
   })
+
   return () => {
     stopMessages()
     stopReports()
@@ -428,21 +468,28 @@ export function connectHost(now: () => number = () => performance.now()): () => 
   }
 }
 
+/** 遙測到達：存下它；電門變了才推動電源時序。 */
+function receiveTelemetry(data: Telemetry, now: () => number): void {
+  const previous = useLive.getState().telemetry
+  useLive.setState({ telemetry: data })
+  if (previous?.electricEnabled !== data.electricEnabled) {
+    // 平板不是貨車的畫面：開機不顯示品牌。
+    const truckScreen = useLive.getState().screenLayout !== 'tablet'
+    useCabin.getState().powerEvent({ type: 'electrics', on: data.electricEnabled, at: now(), truckScreen })
+  }
+}
+
+/** 主機送來的節點元組（x、z、前向 x、前向 z，其後還有距離與高度）變路線節點。 */
+function toRouteNode([x, z, fx, fz]: readonly number[]): RouteNode {
+  return { position: [x, z], forward: [fx, fz] }
+}
+
 function receiveHostMessage(now: () => number): (message: HostMessage) => void {
   return (message) => {
     switch (message.type) {
-      case 'telemetry': {
-        const previous = useLive.getState().telemetry
-        useLive.setState({ telemetry: message.data })
-        if (previous?.electricEnabled !== message.data.electricEnabled) {
-          // The tablet isn't the truck's screen: no brand as it starts.
-          const truckScreen = useLive.getState().screenLayout !== 'tablet'
-          useCabin
-            .getState()
-            .powerEvent({ type: 'electrics', on: message.data.electricEnabled, at: now(), truckScreen })
-        }
+      case 'telemetry':
+        receiveTelemetry(message.data, now)
         break
-      }
       case 'truck':
         useLive.setState({ truck: hasTruck(message.data) ? message.data : null })
         break
@@ -461,7 +508,7 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
       case 'offeredWays': {
         const known = useLive.getState().offeredLines
         const lines = known?.id === message.id ? [...known.lines] : []
-        const nodes = message.nodes.map(([x, z, fx, fz]): RouteNode => ({ position: [x, z], forward: [fx, fz] }))
+        const nodes = message.nodes.map(toRouteNode)
         lines[message.index] = restLine(routeSpans(nodes, new Map(message.paths), new Map(message.shifts)), -1)
         useLive.setState({ offeredLines: { id: message.id, lines } })
         break
@@ -497,7 +544,7 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
               ? null
               : {
                   id: message.id,
-                  nodes: message.nodes.map(([x, z, fx, fz]) => ({ position: [x, z], forward: [fx, fz] })),
+                  nodes: message.nodes.map(toRouteNode),
                   distances: message.nodes.map((node) => node[4]),
                   heights: message.nodes.map((node) => node[5]),
                   paths: new Map(),
@@ -528,14 +575,14 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
         useLive.setState({ routeNext: message.next })
         break
       case 'screen':
-        // A layout this UI doesn't know yet (newer plugin) is treated like a screen without a profile.
+        // 這版介面未認識的佈局（較新的插件）當作沒有設定檔的畫面。
         useLive.setState({ screenLayout: isScreenLayoutId(message.layout) ? message.layout : null })
         break
       case 'settings': {
         const cabin = useCabin.getState()
         cabin.setOemMode(message.truckStrip === 'off' ? 'off' : 'auto')
         if (message.wallpaper) useCabin.setState({ wallpaperId: message.wallpaper })
-        // Chosen here before WestPlay kept it with its settings: kept now.
+        // 在車機設定保存桌布之前已在這裏選了的：現在補存。
         else if (cabin.wallpaperId !== DEFAULT_WALLPAPER_ID) postToHost({ type: 'wallpaper', id: cabin.wallpaperId })
         useCabin.setState({
           equalizer: toEqualizer(message.equalizer),
@@ -593,8 +640,8 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
         })
         break
       case 'game':
-        // The game closed: the screen goes off as with the truck's electrics (the kept apps go with it), and
-        // the next game's first telemetry powers it on afresh.
+        // 遊戲關閉：畫面如電門關閉般熄滅（保留的應用隨之而去），
+        // 下個遊戲的第一份遙測重新開電。
         if (!message.running) {
           useLive.setState({ telemetry: null })
           useCabin.getState().powerEvent({ type: 'electrics', on: false, at: now() })
@@ -653,12 +700,11 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
 let latestNavigation = 0
 
 /**
- * Navigates the way a player does, animated: an app grows out of the icon that opened it (`origin`) and
- * shrinks back into its Home or sidebar icon when it closes; Home and the Dashboard trade places
- * (state/launch.ts).
+ * 如玩家般導航，帶動畫判定：應用由打開它的圖標（`origin`）長出來，
+ * 關閉時縮回主畫面或側欄圖標；主畫面與儀表板互換（state/launch.ts）。
  *
- * Like a touchscreen, every press counts and the last one is what you see: a press during an animation
- * finishes it, presses overtaken by a later one apply at once, and the last one animates.
+ * 如觸控屏一樣，每次按下都算數、最後一次是看到的：動畫中按下會令它
+ * 立即完成，被後來按下超越的即時套用，最後一次才播動畫。
  */
 export function go(action: NavigationAction, origin: LaunchOrigin | null = null): void {
   const id = ++latestNavigation
@@ -666,8 +712,8 @@ export function go(action: NavigationAction, origin: LaunchOrigin | null = null)
     const cabin = useCabin.getState()
     const before = cabin.navigation.route
     const after = navigate(cabin.navigation, action).route
-    // Overtaken by a later press, nothing to change, or Home and the Dashboard trading places (animated live
-    // by CabinApp's `Screens`): no View Transition.
+    // 被後來的按下超越、無可改變、或主畫面與儀表板互換（由 CabinApp
+    // 的 `Screens` 即時動畫）：不做 View Transition。
     const betweenBases = before.kind !== 'app' && after.kind !== 'app'
     if (id !== latestNavigation || routeKey(after) === routeKey(before) || betweenBases) {
       cabin.navigate(action)

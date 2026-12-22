@@ -3,16 +3,15 @@ import { hangulDeleted, hangulTyped } from './hangul'
 import { kanaTyped } from './kana'
 
 /**
- * The keyboard's keys, as on the iPhone: each of the game's languages gets its own letters (German's QWERTZ,
- * French's AZERTY, Russian's ЙЦУКЕН, Korean's two-set…), every keyboard the same number and symbol layers.
- * Letters are written lowercase; shift makes them capitals by their language's rules (Turkish i and ı are İ and
- * I), or, where a script has no capitals, its other letters (Georgian's, Korean's doubled consonants). Korean's
- * letters join into syllables as they're typed, and Japanese is typed in romaji, which turns to kana as it
- * goes (as iOS's Romaji keyboard does, without its kanji); Chinese's pinyin needs a dictionary to become
- * characters, so Chinese types Latin letters, as Vietnamese does without Telex's tone marks.
+ * 鍵盤的按鍵，如 iPhone：遊戲每種語言有自己的字母排法（德文 QWERTZ、
+ * 法文 AZERTY、俄文 ЙЦУКЕН、韓文兩式……），數字與符號層各鍵盤相同。
+ * 字母以小寫書寫；shift 按該語言規律變大寫（土耳其文 i 與 ı 是 İ 與 I），
+ * 無大寫的文字則換另一組字母（格魯吉亞文、韓文雙子音）。韓文字母邊打
+ * 邊拼音節，日文以羅馬字輸入邊打邊轉假名（如 iOS Romaji 鍵盤，不含漢字）；
+ * 中文拼音需辭典才成漢字，故中文打拉丁字母，越南文亦然（無 Telex 聲調）。
  */
 
-/** A keyboard, by the letters it has. */
+/** 一套鍵盤，以其字母命名。 */
 export type Language =
   | 'en'
   | 'tr'
@@ -40,15 +39,13 @@ export type Language =
 
 interface Letters {
   rows: readonly [string, string, string]
-  /** Shift's letters, where they aren't the letters in capitals: key for key. */
+  /** shift 的字母（不是大寫時）：逐鍵對應。 */
   shifted?: readonly [string, string, string]
-  /** Capitals by this language's rules. */
+  /** 按此語言規律變大寫的 locale。 */
   locale: string
-  /** What typing a letter does to the text, where it isn't adding it: joining Korean's letters, turning
-   * romaji to kana. */
+  /** 打一字母對文字的作用（不是直接加上時）：韓文拼字、羅馬字轉假名。 */
   typed?: (text: string, char: string) => string
-  /** What delete does, where it isn't taking the last character away: a Korean letter at a time (`null`: as
-   * usual). */
+  /** 刪除的作用（不是刪最後一字時）：韓文逐字母退（null 表示照常）。 */
   deleted?: (text: string) => string | null
 }
 
@@ -91,7 +88,7 @@ const KEYBOARDS: Record<Language, Letters> = {
   },
 }
 
-/** Each game language's keyboard (by its code's language, or the whole code where a language has two). */
+/** 遊戲每種語言用的鍵盤（以語言代碼查，或一語言兩種時以完整代碼查）。 */
 const BY_LANGUAGE: Record<string, Language> = {
   tr: 'tr',
   de: 'de',
@@ -122,77 +119,95 @@ const BY_LANGUAGE: Record<string, Language> = {
   ko: 'ko',
 }
 
-/** The keyboard for the cabin's language (a game code, `de_de`): its own, or QWERTY (English, Italian, Dutch,
- * Portuguese, Polish, Romanian, the Baltic languages, Canada's French, Vietnamese, Chinese). */
+/** 駕駛室語言（遊戲代碼，如 de_de）用的鍵盤：其自有鍵盤，或 QWERTY
+ * （英文、意大利文、荷蘭文、葡萄牙文、波蘭文、羅馬尼亞文、波羅的海
+ * 語言、加拿大法文、越南文、中文）。 */
 export function keyboardLanguage(language: CabinLanguage): Language {
   return BY_LANGUAGE[language] ?? BY_LANGUAGE[language.slice(0, 2)] ?? 'en'
 }
 
-/** Which set of keys shows. */
+/** 顯示哪一組按鍵。 */
 export type Layer = 'letters' | 'numbers' | 'symbols'
 
-/** What the return key says it does: search for what was typed, go there, or simply finish. */
+/** Enter 鍵表明的作用：搜尋所打的、前往該處、或單純完成。 */
 export type ReturnKind = 'search' | 'go' | 'done'
 
 export type Key =
   | { kind: 'char'; char: string }
   | { kind: 'shift' }
   | { kind: 'delete' }
-  /** 123, #+= or ABC: another layer. */
+  /** 123、#+= 或 ABC：換另一層。 */
   | { kind: 'layer'; to: Layer }
-  /** The other keyboard's letters: the language's own and English's. */
+  /** 另一套鍵盤的字母：該語言自有與英文之間切換。 */
   | { kind: 'globe' }
   | { kind: 'space' }
   | { kind: 'return' }
-  /** Puts the keyboard away. */
+  /** 收起鍵盤。 */
   | { kind: 'hide' }
 
 const NUMBERS = ['1234567890', '-/:;()€&@"', ".,?!'"]
 const SYMBOLS = ['[]{}#%^*+=', '_\\|~<>$£¥•', ".,?!'"]
 
-const chars = (row: string): Key[] => Array.from(row, (char) => ({ kind: 'char', char }))
+/** 一行字串拆成逐字按鍵。 */
+function charKeys(row: string): Key[] {
+  return Array.from(row, (char) => ({ kind: 'char', char }))
+}
 
-/** The keys of a layer, row by row: three rows of characters, then the bottom row (the globe only where
- * there's another keyboard to go to). */
-export function keyRows(language: Language, layer: Layer, globe = language !== 'en'): Key[][] {
-  const rows = layer === 'letters' ? KEYBOARDS[language].rows : layer === 'numbers' ? NUMBERS : SYMBOLS
-  const [top, middle, bottom] = rows.map(chars)
-  // Left of the third row: shift on letters, the other symbols layer on the others.
-  const left: Key =
-    layer === 'letters' ? { kind: 'shift' } : { kind: 'layer', to: layer === 'numbers' ? 'symbols' : 'numbers' }
+/** 一層的三行字元（字母層取該語言排法，其餘取共用數字／符號表）。 */
+function layerRows(language: Language, layer: Layer): readonly string[] {
+  if (layer === 'letters') return KEYBOARDS[language].rows
+  return layer === 'numbers' ? NUMBERS : SYMBOLS
+}
+
+/** 第三行左邊的鍵：字母層是 shift，其餘層是另一符號層。 */
+function thirdRowLeft(layer: Layer): Key {
+  if (layer === 'letters') return { kind: 'shift' }
+  return { kind: 'layer', to: layer === 'numbers' ? 'symbols' : 'numbers' }
+}
+
+/** 底行：換層鍵、（有另一套鍵盤可去時）地球鍵、空格、收起、Enter。 */
+function bottomRow(layer: Layer, globe: boolean): Key[] {
   const switcher: Key = layer === 'letters' ? { kind: 'layer', to: 'numbers' } : { kind: 'layer', to: 'letters' }
-  return [
-    top,
-    middle,
-    [left, ...bottom, { kind: 'delete' }],
-    [switcher, ...(globe ? [{ kind: 'globe' } as Key] : []), { kind: 'space' }, { kind: 'hide' }, { kind: 'return' }],
-  ]
+  const row: Key[] = [switcher]
+  if (globe) row.push({ kind: 'globe' })
+  row.push({ kind: 'space' }, { kind: 'hide' }, { kind: 'return' })
+  return row
 }
 
-/** A letter with shift on, by its keyboard: its own shifted letter, or its capital by the language's rules. */
-export function capital(char: string, language: Language): string {
-  const { rows, shifted, locale } = KEYBOARDS[language]
-  if (shifted) {
-    for (let row = 0; row < 3; row++) {
-      const at = Array.from(rows[row]).indexOf(char)
-      if (at >= 0) return Array.from(shifted[row])[at]
-    }
+/** 一層的按鍵、逐行：三行字元，之後底行（地球鍵只在有另一套鍵盤可去時出現）。 */
+export function keyRows(language: Language, layer: Layer, globe = language !== 'en'): Key[][] {
+  const [top, middle, bottom] = layerRows(language, layer).map(charKeys)
+  return [top, middle, [thirdRowLeft(layer), ...bottom, { kind: 'delete' }], bottomRow(layer, globe)]
+}
+
+/** shift 專屬字母表中與 char 同位置的字母；無專屬表或找不到回傳 undefined。 */
+function shiftedChar(board: Letters, char: string): string | undefined {
+  if (!board.shifted) return undefined
+  for (let row = 0; row < 3; row++) {
+    const at = Array.from(board.rows[row]).indexOf(char)
+    if (at >= 0) return Array.from(board.shifted[row])[at]
   }
-  return char.toLocaleUpperCase(locale)
+  return undefined
 }
 
-/** The other keyboard, for the globe key: English from the language's own, the language's own from English. */
+/** shift 按下時的一字母，按其鍵盤：專屬 shift 字母，或按語言規律的大寫。 */
+export function capital(char: string, language: Language): string {
+  const board = KEYBOARDS[language]
+  return shiftedChar(board, char) ?? char.toLocaleUpperCase(board.locale)
+}
+
+/** 地球鍵去的另一套鍵盤：自有鍵盤去英文，英文回自有鍵盤。 */
 export function otherLanguage(language: Language, own: Language): Language {
   return language === own ? 'en' : own
 }
 
-/** The text after typing `char` on `language`'s keyboard. */
+/** 在 language 鍵盤打入 char 後的文字。 */
 export function typedWith(language: Language, text: string, char: string): string {
   const typed = KEYBOARDS[language].typed
   return typed ? typed(text, char) : text + char
 }
 
-/** The text after delete on `language`'s keyboard, or `null` where delete takes the last character away. */
+/** 在 language 鍵盤按刪除後的文字；刪除即刪最後一字時回傳 null。 */
 export function deletedWith(language: Language, text: string): string | null {
   return KEYBOARDS[language].deleted?.(text) ?? null
 }

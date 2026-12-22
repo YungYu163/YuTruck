@@ -1,6 +1,8 @@
-//! WestPlay app: the companion window (Tauri) plus the in-cabin UI host on its own thread.
+//! 應用程式總調度：伴隨視窗（Tauri）與駕駛室介面主機（獨立執行緒）在此
+//! 組裝。開啟鏈的先後次序有實機含義——管理員複製模式、單一實例、記錄啟動、
+//! 視窗建立、主機執行緒啟動——重寫時逐項保留，不得調換。
 
-// No console window in release builds.
+// 正式建置不開主控台視窗。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod customize;
@@ -18,33 +20,39 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewWindow};
 use westplay_host::maps::SetUpGame;
 use westplay_host::settings::{Settings, SettingsFile, SharedSettings};
 use westplay_host::{
-    AccountAction, AccountRequests, BrowserGone, Config, Content, OpenRequest, SCREEN_HEIGHT, SCREEN_WIDTH, Status,
+    AccountAction, AccountRequest, AccountRequests, BrowserGone, Config, Content, OpenRequest, SCREEN_HEIGHT,
+    SCREEN_WIDTH, Status,
 };
 
+// ── 共享狀態 ────────────────────────────────────────────────────────────────
+
+/// 駕駛室主機的監督執行緒與其停止旗標。
 struct Host {
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
+    stop_flag: Arc<AtomicBool>,
+    supervisor: Option<JoinHandle<()>>,
 }
 
-/// Requests from the companion window to open or close WestPlay on the truck's screen (the cabin page owns
-/// that state, which it also changes itself: its sidebar's truck button, its WestPlay button, the interaction
-/// key and W; the host reports it back in its status).
+/// 伴隨視窗要求開啟或關閉車上螢幕的 YestPlay。開關狀態本身由駕駛室頁面
+/// 擁有（側欄按鈕、互動鍵等亦可改變），主機經狀態回報。
 struct WestplayOpen(Arc<OpenRequest>);
 
-/// The companion's sign-ins and sign-outs (YouTube, Spotify, Apple Music), for the host.
+/// 伴隨視窗發出的帳戶登入／登出／檢查請求，交主機處理。
 struct Accounts(Arc<AccountRequests>);
 
-/// The player's settings: kept on disk, applied live by the host thread, changed from the companion window.
+/// 玩家設定：存於磁碟、由主機執行緒即時套用、經伴隨視窗修改。
+/// 欄位供 `customize` 模組在移除素材時同步外觀設定，不可改名。
 struct SettingsStore {
     file: SettingsFile,
     shared: Arc<SharedSettings>,
 }
 
-/// The companion window starts hidden and shows once its page has drawn its first screen
-/// (`companion_ready`), so it never shows blank while the page loads; after this long it shows anyway.
-const SHOW_ANYWAY: Duration = Duration::from_secs(8);
+/// 伴隨視窗先隱藏，待頁面畫出第一屏（`companion_ready`）才顯示，避免載入
+/// 期間白屏；超過這段時間仍未就緒便照樣顯示。
+const WINDOW_FALLBACK_DELAY: Duration = Duration::from_secs(8);
 
-/// The companion's page has drawn its first screen: the window shows.
+// ── 視窗命令 ────────────────────────────────────────────────────────────────
+
+/// 伴隨頁面已畫出第一屏：顯示視窗並取得焦點（只做一次）。
 #[tauri::command]
 fn companion_ready(window: WebviewWindow) {
     if !window.is_visible().unwrap_or(false) {
@@ -54,14 +62,14 @@ fn companion_ready(window: WebviewWindow) {
     }
 }
 
-/// Whether the companion's window is the one in front. Windows' word: the page's own `document.hasFocus()` says
-/// yes while the window comes up behind another.
+/// 伴隨視窗是否位於最前。以 Windows 的判斷為準：頁面自己的焦點查詢在
+/// 視窗被其他視窗蓋住升起時仍會誤報。
 #[tauri::command]
 fn window_in_front(window: WebviewWindow) -> bool {
     window.hwnd().is_ok_and(|window| westplay_host::in_front(window.0 as isize))
 }
 
-/// The companion's page held its room still, or set it going again: for a log to tell what the room cost.
+/// 伴隨頁面的房間場景被凍結或恢復，記入記錄以便分辨其效能成本。
 #[tauri::command]
 fn room_held(held: bool) {
     westplay_host::log!("companion: {}", if held { "behind, its room held still" } else { "in front, its room going" });
@@ -72,71 +80,82 @@ fn set_westplay_open(open: bool, request: State<WestplayOpen>) {
     request.0.request(open);
 }
 
-/// Opens Google's sign-in for YouTube in a window on the desktop (the status then says when it's done).
+// ── 帳戶命令 ────────────────────────────────────────────────────────────────
+
+/// 把一項帳戶動作派給主機：`pick` 選出服務（YouTube／Spotify／Apple Music）。
+fn dispatch_account(
+    accounts: &Accounts,
+    pick: fn(&AccountRequests) -> &AccountRequest,
+    action: AccountAction,
+) {
+    pick(&accounts.0).request(action);
+}
+
+/// 在桌面開窗進行 YouTube 的 Google 登入，結果經狀態回報。
 #[tauri::command]
 fn youtube_sign_in(accounts: State<Accounts>) {
-    accounts.0.youtube.request(AccountAction::SignIn);
+    dispatch_account(&accounts, |all| &all.youtube, AccountAction::SignIn);
 }
 
-/// Signs YouTube out.
+/// 登出 YouTube。
 #[tauri::command]
 fn youtube_sign_out(accounts: State<Accounts>) {
-    accounts.0.youtube.request(AccountAction::SignOut);
+    dispatch_account(&accounts, |all| &all.youtube, AccountAction::SignOut);
 }
 
-/// Runs YouTube (hidden), so the status says whether it's signed in.
+/// 隱藏執行 YouTube 以確認登入狀態。
 #[tauri::command]
 fn youtube_check(accounts: State<Accounts>) {
-    accounts.0.youtube.request(AccountAction::Check);
+    dispatch_account(&accounts, |all| &all.youtube, AccountAction::Check);
 }
 
-/// Opens Spotify's sign-in in a window on the desktop (the status then says when it's done).
+/// 在桌面開窗進行 Spotify 登入，結果經狀態回報。
 #[tauri::command]
 fn spotify_sign_in(accounts: State<Accounts>) {
-    accounts.0.spotify.request(AccountAction::SignIn);
+    dispatch_account(&accounts, |all| &all.spotify, AccountAction::SignIn);
 }
 
-/// Signs Spotify out.
+/// 登出 Spotify。
 #[tauri::command]
 fn spotify_sign_out(accounts: State<Accounts>) {
-    accounts.0.spotify.request(AccountAction::SignOut);
+    dispatch_account(&accounts, |all| &all.spotify, AccountAction::SignOut);
 }
 
-/// Runs Spotify's web player (hidden), so the status says whether it's signed in.
+/// 隱藏執行 Spotify 網頁播放器以確認登入狀態。
 #[tauri::command]
 fn spotify_check(accounts: State<Accounts>) {
-    accounts.0.spotify.request(AccountAction::Check);
+    dispatch_account(&accounts, |all| &all.spotify, AccountAction::Check);
 }
 
-/// Opens Apple's sign-in for Apple Music in a window on the desktop (the status then says when it's done).
+/// 在桌面開窗進行 Apple Music 的 Apple 登入，結果經狀態回報。
 #[tauri::command]
 fn apple_music_sign_in(accounts: State<Accounts>) {
-    accounts.0.apple_music.request(AccountAction::SignIn);
+    dispatch_account(&accounts, |all| &all.apple_music, AccountAction::SignIn);
 }
 
-/// Signs Apple Music out.
+/// 登出 Apple Music。
 #[tauri::command]
 fn apple_music_sign_out(accounts: State<Accounts>) {
-    accounts.0.apple_music.request(AccountAction::SignOut);
+    dispatch_account(&accounts, |all| &all.apple_music, AccountAction::SignOut);
 }
 
-/// Runs Apple Music's web player (hidden), so the status says whether it's signed in.
+/// 隱藏執行 Apple Music 網頁播放器以確認登入狀態。
 #[tauri::command]
 fn apple_music_check(accounts: State<Accounts>) {
-    accounts.0.apple_music.request(AccountAction::Check);
+    dispatch_account(&accounts, |all| &all.apple_music, AccountAction::Check);
 }
 
-/// The maker's Kreosus page, where players support WestPlay's development.
-const SUPPORT_PAGE: &str = "https://kreosus.com/enes-less";
+// ── 外部連結與雜項命令 ──────────────────────────────────────────────────────
 
-/// Opens the support page (Support me) in the player's browser. The address is fixed here, so the companion
-/// can't open any other.
+/// 支援開發的頁面地址，固定於此，伴隨視窗不能藉此開啟其他地址。
+const SUPPORT_PAGE_URL: &str = "https://kreosus.com/enes-less";
+
 #[tauri::command]
 fn open_support_page() {
-    westplay_host::browser::open(SUPPORT_PAGE);
+    westplay_host::browser::open(SUPPORT_PAGE_URL);
 }
 
-/// WestPlay's pages elsewhere, at the foot of the companion's list.
+/// 伴隨視窗清單底部的外部頁面種類（小寫字串與介面約定）。
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Social {
@@ -145,26 +164,30 @@ enum Social {
     Patreon,
 }
 
-/// Opens one of WestPlay's pages elsewhere (its YouTube channel, its Discord, its Patreon) in the player's browser.
-/// The addresses are fixed here, as the support page's.
-#[tauri::command]
-fn open_social(site: Social) {
-    westplay_host::browser::open(match site {
-        Social::YouTube => "https://www.youtube.com/@tyraness",
-        Social::Discord => "https://discord.com/invite/Jt34SmwU6",
-        Social::Patreon => "https://www.patreon.com/c/westmods",
-    });
+impl Social {
+    /// 各頁面的固定地址。
+    fn url(&self) -> &'static str {
+        match self {
+            Social::YouTube => "https://www.youtube.com/@tyraness",
+            Social::Discord => "https://discord.com/invite/Jt34SmwU6",
+            Social::Patreon => "https://www.patreon.com/c/westmods",
+        }
+    }
 }
 
-/// Where this run's `app.log` is (the About page): Documents\WestPlay\logs, or WestPlay's own data folder where
-/// Documents refused it; `None` if it couldn't be made.
+/// 以玩家瀏覽器開啟其中一個外部頁面。
+#[tauri::command]
+fn open_social(site: Social) {
+    westplay_host::browser::open(site.url());
+}
+
+/// 本次執行的 `app.log` 所在位置（關於頁面顯示）；建立失敗時回 `None`。
 #[tauri::command]
 fn app_log_place() -> Option<String> {
     westplay_host::log::place().map(|path| path.display().to_string())
 }
 
-/// A keyboard key's name for the player's keyboard, by its virtual-key code (the keybinds' labels); `None`
-/// for a mouse button or a key without one.
+/// 依虛擬鍵碼回傳玩家鍵盤上該鍵的名稱（按鍵綁定標籤）；滑鼠鍵或無名鍵回 `None`。
 #[tauri::command]
 fn key_name(key: u32) -> Option<String> {
     westplay_host::settings::KeyCode::name(key)
@@ -175,8 +198,8 @@ fn get_settings(store: State<SettingsStore>) -> Settings {
     store.shared.get()
 }
 
-/// Saves new settings and applies them. Values are corrected on the way in (see `westplay_host::settings`);
-/// the settings as saved are returned and announced to every window (`settings-changed`).
+/// 儲存並套用新設定：先存檔、再更新共享設定、最後向所有視窗廣播
+/// `settings-changed`，並回傳實際儲存的設定。數值修正見主機設定模組。
 #[tauri::command]
 fn update_settings(settings: Settings, store: State<SettingsStore>, app: AppHandle) -> Result<Settings, String> {
     store.file.save(&settings).map_err(|e| format!("Couldn't save the settings: {e}"))?;
@@ -185,14 +208,16 @@ fn update_settings(settings: Settings, store: State<SettingsStore>, app: AppHand
     Ok(settings)
 }
 
+// ── 開啟鏈 ──────────────────────────────────────────────────────────────────
+
 fn main() {
-    // Started as administrator only to copy the plugin into the game (setup asked for it): that, and done.
+    // 以管理員身分啟動只為把插件複製進遊戲（安裝流程要求）：做完即退出。
     let args: Vec<String> = std::env::args().collect();
     if let Some(code) = westplay_setup::plugin::run_as_administrator_copy(&args) {
         std::process::exit(code);
     }
-    // One WestPlay at a time: a second only says so (held until the app ends). Before the log starts: a second
-    // making the log anew would empty the running one's.
+    // 同一時間只准一個實例：第二個只作提示便結束。必須在記錄啟動之前，
+    // 否則第二個實例重建記錄檔會清空正在運行的那份。
     let Some(_instance) = westplay_host::Instance::claim() else {
         westplay_host::tell_already_running();
         return;
@@ -244,16 +269,7 @@ fn main() {
         ])
         .setup(move |app| {
             westplay_host::startup::mark("app: window set up");
-            // A page that never says it's ready (it failed to load) still shows, rather than nothing at all.
-            if let Some(window) = app.get_webview_window("main") {
-                std::thread::spawn(move || {
-                    std::thread::sleep(SHOW_ANYWAY);
-                    if !window.is_visible().unwrap_or(true) {
-                        westplay_host::startup::mark("app: window shown without its page ready");
-                        let _ = window.show();
-                    }
-                });
-            }
+            spawn_window_fallback(app);
             let config_dir = app.path().app_config_dir()?;
             let file = SettingsFile::in_dir(&config_dir);
             let shared = Arc::new(SharedSettings::new(file.load()));
@@ -263,13 +279,13 @@ fn main() {
                 dir: app.path().app_local_data_dir()?.join(westplay_host::customize::FOLDER),
                 changed: Arc::default(),
             };
-            let host = start_host(
+            let host = launch_host_supervisor(
                 app.handle(),
                 open_request.clone(),
                 accounts.clone(),
                 shared.clone(),
                 setup.game(),
-                Looks { config_dir: config_dir.clone(), customize_changed: customize.changed.clone() },
+                CabLook { config_dir: config_dir.clone(), customize_changed: customize.changed.clone() },
             )?;
             app.manage(customize);
             app.manage(SettingsStore { file, shared });
@@ -287,50 +303,104 @@ fn main() {
     });
 }
 
-/// Stops the host, so its WebView2 shuts down cleanly with the app quitting. Once: a stopped host has
-/// nothing left to stop.
+/// 頁面遲遲未報就緒（載入失敗）時，逾時後照樣顯示視窗，總好過什麼都沒有。
+fn spawn_window_fallback(app: &tauri::App) {
+    if let Some(window) = app.get_webview_window("main") {
+        std::thread::spawn(move || {
+            std::thread::sleep(WINDOW_FALLBACK_DELAY);
+            if !window.is_visible().unwrap_or(true) {
+                westplay_host::startup::mark("app: window shown without its page ready");
+                let _ = window.show();
+            }
+        });
+    }
+}
+
+/// 停止主機，令其 WebView2 隨應用退出乾淨關閉。只停一次：已停的主機
+/// 無事可停。`setup` 模組在移除資料前亦呼叫此函數，名稱不可改。
 fn stop_host(app: &AppHandle) {
     if let Some(host) = app.try_state::<std::sync::Mutex<Host>>() {
         let mut host = host.lock().unwrap_or_else(|e| e.into_inner());
-        host.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = host.thread.take() {
-            let _ = thread.join();
+        host.stop_flag.store(true, Ordering::Relaxed);
+        if let Some(supervisor) = host.supervisor.take() {
+            let _ = supervisor.join();
         }
     }
 }
 
-/// What the host needs for the screen's look: where the settings are kept (the cab changes its wallpaper
-/// itself), and the count of changes to the player's wallpapers and icon sets.
-struct Looks {
+// ── 主機監督 ────────────────────────────────────────────────────────────────
+
+/// 主機決定螢幕外觀所需：設定所在目錄（駕駛室自行更換桌布時存檔用），
+/// 以及玩家桌布與圖示集的變更計數。
+struct CabLook {
     config_dir: PathBuf,
     customize_changed: Arc<std::sync::atomic::AtomicU64>,
 }
 
-/// How a run of the host ended.
-enum Ended {
+/// 一次主機執行如何結束。
+enum HostExit {
+    /// 正常停止。
     Stopped,
+    /// WebView2 瀏覽器程序在主機之下結束。
     BrowserGone,
-    /// To draw the cab on another GPU (westplay_host::graphics).
+    /// 需改用另一張 GPU 繪製駕駛室。
     GpuChanged,
+    /// 其他失敗，附錯誤訊息。
     Failed(String),
 }
 
-/// The host is started again after its browser fails at most this often within the window, after a pause.
+/// 瀏覽器失敗後重啟主機的上限：時間窗內最多重啟次數、時間窗長度、每次間隔。
 const MAX_RESTARTS: usize = 5;
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
 const RESTART_DELAY: Duration = Duration::from_secs(1);
-/// How long WebView2's browsers are waited for to go before the host starts on another GPU.
+/// 改用另一張 GPU 前，等 WebView2 瀏覽器退出的最長時間。
 const BROWSERS_GOING: Duration = Duration::from_secs(10);
 
-fn start_host(
+/// 重啟預算：記錄時間窗內的重啟時刻，判斷還可否再重啟。
+struct RestartBudget {
+    stamps: Vec<Instant>,
+}
+
+impl RestartBudget {
+    fn new() -> Self {
+        Self { stamps: Vec::new() }
+    }
+
+    /// 記下一次重啟並回傳是否在預算之內：先剔除時間窗外的舊記錄，
+    /// 再加入今次，總數不超過上限才准重啟。
+    fn try_consume(&mut self, now: Instant) -> bool {
+        self.stamps.retain(|&at| now.duration_since(at) < RESTART_WINDOW);
+        self.stamps.push(now);
+        self.stamps.len() <= MAX_RESTARTS
+    }
+}
+
+/// 監督迴圈每輪重啟主機所需的全部共享輸入。
+struct HostInputs {
+    events: AppHandle,
+    content: Content,
+    data_dir: PathBuf,
+    open_request: Arc<OpenRequest>,
+    accounts: Arc<AccountRequests>,
+    settings: Arc<SharedSettings>,
+    game: Arc<SetUpGame>,
+    map_builder: Option<PathBuf>,
+    looks: CabLook,
+    stop_flag: Arc<AtomicBool>,
+}
+
+/// 啟動主機監督執行緒：主機在自己的執行緒運行，瀏覽器程序意外結束時
+/// 於新執行緒重啟，令駕駛室頁面回來而非一直空白；重啟有上限，
+/// 反覆失敗則向介面回報而非無限重試。
+fn launch_host_supervisor(
     app: &AppHandle,
     open_request: Arc<OpenRequest>,
     accounts: Arc<AccountRequests>,
     settings: Arc<SharedSettings>,
     game: Arc<SetUpGame>,
-    looks: Looks,
+    looks: CabLook,
 ) -> Result<Host, Box<dyn std::error::Error>> {
-    let content = cabin_content(app);
+    let content = resolve_cabin_content(app);
     let data_dir = app.path().app_local_data_dir()?;
     let map_builder = setup::map_builder_file(app);
     westplay_host::log!(
@@ -339,90 +409,113 @@ fn start_host(
             .as_ref()
             .map_or("no map builder: built in WestPlay itself".into(), |file| format!("built by {}", file.display()))
     );
-    let stop = Arc::new(AtomicBool::new(false));
-
-    let events = app.clone();
-    let thread_stop = stop.clone();
-    // The host runs on a thread of its own, started again (on a new thread) if WebView2's browser process
-    // exits under it (westplay_host::BrowserGone): the cabin page comes back rather than staying blank. Not
-    // endlessly: a browser failing again and again is reported instead.
-    let thread = std::thread::Builder::new().name("westplay-host-supervisor".into()).spawn(move || {
-        let mut restarts: Vec<Instant> = Vec::new();
-        loop {
-            let (content, data_dir) = (content.clone(), data_dir.clone());
-            let (open_request, settings, stop) = (open_request.clone(), settings.clone(), thread_stop.clone());
-            let (accounts, game, map_builder) = (accounts.clone(), game.clone(), map_builder.clone());
-            let status_events = events.clone();
-            let (settings_events, settings_dir) = (events.clone(), looks.config_dir.clone());
-            let customize_changed = looks.customize_changed.clone();
-            let run = std::thread::Builder::new().name("westplay-host".into()).spawn(move || {
-                let config = Config {
-                    width: SCREEN_WIDTH,
-                    height: SCREEN_HEIGHT,
-                    content,
-                    data_dir,
-                    open_request,
-                    accounts,
-                    settings,
-                    game,
-                    map_builder,
-                    on_status: Box::new(move |status| {
-                        let _ = status_events.emit("host-status", status);
-                    }),
-                    // The cab's own Settings changed one (its wallpaper): kept, and the companion told.
-                    on_settings: Box::new(move |settings| {
-                        if let Err(error) = SettingsFile::in_dir(&settings_dir).save(settings) {
-                            westplay_host::log!("[settings] couldn't save the cab's change: {error}");
-                        }
-                        let _ = settings_events.emit("settings-changed", settings);
-                    }),
-                    customize_changed,
-                };
-                match westplay_host::run(config, stop) {
-                    Ok(()) => Ended::Stopped,
-                    Err(e) if e.is::<BrowserGone>() => Ended::BrowserGone,
-                    Err(e) if e.is::<westplay_host::graphics::GpuChanged>() => Ended::GpuChanged,
-                    Err(e) => Ended::Failed(e.to_string()),
-                }
-            });
-            let ended = match run.map(|thread| thread.join()) {
-                Ok(Ok(ended)) => ended,
-                Ok(Err(_)) => Ended::Failed("it crashed".into()),
-                Err(e) => Ended::Failed(e.to_string()),
-            };
-            let error = match ended {
-                Ended::Stopped => return,
-                Ended::BrowserGone | Ended::GpuChanged if thread_stop.load(Ordering::Relaxed) => return,
-                // Started again on the other GPU once the browsers have gone (one still running would refuse
-                // the new arguments). Not counted as a failure.
-                Ended::GpuChanged => {
-                    westplay_host::wait_for_browsers(BROWSERS_GOING);
-                    continue;
-                }
-                Ended::BrowserGone => {
-                    let now = Instant::now();
-                    restarts.retain(|&at| now.duration_since(at) < RESTART_WINDOW);
-                    restarts.push(now);
-                    if restarts.len() <= MAX_RESTARTS {
-                        std::thread::sleep(RESTART_DELAY);
-                        continue;
-                    }
-                    BrowserGone.to_string()
-                }
-                Ended::Failed(error) => error,
-            };
-            // In the log too: shown only, a player's said nothing of it (2026-11-11).
-            westplay_host::log!("YestPlay engine stopped: {error}");
-            let status = Status { error: Some(format!("YestPlay engine stopped: {error}")), ..Default::default() };
-            let _ = events.emit("host-status", &status);
-            return;
-        }
-    })?;
-    Ok(Host { stop, thread: Some(thread) })
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let inputs = HostInputs {
+        events: app.clone(),
+        content,
+        data_dir,
+        open_request,
+        accounts,
+        settings,
+        game,
+        map_builder,
+        looks,
+        stop_flag: stop_flag.clone(),
+    };
+    let supervisor = std::thread::Builder::new()
+        .name("westplay-host-supervisor".into())
+        .spawn(move || supervise_host(inputs))?;
+    Ok(Host { stop_flag, supervisor: Some(supervisor) })
 }
 
-/// The cabin page: from the Vite dev server while developing, from the bundled UI otherwise.
-fn cabin_content(app: &AppHandle) -> Content {
+/// 監督迴圈：逐輪執行主機，依結束原因決定重啟、換 GPU 重啟或回報失敗。
+fn supervise_host(inputs: HostInputs) {
+    let mut budget = RestartBudget::new();
+    loop {
+        let exit = run_host_once(&inputs);
+        let error = match exit {
+            HostExit::Stopped => return,
+            HostExit::BrowserGone | HostExit::GpuChanged if inputs.stop_flag.load(Ordering::Relaxed) => return,
+            // 換 GPU 重啟不計入失敗預算；先等舊瀏覽器退出，否則新參數會被拒。
+            HostExit::GpuChanged => {
+                westplay_host::wait_for_browsers(BROWSERS_GOING);
+                continue;
+            }
+            HostExit::BrowserGone => {
+                if budget.try_consume(Instant::now()) {
+                    std::thread::sleep(RESTART_DELAY);
+                    continue;
+                }
+                BrowserGone.to_string()
+            }
+            HostExit::Failed(error) => error,
+        };
+        report_host_failure(&inputs.events, &error);
+        return;
+    }
+}
+
+/// 向記錄與介面回報主機已停止（只顯示不記錄曾令玩家無從交代，故兩者都做）。
+fn report_host_failure(events: &AppHandle, error: &str) {
+    westplay_host::log!("YestPlay engine stopped: {error}");
+    let status = Status { error: Some(format!("YestPlay engine stopped: {error}")), ..Default::default() };
+    let _ = events.emit("host-status", &status);
+}
+
+/// 在專屬執行緒執行一次主機，並把結果分類為 [`HostExit`]。
+fn run_host_once(inputs: &HostInputs) -> HostExit {
+    let (content, data_dir) = (inputs.content.clone(), inputs.data_dir.clone());
+    let (open_request, settings, stop) =
+        (inputs.open_request.clone(), inputs.settings.clone(), inputs.stop_flag.clone());
+    let (accounts, game, map_builder) = (inputs.accounts.clone(), inputs.game.clone(), inputs.map_builder.clone());
+    let status_events = inputs.events.clone();
+    let (settings_events, settings_dir) = (inputs.events.clone(), inputs.looks.config_dir.clone());
+    let customize_changed = inputs.looks.customize_changed.clone();
+    let run = std::thread::Builder::new().name("westplay-host".into()).spawn(move || {
+        let config = Config {
+            width: SCREEN_WIDTH,
+            height: SCREEN_HEIGHT,
+            content,
+            data_dir,
+            open_request,
+            accounts,
+            settings,
+            game,
+            map_builder,
+            on_status: Box::new(move |status| {
+                let _ = status_events.emit("host-status", status);
+            }),
+            // 駕駛室設定頁自行改了設定（桌布）：存檔並通知伴隨視窗。
+            on_settings: Box::new(move |settings| {
+                if let Err(error) = SettingsFile::in_dir(&settings_dir).save(settings) {
+                    westplay_host::log!("[settings] couldn't save the cab's change: {error}");
+                }
+                let _ = settings_events.emit("settings-changed", settings);
+            }),
+            customize_changed,
+        };
+        classify_host_result(westplay_host::run(config, stop))
+    });
+    match run.map(|thread| thread.join()) {
+        Ok(Ok(exit)) => exit,
+        Ok(Err(_)) => HostExit::Failed("it crashed".into()),
+        Err(e) => HostExit::Failed(e.to_string()),
+    }
+}
+
+/// 把主機的回傳結果分類：瀏覽器消失與換 GPU 是可重啟的特殊情況。
+fn classify_host_result(result: Result<(), westplay_host::Error>) -> HostExit {
+    match result {
+        Ok(()) => HostExit::Stopped,
+        Err(e) if e.is::<BrowserGone>() => HostExit::BrowserGone,
+        Err(e) if e.is::<westplay_host::graphics::GpuChanged>() => HostExit::GpuChanged,
+        Err(e) => HostExit::Failed(e.to_string()),
+    }
+}
+
+/// 駕駛室頁面來源：開發時用 Vite 開發伺服器，否則用打包的介面；
+/// 未打包的正式建置則用原始碼旁的介面建置產物。
+fn resolve_cabin_content(app: &AppHandle) -> Content {
     if cfg!(debug_assertions)
         && let Some(dev_url) = &app.config().build.dev_url
     {
@@ -430,7 +523,38 @@ fn cabin_content(app: &AppHandle) -> Content {
     }
     let bundled =
         app.path().resource_dir().map(|dir| dir.join("ui")).ok().filter(|dir| dir.join("cabin.html").exists());
-    // Unbundled release builds (`cargo build --release`) use the UI build next to the sources.
     let root = bundled.unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ui/dist"));
     Content::Folder { root, page: "cabin.html".into() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn 重啟預算時間窗內上限() {
+        let now = Instant::now();
+        let mut budget = RestartBudget::new();
+        for _ in 0..MAX_RESTARTS {
+            assert!(budget.try_consume(now));
+        }
+        assert!(!budget.try_consume(now));
+    }
+
+    #[test]
+    fn 重啟預算舊記錄過期後恢復() {
+        let now = Instant::now();
+        let mut budget = RestartBudget::new();
+        for _ in 0..MAX_RESTARTS {
+            assert!(budget.try_consume(now));
+        }
+        assert!(budget.try_consume(now + RESTART_WINDOW + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn 外部頁面地址固定() {
+        assert_eq!(Social::YouTube.url(), "https://www.youtube.com/@tyraness");
+        assert_eq!(Social::Discord.url(), "https://discord.com/invite/Jt34SmwU6");
+        assert_eq!(Social::Patreon.url(), "https://www.patreon.com/c/westmods");
+    }
 }
