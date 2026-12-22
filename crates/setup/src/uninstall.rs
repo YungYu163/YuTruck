@@ -1,13 +1,15 @@
-//! Taking WestPlay out of the game, for the companion's uninstall: its screens mod (from WestPlay's own folder,
-//! and from the game's `mod` folder, where WestPlay up to 1.2 put it), and its entry from each profile's
-//! active mods (so no profile asks for a mod that's gone). Installing does the last two as well, for a game
-//! WestPlay 1.2 set up: the mod is the plugin's to mount now. The plugin is `plugin::uninstall`'s; WestPlay's
-//! own data is the app's to remove.
+//! 把本產品自遊戲移除，供 companion 的解除安裝用：刪其螢幕 mod
+//! （自家資料夾一份，遊戲 `mod` 資料夾裡舊版留下的另一份），並把
+//! 每個玩家檔案啟用清單裡的對應條目摘走，免得玩家檔案追索一個
+//! 已不存在的 mod。安裝流程同樣做後兩步，清理舊版佈置過的遊戲：
+//! mod 現在由插件掛載。插件本身歸 `plugin::uninstall`，自家資料
+//! 歸應用程式刪除，都不在本檔範圍。
 //!
-//! A profile is changed in its list of active mods only (`save::without_mods`: a binary profile byte for
-//! byte but that list), checked before it's written (the profile without WestPlay reads back as the same
-//! profile but for its entry), and written beside the old one and moved over it, so a profile is never left
-//! half-written. It's written as the game reads it, decrypted; the game encrypts it again when it next saves.
+//! 改玩家檔案只動其啟用清單（`save::without_mods`：二進位檔案除
+//! 該清單外逐字節不變），寫入前先驗證（摘走條目後的檔案讀回來
+//! 應與原檔只差該條目），再寫到旁邊的暫存檔並移覆原檔，玩家檔案
+//! 不會留半截。寫出的是遊戲讀得懂的解密形態，下次遊戲存檔時
+//! 自行再加密。
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -19,52 +21,66 @@ use crate::game::Kind;
 use crate::game_mod;
 use crate::profiles;
 
-/// Removes WestPlay's screens mod (and a copy left half-written) from the game's `mod` folder in Documents,
-/// where WestPlay up to 1.2 put it (its own folder now: `game_mod`; 1.2 was ETS2's only, its file named as ETS2's
-/// is).
+/// 刪一個檔案；本來不存在不算錯。
+fn delete_if_present(file: &Path) -> io::Result<()> {
+    match std::fs::remove_file(file) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// 自遊戲 Documents 的 `mod` 資料夾刪螢幕 mod（連寫到一半的殘檔），
+/// 那是 1.2 版及以前放的位置；現在放自家資料夾（見 `game_mod`）。
+/// 1.2 版只有 ETS2，檔名按 ETS2 的。
 pub fn remove_mod(game_documents: &Path) -> io::Result<()> {
     remove_mod_from(&game_documents.join("mod"), Kind::Ets2)
 }
 
-/// Removes WestPlay's screens mod for the game `kind` (and a copy left half-written) from `dir`.
+/// 自 `dir` 刪遊戲 `kind` 的螢幕 mod，連寫到一半的殘檔一併。
 pub fn remove_mod_from(dir: &Path, kind: Kind) -> io::Result<()> {
     let name = game_mod::file_name(kind);
-    for file in [dir.join(name), dir.join(format!("{name}.partial"))] {
-        match std::fs::remove_file(&file) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(())
+    delete_if_present(&dir.join(name))?;
+    delete_if_present(&dir.join(format!("{name}.partial")))
 }
 
-/// How a profile lists WestPlay's mod, from 1.2 (its last in a profile, and ETS2's only): its package is the
-/// mod's file without `.scs` (`westplay|WestPlay`).
+/// 玩家檔案裡本產品 mod 的套件名：檔名去 `.scs`（`westplay|WestPlay`
+/// 的前半；該條目源自 1.2 版，只有 ETS2 有）。
+fn own_package() -> &'static str {
+    game_mod::file_name(Kind::Ets2).trim_end_matches(".scs")
+}
+
+/// 啟用清單的條目是否本產品的 mod。
 pub fn is_westplay(entry: &str) -> bool {
-    entry.split('|').next() == Some(game_mod::file_name(Kind::Ets2).trim_end_matches(".scs"))
+    entry.split('|').next() == Some(own_package())
 }
 
-/// What taking WestPlay out of the profiles did.
+/// 自玩家檔案摘走條目的結果。
 #[derive(Debug, Default, PartialEq)]
 pub struct ProfilesReport {
-    /// Profiles that listed it, and no longer do.
+    /// 原本列了、現已摘走的玩家檔案數。
     pub changed: usize,
-    /// Those it couldn't be taken out of, and why.
+    /// 摘不走的，連同原因。
     pub failed: Vec<(PathBuf, String)>,
 }
 
-/// Takes WestPlay's mod out of every profile's active mods of the game `kind`, in its Documents folder and Steam
-/// Cloud's for every Steam account on the PC (`steam_users`: `places::steam_users`), not only the one signed in: no
-/// profile is left asking for a mod that's gone.
-pub fn remove_from_profiles(kind: Kind, game_documents: &Path, steam_users: &[PathBuf]) -> ProfilesReport {
-    let mut report = ProfilesReport::default();
-    // Each account's (the Documents folder's with each, so once).
+/// 收集要處理的玩家檔案目錄：遊戲 Documents 的，加上這台 PC 上每個
+/// Steam 帳戶的雲端目錄（`steam_users` 見 `places::steam_users`），
+/// 不限目前登入那個。集合去重並排序，Documents 的只算一次。
+fn profile_dirs(kind: Kind, game_documents: &Path, steam_users: &[PathBuf]) -> std::collections::BTreeSet<PathBuf> {
     let mut dirs = std::collections::BTreeSet::new();
     for user in std::iter::once(None).chain(steam_users.iter().map(|user| Some(user.as_path()))) {
         dirs.extend(profiles::find(kind, game_documents, user, None).into_iter().map(|profile| profile.dir));
     }
-    for dir in dirs {
+    dirs
+}
+
+/// 把本產品 mod 自遊戲 `kind` 的每個玩家檔案啟用清單摘走，涵蓋
+/// Documents 與每個 Steam 帳戶的雲端目錄，不留任何玩家檔案追索
+/// 已刪除的 mod。
+pub fn remove_from_profiles(kind: Kind, game_documents: &Path, steam_users: &[PathBuf]) -> ProfilesReport {
+    let mut report = ProfilesReport::default();
+    for dir in profile_dirs(kind, game_documents, steam_users) {
         let file = dir.join("profile.sii");
         match remove_from_profile(&file) {
             Ok(true) => report.changed += 1,
@@ -75,48 +91,57 @@ pub fn remove_from_profiles(kind: Kind, game_documents: &Path, steam_users: &[Pa
     report
 }
 
-/// Takes WestPlay out of one profile file: `true` if it was listed.
+/// 把新內容寫到玩家檔案旁的暫存檔，再移覆原檔；移覆失敗清走暫存檔。
+fn write_over(file: &Path, contents: &[u8]) -> Result<(), String> {
+    let partial = file.with_extension("sii.westplay-partial");
+    std::fs::write(&partial, contents).map_err(|e| e.to_string())?;
+    if let Err(error) = std::fs::rename(&partial, file) {
+        let _ = std::fs::remove_file(&partial);
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+/// 自單個玩家檔案摘走本產品條目；原本有列才回 `true`。
 pub fn remove_from_profile(file: &Path) -> Result<bool, String> {
     let data = std::fs::read(file).map_err(|e| e.to_string())?;
     let Some(changed) = save::without_mods(&data, is_westplay).map_err(|e| e.to_string())? else {
         return Ok(false);
     };
-    check(&data, &changed)?;
-    let partial = file.with_extension("sii.westplay-partial");
-    std::fs::write(&partial, &changed).map_err(|e| e.to_string())?;
-    if let Err(error) = std::fs::rename(&partial, file) {
-        let _ = std::fs::remove_file(&partial);
-        return Err(error.to_string());
-    }
+    verify_only_entry_removed(&data, &changed)?;
+    write_over(file, &changed)?;
     Ok(true)
 }
 
-/// That the profile without WestPlay is the same profile in everything but its active mods, and those are
-/// the same but for WestPlay's.
-fn check(before: &[u8], after: &[u8]) -> Result<(), String> {
+/// 驗證摘走條目後的檔案與原檔只差啟用清單，且清單只少了本產品條目。
+fn verify_only_entry_removed(before: &[u8], after: &[u8]) -> Result<(), String> {
     let before = save::read(before).map_err(|e| e.to_string())?;
     let after = save::read(after).map_err(|e| e.to_string())?;
-    let expected: Vec<String> = save::active_mods(&before).into_iter().filter(|m| !is_westplay(m)).collect();
-    if save::active_mods(&after) != expected || without_mods(&before) != without_mods(&after) {
-        return Err("the profile wouldn't read back the same: left as it was".into());
+    let expected: Vec<String> = save::active_mods(&before).into_iter().filter(|entry| !is_westplay(entry)).collect();
+    let same = save::active_mods(&after) == expected && comparable_units(&before) == comparable_units(&after);
+    if same {
+        Ok(())
+    } else {
+        Err("the profile wouldn't read back the same: left as it was".into())
     }
-    Ok(())
 }
 
-/// A unit's class, name and attributes, as compared.
-type Compared<'a> = (&'a str, &'a str, Vec<&'a (String, String)>);
+/// 一個 unit 拿來比對的形態：類別、名稱、屬性。
+type ComparableUnit<'a> = (&'a str, &'a str, Vec<&'a (String, String)>);
 
-/// Every unit's class, name and attributes but its active mods (their entries, and a text profile's count).
-fn without_mods(units: &[Unit]) -> Vec<Compared<'_>> {
+/// 屬性是否啟用清單的一部分（條目本身，或文字版玩家檔案的計數）。
+fn is_active_mods_attribute(key: &str, value: &str) -> bool {
+    key == "active_mods" && (value.contains('|') || value.parse::<u32>().is_ok())
+}
+
+/// 每個 unit 的類別、名稱與屬性，撇除啟用清單相關屬性後拿來比對。
+fn comparable_units(units: &[Unit]) -> Vec<ComparableUnit<'_>> {
     units
         .iter()
         .map(|unit| {
-            let attributes = unit
-                .attributes
-                .iter()
-                .filter(|(key, value)| !(key == "active_mods" && (value.contains('|') || value.parse::<u32>().is_ok())))
-                .collect();
-            (unit.class.as_str(), unit.name.as_str(), attributes)
+            let kept =
+                unit.attributes.iter().filter(|(key, value)| !is_active_mods_attribute(key, value)).collect();
+            (unit.class.as_str(), unit.name.as_str(), kept)
         })
         .collect()
 }
@@ -139,8 +164,8 @@ mod tests {
         assert!(!is_westplay("promods|ProMods"));
     }
 
-    /// A text profile listing WestPlay loses that entry (and nothing else); one that doesn't is left alone,
-    /// not even written.
+    /// 列了本產品的文字版玩家檔案失去該條目、其餘不動；沒列的完全不碰，
+    /// 連寫都不寫。
     #[test]
     fn takes_westplay_out_of_a_profile() {
         let dir = folder("profile");
@@ -173,7 +198,7 @@ mod tests {
         remove_mod(&docs).unwrap();
         assert!(!mods.join(game_mod::file_name(Kind::Ets2)).exists());
         assert!(mods.join("promods.scs").exists());
-        // WestPlay's own folder, its half-written copy too.
+        // 自家資料夾，連寫到一半的殘檔。
         let ours = docs.join("WestPlay");
         std::fs::create_dir_all(&ours).unwrap();
         std::fs::write(ours.join(game_mod::file_name(Kind::Ets2)), b"mod").unwrap();
@@ -184,10 +209,25 @@ mod tests {
         assert!(!ours.join(game_mod::file_name(Kind::Ets2)).exists());
         assert!(!ours.join(format!("{}.partial", game_mod::file_name(Kind::Ets2))).exists());
         assert!(ours.join("settings.json").exists());
-        // The other game's mod stays, until it's taken out of that game.
+        // 另一款遊戲的 mod 留下，待自該遊戲移除時才刪。
         assert!(ours.join(game_mod::file_name(Kind::Ats)).exists());
         remove_mod_from(&ours, Kind::Ats).unwrap();
         assert!(!ours.join(game_mod::file_name(Kind::Ats)).exists());
         let _ = std::fs::remove_dir_all(&docs);
+    }
+
+    #[test]
+    fn entry_matching_is_exact_and_missing_profile_errors() {
+        // 只有套件名、沒有分隔符，仍認得。
+        assert!(is_westplay("westplay"));
+        assert!(!is_westplay(""));
+        assert!(!is_westplay("WestPlay|WestPlay"));
+        assert!(!is_westplay("|westplay"));
+        // 檔案不存在是錯誤，不是「沒列」。
+        let missing = std::env::temp_dir().join(format!("westplay-uninstall-missing-{}.sii", std::process::id()));
+        let _ = std::fs::remove_file(&missing);
+        assert!(remove_from_profile(&missing).is_err());
+        // 資料夾不存在時刪 mod 不算錯。
+        assert!(remove_mod_from(&missing, Kind::Ets2).is_ok());
     }
 }

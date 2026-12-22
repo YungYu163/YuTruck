@@ -1,184 +1,125 @@
-//! The trucks WestPlay is made for, as players know them, and whether a game has each: a truck's screen is
-//! drawn by the GPS script its interior names (`gps_path`), and WestPlay draws on the screens whose scripts
-//! its mod patches (`westplay_shared::screen_layouts`).
+//! 車機支援的車輛清單，以及玩家的遊戲裡實際有沒有這些車。
 //!
-//! From the game's own definitions (1.61): most trucks' interiors name the stock `/ui/gps.sii` (`generic`,
-//! the Scania S and R with their 7" screen among them); the DAF 2021 (XF, XG, XG+) names
-//! `daf_2021_gps.sii`; the Scania S and R's Smart Dash interior (`interior/computers_2025.sui`)
-//! `scania_2025_gps.sii`; the Renault T's 2024 interior `renault_t_2024_gps.sii`; the Iveco S-Way's
-//! `iveco_sway_ic10_gps.sii` (its UK interiors' `iveco_sway_ic10_gps_mph.sii`).
+//! 車內螢幕由內裝定義裡 `gps_path` 指向的 GPS 腳本繪製；本產品的 mod
+//! 只修補其中幾支腳本（`westplay_shared::screen_layouts` 的版面），所以
+//! 「有這台車」與「螢幕畫得出來」是兩回事，下面的判定分開處理。
+//!
+//! 依遊戲 1.61 的定義：多數車輛用原廠 `/ui/gps.sii`（`generic`，Scania S／R
+//! 的 7 吋螢幕亦然）；DAF 2021（XF、XG、XG+）用 `daf_2021_gps.sii`；
+//! Scania Smart Dash 內裝（`interior/computers_2025.sui`）用
+//! `scania_2025_gps.sii`；Renault T 2024 內裝用 `renault_t_2024_gps.sii`；
+//! Iveco S-Way 用 `iveco_sway_ic10_gps.sii`（英國版內裝為
+//! `iveco_sway_ic10_gps_mph.sii`）。
 
 use westplay_mapdata::files::GameFiles;
 
 use crate::game::Kind;
 use crate::profiles::Profile;
 
-/// How a game has a truck.
+/// 一台車在遊戲裡的來源。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
-    /// The game's own (or a DLC's): its definition, `def/vehicle/truck/<id>/data.sii`.
+    /// 遊戲本體或 DLC 自帶，定義在 `def/vehicle/truck/<id>/data.sii`。
     Game(&'static str),
-    /// A bus of the game's (the Coaches DLC's, 2026-11-12: buses its own kind of vehicle beside trucks): its
-    /// definition, `def/vehicle/bus/<id>/data.sii`.
+    /// 遊戲自帶的巴士（Coaches DLC 起巴士是獨立車種），定義在
+    /// `def/vehicle/bus/<id>/data.sii`。
     Bus(&'static str),
-    /// A mod's, found by these words (all of them, in its name or file name): installed (in the game's `mod`
-    /// folder or the Workshop), active in a profile or not.
+    /// 來自 mod：名稱或檔名須同時含齊這些詞才算找到；已安裝（遊戲
+    /// `mod` 資料夾或工作坊）即可，不要求在任何玩家檔案啟用。
     Mod(&'static [&'static str]),
-    /// Any truck: WestPlay's tablet, in every game.
+    /// 任何車輛皆可，靠儀表板上的平板，兩款遊戲都有。
     Any,
 }
 
-/// A truck WestPlay is made for.
+/// 清單上的一台車。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Truck {
     pub id: &'static str,
-    /// As players know it (in English).
+    /// 玩家認得的英文名稱。
     pub name: &'static str,
     pub source: Source,
-    /// The screen layout WestPlay draws on in it (`westplay_shared::screen_layouts`), `None`: not yet.
+    /// 本產品在這台車上使用的螢幕版面（`westplay_shared::screen_layouts`）；
+    /// `None` 表示尚未支援其螢幕。
     pub layout: Option<&'static str>,
 }
 
-/// ETS2's.
+// 清單條目的簡寫建構子，只供本檔組表用。
+const fn stock(id: &'static str, name: &'static str, vehicle: &'static str, layout: &'static str) -> Truck {
+    Truck { id, name, source: Source::Game(vehicle), layout: Some(layout) }
+}
+
+const fn coach(id: &'static str, name: &'static str, vehicle: &'static str, layout: &'static str) -> Truck {
+    Truck { id, name, source: Source::Bus(vehicle), layout: Some(layout) }
+}
+
+const fn from_mod(id: &'static str, name: &'static str, words: &'static [&'static str], layout: &'static str) -> Truck {
+    Truck { id, name, source: Source::Mod(words), layout: Some(layout) }
+}
+
+const fn awaiting_screen(id: &'static str, name: &'static str, vehicle: &'static str) -> Truck {
+    Truck { id, name, source: Source::Game(vehicle), layout: None }
+}
+
+/// 任何車輛加平板這一項，兩款遊戲共用同一條目。
+const TABLET_FOR_ANY: Truck = Truck {
+    id: "any-truck-tablet",
+    name: "Any truck – with the WestPlay tablet",
+    source: Source::Any,
+    layout: Some("tablet"),
+};
+
+/// ETS2 的清單。
 pub const TRUCKS: &[Truck] = &[
-    Truck { id: "daf-xf-2021", name: "DAF XF 2021", source: Source::Game("daf.2021"), layout: Some("daf-2021") },
-    Truck { id: "daf-xg-2021", name: "DAF XG & XG+ 2021", source: Source::Game("daf.2021"), layout: Some("daf-2021") },
-    Truck {
-        id: "daf-xf-electric",
-        name: "DAF XF Electric",
-        source: Source::Game("daf.xf_electric"),
-        layout: Some("daf-2021"),
-    },
-    Truck { id: "daf-xd", name: "DAF XD", source: Source::Game("daf.xd"), layout: Some("daf-2021") },
-    Truck {
-        id: "jasper-daf-2021",
-        name: "Jasper’s DAF 2021",
-        source: Source::Mod(&["jasper", "daf"]),
-        layout: Some("daf-2021"),
-    },
-    Truck {
-        id: "scania-7",
-        name: "Scania S and R - 7\" screen",
-        source: Source::Game("scania.s_2016"),
-        layout: Some("generic"),
-    },
-    Truck {
-        id: "scania-s-bev",
-        name: "Scania S BEV - 7\" screen",
-        source: Source::Game("scania.s_2024e"),
-        layout: Some("generic"),
-    },
-    Truck {
-        id: "scania-smart-dash",
-        name: "Scania S and R - Smart Dash",
-        source: Source::Game("scania.s_2016"),
-        layout: Some("scania-2025"),
-    },
-    Truck { id: "iveco-sway", name: "Iveco S-Way", source: Source::Game("iveco.sway"), layout: Some("iveco-sway") },
-    Truck {
-        id: "renault-t-2024",
-        name: "Renault T (2024)",
-        source: Source::Game("renault.t"),
-        layout: Some("renault-t-2024"),
-    },
-    Truck {
-        id: "volvo-fh-2021",
-        name: "Volvo FH (2021)",
-        source: Source::Game("volvo.fh_2021"),
-        layout: Some("volvo-fh"),
-    },
-    Truck {
-        id: "volvo-fh-2024",
-        name: "Volvo FH (2024)",
-        source: Source::Game("volvo.fh_2024"),
-        layout: Some("volvo-fh"),
-    },
-    // Oyuncuyusbis' coaches (mods), WestPlay on their Gps part (owner 2026-11-16: "all four busses get them in their
-    // GPS tablet part just like Setra"), the MAN Lion's Coach's the game's portable navigator in its dashboard set.
-    Truck {
-        id: "travego-16-shd",
-        name: "Mercedes-Benz Travego 16 SHD (Oyuncuyusbis)",
-        source: Source::Mod(&["travego"]),
-        layout: Some("ob-gps"),
-    },
-    Truck {
-        id: "man-lions-coach",
-        name: "MAN Lion's Coach (Oyuncuyusbis)",
-        source: Source::Mod(&["lions", "coach"]),
-        layout: Some("ob-gps"),
-    },
-    Truck {
-        id: "setra-s516-hd",
-        name: "Setra S 516 HD/2 (Oyuncuyusbis)",
-        source: Source::Mod(&["setra", "516"]),
-        layout: Some("ob-gps"),
-    },
-    Truck {
-        id: "setra-s531-dt",
-        name: "Setra S 531 DT (Oyuncuyusbis)",
-        source: Source::Mod(&["setra", "531"]),
-        layout: Some("ob-gps"),
-    },
-    // The Coaches DLC's buses whose real ones have CarPlay, WestPlay on their own screens (owner 2026-11-12).
-    Truck {
-        id: "scania-touring",
-        name: "Scania Touring",
-        source: Source::Bus("scania.touring_23"),
-        layout: Some("scania-touring"),
-    },
-    Truck {
-        id: "man-lions-coach-2024",
-        name: "MAN Lion's Coach (2024)",
-        source: Source::Bus("man.lions_24"),
-        layout: Some("man-lions-24"),
-    },
-    // Any other truck, with WestPlay's tablet on its dashboard (owner 2026-10-24).
-    Truck {
-        id: "any-truck-tablet",
-        name: "Any truck – with the WestPlay tablet",
-        source: Source::Any,
-        layout: Some("tablet"),
-    },
+    stock("daf-xf-2021", "DAF XF 2021", "daf.2021", "daf-2021"),
+    stock("daf-xg-2021", "DAF XG & XG+ 2021", "daf.2021", "daf-2021"),
+    stock("daf-xf-electric", "DAF XF Electric", "daf.xf_electric", "daf-2021"),
+    stock("daf-xd", "DAF XD", "daf.xd", "daf-2021"),
+    from_mod("jasper-daf-2021", "Jasper’s DAF 2021", &["jasper", "daf"], "daf-2021"),
+    stock("scania-7", "Scania S and R - 7\" screen", "scania.s_2016", "generic"),
+    stock("scania-s-bev", "Scania S BEV - 7\" screen", "scania.s_2024e", "generic"),
+    stock("scania-smart-dash", "Scania S and R - Smart Dash", "scania.s_2016", "scania-2025"),
+    stock("iveco-sway", "Iveco S-Way", "iveco.sway", "iveco-sway"),
+    stock("renault-t-2024", "Renault T (2024)", "renault.t", "renault-t-2024"),
+    stock("volvo-fh-2021", "Volvo FH (2021)", "volvo.fh_2021", "volvo-fh"),
+    stock("volvo-fh-2024", "Volvo FH (2024)", "volvo.fh_2024", "volvo-fh"),
+    // Oyuncuyusbis 的四台巴士 mod，畫面放在其 Gps 部件上（MAN Lion's Coach
+    // 用的是儀表板組裡的遊戲原廠可攜導航）。
+    from_mod("travego-16-shd", "Mercedes-Benz Travego 16 SHD (Oyuncuyusbis)", &["travego"], "ob-gps"),
+    from_mod("man-lions-coach", "MAN Lion's Coach (Oyuncuyusbis)", &["lions", "coach"], "ob-gps"),
+    from_mod("setra-s516-hd", "Setra S 516 HD/2 (Oyuncuyusbis)", &["setra", "516"], "ob-gps"),
+    from_mod("setra-s531-dt", "Setra S 531 DT (Oyuncuyusbis)", &["setra", "531"], "ob-gps"),
+    // Coaches DLC 裡真車配備 CarPlay 的兩台巴士，用其自家螢幕。
+    coach("scania-touring", "Scania Touring", "scania.touring_23", "scania-touring"),
+    coach("man-lions-coach-2024", "MAN Lion's Coach (2024)", "man.lions_24", "man-lions-24"),
+    TABLET_FOR_ANY,
 ];
 
-/// ATS's: the trucks whose real counterparts offer CarPlay (owner 2026-10-28; PLAN.md, ATS support), each on its own
-/// screen once WestPlay draws there (`layout` `None` until then: ATS support, phase 4), and the tablet in any other.
+/// ATS 的清單：真車有 CarPlay 的型號（螢幕尚未支援前 `layout` 為 `None`），
+/// 其餘車輛用平板。
 pub const ATS_TRUCKS: &[Truck] = &[
-    Truck { id: "volvo-vnl-2018", name: "Volvo VNL (2018)", source: Source::Game("volvo.vnl2018"), layout: None },
-    Truck { id: "volvo-vnl-2025", name: "Volvo VNL (2025)", source: Source::Game("volvo.vnl2025"), layout: None },
-    Truck { id: "volvo-vnr-electric", name: "Volvo VNR Electric", source: Source::Game("volvo.vnr_e"), layout: None },
-    Truck {
-        id: "freightliner-cascadia-2019",
-        name: "Freightliner Cascadia (2019) - digital dash",
-        source: Source::Game("freightliner.cascadia2019"),
-        layout: None,
-    },
-    Truck {
-        id: "freightliner-cascadia-2024",
-        name: "Freightliner Cascadia (2024) - digital dash",
-        source: Source::Game("freightliner.cascadia2024"),
-        layout: None,
-    },
-    Truck {
-        id: "kenworth-t680-2022",
-        name: "Kenworth T680 (2022)",
-        source: Source::Game("kenworth.t680_2022"),
-        layout: None,
-    },
-    Truck { id: "western-star-57x", name: "Western Star 57X", source: Source::Game("westernstar.57x"), layout: None },
-    Truck { id: "western-star-49x", name: "Western Star 49X", source: Source::Game("westernstar.49x"), layout: None },
-    Truck { id: "mack-anthem", name: "Mack Anthem", source: Source::Game("mack.anthem"), layout: None },
-    Truck { id: "mack-pinnacle", name: "Mack Pinnacle", source: Source::Game("mack.pinnacle"), layout: None },
-    Truck { id: "peterbilt-579", name: "Peterbilt 579", source: Source::Game("peterbilt.579"), layout: None },
-    Truck {
-        id: "any-truck-tablet",
-        name: "Any truck – with the WestPlay tablet",
-        source: Source::Any,
-        layout: Some("tablet"),
-    },
+    awaiting_screen("volvo-vnl-2018", "Volvo VNL (2018)", "volvo.vnl2018"),
+    awaiting_screen("volvo-vnl-2025", "Volvo VNL (2025)", "volvo.vnl2025"),
+    awaiting_screen("volvo-vnr-electric", "Volvo VNR Electric", "volvo.vnr_e"),
+    awaiting_screen(
+        "freightliner-cascadia-2019",
+        "Freightliner Cascadia (2019) - digital dash",
+        "freightliner.cascadia2019",
+    ),
+    awaiting_screen(
+        "freightliner-cascadia-2024",
+        "Freightliner Cascadia (2024) - digital dash",
+        "freightliner.cascadia2024",
+    ),
+    awaiting_screen("kenworth-t680-2022", "Kenworth T680 (2022)", "kenworth.t680_2022"),
+    awaiting_screen("western-star-57x", "Western Star 57X", "westernstar.57x"),
+    awaiting_screen("western-star-49x", "Western Star 49X", "westernstar.49x"),
+    awaiting_screen("mack-anthem", "Mack Anthem", "mack.anthem"),
+    awaiting_screen("mack-pinnacle", "Mack Pinnacle", "mack.pinnacle"),
+    awaiting_screen("peterbilt-579", "Peterbilt 579", "peterbilt.579"),
+    TABLET_FOR_ANY,
 ];
 
-/// The trucks WestPlay is made for in the game `kind`.
+/// 依遊戲種類取對應清單。
 pub fn trucks(kind: Kind) -> &'static [Truck] {
     match kind {
         Kind::Ets2 => TRUCKS,
@@ -186,20 +127,56 @@ pub fn trucks(kind: Kind) -> &'static [Truck] {
     }
 }
 
-/// Whether a player can have WestPlay in a truck.
+/// 玩家在某台車上用不用得到車機。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fit {
-    /// It's in their game, and WestPlay draws on its screen.
+    /// 車在遊戲裡，螢幕也畫得出來。
     Ready,
-    /// It isn't in their game (a DLC they don't have, a mod they don't play with).
+    /// 車不在遊戲裡（缺 DLC，或沒裝該 mod）。
     NotInGame,
-    /// It's in their game, but WestPlay doesn't draw on its screen yet.
+    /// 車在遊戲裡，但螢幕尚未支援。
     NotYet,
 }
 
-/// Each truck WestPlay is made for in the game `kind`, in `files` (the game), with the layouts its mod patched
-/// there (`patched`); a mod's truck by the player's profiles' mods and the mods installed (`installed`:
-/// `profiles::installed`), active or not.
+/// 遊戲檔案裡有沒有某車種某 id 的定義檔。
+fn definition_present(files: &GameFiles, vehicle_dir: &str, id: &str) -> bool {
+    files.read(&format!("def/vehicle/{vehicle_dir}/{id}/data.sii")).ok().flatten().is_some()
+}
+
+/// mod 車輛在不在：玩家檔案列出的 mod，或已安裝清單（`profiles::installed`），
+/// 任一處的名稱／檔名含齊所有關鍵詞即算，不分大小寫、不要求啟用。
+fn mod_present(words: &[&str], profiles: &[Profile], installed: &[String]) -> bool {
+    let matches_all = |label: &str| {
+        let lowered = label.to_lowercase();
+        words.iter().all(|word| lowered.contains(word))
+    };
+    let listed = profiles
+        .iter()
+        .flat_map(|profile| &profile.mods)
+        .any(|entry| matches_all(&format!("{} {}", entry.package, entry.name)));
+    listed || installed.iter().any(|label| matches_all(label))
+}
+
+/// 單台車的判定：先看車在不在，再看其版面有沒有被 mod 修補到。
+fn verdict(truck: &Truck, files: &GameFiles, patched: &[&str], profiles: &[Profile], installed: &[String]) -> Fit {
+    let present = match truck.source {
+        Source::Game(id) => definition_present(files, "truck", id),
+        Source::Bus(id) => definition_present(files, "bus", id),
+        Source::Mod(words) => mod_present(words, profiles, installed),
+        Source::Any => true,
+    };
+    if !present {
+        return Fit::NotInGame;
+    }
+    match truck.layout {
+        Some(layout) if patched.contains(&layout) => Fit::Ready,
+        // 螢幕腳本不在這套遊戲檔案裡，或尚未支援該螢幕。
+        _ => Fit::NotYet,
+    }
+}
+
+/// 逐台判定 `kind` 清單：`files` 是遊戲檔案，`patched` 是 mod 已修補的版面，
+/// mod 車輛另看玩家檔案與已安裝清單。
 pub fn fit(
     kind: Kind,
     files: &GameFiles,
@@ -207,31 +184,7 @@ pub fn fit(
     profiles: &[Profile],
     installed: &[String],
 ) -> Vec<(Truck, Fit)> {
-    trucks(kind)
-        .iter()
-        .map(|truck| {
-            let in_game = match truck.source {
-                Source::Game(id) => files.read(&format!("def/vehicle/truck/{id}/data.sii")).ok().flatten().is_some(),
-                Source::Bus(id) => files.read(&format!("def/vehicle/bus/{id}/data.sii")).ok().flatten().is_some(),
-                Source::Mod(words) => {
-                    let has = |named: &str| {
-                        let named = named.to_lowercase();
-                        words.iter().all(|word| named.contains(word))
-                    };
-                    profiles.iter().flat_map(|profile| &profile.mods).any(|m| has(&format!("{} {}", m.package, m.name)))
-                        || installed.iter().any(|named| has(named))
-                }
-                Source::Any => true,
-            };
-            let fit = match truck.layout {
-                _ if !in_game => Fit::NotInGame,
-                Some(layout) if patched.contains(&layout) => Fit::Ready,
-                // Its screen's script isn't in this game (or WestPlay doesn't draw on it yet).
-                _ => Fit::NotYet,
-            };
-            (*truck, fit)
-        })
-        .collect()
+    trucks(kind).iter().map(|truck| (*truck, verdict(truck, files, patched, profiles, installed))).collect()
 }
 
 #[cfg(test)]
@@ -274,15 +227,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let dir = root.join("def/vehicle/bus/scania.touring_23");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("data.sii"), "SiiNunit
-{
-}
-").unwrap();
+        std::fs::write(dir.join("data.sii"), "SiiNunit\n{\n}\n").unwrap();
         let files = GameFiles::new(vec![Mount::Folder(root.clone())]);
         let fits = fit(Kind::Ets2, &files, &["scania-touring", "man-lions-24"], &[], &[]);
         let _ = std::fs::remove_dir_all(&root);
         let of = |id: &str| fits.iter().find(|(truck, _)| truck.id == id).unwrap().1;
-        // The Coaches DLC's Scania Touring, among the buses (not the trucks); its MAN not in this game.
+        // Coaches DLC 的 Scania Touring 在巴士定義裡找得到；同 DLC 的 MAN 不在這套遊戲裡。
         assert_eq!(of("scania-touring"), Fit::Ready);
         assert_eq!(of("man-lions-coach-2024"), Fit::NotInGame);
     }
@@ -296,15 +246,15 @@ mod tests {
         assert_eq!(of("DAF XF"), Fit::Ready);
         assert_eq!(of("Jasper"), Fit::Ready);
         assert_eq!(of("Scania S and R - 7"), Fit::Ready);
-        // Its script isn't in this game.
+        // 其螢幕腳本不在這套遊戲檔案裡。
         assert_eq!(of("Scania S and R - Smart Dash"), Fit::NotYet);
-        // Its scripts weren't patched (the DLC's not in this game's files).
+        // 版面未被修補（該 DLC 不在這套遊戲檔案裡）。
         assert_eq!(of("Iveco"), Fit::NotYet);
         let with_sway = fit(Kind::Ets2, &files, &["iveco-sway"], &profiles, &[]);
         assert_eq!(with_sway.iter().find(|(truck, _)| truck.name.starts_with("Iveco")).unwrap().1, Fit::Ready);
-        // Not in the game.
+        // 車不在遊戲裡。
         assert_eq!(of("Renault"), Fit::NotInGame);
-        // Any truck with the tablet: in every game, once the mod has it.
+        // 平板項：每套遊戲都有，待 mod 帶齊平板版面。
         assert_eq!(of("Any truck"), Fit::NotYet);
         let with_tablet = fit(Kind::Ets2, &files, &["tablet"], &profiles, &[]);
         assert_eq!(with_tablet.iter().find(|(truck, _)| truck.name.starts_with("Any truck")).unwrap().1, Fit::Ready);
@@ -315,11 +265,11 @@ mod tests {
                 .unwrap()
                 .1
         };
-        // Neither installed nor in a profile.
+        // 既未安裝、玩家檔案也沒列。
         assert_eq!(jasper(&[]), Fit::NotInGame);
-        // Installed in the mod folder (its file's name), active in no profile: it's in the game all the same.
+        // 裝在 mod 資料夾（看檔名）、沒在任何玩家檔案啟用，仍算在遊戲裡。
         assert_eq!(jasper(&["Jaspers_DAF_2021_v1.2".into()]), Fit::Ready);
-        // A Workshop item, by its manifest's name.
+        // 工作坊項目看其 manifest 名稱。
         assert_eq!(jasper(&["DAF 2021 by Jasper".into()]), Fit::Ready);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -327,15 +277,38 @@ mod tests {
     #[test]
     fn atss_trucks_are_its_own_their_screens_not_yet() {
         let (files, root) = game_with(&["volvo.vnl2018", "mack.anthem"]);
-        // The stock screen patched (as ATS's mod has it): the trucks on it still not WestPlay's there.
+        // 原廠螢幕已修補（如 ATS 的 mod）：清單上的車在那邊仍未支援。
         let fits = fit(Kind::Ats, &files, &["generic", "tablet"], &[], &[]);
         let of = |id: &str| fits.iter().find(|(truck, _)| truck.id == id).unwrap().1;
         assert_eq!(of("volvo-vnl-2018"), Fit::NotYet);
         assert_eq!(of("mack-anthem"), Fit::NotYet);
         assert_eq!(of("peterbilt-579"), Fit::NotInGame);
         assert_eq!(of("any-truck-tablet"), Fit::Ready);
-        // None of ETS2's.
+        // 不混入 ETS2 的車。
         assert!(fits.iter().all(|(truck, _)| !truck.id.starts_with("daf-")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn mod_words_must_all_match_and_case_does_not_matter() {
+        let (files, root) = game_with(&[]);
+        let jasper = |installed: &[String]| {
+            fit(Kind::Ets2, &files, &["daf-2021"], &[], installed)
+                .iter()
+                .find(|(t, _)| t.id == "jasper-daf-2021")
+                .unwrap()
+                .1
+        };
+        // 只中一個關鍵詞不算找到。
+        assert_eq!(jasper(&["jasper_something".into()]), Fit::NotInGame);
+        assert_eq!(jasper(&["some_daf".into()]), Fit::NotInGame);
+        // 全大寫照樣中。
+        assert_eq!(jasper(&["JASPER DAF".into()]), Fit::Ready);
+        // 清單次序與長度固定，平板項在尾。
+        assert_eq!(trucks(Kind::Ets2).len(), 19);
+        assert_eq!(trucks(Kind::Ats).len(), 12);
+        assert_eq!(trucks(Kind::Ets2).last().unwrap().id, "any-truck-tablet");
+        assert_eq!(trucks(Kind::Ats).last().unwrap().id, "any-truck-tablet");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

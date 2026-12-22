@@ -1,12 +1,13 @@
-//! A map built in a process of its own, `westplay-maps.exe` (owner 2026-11-06): WestPlay hands it what to build
-//! ([`Request`], one JSON line on its standard input) and hears how it goes ([`Said`], a JSON line each on its
-//! standard output). A build that crashes (a mod read wrong, 2026-11-06: one ended WestPlay with it) ends only that
-//! process; and the process can use a memory allocator of its own, mimalloc, which a faster build draws twice as
-//! fast with (Windows' own heap takes a lock every thread waits on: the buildings' models 50 s with it, 6 s
-//! without, the base game's map 217 s to 133 s), where WestPlay's own process keeps Windows'.
+//! 地圖在獨立程序 `westplay-maps.exe` 裡建置：主程式把要建甚麼
+//! （[`Request`]，標準輸入一行 JSON）交給它，進度逐行 JSON 自其
+//! 標準輸出回報（[`Said`]）。建置崩潰（讀錯某個 mod 一類）只結束
+//! 該程序，不拖垮主程式；該程序亦可用自家的記憶體配置器 mimalloc，
+//! 建置明顯較快（Windows 自家 heap 每條執行緒搶同一把鎖：建築模型
+//! 用它 50 秒、不用 6 秒，原版地圖 217 秒對 133 秒），主程式則
+//! 維持 Windows 的配置器。
 //!
-//! [`build`] is the build itself, as the process runs it, and as WestPlay runs it in its own process where the
-//! process isn't there (a development build that hasn't built it).
+//! [`build`] 是建置本身：獨立程序跑它；程序不在場時（未建置它的
+//! 開發版），主程式在自家程序裡跑同一份。
 
 use std::path::PathBuf;
 
@@ -17,34 +18,34 @@ use crate::game::Game;
 use crate::map::{self, BuildError, LeftOut};
 use crate::profiles::Profile;
 
-/// The map builder's file, beside WestPlay's.
+/// 地圖建置程序的檔名，與主程式並排。
 pub const FILE_NAME: &str = "westplay-maps.exe";
 
-/// The environment variable that tells the map builder which memory allocator to use ([`MIMALLOC`]: mimalloc;
-/// otherwise Windows'), read before its first allocation: a process has one for its whole life.
+/// 告訴地圖建置程序用哪個記憶體配置器的環境變數（[`MIMALLOC`] 表示
+/// mimalloc，否則 Windows 的）；在首次配置前讀取，一個程序一生一個。
 pub const ALLOCATOR_VARIABLE: &str = "WESTPLAY_MAP_ALLOCATOR";
 pub const MIMALLOC: &str = "mimalloc";
 
-/// What to build.
+/// 要建甚麼。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
     pub game: Game,
     pub profile: Profile,
-    /// The language place names come in (`tr_tr`).
+    /// 地名所用的語言（`tr_tr` 一類）。
     pub language: Option<String>,
-    /// WestPlay's maps folder: the map goes into its own folder in it.
+    /// 本產品的地圖資料夾：地圖建進其下的專屬子資料夾。
     pub maps: PathBuf,
-    /// Prepare Maps Faster: every thread, more drawn at once while the memory has room.
+    /// 加速建置：用盡執行緒，記憶體容許時同時多畫。
     pub fast: bool,
 }
 
-/// How a build goes.
+/// 建置進展如何。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Said {
-    /// How far it's got (`stage`: `reading`, `drawing`, `tiles`, `done`), and the memory the build has taken
-    /// (bytes; `None`: not known).
+    /// 進度（`stage`：`reading`、`drawing`、`tiles`、`done`），連同
+    /// 建置已佔的記憶體（位元組；`None` 表示未知）。
     Progress {
         stage: String,
         done: f32,
@@ -55,7 +56,7 @@ pub enum Said {
     Failed(Failure),
 }
 
-/// How big the map is to draw (`export::MapSize`).
+/// 待畫地圖的規模（對應 `export::MapSize`）。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Size {
@@ -65,98 +66,100 @@ pub struct Size {
     pub sea_cell: f32,
 }
 
-/// What a finished build says beyond the map (each logged by WestPlay).
+/// 建置完成後除地圖外回報的事項（主程式逐項記入日誌）。
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outcome {
-    /// Map mods left out, their files unreadable.
+    /// 檔案讀不到而被撇除的地圖 mod。
     pub left_out: Vec<LeftOut>,
-    /// Why the countries' time zones weren't read, if they weren't.
+    /// 國家時區讀不到的原因，讀到則 `None`。
     pub time_zones_unread: Option<String>,
-    /// What of the map DLCs the game hasn't was left out: by its guard, and by the state it lies in (`None`: the
-    /// map drawn whole).
+    /// 未擁有的地圖 DLC 撇除了多少：按其守衛撇的，與按其所在州撇的
+    /// （`None` 表示地圖完整畫出）。
     pub not_owned: Option<(usize, usize)>,
-    /// How well the game's world picture fits the roads, and whether it was used.
+    /// 遊戲世界圖與道路的貼合程度，及有沒有採用。
     pub world: Option<(f32, bool)>,
-    /// How many definitions and prefabs' descriptors couldn't be read or understood (what they define left out),
-    /// and the first few (each its mod and why).
+    /// 讀不到或看不懂的定義與 prefab 描述檔數目（其定義的內容被撇除），
+    /// 連同頭幾個（各自所屬 mod 與原因）。
     #[serde(default)]
     pub unread: (usize, Vec<String>),
 }
 
-/// Why a build didn't make the map.
+/// 建置為何沒做出地圖。
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "why", rename_all = "camelCase")]
 pub enum Failure {
-    /// The game is running: built once it's closed.
+    /// 遊戲正在運行：待其關閉後再建。
     GameRunning,
     Error {
         error: String,
     },
 }
 
-/// Builds `request`'s map in this process, telling `said` how it goes, and says how it ended; `stop` set (by
-/// another thread), it ends at its next step.
+/// 階段與其線路名稱的對照，兩個方向共用一張表。
+const STAGE_NAMES: [(Stage, &str); 4] = [
+    (Stage::Reading, "reading"),
+    (Stage::Drawing, "drawing"),
+    (Stage::Tiles, "tiles"),
+    (Stage::Done, "done"),
+];
+
+/// 規模轉成線路形態。
+fn size_out(size: MapSize) -> Size {
+    Size { items: size.items, extent: size.extent, sea_cells: size.sea_cells, sea_cell: size.sea_cell }
+}
+
+/// 規模自線路形態轉回。
+fn size_in(size: Size) -> MapSize {
+    MapSize { items: size.items, extent: size.extent, sea_cells: size.sea_cells, sea_cell: size.sea_cell }
+}
+
+/// 建置成果整理成回報形態。
+fn outcome_of(built: map::Built) -> Outcome {
+    let summary = built.summary;
+    Outcome {
+        left_out: built.left_out,
+        time_zones_unread: summary.time_zones_unread,
+        not_owned: summary.not_owned.map(|dropped| (dropped.guarded, dropped.elsewhere)),
+        world: summary.world,
+        unread: (summary.unread.count, summary.unread.first),
+    }
+}
+
+/// 在本程序建 `request` 的地圖，進度經 `said` 回報，最後回傳結局；
+/// `stop` 被另一執行緒置起時，在下一步結束。
 pub fn build(
     request: &Request,
     stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     said: &mut dyn FnMut(Said),
     memory: &dyn Fn() -> Option<u64>,
 ) -> Said {
-    let mut tell = |progress: Progress| {
+    let mut relay = |progress: Progress| {
         said(Said::Progress {
             stage: stage_name(progress.stage).to_owned(),
             done: progress.done,
-            size: progress.size.map(|size| Size {
-                items: size.items,
-                extent: size.extent,
-                sea_cells: size.sea_cells,
-                sea_cell: size.sea_cell,
-            }),
+            size: progress.size.map(size_out),
             memory: memory(),
         })
     };
-    let built =
-        map::build(&request.game, &request.profile, request.language.as_deref(), &request.maps, stop, &mut tell);
-    match built {
-        Ok(built) => Said::Built(Outcome {
-            left_out: built.left_out,
-            time_zones_unread: built.summary.time_zones_unread,
-            not_owned: built.summary.not_owned.map(|dropped| (dropped.guarded, dropped.elsewhere)),
-            world: built.summary.world,
-            unread: (built.summary.unread.count, built.summary.unread.first),
-        }),
+    let result =
+        map::build(&request.game, &request.profile, request.language.as_deref(), &request.maps, stop, &mut relay);
+    match result {
+        Ok(built) => Said::Built(outcome_of(built)),
         Err(BuildError::GameRunning) => Said::Failed(Failure::GameRunning),
         Err(error) => Said::Failed(Failure::Error { error: error.to_string() }),
     }
 }
 
-/// A stage by its name, as [`Said::Progress`] has it.
+/// 階段的線路名稱，如 [`Said::Progress`] 所載。
 pub fn stage_name(stage: Stage) -> &'static str {
-    match stage {
-        Stage::Reading => "reading",
-        Stage::Drawing => "drawing",
-        Stage::Tiles => "tiles",
-        Stage::Done => "done",
-    }
+    STAGE_NAMES.iter().find(|(known, _)| *known == stage).map(|(_, name)| *name).unwrap_or("done")
 }
 
-/// [`Said::Progress`] as the export's own progress (`None`: a stage it doesn't know).
+/// [`Said::Progress`] 轉回 export 的進度形態（不認得的階段回 `None`）。
 pub fn progress_of(stage: &str, done: f32, size: Option<Size>) -> Option<Progress> {
-    let stage = match stage {
-        "reading" => Stage::Reading,
-        "drawing" => Stage::Drawing,
-        "tiles" => Stage::Tiles,
-        "done" => Stage::Done,
-        _ => return None,
-    };
-    let size = size.map(|size| MapSize {
-        items: size.items,
-        extent: size.extent,
-        sea_cells: size.sea_cells,
-        sea_cell: size.sea_cell,
-    });
-    Some(Progress { stage, done, size })
+    let stage = STAGE_NAMES.iter().find(|(_, name)| *name == stage).map(|(known, _)| *known)?;
+    Some(Progress { stage, done, size: size.map(size_in) })
 }
 
 #[cfg(test)]
@@ -204,5 +207,20 @@ mod tests {
             assert_eq!(progress_of(stage_name(stage), 0.5, None).map(|progress| progress.stage), Some(stage));
         }
         assert_eq!(progress_of("cooking", 0.5, None), None);
+    }
+
+    #[test]
+    fn stage_names_are_case_sensitive_and_size_round_trips() {
+        assert_eq!(progress_of("Reading", 0.5, None), None);
+        assert_eq!(progress_of("", 0.5, None), None);
+        let size = Size { items: 7, extent: [1.5, -2.5, 3.5, 4.5], sea_cells: 11, sea_cell: 20.0 };
+        let progress = progress_of("tiles", 0.25, Some(size)).unwrap();
+        assert_eq!(progress.stage, Stage::Tiles);
+        assert_eq!(progress.done, 0.25);
+        let back = progress.size.unwrap();
+        assert_eq!((back.items, back.extent, back.sea_cells, back.sea_cell), (7, [1.5, -2.5, 3.5, 4.5], 11, 20.0));
+        // 舊版 Outcome JSON 沒有 unread 欄，仍讀得回來並補預設值。
+        let old = r#"{"leftOut":[],"timeZonesUnread":null,"notOwned":null,"world":null}"#;
+        assert_eq!(serde_json::from_str::<Outcome>(old).unwrap(), Outcome::default());
     }
 }

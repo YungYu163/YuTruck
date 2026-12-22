@@ -1,6 +1,7 @@
-//! Finding the games: every install of Euro Truck Simulator 2 and American Truck Simulator on the PC (Steam's,
-//! in any of its libraries, and others Windows lists as installed), each with its version (its executable's)
-//! and its DLCs. One WestPlay for both (owner 2026-10-28): what it does in one, it does in the other.
+//! 尋找遊戲本身：這部電腦上《歐洲卡車模擬 2》與《美國卡車模擬》的每一處安裝
+//! （Steam 各遊戲庫內的，以及 Windows 已安裝清單所載的其他來源），
+//! 連同其版本（取自執行檔）與 DLC。兩款遊戲共用同一套處理：
+//! 在一款遊戲做得到的事，另一款同樣做得到。
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -8,12 +9,13 @@ use std::path::{Path, PathBuf};
 use windows::Win32::Storage::FileSystem::{
     GetFileVersionInfoSizeW, GetFileVersionInfoW, VS_FIXEDFILEINFO, VerQueryValueW,
 };
+use windows::Win32::System::Diagnostics::ToolHelp::PROCESSENTRY32W;
 use windows::core::{HSTRING, w};
 
 use crate::{places, vdf};
 
-/// Which of SCS's truck games: they share an engine, a plugin SDK and their files' formats, and differ in what
-/// they're called, where they live, and their map.
+/// SCS 的哪一款卡車遊戲：兩者共用引擎、插件介面與檔案格式，
+/// 分別只在名稱、所在位置與地圖。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
@@ -21,316 +23,401 @@ pub enum Kind {
     Ats,
 }
 
+/// 一款遊戲的固定資料，集中一處查表，避免各方法重複配對。
+struct GameFacts {
+    /// 資料夾名稱（「文件」內、Steam 遊戲庫內，及 Windows 程式清單所用）。
+    folder_name: &'static str,
+    /// Steam 應用編號（清單檔、工作坊資料夾、雲端存檔與啟動選項都靠它）。
+    steam_app_id: &'static str,
+    /// 執行檔在安裝資料夾內的相對路徑。
+    executable_path: &'static str,
+    /// 程序名稱，Windows 所見的寫法（TruckersMP 用戶端跑的是同一個）。
+    process_file: &'static str,
+    /// 插件介面中這款遊戲的編號字串。
+    sdk_game_id: &'static str,
+    /// 基礎地圖名稱（存檔的 `map_path` 形如 `/map/europe.mbd`）。
+    base_map_name: &'static str,
+    /// 插件介面遊戲時間所屬時區與 UTC 的分鐘差：遊戲時鐘等於該時間
+    /// 加上貨車所在國家的時區、再減去此數（存檔開啟時區功能時）。
+    /// ETS2 取中歐時區；ATS 取 -360。
+    sdk_zone_minutes: i32,
+    /// 已實際遊玩驗證過的遊戲版本樣式（見 [`Version::matches`]）。
+    /// 未列出的版本未必不能用，只是未曾試過。
+    verified_versions: &'static [&'static str],
+}
+
+const ETS2_FACTS: GameFacts = GameFacts {
+    folder_name: "Euro Truck Simulator 2",
+    steam_app_id: "227300",
+    executable_path: "bin/win_x64/eurotrucks2.exe",
+    process_file: "eurotrucks2.exe",
+    sdk_game_id: "eut2",
+    base_map_name: "europe",
+    sdk_zone_minutes: 120,
+    verified_versions: &["1.61.*", "1.62.*"],
+};
+
+const ATS_FACTS: GameFacts = GameFacts {
+    folder_name: "American Truck Simulator",
+    steam_app_id: "270880",
+    executable_path: "bin/win_x64/amtrucks.exe",
+    process_file: "amtrucks.exe",
+    sdk_game_id: "ats",
+    base_map_name: "usa",
+    sdk_zone_minutes: -360,
+    verified_versions: &["1.62.*"],
+};
+
 impl Kind {
     pub const ALL: [Kind; 2] = [Kind::Ets2, Kind::Ats];
 
-    /// Its name: its folder's in Documents and in a Steam library, and Windows' list of programs'.
+    fn facts(self) -> &'static GameFacts {
+        match self {
+            Kind::Ets2 => &ETS2_FACTS,
+            Kind::Ats => &ATS_FACTS,
+        }
+    }
+
+    /// 名稱：同時是「文件」與 Steam 遊戲庫內的資料夾名，
+    /// 以及 Windows 程式清單中的名稱。
     pub fn name(self) -> &'static str {
-        match self {
-            Kind::Ets2 => "Euro Truck Simulator 2",
-            Kind::Ats => "American Truck Simulator",
-        }
+        self.facts().folder_name
     }
 
-    /// Its app id on Steam (its manifest, its Workshop folder, its Steam Cloud folder, its launch options).
+    /// Steam 應用編號。
     pub fn steam_app(self) -> &'static str {
-        match self {
-            Kind::Ets2 => "227300",
-            Kind::Ats => "270880",
-        }
+        self.facts().steam_app_id
     }
 
-    /// Its executable, in its folder.
+    /// 執行檔在安裝資料夾內的相對路徑。
     pub fn executable(self) -> &'static str {
-        match self {
-            Kind::Ets2 => "bin/win_x64/eurotrucks2.exe",
-            Kind::Ats => "bin/win_x64/amtrucks.exe",
-        }
+        self.facts().executable_path
     }
 
-    /// Its process, as Windows names it (TruckersMP's client runs the same).
-    fn process(self) -> &'static str {
-        match self {
-            Kind::Ets2 => "eurotrucks2.exe",
-            Kind::Ats => "amtrucks.exe",
-        }
+    /// 程序檔案名稱，Windows 所見的寫法。
+    fn process_file_name(self) -> &'static str {
+        self.facts().process_file
     }
 
-    /// The game's id in the plugin SDK (`scs_telemetry_init`'s `game_id`).
+    /// 插件介面中的遊戲編號字串。
     pub fn sdk_id(self) -> &'static str {
-        match self {
-            Kind::Ets2 => "eut2",
-            Kind::Ats => "ats",
-        }
+        self.facts().sdk_game_id
     }
 
-    /// Its base map's name (a profile's `map_path`: `/map/europe.mbd`).
+    /// 基礎地圖名稱。
     pub fn base_map(self) -> &'static str {
-        match self {
-            Kind::Ets2 => "europe",
-            Kind::Ats => "usa",
-        }
+        self.facts().base_map_name
     }
 
-    /// The time zone the SDK's game time is in, minutes from UTC: the game's clock is it plus the zone of the
-    /// country the truck is in, less this (with the profile's time zones on). ETS2's central Europe's (seen
-    /// 2026-10-21: an hour on in Finland); ATS's -360 (seen 2026-10-28: the SDK's 17:03 the game's 4:03 PM in
-    /// Arizona, -420).
+    /// 插件介面遊戲時間所屬時區與 UTC 的分鐘差。
     pub fn sdk_time_zone(self) -> i32 {
-        match self {
-            Kind::Ets2 => 120,
-            Kind::Ats => -360,
-        }
+        self.facts().sdk_zone_minutes
     }
 
-    /// The versions WestPlay has been played on ([`Version::matches`]). Others may well work (the plugin finds what
-    /// it needs in the game by its shape), but haven't been tried. ETS2 1.62 is the owner's own (it was left out:
-    /// 1.62 players were told WestPlay hadn't been tried with their game, owner 2026-11-10).
+    /// 已實際遊玩驗證過的版本樣式。
     pub fn tested_versions(self) -> &'static [&'static str] {
-        match self {
-            Kind::Ets2 => &["1.61.*", "1.62.*"],
-            Kind::Ats => &["1.62.*"],
-        }
+        self.facts().verified_versions
     }
 
-    /// The game the plugin says it's in (`PluginBlock::game`), if it's one of these.
+    /// 插件所報身處的遊戲是哪一款（若是這兩款之一）。
     pub fn of_bridge(number: u32) -> Option<Kind> {
-        match number {
-            westplay_shared::GAME_ETS2 => Some(Kind::Ets2),
-            westplay_shared::GAME_ATS => Some(Kind::Ats),
-            _ => None,
+        if number == westplay_shared::GAME_ETS2 {
+            Some(Kind::Ets2)
+        } else if number == westplay_shared::GAME_ATS {
+            Some(Kind::Ats)
+        } else {
+            None
         }
     }
 
-    /// Whether a program Windows lists is this game (not its demo, nor the other game).
+    /// Windows 程式清單中的一個程式是否就是這款遊戲
+    /// （不是其試玩版，也不是另一款）。
     pub fn is_program(self, name: &str) -> bool {
-        let name = name.to_lowercase();
-        name.contains(&self.name().to_lowercase()) && !name.contains("demo")
+        let lowered = name.to_lowercase();
+        lowered.contains(&self.name().to_lowercase()) && !lowered.contains("demo")
     }
 
-    /// Whether this game is running (any install of it).
+    /// 這款遊戲是否正在運行（任何一處安裝）。
     pub fn running(self) -> bool {
-        running_processes(&[self.process()])
+        any_process_running(&[self.process_file_name()])
     }
 }
 
-/// An install of a game. Serialized for the map builder's process (`map_builder`).
+/// 一處遊戲安裝。會序列化交給地圖建置程序使用。
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Game {
     pub kind: Kind,
-    /// Its folder (with `base.scs`).
+    /// 安裝資料夾（內有 `base.scs`）。
     pub dir: PathBuf,
     pub found_by: FoundBy,
-    /// Its version, from its executable (`None`: it couldn't be read).
+    /// 版本，取自執行檔（讀不到時為 `None`）。
     pub version: Option<Version>,
-    /// Its DLCs' archives, by name (`dlc_balkan_e`…), in order.
+    /// DLC 封存檔的名稱（形如 `dlc_balkan_e`），按名稱排序。
     pub dlcs: Vec<String>,
 }
 
-/// How an install was found.
+/// 一處安裝是怎樣找到的。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FoundBy {
-    /// In one of Steam's libraries.
+    /// 在 Steam 的某個遊戲庫內。
     Steam,
-    /// In Windows' list of installed programs (another store's, or SCS's own installer).
+    /// 在 Windows 已安裝程式清單中（其他商店，或 SCS 自家安裝程式）。
     Installed,
-    /// The player chose its folder.
+    /// 玩家親自選定的資料夾。
     Chosen,
 }
 
-/// The game's version: `1.61.1.9`.
+/// 遊戲版本，形如 `1.61.1.9`。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct Version(pub [u16; 4]);
 
 impl Version {
-    /// Whether a version pattern of the game's (`1.61.*`, `1.61.1.9`) takes in this version.
+    /// 一個版本樣式（`1.61.*`、`1.61.1.9`）是否涵蓋這個版本：
+    /// 逐段比對，`*` 一段代表任何數字；樣式段數多於四段時，
+    /// 多出的段落只有寫 `*` 才算涵蓋。
     pub fn matches(&self, pattern: &str) -> bool {
-        let parts: Vec<&str> = pattern.trim().split('.').collect();
-        parts.iter().enumerate().all(|(index, part)| {
-            *part == "*" || (index < 4 && part.parse::<u16>().is_ok_and(|number| number == self.0[index]))
-        }) && !parts.is_empty()
+        let segments: Vec<&str> = pattern.trim().split('.').collect();
+        if segments.is_empty() {
+            return false;
+        }
+        for (index, segment) in segments.iter().enumerate() {
+            if *segment == "*" {
+                continue;
+            }
+            let segment_matches = index < 4
+                && segment.parse::<u16>().is_ok_and(|number| number == self.0[index]);
+            if !segment_matches {
+                return false;
+            }
+        }
+        true
     }
 }
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let [a, b, c, d] = self.0;
-        write!(f, "{a}.{b}.{c}.{d}")
+        let [major, minor, patch, build] = self.0;
+        write!(f, "{major}.{minor}.{patch}.{build}")
+    }
+}
+
+/// 一個檔案名稱若是 DLC 封存檔（`dlc_….scs`），交回去掉 `.scs` 後的名稱。
+fn dlc_archive_name(file_name: &str) -> Option<String> {
+    if file_name.starts_with("dlc_") && file_name.ends_with(".scs") {
+        Some(file_name.trim_end_matches(".scs").to_owned())
+    } else {
+        None
     }
 }
 
 impl Game {
-    /// The game in `dir`, if it's an install of one: its archives and its executable are there (which says
-    /// which game: [`Self::listed_as`]).
+    /// 資料夾 `dir` 內的遊戲（若該處確是一處安裝）：
+    /// 封存檔與執行檔都在，而執行檔說明是哪一款。
     pub fn at(dir: &Path, found_by: FoundBy) -> Option<Self> {
         Self::listed_as(dir, found_by, None)
     }
 
-    /// The game in `dir`, `listed` as game `kind` (by its Steam manifest, or in Windows' programs) if it is.
+    /// 資料夾 `dir` 內的遊戲；`listed` 是清單所載的遊戲（Steam 清單檔
+    /// 或 Windows 程式清單），若有。
     ///
-    /// Which game it is: the listed one if its executable is there (Steam knows which game it installed), else
-    /// the one whose executable is; a folder with both executables and no listing is the game whose base map
-    /// its archives have (`map/europe.mbd` or `map/usa.mbd`). A player's ATS folder had ETS2's executable copied
-    /// in (2026-11-07): taken by its executable for ETS2, it was left out of the ATS installs found, and set up as
-    /// ETS2 when chosen by hand (ETS2's mod written, ATS's plugin finding none).
+    /// 判斷是哪一款的次序：清單所載那款的執行檔在場便以它為準
+    /// （Steam 知道自己裝了甚麼）；否則看哪一款的執行檔在場；
+    /// 兩款的執行檔都在又沒有清單依據時，看封存檔內有哪一幅基礎地圖
+    /// （`map/europe.mbd` 或 `map/usa.mbd`）。曾有玩家的 ATS 資料夾被
+    /// 複製進 ETS2 的執行檔，只看執行檔會把該處誤認作 ETS2。
     pub fn listed_as(dir: &Path, found_by: FoundBy, listed: Option<Kind>) -> Option<Self> {
         if !dir.join("base.scs").is_file() {
             return None;
         }
-        let present: Vec<Kind> = Kind::ALL.into_iter().filter(|kind| dir.join(kind.executable()).is_file()).collect();
-        let kind = match (listed, &present[..]) {
-            (Some(listed), _) if present.contains(&listed) => listed,
-            (_, []) => return None,
-            (_, [only]) => *only,
-            _ => base_map_kind(dir)?,
+        let mut executables_present: Vec<Kind> = Vec::new();
+        for kind in Kind::ALL {
+            if dir.join(kind.executable()).is_file() {
+                executables_present.push(kind);
+            }
+        }
+        let kind = match listed {
+            Some(listed_kind) if executables_present.contains(&listed_kind) => listed_kind,
+            _ => match executables_present.as_slice() {
+                [] => return None,
+                [only] => *only,
+                _ => kind_by_base_map(dir)?,
+            },
         };
-        let mut dlcs: Vec<String> = std::fs::read_dir(dir)
-            .ok()?
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name().to_str()?.to_owned();
-                let dlc = name.strip_prefix("dlc_").is_some() && name.ends_with(".scs");
-                dlc.then(|| name.trim_end_matches(".scs").to_owned())
-            })
-            .collect();
+        let mut dlcs: Vec<String> = Vec::new();
+        for entry in std::fs::read_dir(dir).ok()?.flatten() {
+            let Some(file_name) = entry.file_name().to_str().map(str::to_owned) else { continue };
+            if let Some(dlc) = dlc_archive_name(&file_name) {
+                dlcs.push(dlc);
+            }
+        }
         dlcs.sort();
-        let version = executable_version(&dir.join(kind.executable()));
+        let version = version_from_executable(&dir.join(kind.executable()));
         Some(Self { kind, dir: dir.to_path_buf(), found_by, version, dlcs })
     }
 
-    /// The game in `dir`, found as [`find`] finds it (Steam's, or listed as installed) or else as chosen.
+    /// 資料夾 `dir` 內的遊戲：先按 [`find`] 的方式核對是否已知的安裝
+    /// （Steam 的或清單所載的），否則視為玩家選定的。
     pub fn recognise(dir: &Path) -> Option<Self> {
-        let mut found = Kind::ALL.into_iter().flat_map(find);
-        found.find(|game| same_folder(&game.dir, dir)).or_else(|| Self::at(dir, FoundBy::Chosen))
+        let mut known_installs = Kind::ALL.into_iter().flat_map(find);
+        match known_installs.find(|game| folders_match(&game.dir, dir)) {
+            Some(found) => Some(found),
+            None => Self::at(dir, FoundBy::Chosen),
+        }
     }
 
-    /// Whether WestPlay has been tried with this version of the game ([`Kind::tested_versions`]).
+    /// 這個遊戲版本是否在已驗證的範圍內（見 [`Kind::tested_versions`]）。
     pub fn tested(&self) -> bool {
-        self.version.is_some_and(|version| self.kind.tested_versions().iter().any(|pattern| version.matches(pattern)))
+        let Some(version) = self.version else { return false };
+        self.kind.tested_versions().iter().any(|pattern| version.matches(pattern))
     }
 
-    /// Where Steam keeps the game's Workshop mods, for an install in a Steam library (however it was found:
-    /// a folder chosen there too).
+    /// Steam 存放這款遊戲工作坊模組的位置，只適用於位於 Steam 遊戲庫
+    /// 內的安裝（不論怎樣找到，手動選到該處也算）。
     pub fn workshop(&self) -> Option<PathBuf> {
-        // `<library>/steamapps/common/<game>` → `<library>/steamapps/workshop/content/<its app>`.
-        let common = self.dir.parent()?;
-        let steamapps = common.parent()?;
-        let named = |path: &Path, name: &str| path.file_name().is_some_and(|n| n.eq_ignore_ascii_case(name));
-        if !named(common, "common") || !named(steamapps, "steamapps") {
+        // `<遊戲庫>/steamapps/common/<遊戲>` 對應
+        // `<遊戲庫>/steamapps/workshop/content/<應用編號>`。
+        let common_folder = self.dir.parent()?;
+        let steamapps_folder = common_folder.parent()?;
+        let folder_named = |path: &Path, expected: &str| {
+            path.file_name().is_some_and(|actual| actual.eq_ignore_ascii_case(expected))
+        };
+        if !folder_named(common_folder, "common") || !folder_named(steamapps_folder, "steamapps") {
             return None;
         }
-        let workshop = steamapps.join("workshop").join("content").join(self.kind.steam_app());
-        workshop.is_dir().then_some(workshop)
+        let workshop_folder =
+            steamapps_folder.join("workshop").join("content").join(self.kind.steam_app());
+        if workshop_folder.is_dir() { Some(workshop_folder) } else { None }
     }
 
-    /// Where the plugin goes.
+    /// 插件應放進的資料夾。
     pub fn plugins_dir(&self) -> PathBuf {
         self.dir.join("bin").join("win_x64").join("plugins")
     }
 }
 
-/// Every install of the game `kind` found on the PC: Steam's first (in each of its libraries), then others
-/// Windows lists as installed. Each folder once.
+/// 這部電腦上遊戲 `kind` 的每一處安裝：先是 Steam 的（逐個遊戲庫），
+/// 然後是 Windows 清單所載的其他來源；同一資料夾只列一次，
+/// 以先找到的為準。
 pub fn find(kind: Kind) -> Vec<Game> {
-    let mut found: Vec<Game> = Vec::new();
-    let mut add = |game: Option<Game>| {
-        if let Some(game) = game
-            && !found.iter().any(|known| same_folder(&known.dir, &game.dir))
+    let mut installs: Vec<Game> = Vec::new();
+    let mut record = |candidate: Option<Game>| {
+        if let Some(game) = candidate
+            && !installs.iter().any(|known| folders_match(&known.dir, &game.dir))
         {
-            found.push(game);
+            installs.push(game);
         }
     };
-    if let Some(steam) = places::steam() {
-        for library in places::steam_libraries(&steam) {
-            let steamapps = library.join("steamapps");
-            let manifest = format!("appmanifest_{}.acf", kind.steam_app());
-            let manifest = std::fs::read_to_string(steamapps.join(manifest)).ok();
-            if let Some(folder) = manifest.as_deref().and_then(|manifest| steam_install_dir(manifest, kind)) {
-                add(Game::listed_as(&steamapps.join("common").join(folder), FoundBy::Steam, Some(kind)));
-            }
+    if let Some(steam_folder) = places::steam() {
+        for library in places::steam_libraries(&steam_folder) {
+            record(steam_library_install(kind, &library));
         }
     }
-    for (name, location) in places::installed_programs() {
-        if kind.is_program(&name) {
-            // Steam lists its games too: those are found already.
-            add(Game::listed_as(&location, FoundBy::Installed, Some(kind)));
+    for (program_name, location) in places::installed_programs() {
+        if kind.is_program(&program_name) {
+            // Steam 的遊戲也會出現在清單中，那些在上面已找到。
+            record(Game::listed_as(&location, FoundBy::Installed, Some(kind)));
         }
     }
-    // A folder of the other game's, listed under this one's name: not this game.
-    found.retain(|game| game.kind == kind);
-    found
+    // 名稱對得上、實際卻是另一款遊戲的資料夾，不算這款遊戲的安裝。
+    installs.retain(|game| game.kind == kind);
+    installs
 }
 
-/// Whether a game WestPlay works with is running (either, any install of it).
+/// 一個 Steam 遊戲庫內遊戲 `kind` 的安裝（若該庫有裝）：
+/// 從其 `appmanifest_<編號>.acf` 讀出資料夾名稱再核實。
+fn steam_library_install(kind: Kind, library: &Path) -> Option<Game> {
+    let steamapps = library.join("steamapps");
+    let manifest_name = format!("appmanifest_{}.acf", kind.steam_app());
+    let manifest_text = std::fs::read_to_string(steamapps.join(manifest_name)).ok()?;
+    let folder_name = steam_install_dir(&manifest_text, kind)?;
+    Game::listed_as(&steamapps.join("common").join(folder_name), FoundBy::Steam, Some(kind))
+}
+
+/// 是否有支援的遊戲正在運行（兩款之中任何一處安裝）。
 pub fn running() -> bool {
-    running_processes(&Kind::ALL.map(Kind::process))
+    any_process_running(&Kind::ALL.map(Kind::process_file_name))
 }
 
-/// Whether a process of one of these names (as Windows names them) is running.
-fn running_processes(names: &[&str]) -> bool {
+/// 從程序清單項目取出其執行檔名稱。
+fn process_entry_name(entry: &PROCESSENTRY32W) -> String {
+    let name_length = entry.szExeFile.iter().position(|&unit| unit == 0).unwrap_or(entry.szExeFile.len());
+    String::from_utf16_lossy(&entry.szExeFile[..name_length])
+}
+
+/// 名稱為 `names` 之一的程序（Windows 所見的寫法）是否正在運行。
+fn any_process_running(names: &[&str]) -> bool {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
     };
-    // SAFETY: a snapshot of the PC's processes, closed below.
+    // SAFETY: 取得程序清單的快照，於函數末尾關閉。
     let Ok(snapshot) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else { return false };
     let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
     let mut found = false;
-    // SAFETY: the snapshot is open; `entry` is a local with its size set, as the call requires.
-    let mut more = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
-    while more {
-        let length = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
-        let name = String::from_utf16_lossy(&entry.szExeFile[..length]);
-        if names.iter().any(|wanted| name.eq_ignore_ascii_case(wanted)) {
+    // SAFETY: 快照已開啟；`entry` 是局部變數且已按呼叫要求填好大小。
+    let mut has_entry = unsafe { Process32FirstW(snapshot, &mut entry) }.is_ok();
+    while has_entry {
+        let running_name = process_entry_name(&entry);
+        if names.iter().any(|wanted| running_name.eq_ignore_ascii_case(wanted)) {
             found = true;
             break;
         }
-        // SAFETY: as above: the open snapshot, and `entry` with its size set.
-        more = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
+        // SAFETY: 同上，開啟中的快照與已填好大小的 `entry`。
+        has_entry = unsafe { Process32NextW(snapshot, &mut entry) }.is_ok();
     }
-    // SAFETY: the snapshot is closed once, after its last use.
+    // SAFETY: 快照最後一次使用後，在此關閉一次。
     unsafe {
         let _ = CloseHandle(snapshot);
     }
     found
 }
 
-/// The game whose base map the install in `dir` has in its archives (`None`: neither, or they can't be read).
-fn base_map_kind(dir: &Path) -> Option<Kind> {
+/// 安裝資料夾 `dir` 的封存檔內放的是哪一款遊戲的基礎地圖
+/// （兩幅都有或都沒有、或讀不到時為 `None`）。
+fn kind_by_base_map(dir: &Path) -> Option<Kind> {
     let files = westplay_mapdata::files::GameFiles::open(dir).ok()?;
-    let has = |kind: Kind| files.read(&format!("map/{}.mbd", kind.base_map())).ok().flatten().is_some();
-    let mut kinds = Kind::ALL.into_iter().filter(|kind| has(*kind));
-    match (kinds.next(), kinds.next()) {
+    let carries_map = |kind: Kind| {
+        files.read(&format!("map/{}.mbd", kind.base_map())).ok().flatten().is_some()
+    };
+    let mut matching = Kind::ALL.into_iter().filter(|kind| carries_map(*kind));
+    match (matching.next(), matching.next()) {
         (Some(kind), None) => Some(kind),
         _ => None,
     }
 }
 
-/// The game `kind`'s folder name in its Steam library, from its `appmanifest_<app>.acf`.
+/// 從遊戲 `kind` 的 `appmanifest_<編號>.acf` 原文，讀出它在 Steam
+/// 遊戲庫內的資料夾名稱。
 pub fn steam_install_dir(manifest: &str, kind: Kind) -> Option<String> {
-    let file = vdf::parse(manifest)?;
-    let state = file.get("AppState")?;
-    (state.get("appid")?.text()? == kind.steam_app()).then_some(())?;
-    Some(state.get("installdir")?.text()?.to_owned())
+    let parsed = vdf::parse(manifest)?;
+    let state = parsed.get("AppState")?;
+    let app_id_matches = state.get("appid")?.text()? == kind.steam_app();
+    if !app_id_matches {
+        return None;
+    }
+    state.get("installdir")?.text().map(str::to_owned)
 }
 
-fn same_folder(a: &Path, b: &Path) -> bool {
-    let key = |path: &Path| {
-        std::fs::canonicalize(path)
-            .unwrap_or_else(|_| path.to_path_buf())
-            .to_string_lossy()
-            .to_lowercase()
-            .trim_end_matches(['\\', '/'])
-            .to_owned()
-    };
-    key(a) == key(b)
+/// 兩個路徑是否指向同一資料夾：先盡量解析成真實路徑，
+/// 再不分大小寫比較，並忽略尾隨的斜線。
+fn folders_match(a: &Path, b: &Path) -> bool {
+    fn comparison_key(path: &Path) -> String {
+        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        resolved.to_string_lossy().to_lowercase().trim_end_matches(['\\', '/']).to_owned()
+    }
+    comparison_key(a) == comparison_key(b)
 }
 
-/// An executable's file version (its version resource's), if it has one.
-fn executable_version(path: &Path) -> Option<Version> {
+/// 把版本資源的兩個 32 位元值拆成四段版本號。
+fn unpack_version(high_dword: u32, low_dword: u32) -> Version {
+    Version([(high_dword >> 16) as u16, high_dword as u16, (low_dword >> 16) as u16, low_dword as u16])
+}
+
+/// 一個執行檔的檔案版本（取自其版本資源），沒有則為 `None`。
+fn version_from_executable(path: &Path) -> Option<Version> {
     let file = HSTRING::from(path.as_os_str());
-    // SAFETY: `data` is the size Windows asked for and is read only through it; the fixed info is checked to be
-    // there and long enough before it's read.
+    // SAFETY: 緩衝區大小按 Windows 所要求配置，只經該緩衝區讀取；
+    // 固定資訊確認存在且長度足夠後才讀。
     unsafe {
         let size = GetFileVersionInfoSizeW(&file, None);
         if size == 0 {
@@ -346,10 +433,9 @@ fn executable_version(path: &Path) -> Option<Version> {
         {
             return None;
         }
-        // Within `data`, a byte buffer: read as it lies, whatever its alignment.
-        let info = std::ptr::read_unaligned(info as *const VS_FIXEDFILEINFO);
-        let (ms, ls) = (info.dwFileVersionMS, info.dwFileVersionLS);
-        Some(Version([(ms >> 16) as u16, ms as u16, (ls >> 16) as u16, ls as u16]))
+        // 資訊位於 `data` 位元組緩衝區之內，對齊方式不定，故以未對齊方式讀取。
+        let fixed = std::ptr::read_unaligned(info as *const VS_FIXEDFILEINFO);
+        Some(unpack_version(fixed.dwFileVersionMS, fixed.dwFileVersionLS))
     }
 }
 
@@ -365,15 +451,15 @@ mod tests {
         std::fs::create_dir_all(&workshop).unwrap();
         let game =
             |dir: PathBuf| Game { kind: Kind::Ets2, dir, found_by: FoundBy::Chosen, version: None, dlcs: vec![] };
-        // Chosen there by hand, it's still that library's game.
+        // 手動選到該處，仍是該遊戲庫的遊戲。
         assert_eq!(game(library.join("common").join("Euro Truck Simulator 2")).workshop(), Some(workshop));
-        // Anywhere else, there's none.
+        // 其他位置則沒有工作坊。
         assert_eq!(game(root.join("Games").join("Euro Truck Simulator 2")).workshop(), None);
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Which game a folder holds: the listed one if its executable is there, else the one whose executable is;
-    /// with both and no listing, the one whose base map is in its archives.
+    /// 資料夾內是哪一款遊戲：清單所載那款的執行檔在場便以它為準，
+    /// 否則看在場的執行檔；兩款都在又無清單依據時，看封存檔內的基礎地圖。
     #[test]
     fn tells_which_game_a_folder_is_with_both_executables() {
         let root = std::env::temp_dir().join(format!("westplay-game-kind-{}", std::process::id()));
@@ -389,19 +475,20 @@ mod tests {
             dir
         };
         let kind = |dir: &Path, listed| Game::listed_as(dir, FoundBy::Chosen, listed).map(|game| game.kind);
-        // ATS, ETS2's executable copied in too.
+        // ATS，另被複製進 ETS2 的執行檔。
         let ats = install("ats", &[Kind::Ets2, Kind::Ats], Some("usa"));
         assert_eq!(kind(&ats, Some(Kind::Ats)), Some(Kind::Ats), "Steam's ATS install");
         assert_eq!(kind(&ats, None), Some(Kind::Ats), "chosen by hand: its map says");
         assert_eq!(Game::at(&ats, FoundBy::Chosen).map(|game| game.kind), Some(Kind::Ats));
-        // One executable: that game, whatever it's listed as (the listing then not this game: `find` leaves it).
+        // 只有一款的執行檔：便是那款，不論清單怎樣寫
+        // （其後 `find` 會因種類不符而不列入）。
         let ets2 = install("ets2", &[Kind::Ets2], Some("europe"));
         assert_eq!(kind(&ets2, None), Some(Kind::Ets2));
         assert_eq!(kind(&ets2, Some(Kind::Ats)), Some(Kind::Ets2));
-        // Both executables, no listing and no base map to tell: not taken for either.
+        // 兩款的執行檔都在、無清單依據、又無基礎地圖可辨：兩款都不算。
         let unknown = install("unknown", &[Kind::Ets2, Kind::Ats], None);
         assert_eq!(kind(&unknown, None), None);
-        // No executable: no game.
+        // 沒有執行檔：不是遊戲安裝。
         assert_eq!(kind(&install("none", &[], Some("europe")), None), None);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -421,10 +508,13 @@ mod tests {
     fn reads_the_folder_steam_installed_the_game_in() {
         let manifest = "\"AppState\"\n{\n\t\"appid\"\t\t\"227300\"\n\t\"installdir\"\t\t\"Euro Truck Simulator 2\"\n}";
         assert_eq!(steam_install_dir(manifest, Kind::Ets2).as_deref(), Some("Euro Truck Simulator 2"));
-        // Another game's manifest: that game's.
+        // 另一款遊戲的清單檔，屬於那一款。
         let ats = "\"AppState\" { \"appid\" \"270880\" \"installdir\" \"American\" }";
         assert_eq!(steam_install_dir(ats, Kind::Ets2), None);
         assert_eq!(steam_install_dir(ats, Kind::Ats).as_deref(), Some("American"));
+        // 缺少欄位或原文無法解析時沒有結果。
+        assert_eq!(steam_install_dir("\"AppState\" { \"appid\" \"227300\" }", Kind::Ets2), None);
+        assert_eq!(steam_install_dir("not a manifest {", Kind::Ets2), None);
     }
 
     #[test]
@@ -442,6 +532,9 @@ mod tests {
         assert!(!Kind::Ets2.is_program("American Truck Simulator"));
         assert!(Kind::Ats.is_program("American Truck Simulator"));
         assert!(!Kind::Ats.is_program("Euro Truck Simulator 2"));
+        // 大小寫不拘，試玩版字樣同樣不拘。
+        assert!(Kind::Ets2.is_program("EURO TRUCK SIMULATOR 2"));
+        assert!(!Kind::Ets2.is_program("Euro Truck Simulator 2 DEMO"));
     }
 
     #[test]
@@ -450,9 +543,26 @@ mod tests {
         assert_eq!(version.to_string(), "1.61.1.9");
         assert!(version.matches("1.61.*") && version.matches("1.61.1.9") && version.matches("1.*"));
         assert!(!version.matches("1.60.*") && !version.matches("1.6.*") && !version.matches(""));
+        // 樣式前後空白忽略；多出的段落只有 `*` 才涵蓋。
+        assert!(version.matches(" 1.61.* "));
+        assert!(version.matches("1.61.1.9.*"));
+        assert!(!version.matches("1.61.1.9.5"));
+        assert!(!version.matches("1..*"));
+        assert!(version.matches("*"));
     }
 
-    /// The real thing, on this PC: prints what's found. `cargo test -p westplay-setup -- --ignored --nocapture`
+    #[test]
+    fn dlc_archive_names_are_taken_whole() {
+        assert_eq!(dlc_archive_name("dlc_balkan_e.scs").as_deref(), Some("dlc_balkan_e"));
+        // 重複的 `.scs` 尾綴一併去掉，與原本的去尾綴行為一致。
+        assert_eq!(dlc_archive_name("dlc_x.scs.scs").as_deref(), Some("dlc_x"));
+        assert_eq!(dlc_archive_name("base.scs"), None);
+        assert_eq!(dlc_archive_name("dlc_x.zip"), None);
+        assert_eq!(dlc_archive_name("DLC_x.scs"), None);
+    }
+
+    /// 真實環境：印出這部電腦上找到的安裝。
+    /// `cargo test -p westplay-setup -- --ignored --nocapture`
     #[test]
     #[ignore = "looks at the PC's installs"]
     fn finds_the_game_on_this_pc() {
@@ -465,9 +575,9 @@ mod tests {
                 game.version.map(|v| v.to_string()),
                 game.dlcs.len(),
                 game.workshop(),
-                base_map_kind(&game.dir)
+                kind_by_base_map(&game.dir)
             );
-            assert_eq!(base_map_kind(&game.dir), Some(game.kind), "its archives' map is its own");
+            assert_eq!(kind_by_base_map(&game.dir), Some(game.kind), "its archives' map is its own");
         }
     }
 }

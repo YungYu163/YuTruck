@@ -1,20 +1,21 @@
-//! TruckersMP's map, for a map of its own in the cab (PLAN.md: Navigation plan, B; owner 2026-10-21).
+//! TruckersMP 的地圖，給車機一張專屬地圖用。
 //!
-//! TruckersMP mounts packs of its own over the game, into the game's mod pool (game.log: `[fs] device
-//! <TruckersMP>\installation/data/ets2/mods/<pack>.mp mounted to mod pool.`, in their order), and none of the
-//! profile's mods. A few of its packs carry map sectors, each replacing the base map's sector of the same
-//! name (its HQ, event sites: read 2026-10-21), and which of them it mounts follows its events. So on
-//! TruckersMP every profile plays one map: the game and its DLCs with TruckersMP's packs over them. It's
-//! built as a stand-in profile ([`profile`]) whose mods are those packs, as a profile's map mods are.
+//! TruckersMP 把自家封包掛進遊戲的 mod pool（game.log 記作
+//! `[fs] device <TruckersMP>\installation/data/ets2/mods/<pack>.mp mounted to mod pool.`，
+//! 按其掛載次序），玩家檔案的 mod 一律不掛。少數封包帶地圖 sector，
+//! 以同名取代原版地圖的 sector（其總部、活動場地一類），掛哪幾個隨
+//! 活動而定。所以在 TruckersMP 上所有玩家檔案玩的是同一張地圖：遊戲
+//! 本體加 DLC，再疊 TruckersMP 的封包。這裡把它組裝成一個替身玩家
+//! 檔案（[`profile`]），封包即其 mod，與一般玩家檔案的地圖 mod 同等看待。
 //!
-//! Which packs, in which order: the last TruckersMP session's, as its game.log says ([`mounted`]), kept
-//! ([`remember`]); until there's been one, every pack TruckersMP's launcher has put in its installation
-//! ([`packs`]). Only TruckersMP's installation folder and the game's log are looked at: TruckersMP's own
-//! files (its client, its data and caches) are left alone.
+//! 封包清單與次序以最近一次 TruckersMP 場次為準，看 game.log
+//! （[`mounted`]）並保存下來（[`remember`]）；未有場次之前，先用
+//! TruckersMP 啟動器已放進安裝目錄的全部封包（[`packs`]）。只讀
+//! TruckersMP 的安裝資料夾與遊戲日誌，其用戶端、資料與快取一概不碰。
 //!
-//! On its ProMods servers TruckersMP mounts ProMods too, from the player's own folders, beside its packs; a
-//! session that did ([`promods`]) plays ProMods' map, kept apart from the other servers' (owner 2026-11-03:
-//! WestPlay took every TruckersMP player to be on Simulation 1's map).
+//! ProMods 伺服器上 TruckersMP 還會從玩家自己的資料夾掛 ProMods，
+//! 與自家封包並列；這類場次（[`promods`]）玩的是 ProMods 地圖，
+//! 與一般伺服器的地圖分開保存，不能混為一談。
 
 use std::path::{Path, PathBuf};
 
@@ -22,105 +23,126 @@ use crate::game::Kind;
 use crate::places;
 use crate::profiles::{self, Profile};
 
-/// TruckersMP's installation (`%APPDATA%\TruckersMP\installation`), if it's installed.
+/// TruckersMP 的安裝目錄（`%APPDATA%\TruckersMP\installation`），未安裝則 `None`。
 pub fn installation() -> Option<PathBuf> {
-    installation_in(&places::roaming()?)
+    locate_installation(&places::roaming()?)
 }
 
-fn installation_in(roaming: &Path) -> Option<PathBuf> {
-    let dir = roaming.join("TruckersMP").join("installation");
-    dir.join("data").is_dir().then_some(dir)
+fn locate_installation(roaming: &Path) -> Option<PathBuf> {
+    let candidate = roaming.join("TruckersMP").join("installation");
+    candidate.join("data").is_dir().then_some(candidate)
 }
 
-/// The packs TruckersMP has for the game `kind` (its own and those the two games share), sorted: the shared
-/// ones first, each folder's by name.
-pub fn packs(installation: &Path, kind: Kind) -> Vec<PathBuf> {
-    let own = match kind {
+/// 遊戲種類在 TruckersMP 資料裡的資料夾名。
+fn game_folder(kind: Kind) -> &'static str {
+    match kind {
         Kind::Ets2 => "ets2",
         Kind::Ats => "ats",
-    };
-    let mut all = Vec::new();
-    for folder in ["shared", own] {
-        let mut found: Vec<PathBuf> = std::fs::read_dir(installation.join("data").join(folder).join("mods"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mp")))
-            .collect();
-        found.sort();
-        all.extend(found);
     }
-    all
 }
 
-/// Whether `pack` is one of TruckersMP's own (in its installation).
-fn of_truckersmp(pack: &Path) -> bool {
-    pack.to_string_lossy().to_lowercase().replace('/', "\\").contains("\\truckersmp\\installation\\")
-}
-
-/// The packs a TruckersMP session mounted into the game's mod pool, in the game's order (the log mounts as the
-/// Mod Manager lists, the top first), from its game.log: TruckersMP's own and what it mounted beside them
-/// (ProMods, on its ProMods servers), not WestPlay's own screens (the plugin mounts them in every session);
-/// `None` if the session wasn't TruckersMP's.
-pub fn mounted(log: &str) -> Option<Vec<PathBuf>> {
-    let packs: Vec<PathBuf> = log
-        .lines()
-        .filter_map(|line| {
-            let device = line.split_once("[fs] device ")?.1.strip_suffix(" mounted to mod pool.")?;
-            Some(PathBuf::from(device.replace('/', "\\")))
-        })
-        .filter(|pack| {
-            let name = pack.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
-            !(name.starts_with("westplay") && name.ends_with(".scs"))
-        })
+/// 某個封包資料夾裡的 `.mp` 檔，按路徑排序。
+fn packs_in(folder: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mp")))
         .collect();
-    packs.iter().any(|pack| of_truckersmp(pack)).then_some(packs)
+    found.sort();
+    found
 }
 
-/// Whether a TruckersMP session's `packs` were a ProMods server's: any mounted from outside TruckersMP's
-/// installation (it mounts no profile's mods, ProMods' alone, on its ProMods servers).
+/// TruckersMP 為遊戲 `kind` 備下的封包（自家專屬加兩款遊戲共用）：
+/// 共用的排前面，各資料夾內按路徑排序。
+pub fn packs(installation: &Path, kind: Kind) -> Vec<PathBuf> {
+    let data = installation.join("data");
+    ["shared", game_folder(kind)].iter().flat_map(|folder| packs_in(&data.join(*folder).join("mods"))).collect()
+}
+
+/// 路徑統一成小寫反斜線寫法，供比對用。
+fn normalized(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase().replace('/', "\\")
+}
+
+/// 封包是否 TruckersMP 自家的（位於其安裝目錄內）。
+fn is_own_pack(pack: &Path) -> bool {
+    normalized(pack).contains("\\truckersmp\\installation\\")
+}
+
+/// 本產品自家的螢幕 mod：插件每場都掛，不算 TruckersMP 的封包。
+fn is_own_screens_mod(pack: &Path) -> bool {
+    let name = pack.file_name().map(|name| name.to_string_lossy().to_lowercase()).unwrap_or_default();
+    name.starts_with("westplay") && name.ends_with(".scs")
+}
+
+/// 日誌一行若是掛進 mod pool 的記錄，取出其裝置路徑。
+fn mounted_device(line: &str) -> Option<PathBuf> {
+    let device = line.split_once("[fs] device ")?.1.strip_suffix(" mounted to mod pool.")?;
+    Some(PathBuf::from(device.replace('/', "\\")))
+}
+
+/// 一場 TruckersMP 掛進 mod pool 的封包，按遊戲次序（日誌的掛載次序即
+/// Mod Manager 的列表次序，頂部在先），取自 game.log：TruckersMP 自家
+/// 的，加上旁邊掛的（ProMods 伺服器上的 ProMods），不含本產品自家的
+/// 螢幕 mod。該場不是 TruckersMP 的則回 `None`。
+pub fn mounted(log: &str) -> Option<Vec<PathBuf>> {
+    let packs: Vec<PathBuf> =
+        log.lines().filter_map(mounted_device).filter(|pack| !is_own_screens_mod(pack)).collect();
+    packs.iter().any(|pack| is_own_pack(pack)).then_some(packs)
+}
+
+/// 一場 TruckersMP 的封包是否來自 ProMods 伺服器：有任何封包掛自
+/// TruckersMP 安裝目錄以外即是（它不掛玩家檔案的 mod，例外的只有
+/// ProMods 伺服器上的 ProMods）。
 pub fn promods(packs: &[PathBuf]) -> bool {
-    packs.iter().any(|pack| !of_truckersmp(pack))
+    packs.iter().any(|pack| !is_own_pack(pack))
 }
 
-/// The packs the last TruckersMP session mounted, as WestPlay kept them (`record`: a file of WestPlay's),
-/// those still there; `None` before any.
+/// 上次保存的 TruckersMP 封包清單（`record` 是本產品自己的檔案），
+/// 只留仍存在的；從未保存過則 `None`。
 pub fn remembered(record: &Path) -> Option<Vec<PathBuf>> {
     let text = std::fs::read_to_string(record).ok()?;
-    let packs: Vec<PathBuf> =
-        serde_json::from_str::<Vec<PathBuf>>(&text).ok()?.into_iter().filter(|p| p.is_file()).collect();
-    (!packs.is_empty()).then_some(packs)
+    let surviving: Vec<PathBuf> =
+        serde_json::from_str::<Vec<PathBuf>>(&text).ok()?.into_iter().filter(|pack| pack.is_file()).collect();
+    (!surviving.is_empty()).then_some(surviving)
 }
 
-/// Keeps the packs a TruckersMP session mounted, for its map until the next session; whether that changed them.
+/// 保存一場 TruckersMP 掛的封包，供其地圖用到下一場為止；
+/// 回傳內容有沒有變。
 pub fn remember(record: &Path, packs: &[PathBuf]) -> bool {
     let text = serde_json::to_string_pretty(packs).unwrap_or_default();
-    if std::fs::read_to_string(record).ok().as_deref() == Some(text.as_str()) {
-        return false;
-    }
-    std::fs::write(record, text).is_ok()
+    let unchanged = std::fs::read_to_string(record).ok().as_deref() == Some(text.as_str());
+    !unchanged && std::fs::write(record, text).is_ok()
 }
 
-/// TruckersMP's map in the game `kind`, as a profile: the game's base map with `packs` over it (in the game's
-/// order, top first, as [`mounted`] gives them; a profile lists its mods from the bottom, so they're turned
-/// round), each read as a mod is (what it brings to the map), `dir` naming it (TruckersMP's installation).
-/// ProMods' map (`packs` with ProMods among them) is named apart, as its own map.
+/// 封包以檔名主幹作套件名。
+fn package_name(pack: &Path) -> String {
+    pack.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// TruckersMP 在遊戲 `kind` 的地圖，組裝成玩家檔案：原版地圖疊上
+/// `packs`。`packs` 是遊戲次序（頂部在先，見 [`mounted`]），玩家檔案
+/// 列 mod 是由底至頂，故要倒轉；每包按一般 mod 讀取其地圖內容，
+/// `dir` 用作命名來源（TruckersMP 的安裝目錄）。含 ProMods 的
+/// （ProMods 地圖）另行命名，與一般地圖分開。
 pub fn profile(kind: Kind, dir: &Path, packs: &[PathBuf]) -> Profile {
+    let mods = packs
+        .iter()
+        .rev()
+        .map(|pack| {
+            let package = package_name(pack);
+            profiles::mod_from_files(kind, &package, &package, pack)
+        })
+        .collect();
     Profile {
         name: if promods(packs) { "TruckersMP ProMods" } else { "TruckersMP" }.into(),
         dir: dir.to_path_buf(),
         cloud: false,
         last_saved: None,
         map: kind.base_map().into(),
-        mods: packs
-            .iter()
-            .rev()
-            .map(|pack| {
-                let package = pack.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
-                profiles::mod_from_files(kind, &package, &package, pack)
-            })
-            .collect(),
+        mods,
     }
 }
 
@@ -128,7 +150,7 @@ pub fn profile(kind: Kind, dir: &Path, packs: &[PathBuf]) -> Profile {
 mod tests {
     use super::*;
 
-    // As the owner's TruckersMP session logged its mounts (2026-10-21), with other lines between.
+    // 一場 TruckersMP 的掛載日誌原貌，中間夾雜其他行。
     const LOG: &str = r"00:00:02.318 : [fs] device C:/Users/someone/Documents/Euro Truck Simulator 2 mounted to user pool.
 00:00:02.327 : [zipfs] data1.mp: Created, 198 entries
 00:00:02.327 : [fs] device C:\Users\someone\AppData\Roaming\TruckersMP\installation/data/ets2/mods/data1.mp mounted to mod pool.
@@ -139,7 +161,7 @@ mod tests {
 00:00:29.354 : [fs] device C:/Users/someone/Documents/WestPlay/westplay.scs mounted to mod pool.
 ";
 
-    // On a ProMods server: ProMods' archives from the player's mod folder, beside TruckersMP's own.
+    // ProMods 伺服器上：ProMods 封存檔自玩家 mod 資料夾掛入，與 TruckersMP 自家的並列。
     const PROMODS_LOG: &str = r"00:00:02.327 : [fs] device C:\Users\someone\AppData\Roaming\TruckersMP\installation/data/ets2/mods/data1.mp mounted to mod pool.
 00:00:02.901 : [fs] device C:/Users/someone/Documents/Euro Truck Simulator 2/mod/promods-eu-map-v284.scs mounted to mod pool.
 00:00:02.955 : [fs] device C:/Users/someone/Documents/Euro Truck Simulator 2/mod/promods-eu-models-v284.scs mounted to mod pool.
@@ -166,7 +188,7 @@ mod tests {
         assert_eq!(names, ["data1.mp", "promods-eu-map-v284.scs", "promods-eu-models-v284.scs"]);
         assert!(promods(&packs));
         assert!(!promods(&mounted(LOG).unwrap()));
-        // ProMods' map is a map of its own, its packs turned to a profile's order (the bottom first).
+        // ProMods 地圖自成一張，封包倒轉成玩家檔案的次序（底部在先）。
         let profile = profile(Kind::Ets2, Path::new(r"C:\nowhere"), &packs);
         assert_eq!(profile.name, "TruckersMP ProMods");
         let order: Vec<&str> = profile.mods.iter().map(|m| m.package.as_str()).collect();
@@ -194,19 +216,19 @@ mod tests {
             std::fs::create_dir_all(data.join(folder).join("mods")).unwrap();
             std::fs::write(data.join(folder).join("mods").join(file), b"").unwrap();
         }
-        let installation = installation_in(&roaming).unwrap();
+        let installation = locate_installation(&roaming).unwrap();
         let names: Vec<String> = packs(&installation, Kind::Ets2)
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(names, ["data2.mp", "data1.mp", "hq_final.mp"]);
-        // ATS's: the shared ones and its own.
+        // ATS 的：共用的加其專屬的。
         let ats: Vec<String> = packs(&installation, Kind::Ats)
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         assert_eq!(ats, ["data2.mp", "ats.mp"]);
-        // Remembered as a session mounted them, and forgotten if one is gone.
+        // 按場次掛載次序保存；有封包消失便不再列出。
         let record = roaming.join("truckersmp.json");
         let session =
             vec![data.join("ets2").join("mods").join("hq_final.mp"), data.join("shared").join("mods").join("data2.mp")];
@@ -216,7 +238,7 @@ mod tests {
         std::fs::remove_file(&session[0]).unwrap();
         assert_eq!(remembered(&record), Some(vec![session[1].clone()]));
         std::fs::remove_dir_all(&roaming).unwrap();
-        assert_eq!(installation_in(&roaming), None);
+        assert_eq!(locate_installation(&roaming), None);
     }
 
     #[test]
@@ -227,9 +249,27 @@ mod tests {
         assert_eq!(profile.map, "europe");
         assert_eq!(profile.name, "TruckersMP");
         assert_eq!(super::profile(Kind::Ats, Path::new(r"C:\nowhere"), &packs).map, "usa");
-        // The game's order (top first) turned to a profile's (the bottom first).
+        // 遊戲次序（頂部在先）倒轉成玩家檔案次序（底部在先）。
         assert_eq!(profile.mods.iter().map(|m| m.package.as_str()).collect::<Vec<_>>(), ["hq_final", "data2"]);
-        // A pack that can't be read says so (and brings nothing to the map).
+        // 讀不到的封包會說明原因，且不帶來地圖內容。
         assert!(profile.mods.iter().all(|m| m.problem.is_some()));
+    }
+
+    #[test]
+    fn empty_and_foreign_logs_have_no_truckersmp_packs() {
+        assert_eq!(mounted(""), None);
+        // 只有本產品自家的螢幕 mod，不算 TruckersMP 場次。
+        assert_eq!(
+            mounted("00:00:29.354 : [fs] device C:/Users/someone/Documents/WestPlay/westplay.scs mounted to mod pool.\n"),
+            None
+        );
+        assert!(!promods(&[]));
+        // 保存檔不存在或內容損壞，都當從未保存。
+        let missing = std::env::temp_dir().join(format!("westplay-tmp-missing-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&missing);
+        assert_eq!(remembered(&missing), None);
+        std::fs::write(&missing, "not json").unwrap();
+        assert_eq!(remembered(&missing), None);
+        let _ = std::fs::remove_file(&missing);
     }
 }
