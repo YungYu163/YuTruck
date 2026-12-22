@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Neoficialus GPL atšaka, sukurta ant WestPlay 2.4.1 · Išsaugoti originalūs autorių teisių ir licencijos pranešimai',
     reeferTitle: 'Integruotas šaldymo įrenginio valdymas',
     reeferText:
-      'Tikrinkite temperatūras ir nustatytas vertes bei valdykite maitinimą, režimą, atitirpinimą ir išankstinį atvėsinimą tiesiai iš Pradžios – be aplinkkelio per „Safari“.',
+      'Tikrinkite temperatūras ir nustatytas vertes bei valdykite maitinimą, režimą, atitirpinimą ir išankstinį atvėsinimą tiesiai iš Pradžios – įmontuota kabinoje.',
     edition: 'YUX2004 leidimas',
   },
   state: {

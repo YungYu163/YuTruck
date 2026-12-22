@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Neoficiāls GPL atzars, veidots uz WestPlay 2.4.1 · Saglabāti oriģinālie autortiesību un licences paziņojumi',
     reeferTitle: 'Iebūvēta dzesēšanas iekārtas vadība',
     reeferText:
-      'Pārbaudiet temperatūras un iestatījumus un vadiet barošanu, režīmu, atkausēšanu un priekšdzesēšanu tieši no Sākuma – bez apvedceļa caur Safari.',
+      'Pārbaudiet temperatūras un iestatījumus un vadiet barošanu, režīmu, atkausēšanu un priekšdzesēšanu tieši no Sākuma – iebūvēts kabīnē.',
     edition: 'YUX2004 izdevums',
   },
   state: {

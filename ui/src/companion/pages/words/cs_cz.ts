@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Neoficiální GPL fork postavený na WestPlay 2.4.1 · Původní oznámení o autorských právech a licenci zachována',
     reeferTitle: 'Ovládání chladicí jednotky, vestavěné',
     reeferText:
-      'Kontrolujte teploty a žádané hodnoty a ovládejte napájení, režim, odmrazování a předchlazení přímo z Domů — bez zajížďky přes Safari.',
+      'Kontrolujte teploty a žádané hodnoty a ovládejte napájení, režim, odmrazování a předchlazení přímo z Domů — vestavěno v kabině.',
     edition: 'Edice YUX2004',
   },
   state: {

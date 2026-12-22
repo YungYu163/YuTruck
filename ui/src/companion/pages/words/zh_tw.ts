@@ -15,7 +15,7 @@ export const words: CompanionWords = {
     tagline: '為駕駛室螢幕開另一條路',
     fork: '非官方 GPL 分支，建基於 WestPlay 2.4.1 · 原作者版權及授權條款照舊保留',
     reeferTitle: '冷藏直接進中控',
-    reeferText: '在主畫面即可查看溫度與設定值，並操作電源、模式、除霜及預冷，無須再借 Safari 繞道。',
+    reeferText: '冷藏控制原生內置於中控：在主畫面即可查看溫度與設定值，並直接操作電源、模式、除霜及預冷，駕駛途中一目了然、隨手可調。',
     edition: 'YUX2004 製作版本',
   },
   state: {

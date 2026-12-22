@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'WestPlay 2.4.1을 바탕으로 한 비공식 GPL 포크 · 원 저작권과 라이선스 고지 유지',
     reeferTitle: '냉동기 제어, 내장',
     reeferText:
-      '온도와 설정값을 확인하고 전원, 모드, 제상, 예냉을 홈에서 바로 조작하세요 — Safari로 돌아갈 필요 없이.',
+      '온도와 설정값을 확인하고 전원, 모드, 제상, 예냉을 홈에서 바로 조작하세요 — 운전실에 내장.',
     edition: 'YUX2004판',
   },
   state: {

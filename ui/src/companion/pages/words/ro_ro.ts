@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Fork GPL neoficial construit pe WestPlay 2.4.1 · Notificările originale de drepturi de autor și licență păstrate',
     reeferTitle: 'Control frigorific, încorporat',
     reeferText:
-      'Verificați temperaturile și valorile setate și gestionați alimentarea, modul, dezghețarea și prerăcirea chiar din Acasă — fără ocol prin Safari.',
+      'Verificați temperaturile și valorile setate și gestionați alimentarea, modul, dezghețarea și prerăcirea chiar din Acasă — integrat în cabină.',
     edition: 'Ediția YUX2004',
   },
   state: {

@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Derivado GPL no oficial basado en WestPlay 2.4.1 · Avisos originales de copyright y licencia conservados',
     reeferTitle: 'Frigorífico integrado',
     reeferText:
-      'Consulta temperaturas y consignas y maneja encendido, modo, desescarche y preenfriamiento desde Inicio, sin pasar por Safari.',
+      'Consulta temperaturas y consignas y maneja encendido, modo, desescarche y preenfriamiento desde Inicio, nativo en la cabina.',
     edition: 'Edición YUX2004',
   },
   state: {

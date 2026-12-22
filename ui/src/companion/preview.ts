@@ -124,8 +124,8 @@ function initialCustomizations(): Customizations {
       {
         name: 'Sample icons',
         icons: {
-          spotify: { light: 'icons/westplay/spotify.dark.svg', dark: 'icons/westplay/spotify.dark.svg' },
-          youtube: { light: null, dark: 'icons/westplay/youtube.light.svg' },
+          spotify: { light: 'icons/yestplay/spotify.dark.svg', dark: 'icons/yestplay/spotify.dark.svg' },
+          youtube: { light: null, dark: 'icons/yestplay/youtube.light.svg' },
         },
       },
     ],
@@ -584,7 +584,7 @@ const handlers = new Map<string, Handler>([
     () => {
       setTimeout(() => hub.publish('customize-adding', null), 400)
       const name = `Icons ${customizations.iconSets.length + 1}`
-      const music = 'icons/westplay/music.dark.svg'
+      const music = 'icons/yestplay/music.dark.svg'
       customizations.iconSets.push({ name, icons: { music: { light: music, dark: music } } })
       return respond<Added>({ added: [name], problems: [{ file: 'Spotify Logo.png', reason: 'unknownName' }] }, 2400)
     },

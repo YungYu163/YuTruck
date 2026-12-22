@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Neslužbeni GPL fork na temelju WestPlaya 2.4.1 · Izvorna autorska prava i napomene o licenci sačuvani',
     reeferTitle: 'Upravljanje hladnjačom, ugrađeno',
     reeferText:
-      'Provjeravajte temperature i zadane vrijednosti te upravljajte napajanjem, načinom rada, odleđivanjem i predhlađenjem izravno s Početne — bez zaobilaska preko Safarija.',
+      'Provjeravajte temperature i zadane vrijednosti te upravljajte napajanjem, načinom rada, odleđivanjem i predhlađenjem izravno s Početne — ugrađeno u kabinu.',
     edition: 'Izdanje YUX2004',
   },
   state: {

@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Fork GPL non officiel basé sur WestPlay 2.4.1 · Copyright et mentions de licence d’origine conservés',
     reeferTitle: 'Frigo intégré',
     reeferText:
-      'Températures, consigne, marche, mode, dégivrage et pré-refroidissement depuis l’Accueil, sans détour par Safari.',
+      'Températures, consigne, marche, mode, dégivrage et pré-refroidissement depuis l’Accueil, intégré à la cabine.',
     edition: 'Édition YUX2004',
   },
   state: {

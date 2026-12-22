@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Epävirallinen GPL-haara rakennettu WestPlay 2.4.1:n päälle · Alkuperäiset tekijänoikeus- ja lisenssi-ilmoitukset säilytetty',
     reeferTitle: 'Kylmäohjaus, sisäänrakennettu',
     reeferText:
-      'Tarkista lämpötilat ja asetusarvot ja käytä virtaa, tilaa, sulatusta ja esijäähdytystä suoraan Kodista — ei kiertotietä Safarin kautta.',
+      'Tarkista lämpötilat ja asetusarvot ja käytä virtaa, tilaa, sulatusta ja esijäähdytystä suoraan Kodista — ohjaamoon rakennettuna.',
     edition: 'YUX2004-versio',
   },
   state: {

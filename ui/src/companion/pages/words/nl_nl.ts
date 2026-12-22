@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Onofficiële GPL-fork gebouwd op WestPlay 2.4.1 · Oorspronkelijke copyright- en licentievermeldingen behouden',
     reeferTitle: 'Koelbediening, ingebouwd',
     reeferText:
-      'Bekijk temperaturen en instelpunten en bedien stroom, modus, ontdooien en voorkoelen direct vanuit Home – geen omweg via Safari.',
+      'Bekijk temperaturen en instelpunten en bedien stroom, modus, ontdooien en voorkoelen direct vanuit Home – ingebouwd in de cabine.',
     edition: 'YUX2004-editie',
   },
   state: {

@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'WestPlay 2.4.1-en gainean eraikitako GPL deribazio ez-ofiziala · Jatorrizko copyright eta lizentzia oharrak gordetzen dira',
     reeferTitle: 'Hozkailuaren kontrol integratua',
     reeferText:
-      'Kontsultatu tenperaturak eta kontsignak eta erabili elikadura, modua, desizoztea eta aurrehoztea Hasieratik, Safari-tik igaro gabe.',
+      'Kontsultatu tenperaturak eta kontsignak eta erabili elikadura, modua, desizoztea eta aurrehoztea Hasieratik, kabinan integratuta.',
     edition: 'YUX2004 edizioa',
   },
   state: {

@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Fork GPL não oficial baseado no WestPlay 2.4.1 · Avisos originais de direitos de autor e licença mantidos',
     reeferTitle: 'Controle do refrigerador, integrado',
     reeferText:
-      'Veja temperaturas e pontos de ajuste e comande energia, modo, degelo e pré-resfriamento diretamente do Início — sem desvio pelo Safari.',
+      'Veja temperaturas e pontos de ajuste e comande energia, modo, degelo e pré-resfriamento diretamente do Início — integrado à cabine.',
     edition: 'Edição YUX2004',
   },
   state: {

@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Mitteametlik GPL haru WestPlay 2.4.1 peal · Algse autoriõiguse ja litsentsi teated säilitatud',
     reeferTitle: 'Sisseehitatud külmseadme juhtimine',
     reeferText:
-      'Kontrolli temperatuure ja seadeväärtusi ning juhi toidet, režiimi, sulatust ja eeljahutust Avalehelt, Safari kaudu minemata.',
+      'Kontrolli temperatuure ja seadeväärtusi ning juhi toidet, režiimi, sulatust ja eeljahutust Avalehelt, kabiini ekraani osana.',
     edition: 'YUX2004 väljaanne',
   },
   state: {

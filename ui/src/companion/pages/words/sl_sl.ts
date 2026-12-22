@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Neuradni GPL fork na podlagi WestPlaya 2.4.1 · Izvirne avtorske pravice in opombe o licenci ohranjene',
     reeferTitle: 'Upravljanje hladilnika, vgrajeno',
     reeferText:
-      'Preverjaj temperature in nastavljene vrednosti ter upravljaj napajanje, način, odtajanje in predhlajenje neposredno z Domova — brez ovinka skozi Safari.',
+      'Preverjaj temperature in nastavljene vrednosti ter upravljaj napajanje, način, odtajanje in predhlajenje neposredno z Domova — vgrajeno v kabino.',
     edition: 'Izdaja YUX2004',
   },
   state: {

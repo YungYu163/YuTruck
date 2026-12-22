@@ -6,9 +6,10 @@
 //! 一致，宿主端才能以畫面是否繪製判斷鏡頭位置。儀表組合玩具點
 //! 上的平板則以掛鉤配件定義，任何組合的玩具點都能放。
 //!
-//! 模型由來源模型改製：原點移到站立底座中央或懸掛點，朝駕駛員
-//! 轉向，玻璃只顯示紋理中畫面本體的列；支架與夾具以盒體幾何
-//! 生成，材質與顏色取自機身背面。特定車輛與模組會被排除，
+//! 模型全由程式生成：機身是自家盒體，玻璃是略凸於機身正面的
+//! 平面，只顯示紋理中畫面本體的列；原點在站立底座中央或懸掛
+//! 點，朝駕駛員轉向，支架與夾具同為盒體幾何，機身用純色紋理。
+//! 特定車輛與模組會被排除，
 //! 其標記寫給插件，使平板在那些車內保持空白。
 
 // ===== 匯入 =====
@@ -65,14 +66,30 @@ impl Spot {
 
 // ===== 常數與尺寸 =====
 
-/// 來源平板模型位元組。
-const SOURCE_PMG: &[u8] = include_bytes!("../../../assets/tablet/ipad.pmg");
+/// 機身寬度（米），橫向放置。
+const BODY_WIDTH: f32 = 0.2476;
 
-/// 來源模型描述檔，作為新描述檔的版式範本。
-const SOURCE_PMD: &[u8] = include_bytes!("../../../assets/tablet/Kedi739.pmd");
+/// 機身高度（米）。
+const BODY_HEIGHT: f32 = 0.1793;
 
-/// 機身顏色紋理位元組。
-const SOURCE_DDS: &[u8] = include_bytes!("../../../assets/tablet/ipad.dds");
+/// 機身厚度（米）。
+const BODY_THICKNESS: f32 = 0.0061;
+
+/// 玻璃寬度（米），在機身正面居中。
+const GLASS_WIDTH: f32 = 0.2316;
+
+/// 玻璃高度（米），在機身正面居中。
+const GLASS_HEIGHT: f32 = 0.1625;
+
+/// 玻璃凸出機身正面的距離（米），避免與正面重疊閃爍。
+const GLASS_LIFT: f32 = 0.0002;
+
+/// 機身純色紋理的像素（BGRA），深石墨灰。
+const BODY_COLOUR: [u8; 4] = [48, 48, 48, 255];
+
+/// 機身、支架與夾具頂點共用的顏色與紋理座標：
+/// 白色頂點色，座標落在純色紋理中央。
+const BODY_LOOK: [u8; 12] = [255, 255, 255, 255, 0, 0, 0, 63, 0, 0, 0, 63];
 
 /// 商店圖示來源圖。
 const ICON_PNG: &[u8] = include_bytes!("../../../app/icons/128x128@2x.png");
@@ -149,16 +166,13 @@ const CLAMP_FRONT: f32 = 0.005;
 /// 夾具後唇沿背面下伸的深度（米）。
 const CLAMP_BACK: f32 = 0.025;
 
-/// 計算背面位置時排除相機凸起的範圍（米）。
-const CAMERA_FROM: f32 = 0.007;
-
-/// 來源模型中機身部件的序號。
+/// 模型中機身部件的序號。
 const BODY: usize = 0;
 
-/// 來源模型中玻璃部件的序號。
+/// 模型中玻璃部件的序號。
 const SCREEN: usize = 1;
 
-/// 來源模型檔的格式標記值。
+/// 模型檔的格式標記值。
 const PMG_MAGIC: u32 = 0x506d_6715;
 
 /// 模型標頭中部件數欄位的字序。
@@ -260,7 +274,7 @@ pub fn files(
         (format!("{DIR}/body.mat"), body_material_text().into_bytes()),
         (format!("{DIR}/screen.mat"), screen_material_text(screen_texture).into_bytes()),
         (format!("{DIR}/{NAME}.tobj"), crate::game_mod::tobj(&format!("/{DIR}/{NAME}.dds"))),
-        (format!("{DIR}/{NAME}.dds"), SOURCE_DDS.to_vec()),
+        (format!("{DIR}/{NAME}.dds"), body_texture()),
         (format!("{ICON_DIR}/{NAME}.mat"), crate::game_mod::material(NAME).into_bytes()),
         (format!("{ICON_DIR}/{NAME}.tobj"), crate::game_mod::tobj(&format!("/{ICON_DIR}/{NAME}.dds"))),
         (format!("{ICON_DIR}/{NAME}.dds"), build_shop_icon()?),
@@ -550,8 +564,8 @@ fn span_box(low: [f32; 3], high: [f32; 3]) -> BoxSpec {
 }
 
 /// 生成站立支架部件：底板、前唇與支撐臂，
-/// 材質與顏色取自機身背面。
-fn build_stand_piece(body: &ModelPiece, turn: f32, height: f32, thickness: f32) -> Result<ModelPiece, String> {
+/// 顏色與機身相同。
+fn build_stand_piece(turn: f32, height: f32, thickness: f32) -> Result<ModelPiece, String> {
 
     let x = [1.0, 0.0, 0.0];
     let mut boxes = vec![
@@ -566,12 +580,12 @@ fn build_stand_piece(body: &ModelPiece, turn: f32, height: f32, thickness: f32) 
     let length = (0..3).map(|k| along[k] * along[k]).sum::<f32>().sqrt();
     let along = along.map(|v| v / length);
     boxes.push(([0, 1, 2].map(|k| (from[k] + to[k]) / 2.0), [x, along, cross_product(x, along)], [0.02, length / 2.0, 0.004]));
-    build_box_piece(body, &boxes, |v| turn_about_upright(v, turn))
+    Ok(build_box_piece(&boxes, |v| turn_about_upright(v, turn)))
 }
 
 /// 生成懸掛夾具部件：頂邊夾板、前後唇、底座與上伸臂，
-/// 材質與顏色取自機身背面。
-fn build_mount_piece(body: &ModelPiece, front: f32, back: f32, level: f32) -> Result<ModelPiece, String> {
+/// 顏色與機身相同。
+fn build_mount_piece(front: f32, back: f32, level: f32) -> Result<ModelPiece, String> {
     let span = span_box;
     let top = -HANG_DROP;
     let (inside_front, inside_back) = (front - CLAMP_GAP, back + CLAMP_GAP);
@@ -594,17 +608,12 @@ fn build_mount_piece(body: &ModelPiece, front: f32, back: f32, level: f32) -> Re
             [ARM_WIDTH / 2.0, BAR_UP, middle + ARM_DEPTH / 2.0],
         ),
     ];
-    build_box_piece(body, &boxes, |v| suspended_turn(v, level))
+    Ok(build_box_piece(&boxes, |v| suspended_turn(v, level)))
 }
 
 /// 把一組盒體生成為模型部件，角點與法線經指定轉向，
-/// 三角形繞向與來源模型一致。
-fn build_box_piece(body: &ModelPiece, boxes: &[BoxSpec], turn: impl Fn([f32; 3]) -> [f32; 3]) -> Result<ModelPiece, String> {
-    let source = load_source_piece(BODY)?;
-    let back = back_look(&source)?;
-
-    let counter_clockwise = source_winding(&source)?;
-
+/// 每個三角形正反雙份輸出，兩面都繪製。
+fn build_box_piece(boxes: &[BoxSpec], turn: impl Fn([f32; 3]) -> [f32; 3]) -> ModelPiece {
     let (mut vertices, mut indices) = (Vec::new(), Vec::new());
     for &(centre, axes, half) in boxes {
         for (k, sign) in [0, 1, 2].into_iter().flat_map(|k| [(k, 1.0f32), (k, -1.0)]) {
@@ -621,50 +630,60 @@ fn build_box_piece(body: &ModelPiece, boxes: &[BoxSpec], turn: impl Fn([f32; 3])
                 for value in turn(p).into_iter().chain(turn(n)) {
                     vertices.extend(value.to_le_bytes());
                 }
-                vertices.extend(back);
+                vertices.extend(BODY_LOOK);
             }
-            let order: [u16; 6] = if counter_clockwise { [0, 1, 2, 0, 2, 3] } else { [0, 2, 1, 0, 3, 2] };
-            for corner in order {
+            for corner in [0u16, 1, 2, 0, 2, 1, 0, 2, 3, 0, 3, 2] {
                 indices.extend((first + corner).to_le_bytes());
             }
         }
     }
-    let mut record = body.header_record.clone();
+    ModelPiece { header_record: fresh_piece_record(&vertices, &indices), vertex_bytes: vertices, index_bytes: indices }
+}
+
+/// 新部件的記錄：未知欄位填零，不存在的頂點陣列填哨兵值，
+/// 邊界與各陣列位置在組裝模型時寫入。
+fn fresh_piece_record(vertices: &[u8], indices: &[u8]) -> Vec<u8> {
+    let mut record = vec![0u8; PIECE_SIZE];
     write_u32_at(&mut record, PIECE_INDICES * 4, (indices.len() / 2) as u32);
     write_u32_at(&mut record, PIECE_VERTICES * 4, (vertices.len() / 36) as u32);
-    write_u32_at(&mut record, PIECE_MATERIAL * 4, 0);
-    Ok(ModelPiece { header_record: record, vertex_bytes: vertices, index_bytes: indices })
-}
-
-/// 找出機身背面最常見的顏色與紋理座標，
-/// 供支架與夾具沿用。
-fn back_look<'a>(source: &'a ModelPiece) -> Result<&'a [u8], String> {
-    let mut looks: BTreeMap<&[u8], usize> = BTreeMap::new();
-    for vertex in source.vertex_bytes.chunks_exact(36).filter(|vertex| read_f32_at(vertex, 20).is_ok_and(|z| z > 0.9)) {
-        *looks.entry(&vertex[24..36]).or_default() += 1;
+    write_u32_at(&mut record, PIECE_STRIDE * 4, 36);
+    for field in 20..24 {
+        write_u32_at(&mut record, field * 4, u32::MAX);
     }
-    looks.into_iter().max_by_key(|(_, count)| *count).map(|(look, _)| look).ok_or_else(|| "the tablet has no back".to_owned())
+    record
 }
 
-/// 判斷來源模型三角形相對法線的繞向。
-fn source_winding(source: &ModelPiece) -> Result<bool, String> {
-    let index = |i: usize| u16::from_le_bytes([source.index_bytes[i * 2], source.index_bytes[i * 2 + 1]]) as usize * 36;
-    let corner = |i: usize| -> Result<[f32; 3], String> {
-        let at = index(i);
-        Ok([
-            read_f32_at(&source.vertex_bytes, at)?,
-            read_f32_at(&source.vertex_bytes, at + 4)?,
-            read_f32_at(&source.vertex_bytes, at + 8)?,
-        ])
-    };
-    let (a, b, c) = (corner(0)?, corner(1)?, corner(2)?);
-    let facing = cross_product([0, 1, 2].map(|k| b[k] - a[k]), [0, 1, 2].map(|k| c[k] - a[k]));
-    let normal = [
-        read_f32_at(&source.vertex_bytes, index(0) + 12)?,
-        read_f32_at(&source.vertex_bytes, index(0) + 16)?,
-        read_f32_at(&source.vertex_bytes, index(0) + 20)?,
+/// 生成機身部件：原點在底邊中央的軸對齊盒體，
+/// 正面朝向負 z 一側，之後由組裝步驟搬移轉向。
+fn build_body_piece() -> ModelPiece {
+    let low = [-BODY_WIDTH / 2.0, 0.0, -BODY_THICKNESS / 2.0];
+    let high = [BODY_WIDTH / 2.0, BODY_HEIGHT, BODY_THICKNESS / 2.0];
+    build_box_piece(&[span_box(low, high)], |v| v)
+}
+
+/// 生成玻璃部件：居中於機身正面、略凸出的平面，
+/// 紋理座標在組裝步驟依畫面列重設。
+fn build_glass_piece() -> ModelPiece {
+    let (half_width, bottom) = (GLASS_WIDTH / 2.0, (BODY_HEIGHT - GLASS_HEIGHT) / 2.0);
+    let front = -BODY_THICKNESS / 2.0 - GLASS_LIFT;
+    let corners = [
+        [-half_width, bottom, front],
+        [half_width, bottom, front],
+        [half_width, bottom + GLASS_HEIGHT, front],
+        [-half_width, bottom + GLASS_HEIGHT, front],
     ];
-    Ok((0..3).map(|k| facing[k] * normal[k]).sum::<f32>() > 0.0)
+    let mut vertices = Vec::new();
+    for corner in corners {
+        for value in corner.into_iter().chain([0.0, 0.0, -1.0]) {
+            vertices.extend(value.to_le_bytes());
+        }
+        vertices.extend(BODY_LOOK);
+    }
+    let mut indices = Vec::new();
+    for corner in [0u16, 1, 2, 0, 2, 1, 0, 2, 3, 0, 3, 2] {
+        indices.extend(corner.to_le_bytes());
+    }
+    ModelPiece { header_record: fresh_piece_record(&vertices, &indices), vertex_bytes: vertices, index_bytes: indices }
 }
 
 // ===== 模型組裝 =====
@@ -700,26 +719,6 @@ fn write_f32_at(data: &mut [u8], at: usize, value: f32) {
     data[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-/// 載入來源模型的指定部件，並驗證其頂點排列與預期一致。
-fn load_source_piece(index: usize) -> Result<ModelPiece, String> {
-    let table = read_u32_word(SOURCE_PMG, PIECES_AT)? as usize;
-    let record = SOURCE_PMG.get(table + index * PIECE_SIZE..table + (index + 1) * PIECE_SIZE).ok_or("no piece")?;
-    let field = |field: usize| read_u32_word(record, field).map(|value| value as usize);
-    let (count, stride, positions) = (field(PIECE_VERTICES)?, field(PIECE_STRIDE)?, field(PIECE_POSITIONS)?);
-
-    let interleaved = (field(PIECE_NORMALS)?, field(PIECE_COLOURS)?, field(PIECE_UVS)?)
-        == (positions + 12, positions + 24, positions + 28)
-        && stride == 36
-        && (20..24).all(|field| read_u32_word(record, field) == Ok(u32::MAX));
-    if !interleaved {
-        return Err(format!("piece {index} isn't laid out as read"));
-    }
-    let vertices = SOURCE_PMG.get(positions..positions + count * stride).ok_or("vertices past the end")?;
-    let at = field(PIECE_INDEX_AT)?;
-    let indices = SOURCE_PMG.get(at..at + field(PIECE_INDICES)? * 2).ok_or("indices past the end")?;
-    Ok(ModelPiece { header_record: record.to_vec(), vertex_bytes: vertices.to_vec(), index_bytes: indices.to_vec() })
-}
-
 /// 讀取部件記錄中的邊界盒最小與最大角點。
 fn piece_bounds_box(piece: &ModelPiece) -> Result<([f32; 3], [f32; 3]), String> {
     let at = |i: usize| read_f32_at(&piece.header_record, (PIECE_BOUNDS + 4 + i) * 4);
@@ -750,29 +749,19 @@ fn write_bounds(target: &mut [u8], base_word: usize, least: [f32; 3], most: [f32
     }
 }
 
-/// 組裝平板模型：搬移機身與玻璃至原點、轉向、
-/// 重設玻璃紋理座標，加入支架或夾具後重算全部邊界。
+/// 組裝平板模型：生成機身與玻璃、搬移至原點並轉向、
+/// 重設玻璃紋理座標，加入支架或夾具後重算全部邊界，
+/// 標頭與零件表從零組裝，未知欄位填零。
 fn build_tablet_model(texture_height: u32, origin: Placement) -> Result<Vec<u8>, String> {
-    let counts = (read_u32_word(SOURCE_PMG, 0)?, read_u32_word(SOURCE_PMG, PIECES)?, read_u32_word(SOURCE_PMG, PARTS)?);
-    let empty = (3..8).all(|index| read_u32_word(SOURCE_PMG, index) == Ok(0)) && read_u32_word(SOURCE_PMG, STRINGS_AT + 1)? == 0;
-    if counts != (PMG_MAGIC, 2, 1) || !empty || read_u32_word(SOURCE_PMG, PARTS_AT)? as usize != HEADER_SIZE {
-        return Err("the tablet's model isn't laid out as read".into());
-    }
-    let mut pieces = vec![load_source_piece(BODY)?, load_source_piece(SCREEN)?];
-    let (low, high) = piece_bounds_box(&pieces[0])?;
+    let mut pieces = vec![build_body_piece(), build_glass_piece()];
+    let low = [-BODY_WIDTH / 2.0, 0.0, -BODY_THICKNESS / 2.0];
+    let high = [BODY_WIDTH / 2.0, BODY_HEIGHT, BODY_THICKNESS / 2.0];
     let height = match origin {
         Placement::Standing(_) => low[1],
         Placement::Suspended(_) => high[1] + HANG_DROP,
     };
     let centre = [(low[0] + high[0]) / 2.0, height, (low[2] + high[2]) / 2.0];
-
-    let mut back = low[2];
-    for vertex in pieces[0].vertex_bytes.chunks_exact(36) {
-        let z = read_f32_at(vertex, 8)?;
-        if z < low[2] + CAMERA_FROM {
-            back = back.max(z);
-        }
-    }
+    let back = high[2];
 
     let place = |p: [f32; 3], direction: bool| match origin {
         Placement::Standing(turn) => {
@@ -784,7 +773,9 @@ fn build_tablet_model(texture_height: u32, origin: Placement) -> Result<Vec<u8>,
     };
 
     let frame_bottom = SCREEN_HEIGHT as f32 / texture_height as f32;
-    let (glass_low, glass_high) = piece_bounds_box(&pieces[1])?;
+    let glass_bottom = (BODY_HEIGHT - GLASS_HEIGHT) / 2.0;
+    let glass_low = [-GLASS_WIDTH / 2.0, glass_bottom, low[2] - GLASS_LIFT];
+    let glass_high = [GLASS_WIDTH / 2.0, glass_bottom + GLASS_HEIGHT, low[2] - GLASS_LIFT];
 
     let across =
         |position: [f32; 3], axis: usize| (glass_high[axis] - position[axis]) / (glass_high[axis] - glass_low[axis]);
@@ -798,7 +789,7 @@ fn build_tablet_model(texture_height: u32, origin: Placement) -> Result<Vec<u8>,
                 write_f32_at(vertex, axis * 4, moved[axis]);
                 write_f32_at(vertex, 12 + axis * 4, turned[axis]);
             }
-            if index == 1 {
+            if index == SCREEN {
 
                 write_f32_at(vertex, 28, across(position, 0));
                 write_f32_at(vertex, 32, across(position, 1) * frame_bottom);
@@ -807,10 +798,11 @@ fn build_tablet_model(texture_height: u32, origin: Placement) -> Result<Vec<u8>,
         write_u32_at(&mut piece.header_record, PIECE_MATERIAL * 4, index as u32);
     }
     let added = match origin {
-        Placement::Standing(turn) => build_stand_piece(&pieces[0], turn, high[1] - low[1], high[2] - low[2])?,
-        Placement::Suspended(level) => build_mount_piece(&pieces[0], low[2] - centre[2], back - centre[2], level)?,
+        Placement::Standing(turn) => build_stand_piece(turn, high[1] - low[1], high[2] - low[2])?,
+        Placement::Suspended(level) => build_mount_piece(low[2] - centre[2], back - centre[2], level)?,
     };
     pieces.push(added);
+    write_u32_at(&mut pieces[2].header_record, PIECE_MATERIAL * 4, BODY as u32);
     for piece in &mut pieces {
         refresh_piece_bounds(piece)?;
     }
@@ -820,8 +812,11 @@ fn build_tablet_model(texture_height: u32, origin: Placement) -> Result<Vec<u8>,
     let vertices_size: usize = pieces.iter().map(|piece| piece.vertex_bytes.len()).sum();
     let indices_at = vertices_at + vertices_size;
     let indices_size: usize = pieces.iter().map(|piece| piece.index_bytes.len()).sum();
-    let mut out = SOURCE_PMG[..table].to_vec();
+    let mut out = vec![0u8; table];
+    write_u32_at(&mut out, 0, PMG_MAGIC);
     write_u32_at(&mut out, PIECES * 4, pieces.len() as u32);
+    write_u32_at(&mut out, PARTS * 4, 1);
+    write_u32_at(&mut out, PARTS_AT * 4, HEADER_SIZE as u32);
     write_u32_at(&mut out, HEADER_SIZE + 8, pieces.len() as u32);
     for index in [LOCATORS_AT, PIECES_AT] {
         write_u32_at(&mut out, index * 4, table as u32);
@@ -864,28 +859,41 @@ fn build_tablet_model(texture_height: u32, origin: Placement) -> Result<Vec<u8>,
     Ok(out)
 }
 
-/// 產生模型描述檔：沿用範本版式，
-/// 外觀與變體設為預設並指向機身、螢幕兩種材質。
-fn build_descriptor() -> Result<Vec<u8>, String> {
+/// 產生機身純色紋理，與畫面紋理同一 DDS 格式。
+fn body_texture() -> Vec<u8> {
+    let pixels: Vec<u8> = BODY_COLOUR.repeat(16);
+    crate::game_mod::screen_dds(4, 4, &pixels)
+}
 
-    let header: Vec<u32> = (0..16).map(|index| read_u32_word(SOURCE_PMD, index)).collect::<Result<_, _>>()?;
-    if header[..8] != [4, 4, 1, 0, 1, 1, 1, 4] || header[14] != 0x6c {
-        return Err("the tablet's descriptor isn't laid out as read".into());
-    }
+/// 產生模型描述檔：標頭與各表從零組裝，
+/// 外觀與變體設為預設並指向機身、螢幕兩種材質，
+/// 屬性表未知欄位填零，部件預設顯示。
+fn build_descriptor() -> Result<Vec<u8>, String> {
     let default = string_to_token("default").ok_or("no token")?;
     let materials = [format!("/{DIR}/body.mat"), format!("/{DIR}/screen.mat")];
-    let strings_at = 0x6c + 4 * materials.len();
-    let mut out = SOURCE_PMD[..0x6c].to_vec();
-    for at in [header[9] as usize, header[10] as usize] {
-        out[at..at + 8].copy_from_slice(&default.to_le_bytes());
-    }
+    // 標頭 16 字，其後依序是外觀名稱、變體名稱、部件屬性範圍、
+    // 變體屬性值與屬性表，材質表緊隨其後。
+    let (look_names_at, variants_at, links_at, values_at, attributes_at, table_at) = (64, 72, 80, 88, 92, 0x6c);
+    let strings_at = table_at + 4 * materials.len();
     let mut strings = Vec::new();
+    let mut out = vec![0u8; table_at];
+    let header = [4, materials.len() as u32, 1, 0, 1, 1, 1, 4];
+    for (index, value) in header.into_iter().enumerate() {
+        write_u32_at(&mut out, index * 4, value);
+    }
+    let tables = [look_names_at, variants_at, links_at, values_at, attributes_at, table_at];
+    for (index, at) in tables.into_iter().enumerate() {
+        write_u32_at(&mut out, (9 + index) * 4, at as u32);
+    }
+    out[look_names_at..look_names_at + 8].copy_from_slice(&default.to_le_bytes());
+    out[variants_at..variants_at + 8].copy_from_slice(&default.to_le_bytes());
+    write_u32_at(&mut out, links_at + 4, 1);
+    write_u32_at(&mut out, values_at, 1);
     for material in &materials {
         out.extend(((strings_at + strings.len()) as u32).to_le_bytes());
         strings.extend(material.as_bytes());
         strings.push(0);
     }
-    write_u32_at(&mut out, 4, materials.len() as u32);
     write_u32_at(&mut out, 8 * 4, strings.len() as u32);
     write_u32_at(&mut out, 15 * 4, strings_at as u32);
     out.extend(strings);
@@ -919,15 +927,6 @@ mod tests {
 
     const HEIGHT: u32 = SCREEN_HEIGHT + 7;
 
-    fn fixture_tablet_height() -> f32 {
-        let (low, high) = piece_bounds_box(&load_source_piece(BODY).unwrap()).unwrap();
-        high[1] - low[1]
-    }
-
-    fn fixture_triangle_count(index: usize) -> usize {
-        read_u32_word(&load_source_piece(index).unwrap().header_record, PIECE_INDICES).unwrap() as usize / 3
-    }
-
     fn fixture_model_extent(pmg: &[u8]) -> ([f32; 3], [f32; 3]) {
         let triangles = buildings::model_triangles(pmg).unwrap();
         triangles.iter().flatten().fold(([f32::MAX; 3], [f32::MIN; 3]), |(mut l, mut m), p| {
@@ -944,8 +943,8 @@ mod tests {
         let pmg = build_tablet_model(HEIGHT, Placement::Suspended(0.0)).unwrap();
         let (least, most) = fixture_model_extent(&pmg);
 
-        assert!((fixture_tablet_height() - 0.1793).abs() < 0.001, "{}", fixture_tablet_height());
-        let bottom = least[1] + HANG_DROP + fixture_tablet_height();
+        assert_eq!(BODY_HEIGHT, 0.1793);
+        let bottom = least[1] + HANG_DROP + BODY_HEIGHT;
         assert!((most[1] - BAR_UP).abs() < 1e-4 && bottom.abs() < 0.002, "{least:?} {most:?}");
         assert!((least[0] + most[0]).abs() < 1e-3);
 
@@ -977,7 +976,7 @@ mod tests {
 
         assert!((high[1] + HANG_DROP).abs() < 1e-5, "{high:?}");
         let front = low[2];
-        let back = tablet.iter().filter(|p| p[2] < front + CAMERA_FROM).map(|p| p[2]).fold(f32::MIN, f32::max);
+        let back = tablet.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
         let inside =
             |p: &[f32; 3]| p[1] < high[1] && p[2] > front && p[2] < back && p[0].abs() < (high[0] - low[0]) / 2.0;
         assert!(!mount.iter().any(inside), "a part of the mount inside the tablet");
@@ -986,9 +985,7 @@ mod tests {
         assert!((over_front - (high[1] - CLAMP_FRONT)).abs() < 1e-5, "{over_front}");
         assert!((down_back - (high[1] - CLAMP_BACK)).abs() < 1e-5, "{down_back}");
 
-        let (_, glass_high) = piece_bounds_box(&load_source_piece(SCREEN).unwrap()).unwrap();
-        let (_, body_high) = piece_bounds_box(&load_source_piece(BODY).unwrap()).unwrap();
-        assert!(CLAMP_FRONT < body_high[1] - glass_high[1], "the lip reaches the screen");
+        assert!(CLAMP_FRONT < (BODY_HEIGHT - GLASS_HEIGHT) / 2.0, "the lip reaches the screen");
 
         let top = mount.iter().map(|p| p[1]).fold(f32::MIN, f32::max);
         assert!((top - BAR_UP).abs() < 1e-5);
@@ -1058,20 +1055,19 @@ mod tests {
         let pmg = build_tablet_model(HEIGHT, Placement::Standing(ON_A_SET)).unwrap();
         assert_eq!(read_u32_word(&pmg, PIECES).unwrap(), 3);
 
-        assert_eq!(buildings::model_triangles(&pmg).unwrap().len(), fixture_triangle_count(BODY) + fixture_triangle_count(SCREEN) + 3 * 12);
+        assert_eq!(buildings::model_triangles(&pmg).unwrap().len(), (12 + 2 + 3 * 12) * 2);
         let (least, most) = fixture_model_extent(&pmg);
 
-        let top = STAND_LIFT + fixture_tablet_height() * LEAN_BACK.to_radians().cos();
+        let top = STAND_LIFT + BODY_HEIGHT * LEAN_BACK.to_radians().cos();
         assert!(least[1].abs() < 1e-4 && (most[1] - top).abs() < 0.003, "{least:?} {most:?}");
         let bounds = buildings::model_box(&pmg).unwrap();
         assert!((bounds.min[1] - least[1]).abs() < 1e-4 && (bounds.max[0] - most[0]).abs() < 1e-4);
 
-        let screen = &load_source_piece(SCREEN).unwrap();
         let at = read_u32_word(&pmg, PIECES_AT).unwrap() as usize + PIECE_SIZE;
         assert_eq!(read_u32_word(&pmg[at..], PIECE_MATERIAL).unwrap(), 1);
         let uvs = read_u32_word(&pmg[at..], PIECE_UVS).unwrap() as usize;
         let count = read_u32_word(&pmg[at..], PIECE_VERTICES).unwrap() as usize;
-        assert_eq!(count as u32, read_u32_word(&screen.header_record, PIECE_VERTICES).unwrap());
+        assert_eq!(count, 4);
         let glass: Vec<([f32; 3], f32, f32)> = (0..count)
             .map(|v| {
                 let position = read_u32_word(&pmg[at..], PIECE_POSITIONS).unwrap() as usize + v * 36;
@@ -1104,7 +1100,7 @@ mod tests {
                 let vertex = u16::from_le_bytes([pmg[indices + i * 2], pmg[indices + i * 2 + 1]]) as usize;
                 [0, 1, 2].map(|k| read_f32_at(&pmg, positions + vertex * 36 + offset + k * 4).unwrap())
             };
-            (0..word(&pmg[record..], PIECE_INDICES).unwrap() as usize / 3)
+            (0..read_u32_word(&pmg[record..], PIECE_INDICES).unwrap() as usize / 3)
                 .map(|t| {
                     let (a, b, c) = (point(t * 3, 0), point(t * 3 + 1, 0), point(t * 3 + 2, 0));
                     let facing = cross_product([0, 1, 2].map(|k| b[k] - a[k]), [0, 1, 2].map(|k| c[k] - a[k]));
@@ -1113,12 +1109,12 @@ mod tests {
                 })
                 .collect()
         };
-        let tablet = winding(0)[0];
-        assert!(winding(2).iter().all(|&ccw| ccw == tablet));
+        for piece in [BODY, SCREEN, 2] {
+            assert!(winding(piece).chunks_exact(2).all(|pair| pair[0] != pair[1]), "piece {piece}");
+        }
 
         let width = 1280.0 / westplay_shared::page_height(westplay_shared::tablet_layout()) as f32;
-        let (low, high) = piece_bounds_box(screen).unwrap();
-        assert!(((high[0] - low[0]) / (high[1] - low[1]) - width).abs() < 0.01);
+        assert!((GLASS_WIDTH / GLASS_HEIGHT - width).abs() < 0.01);
     }
 
     #[test]
@@ -1133,9 +1129,17 @@ mod tests {
             let end = pmd[at..].iter().position(|&b| b == 0).unwrap();
             String::from_utf8(pmd[at..at + end].to_vec()).unwrap()
         };
+        assert!(pmd[92..0x6c].iter().all(|&byte| byte == 0), "attribute table zeroed");
         assert_eq!(material(0), "/vehicle/truck/upgrade/westplay_tablet/body.mat");
         assert_eq!(material(1), "/vehicle/truck/upgrade/westplay_tablet/screen.mat");
         assert_eq!(pmd.len(), 0x6c + 8 + read_u32_word(&pmd, 8).unwrap() as usize);
+    }
+
+    #[test]
+    fn its_body_texture_is_one_solid_colour() {
+        let dds = body_texture();
+        assert_eq!(dds.len(), 148 + 64);
+        assert!(dds[148..].chunks_exact(4).all(|pixel| pixel == BODY_COLOUR));
     }
 
     #[test]

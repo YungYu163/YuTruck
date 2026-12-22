@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Uoffisiell GPL-fork bygget på WestPlay 2.4.1 · Originale opphavsretts- og lisensmerknader beholdt',
     reeferTitle: 'Kjølestyring, innebygd',
     reeferText:
-      'Sjekk temperaturer og settpunkter, og styr strøm, modus, avriming og forkjøling direkte fra Hjem — ingen omvei gjennom Safari.',
+      'Sjekk temperaturer og settpunkter, og styr strøm, modus, avriming og forkjøling direkte fra Hjem — innebygd i førerhuset.',
     edition: 'YUX2004-utgave',
   },
   state: {

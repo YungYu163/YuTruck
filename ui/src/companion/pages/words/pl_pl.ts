@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Nieoficjalny fork GPL oparty na WestPlay 2.4.1 · Zachowano oryginalne informacje o prawach autorskich i licencji',
     reeferTitle: 'Chłodnia wbudowana',
     reeferText:
-      'Sprawdzaj temperatury i nastawy oraz steruj zasilaniem, trybem, odszranianiem i wstępnym chłodzeniem prosto z ekranu głównego — bez okrężnej drogi przez Safari.',
+      'Sprawdzaj temperatury i nastawy oraz steruj zasilaniem, trybem, odszranianiem i wstępnym chłodzeniem prosto z ekranu głównego — wbudowane w kabinę.',
     edition: 'Edycja YUX2004',
   },
   state: {

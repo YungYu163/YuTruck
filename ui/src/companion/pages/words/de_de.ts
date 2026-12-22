@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Inoffizieller GPL-Fork auf Basis von WestPlay 2.4.1 · Original-Copyright und Lizenzhinweise bleiben erhalten',
     reeferTitle: 'Kühlsteuerung, eingebaut',
     reeferText:
-      'Temperaturen und Sollwerte prüfen und Strom, Modus, Abtauen und Vorkühlen direkt von Start aus bedienen – ohne Umweg über Safari.',
+      'Temperaturen und Sollwerte prüfen und Strom, Modus, Abtauen und Vorkühlen direkt von Start aus bedienen – nativ im Cockpit.',
     edition: 'YUX2004-Edition',
   },
   state: {

@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Bản fork GPL không chính thức dựng trên WestPlay 2.4.1 · Giữ thông báo bản quyền và giấy phép gốc',
     reeferTitle: 'Điều khiển lạnh, tích hợp sẵn',
     reeferText:
-      'Kiểm tra nhiệt độ và điểm đặt rồi chạy nguồn, chế độ, rã đông và làm lạnh trước ngay từ Trang chủ — không vòng qua Safari.',
+      'Kiểm tra nhiệt độ và điểm đặt rồi chạy nguồn, chế độ, rã đông và làm lạnh trước ngay từ Trang chủ — tích hợp trong cabin.',
     edition: 'Phiên bản YUX2004',
   },
   state: {

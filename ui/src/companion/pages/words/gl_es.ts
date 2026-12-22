@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Derivación GPL non oficial baseada en WestPlay 2.4.1 · Consérvanse os avisos orixinais de copyright e licenza',
     reeferTitle: 'Control frigorífico integrado',
     reeferText:
-      'Consulta temperaturas e consignas e fai funcionar alimentación, modo, desconxelación e arrefriamento previo desde o Inicio, sen pasar por Safari.',
+      'Consulta temperaturas e consignas e fai funcionar alimentación, modo, desconxelación e arrefriamento previo desde o Inicio, integrado na cabina.',
     edition: 'Edición YUX2004',
   },
   state: {

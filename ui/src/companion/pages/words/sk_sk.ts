@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Neoficiálny GPL fork na základe WestPlay 2.4.1 · Pôvodné autorské práva a poznámky o licencii zachované',
     reeferTitle: 'Ovládanie chladiarenského návesu, zabudované',
     reeferText:
-      'Kontrolujte teploty a nastavené hodnoty a ovládajte napájanie, režim, odmrazovanie a predchladenie priamo z Domova — bez obchádzky cez Safari.',
+      'Kontrolujte teploty a nastavené hodnoty a ovládajte napájanie, režim, odmrazovanie a predchladenie priamo z Domova — vstavané v kabíne.',
     edition: 'Vydanie YUX2004',
   },
   state: {

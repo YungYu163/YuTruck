@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'WestPlay 2.4.1を基にした非公式GPLフォーク · 原著作権とライセンス表示を保持',
     reeferTitle: '冷凍機制御、内蔵',
     reeferText:
-      '温度と設定値を確認し、電源、モード、除霜、予冷をホームから直接操作できます — Safariへの寄り道なしで。',
+      '温度と設定値を確認し、電源、モード、除霜、予冷をホームから直接操作できます — キャビン画面に内蔵。',
     edition: 'YUX2004版',
   },
   state: {

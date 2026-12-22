@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Nem hivatalos GPL-fork a WestPlay 2.4.1 alapján · Az eredeti szerzői jogi és licencértesítések megőrizve',
     reeferTitle: 'Hűtővezérlés, beépítve',
     reeferText:
-      'Ellenőrizze a hőmérsékleteket és alapértékeket, és kezelje a tápellátást, üzemmódot, leolvasztást és előhűtést közvetlenül a Kezdőlapról — Safari-kerülőút nélkül.',
+      'Ellenőrizze a hőmérsékleteket és alapértékeket, és kezelje a tápellátást, üzemmódot, leolvasztást és előhűtést közvetlenül a Kezdőlapról — a fülkébe építve.',
     edition: 'YUX2004-kiadás',
   },
   state: {

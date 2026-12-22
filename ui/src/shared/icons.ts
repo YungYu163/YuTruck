@@ -1,10 +1,10 @@
 /**
  * 按角色取應用圖示：介面只會指定角色與外觀（淺色／深色），
- * 因此更換整套圖示只需改這一檔。
+ * 因此更換整套圖示只需改這一個檔。
  *
- * 內置圖示放在 public/icons/westplay，每個角色各有淺、深兩款：
- * 一般應用用標誌風格繪製，音樂服務用其公司的官方標誌
- * （淺色款置於品牌底色、深色款置於深色卡片）。
+ * 內置圖示是 YestPlay 自家原創設計，放在 public/icons/yestplay，
+ * 每個角色各有淺、深兩款：淺色款為淺冰藍卡配 petrol 圖形，
+ * 深色款為深青卡配冰藍圖形。
  */
 export type AppIconRole =
   | 'maps'
@@ -32,5 +32,5 @@ const FILES = Object.fromEntries(FILE_NAMES) as Record<AppIconRole, string>
 
 /** 內置圖示的路徑：`role` 在淺色或深色畫面所用的那一款。 */
 export function appIcon(role: AppIconRole, look: 'light' | 'dark' = 'light'): string {
-  return `/icons/westplay/${FILES[role]}.${look}.svg`
+  return `/icons/yestplay/${FILES[role]}.${look}.svg`
 }

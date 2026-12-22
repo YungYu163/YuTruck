@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Unofficial GPL fork built on WestPlay 2.4.1 · Original copyright and license notices kept',
     reeferTitle: 'Reefer control, built in',
     reeferText:
-      'Check temperatures and setpoints and run power, mode, defrost and pre-cool right from Home — no detour through Safari.',
+      'Reefer control is native to the cab screen: check temperatures and setpoints and run power, mode, defrost and pre-cool right from Home, without leaving the drive.',
     edition: 'YUX2004 edition',
   },
   state: {

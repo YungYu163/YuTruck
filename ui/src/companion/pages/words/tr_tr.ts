@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'WestPlay 2.4.1 üzerine kurulu resmi olmayan GPL çatalı · Özgün telif ve lisans bildirimleri korundu',
     reeferTitle: 'Soğutucu kontrolü, yerleşik',
     reeferText:
-      'Sıcaklıkları ve ayar noktalarını görün; gücü, modu, buz çözmeyi ve ön soğutmayı doğrudan Ana Sayfadan çalıştırın — Safari üzerinden dolanmadan.',
+      'Sıcaklıkları ve ayar noktalarını görün; gücü, modu, buz çözmeyi ve ön soğutmayı doğrudan Ana Sayfadan çalıştırın — kabine yerleşik.',
     edition: 'YUX2004 sürümü',
   },
   state: {

@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Inofficiell GPL-fork byggd på WestPlay 2.4.1 · Ursprungliga upphovsrätts- och licensmeddelanden behållna',
     reeferTitle: 'Kylstyrning, inbyggd',
     reeferText:
-      'Kontrollera temperaturer och börvärden och styr ström, läge, avfrostning och förkylning direkt från Hem — ingen omväg via Safari.',
+      'Kontrollera temperaturer och börvärden och styr ström, läge, avfrostning och förkylning direkt från Hem — inbyggt i hytten.',
     edition: 'YUX2004-utgåva',
   },
   state: {

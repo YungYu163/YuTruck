@@ -16,7 +16,7 @@ export const words: CompanionWords = {
     fork: 'Fork GPL non ufficiale basato su WestPlay 2.4.1 · Copyright e avvisi di licenza originali conservati',
     reeferTitle: 'Frigo integrato',
     reeferText:
-      'Temperature, setpoint, accensione, modalità, sbrinamento e preraffreddamento dalla Home, senza passare da Safari.',
+      'Temperature, setpoint, accensione, modalità, sbrinamento e preraffreddamento dalla Home, integrato nella cabina.',
     edition: 'Edizione YUX2004',
   },
   state: {
