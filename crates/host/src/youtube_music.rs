@@ -1,19 +1,15 @@
-//! YouTube Music: its own web player (music.youtube.com), in a WebView of its own, hidden under the cabin page.
-//! The YouTube Music app the player sees is WestPlay's own (ui/src/cabin/apps/youtubeMusic); the web player
-//! plays (YouTube's own player, which the page runs) and answers the app's questions, from its own page: a
-//! script in it (`youtube_music.js`) asks YouTube Music's API as its own site does, and plays through the page's
-//! own queue and player bar, as its buttons do.
+//! YouTube Music 後端：把 music.youtube.com 的網頁播放器放在獨立 WebView 內，
+//! 隱藏在駕駛室頁面之下。駕駛室看到的是自家介面，真正播放與查資料的是頁面本身：
+//! 注入頁面的腳本按網站原有方式查詢，並透過頁面的播放佇列與播放列操作。
 //!
-//! It shares the cabin page's WebView2 profile with YouTube (youtube.rs), as a phone's two apps share one
-//! Google account: a sign-in in either is both's. Signing in is Google's own page, in a window on the desktop
-//! (signin.rs); signing out forgets the profile's cookies (both are signed out). Nothing of the account passes
-//! through WestPlay: what comes out is what the app shows (names, covers, what plays), only the fields below
-//! (anything else the page might say is dropped here), whether it's signed in, and the account's picture (from
-//! Google's image hosts). Nothing of it is kept or logged.
+//! 這裏與 YouTube 共用同一個 WebView2 設定檔，登入狀態互通：任何一邊登入，
+//! 另一邊同時生效；登出則清除設定檔 cookie，兩邊一併登出。登入使用 Google
+//! 自己的頁面，在桌面視窗開啟。帳戶資料不經過主機保存或記錄，傳出的只有
+//! 介面要顯示的內容、登入狀態，以及 Google 圖片主機上的帳戶頭像；頁面說的
+//! 其他欄位一律在此丟棄。
 //!
-//! As YouTube's, the page asks for its songs as a player YouTube serves without ads (`youtube_music.js`), and its
-//! sound comes from the truck's own speakers (`cab_sound.js`, told the truck's speakers, the driver's head and
-//! the camera by the host).
+//! 聲音經駕駛室喇叭輸出，主機會把喇叭位置、駕駛者頭部位置與鏡頭位置告訴頁面。
+//! 頁面原有的播放行為保持不變，本模組不擴大任何處理範圍。
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -24,30 +20,116 @@ use crate::speakers::{self, Equalizer, Head, Speaker};
 use crate::webview::{self, OffscreenWebView, PageSize, Stage};
 use crate::youtube::{is_token, is_video_id, is_youtube_image, within};
 
-/// YouTube Music's web player.
+// ---- 共用小工具：格式檢查、過濾與編碼 ----
+
+// 識別碼只接受英文字母、數字、連字號與底線，長度亦有限制。
+fn identifier_shape_ok(id: &str) -> bool {
+    let length_ok = (1..=128).contains(&id.len());
+    length_ok && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+}
+
+// 頁面或播放的 params 是 token 形狀的字串，長度不可過大。
+fn params_shape_ok(params: &str) -> bool {
+    let length_ok = (1..=512).contains(&params.len());
+    length_ok && is_token(params)
+}
+
+// 繼續載入的 token：可以沒有，但有就必須是非空的 token。
+fn continuation_shape_ok(more: &Option<String>) -> bool {
+    match more {
+        None => true,
+        Some(token) => !token.is_empty() && is_token(token),
+    }
+}
+
+fn keep_continuation(more: Option<String>) -> Option<String> {
+    match more {
+        Some(token) if !token.is_empty() && is_token(&token) => Some(token),
+        _ => None,
+    }
+}
+
+// 心情按鈕的顏色只接受 #rrggbb 形狀。
+fn colour_shape_ok(color: &str) -> bool {
+    let length_and_hash_ok = color.len() == 7 && color.starts_with('#');
+    length_and_hash_ok && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+// 通過檢查才保留，否則整項丟棄。
+fn keep_valid<T>(value: Option<T>, valid: impl FnOnce(&T) -> bool) -> Option<T> {
+    match value {
+        Some(candidate) if valid(&candidate) => Some(candidate),
+        _ => None,
+    }
+}
+
+fn scrub_items(list: Vec<Item>) -> Vec<Item> {
+    list.into_iter().map(Item::scrubbed).collect()
+}
+
+fn scrub_sections(list: Vec<Section>) -> Vec<Section> {
+    list.into_iter().map(Section::scrubbed).collect()
+}
+
+fn scrub_chips(list: Vec<Chip>) -> Vec<Chip> {
+    list.into_iter()
+        .map(|mut chip| {
+            chip.params = keep_valid(chip.params, |params| params_shape_ok(params));
+            chip
+        })
+        .collect()
+}
+
+// 播放步驟只保留步驟種類與時間等基本字元，並限制長度。
+fn clean_step_text(said: &str) -> String {
+    let mut cleaned = String::new();
+    let mut kept = 0usize;
+    for ch in said.chars() {
+        if kept >= 2400 {
+            break;
+        }
+        if ch.is_ascii_alphanumeric() || matches!(ch, ' ' | ',' | '>' | '!' | ':') {
+            cleaned.push(ch);
+            kept += 1;
+        }
+    }
+    cleaned
+}
+
+// 送往頁面的訊息一律編碼成 JSON 字串；編碼失敗時送空字串，與原有行為相同。
+fn encode_note<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string(value).unwrap_or_default()
+}
+
+// 問題失敗的答覆：只帶問題編號與失敗標記。
+fn failed_answer(id: u32) -> Answer {
+    Answer { answer: id, failed: true, ..Default::default() }
+}
+
+// 鏡頭在車外時，距離取至最接近的四分一米；不在車外時距離為零。
+fn camera_note(outside: bool, distance: f32) -> (bool, f32) {
+    (outside, if outside { (distance * 4.0).round() / 4.0 } else { 0.0 })
+}
+
+// ===== 一、對外協議：指令、問題與答覆 =====
+
+/// YouTube Music 網頁播放器的首頁。
 pub const HOME: &str = "https://music.youtube.com/";
 
-/// What the cabin page asks of YouTube Music (`youtubeMusic` in ui/src/shared/host.ts).
+/// 駕駛室頁面送來的指令，格式與介面約定一致。
 #[derive(Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Command {
-    /// Run (hidden), saying whether it's signed in: the app is open.
     Start,
-    /// Google's sign-in, in a window on the desktop.
     SignIn,
-    /// Forget the sign-in (YouTube's too: they share it), and start again signed out.
     SignOut,
-    /// A question for YouTube Music, answered with the same `id`.
     Ask {
         id: u32,
         question: Question,
     },
-    /// The language YouTube Music answers in from now on (the cab's: `en`, `tr`).
     Language {
         code: String,
     },
-    /// Play what `watch` says (a song, a playlist or album from a song, a radio), shuffled or not; with nothing,
-    /// play on.
     Play {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         watch: Option<Watch>,
@@ -58,7 +140,6 @@ pub enum Command {
     Seek {
         seconds: f64,
     },
-    /// The page's player's volume, 0 to 100.
     Volume {
         percent: f64,
     },
@@ -68,52 +149,47 @@ pub enum Command {
     Repeat {
         mode: Repeat,
     },
-    /// The queue's song at `index` (its place in the queue as the playback said it).
     Jump {
         index: u32,
     },
-    /// A song liked, disliked, or neither.
     Like {
         video: String,
         like: Rating,
     },
-    /// An album or playlist saved to the Library (`on`), or taken out.
     Save {
         playlist: String,
         on: bool,
     },
-    /// The Song/Video switch: the music video's picture (`true`), or the song's sound only.
     Video {
         on: bool,
     },
-    /// A song added to the queue: right after the one playing (`next`), or at its end (a song's ⋮: Play next,
-    /// Add to queue).
     Queue {
         video: String,
         next: bool,
     },
-    /// Show the music video's picture at this rectangle of the frame (pixels), under the cabin page (Now
-    /// Playing's, cut open there). The host's own: the page only ever shows its video.
     Show {
         x: f32,
         y: f32,
         width: u32,
         height: u32,
     },
-    /// Show no picture (it plays on, heard).
     Hide,
 }
 
 impl Command {
-    /// For YouTube Music's page (all but the host's own: running, and signing in and out), and only what's
-    /// sound: ids, tokens and text of the shapes YouTube's have.
-    fn for_page(&self) -> bool {
+    fn may_go_to_page(&self) -> bool {
+        // 主機自己處理的指令不送往頁面：啟動、登入、登出，以及畫面顯示位置。
+        if matches!(
+            self,
+            Command::Start | Command::SignIn | Command::SignOut | Command::Show { .. } | Command::Hide
+        ) {
+            return false;
+        }
         match self {
-            Command::Start | Command::SignIn | Command::SignOut | Command::Show { .. } | Command::Hide => false,
             Command::Language { code } => crate::is_language_tag(code),
-            Command::Play { watch } => watch.as_ref().is_none_or(Watch::is_sound),
+            Command::Play { watch } => watch.as_ref().is_none_or(Watch::shape_ok),
             Command::Like { video, .. } | Command::Queue { video, .. } => is_video_id(video),
-            Command::Save { playlist, .. } => is_id(playlist),
+            Command::Save { playlist, .. } => identifier_shape_ok(playlist),
             Command::Seek { seconds } => seconds.is_finite(),
             Command::Volume { percent } => percent.is_finite(),
             _ => true,
@@ -121,8 +197,7 @@ impl Command {
     }
 }
 
-/// What starts playing: a song (`video`), from a list (`playlist`, at `index`), with YouTube's own `params`
-/// for it (a radio, a shuffle), as YouTube Music's answers give them.
+/// 開始播放的目標：歌曲、清單位置與 YouTube 給的 params。
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Watch {
@@ -137,16 +212,16 @@ pub struct Watch {
 }
 
 impl Watch {
-    /// A song or a list to play, every part of the shape YouTube's have.
-    fn is_sound(&self) -> bool {
-        (self.video.is_some() || self.playlist.is_some())
-            && self.video.as_deref().is_none_or(is_video_id)
-            && self.playlist.as_deref().is_none_or(is_id)
-            && self.params.as_deref().is_none_or(is_params)
+    fn shape_ok(&self) -> bool {
+        let has_target = self.video.is_some() || self.playlist.is_some();
+        let video_ok = self.video.as_deref().is_none_or(is_video_id);
+        let playlist_ok = self.playlist.as_deref().is_none_or(identifier_shape_ok);
+        let params_ok = self.params.as_deref().is_none_or(params_shape_ok);
+        has_target && video_ok && playlist_ok && params_ok
     }
 }
 
-/// A page of YouTube Music's (its `browseId`, and the `params` of a page of it: a mood, a chart).
+/// YouTube Music 的一個頁面，以 browseId 與 params 指定。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Browse {
@@ -156,27 +231,15 @@ pub struct Browse {
 }
 
 impl Browse {
-    fn is_sound(&self) -> bool {
-        is_id(&self.id) && self.params.as_deref().is_none_or(is_params)
+    fn shape_ok(&self) -> bool {
+        identifier_shape_ok(&self.id) && self.params.as_deref().is_none_or(params_shape_ok)
     }
 }
 
-/// YouTube Music's id for something (a song's, a playlist's `VLPL…`, an album's `MPREb_…`, a channel's
-/// `UC…`, a page's `FEmusic_…`): letters, digits, `-` and `_`, of a sensible length.
-fn is_id(id: &str) -> bool {
-    (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-}
-
-/// YouTube's `params` for a page or a play (base64, perhaps escaped): as its tokens are.
-fn is_params(params: &str) -> bool {
-    !params.is_empty() && params.len() <= 512 && is_token(params)
-}
-
-/// What the YouTube Music app asks.
+/// 介面查詢 YouTube Music 的問題種類。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "ask", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Question {
-    /// Home: its moods (`chip`: one of them, its params), or the rest of it (`more`).
     Home {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chip: Option<String>,
@@ -184,11 +247,9 @@ pub enum Question {
         more: Option<String>,
     },
     Explore,
-    /// A page of YouTube Music's (a mood's, new releases, charts, a shelf's "More").
     Browse {
         page: Browse,
     },
-    /// A search, or one of its kinds only (`filter`: the chip's params), or more of it (`more`).
     Search {
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,11 +257,9 @@ pub enum Question {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         more: Option<String>,
     },
-    /// YouTube Music's suggestions for what's typed so far.
     Suggest {
         query: String,
     },
-    /// An album's or playlist's page, or more of its songs (`more`).
     Collection {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -209,40 +268,39 @@ pub enum Question {
     Artist {
         id: String,
     },
-    /// A list of the Library (signed in).
     Library {
         shelf: Shelf,
     },
-    /// A song's words.
     Lyrics {
         video: String,
     },
-    /// What goes with a song (more like it, its artist, playlists).
     Related {
         video: String,
     },
 }
 
 impl Question {
-    /// Whether it's a question for the page: ids, tokens and text of the shapes YouTube's have.
-    fn is_sound(&self) -> bool {
-        let token = |more: &Option<String>| more.as_deref().is_none_or(|more| !more.is_empty() && is_token(more));
+    fn shape_ok(&self) -> bool {
         match self {
-            Question::Home { chip, more } => chip.as_deref().is_none_or(is_params) && token(more),
+            Question::Home { chip, more } => {
+                chip.as_deref().is_none_or(params_shape_ok) && continuation_shape_ok(more)
+            }
             Question::Explore | Question::Library { .. } => true,
-            Question::Browse { page } => page.is_sound(),
+            Question::Browse { page } => page.shape_ok(),
             Question::Search { query, filter, more } => {
-                (1..=200).contains(&query.chars().count()) && filter.as_deref().is_none_or(is_params) && token(more)
+                (1..=200).contains(&query.chars().count())
+                    && filter.as_deref().is_none_or(params_shape_ok)
+                    && continuation_shape_ok(more)
             }
             Question::Suggest { query } => query.chars().count() <= 200,
-            Question::Collection { id, more } => is_id(id) && token(more),
-            Question::Artist { id } => is_id(id),
+            Question::Collection { id, more } => identifier_shape_ok(id) && continuation_shape_ok(more),
+            Question::Artist { id } => identifier_shape_ok(id),
             Question::Lyrics { video } | Question::Related { video } => is_video_id(video),
         }
     }
 }
 
-/// A list of the Library.
+/// 音樂庫裏面的一類清單。
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Shelf {
@@ -254,6 +312,7 @@ pub enum Shelf {
     History,
 }
 
+/// 重複播放模式。
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Repeat {
@@ -262,7 +321,7 @@ pub enum Repeat {
     One,
 }
 
-/// A song's like: YouTube's thumbs up, down, or neither.
+/// 歌曲評價：喜歡、不喜歡或未評價。
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Rating {
@@ -272,6 +331,7 @@ pub enum Rating {
     None,
 }
 
+/// 卡片或列表行的種類。
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
@@ -281,15 +341,12 @@ pub enum Kind {
     Album,
     Playlist,
     Artist,
-    /// A profile (a user's channel).
     Channel,
     Podcast,
-    /// A mood's or genre's button.
     Mood,
 }
 
-/// A card or a row: what it is, its title and YouTube Music's own line under it ("Album • Tarkan • 2010"), its
-/// picture, its page, playing it, a song's artist and album pages and length, a mood's colour.
+/// 一張卡片或一行：標題、副標題、圖片、頁面與播放目標等。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
@@ -313,53 +370,38 @@ pub struct Item {
     pub duration: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub explicit: bool,
-    /// A mood's colour (`#rrggbb`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Its place on its album (a number), or in a chart.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub rank: String,
 }
 
 impl Item {
-    fn checked(mut self) -> Self {
-        self.image = self.image.filter(|url| is_youtube_image(url));
-        self.browse = self.browse.filter(Browse::is_sound);
-        self.play = self.play.filter(Watch::is_sound);
-        self.video = self.video.filter(|video| is_video_id(video));
-        self.artist = self.artist.filter(Browse::is_sound);
-        self.album = self.album.filter(Browse::is_sound);
-        self.color = self.color.filter(|color| is_color(color));
+    fn scrubbed(mut self) -> Self {
+        self.image = keep_valid(self.image, |url| is_youtube_image(url));
+        self.browse = keep_valid(self.browse, Browse::shape_ok);
+        self.play = keep_valid(self.play, Watch::shape_ok);
+        self.video = keep_valid(self.video, |video| is_video_id(video));
+        self.artist = keep_valid(self.artist, Browse::shape_ok);
+        self.album = keep_valid(self.album, Browse::shape_ok);
+        self.color = keep_valid(self.color, |color| colour_shape_ok(color));
         self
     }
 }
 
-fn is_color(color: &str) -> bool {
-    color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit())
-}
-
-fn items(list: Vec<Item>) -> Vec<Item> {
-    list.into_iter().map(Item::checked).collect()
-}
-
+/// 頁面區塊的排版方式。
 #[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Style {
-    /// Square (or round) covers, side by side.
     Shelf,
-    /// Songs in columns of four (Home's Quick picks).
     Columns,
-    /// Songs one under another.
     Songs,
-    /// Mood and genre buttons, all of them (a page of them).
     Moods,
-    /// Mood and genre buttons in rows, side by side (Explore's shelf of them).
     MoodRows,
-    /// Words (an artist's About).
     About,
 }
 
-/// A shelf of a page: its title (and the small line over it), its cards or songs or words, and its "More".
+/// 頁面的一個區塊：標題、內容與「更多」入口。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Section {
@@ -377,14 +419,14 @@ pub struct Section {
 }
 
 impl Section {
-    fn checked(mut self) -> Self {
-        self.items = items(self.items);
-        self.more = self.more.filter(Browse::is_sound);
+    fn scrubbed(mut self) -> Self {
+        self.items = scrub_items(self.items);
+        self.more = keep_valid(self.more, Browse::shape_ok);
         self
     }
 }
 
-/// One of a list's choices (Home's moods, a search's kinds): its words, its params, whether it's chosen.
+/// 一個可選項目，例如首頁心情或搜尋分類。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Chip {
@@ -395,21 +437,7 @@ pub struct Chip {
     pub selected: bool,
 }
 
-fn chips(list: Vec<Chip>) -> Vec<Chip> {
-    list.into_iter()
-        .map(|mut chip| {
-            chip.params = chip.params.filter(|params| is_params(params));
-            chip
-        })
-        .collect()
-}
-
-fn token(more: Option<String>) -> Option<String> {
-    more.filter(|more| !more.is_empty() && is_token(more))
-}
-
-/// Home, Explore, a page of YouTube Music's, a song's Related: its choices, its shelves, the token for more, and
-/// the picture YouTube Music shows behind its top (Home's, as its mood is).
+/// 首頁、探索、一般頁面或相關推薦的內容。
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
@@ -426,17 +454,16 @@ pub struct Page {
 }
 
 impl Page {
-    fn checked(mut self) -> Self {
-        self.background = self.background.filter(|url| is_youtube_image(url));
-        self.chips = chips(self.chips);
-        self.sections = self.sections.into_iter().map(Section::checked).collect();
-        self.more = token(self.more);
+    fn scrubbed(mut self) -> Self {
+        self.background = keep_valid(self.background, |url| is_youtube_image(url));
+        self.chips = scrub_chips(self.chips);
+        self.sections = scrub_sections(self.sections);
+        self.more = keep_continuation(self.more);
         self
     }
 }
 
-/// An album's or playlist's page: what it is (its kind, title, its two lines, who made it, its cover and
-/// words), playing and shuffling it, whether it's in the Library, its songs and the token for more.
+/// 專輯或播放清單頁面，連同歌曲列表。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Collection {
@@ -460,7 +487,6 @@ pub struct Collection {
     pub shuffle: Option<Watch>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radio: Option<Watch>,
-    /// Its playlist's id (an album's too), for saving it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -474,22 +500,21 @@ pub struct Collection {
 }
 
 impl Collection {
-    fn checked(mut self) -> Self {
-        self.by_page = self.by_page.filter(Browse::is_sound);
-        self.image = self.image.filter(|url| is_youtube_image(url));
-        self.play = self.play.filter(Watch::is_sound);
-        self.shuffle = self.shuffle.filter(Watch::is_sound);
-        self.radio = self.radio.filter(Watch::is_sound);
-        self.playlist = self.playlist.filter(|id| is_id(id));
-        self.tracks = items(self.tracks);
-        self.sections = self.sections.into_iter().map(Section::checked).collect();
-        self.more = token(self.more);
+    fn scrubbed(mut self) -> Self {
+        self.by_page = keep_valid(self.by_page, Browse::shape_ok);
+        self.image = keep_valid(self.image, |url| is_youtube_image(url));
+        self.play = keep_valid(self.play, Watch::shape_ok);
+        self.shuffle = keep_valid(self.shuffle, Watch::shape_ok);
+        self.radio = keep_valid(self.radio, Watch::shape_ok);
+        self.playlist = keep_valid(self.playlist, |id| identifier_shape_ok(id));
+        self.tracks = scrub_items(self.tracks);
+        self.sections = scrub_sections(self.sections);
+        self.more = keep_continuation(self.more);
         self
     }
 }
 
-/// An artist's page: their name, words, wide picture and subscribers, shuffling their songs and their radio,
-/// then their songs, albums, videos and more.
+/// 藝人頁面：名稱、介紹、圖片與各個區塊。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Artist {
@@ -509,17 +534,16 @@ pub struct Artist {
 }
 
 impl Artist {
-    fn checked(mut self) -> Self {
-        self.image = self.image.filter(|url| is_youtube_image(url));
-        self.shuffle = self.shuffle.filter(Watch::is_sound);
-        self.radio = self.radio.filter(Watch::is_sound);
-        self.sections = self.sections.into_iter().map(Section::checked).collect();
+    fn scrubbed(mut self) -> Self {
+        self.image = keep_valid(self.image, |url| is_youtube_image(url));
+        self.shuffle = keep_valid(self.shuffle, Watch::shape_ok);
+        self.radio = keep_valid(self.radio, Watch::shape_ok);
+        self.sections = scrub_sections(self.sections);
         self
     }
 }
 
-/// A search's results: its best match (and that one's songs), its kinds to choose from, everything else, the
-/// token for more.
+/// 搜尋結果：最佳配對、分類選項與其餘項目。
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Results {
@@ -536,17 +560,17 @@ pub struct Results {
 }
 
 impl Results {
-    fn checked(mut self) -> Self {
-        self.top = self.top.map(Item::checked);
-        self.top_songs = items(self.top_songs);
-        self.chips = chips(self.chips);
-        self.items = items(self.items);
-        self.more = token(self.more);
+    fn scrubbed(mut self) -> Self {
+        self.top = self.top.map(Item::scrubbed);
+        self.top_songs = scrub_items(self.top_songs);
+        self.chips = scrub_chips(self.chips);
+        self.items = scrub_items(self.items);
+        self.more = keep_continuation(self.more);
         self
     }
 }
 
-/// What's typed, completed: YouTube Music's words, and the songs, albums and artists it names straight away.
+/// 輸入中的搜尋建議。
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Suggestions {
@@ -556,7 +580,7 @@ pub struct Suggestions {
     pub items: Vec<Item>,
 }
 
-/// A song's words, and where they're from (YouTube Music names it: "Source: LyricFind"); none, empty.
+/// 歌詞內容與來源說明；沒有歌詞時為空。
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Lyrics {
@@ -566,8 +590,7 @@ pub struct Lyrics {
     pub source: String,
 }
 
-/// YouTube Music's answer to the app's question `answer` (its id), under the question's name; `failed` when
-/// YouTube Music didn't answer.
+/// 對介面問題的答覆，以問題編號對應；失敗時標記 failed。
 #[derive(Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Answer {
     #[serde(rename(serialize = "id"))]
@@ -597,26 +620,24 @@ pub struct Answer {
 }
 
 impl Answer {
-    fn checked(mut self) -> Self {
-        self.home = self.home.map(Page::checked);
-        self.explore = self.explore.map(Page::checked);
-        self.browse = self.browse.map(Page::checked);
-        self.search = self.search.map(Results::checked);
-        self.suggest = self.suggest.map(|mut found| {
-            found.items = items(found.items);
-            found
+    fn scrubbed(mut self) -> Self {
+        self.home = self.home.map(Page::scrubbed);
+        self.explore = self.explore.map(Page::scrubbed);
+        self.browse = self.browse.map(Page::scrubbed);
+        self.search = self.search.map(Results::scrubbed);
+        self.suggest = self.suggest.map(|mut suggestions| {
+            suggestions.items = scrub_items(suggestions.items);
+            suggestions
         });
-        self.collection = self.collection.map(Collection::checked);
-        self.artist = self.artist.map(Artist::checked);
-        self.library = self.library.map(Page::checked);
-        self.related = self.related.map(Page::checked);
+        self.collection = self.collection.map(Collection::scrubbed);
+        self.artist = self.artist.map(Artist::scrubbed);
+        self.library = self.library.map(Page::scrubbed);
+        self.related = self.related.map(Page::scrubbed);
         self
     }
 }
 
-/// The song playing: its id, title, artists (and their page), album (and its page), cover, length (seconds),
-/// whether it's a song, a music video or an episode, its like, and whether it has a picture to show (a music
-/// video's, or a song's own counterpart).
+/// 正在播放的歌曲資料。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
@@ -642,21 +663,18 @@ pub struct Track {
 }
 
 impl Track {
-    fn checked(mut self) -> Option<Self> {
+    fn scrubbed(mut self) -> Option<Self> {
         if !is_video_id(&self.video) {
             return None;
         }
-        self.artist = self.artist.filter(Browse::is_sound);
-        self.album_page = self.album_page.filter(Browse::is_sound);
-        self.image = self.image.filter(|url| is_youtube_image(url));
+        self.artist = keep_valid(self.artist, Browse::shape_ok);
+        self.album_page = keep_valid(self.album_page, Browse::shape_ok);
+        self.image = keep_valid(self.image, |url| is_youtube_image(url));
         Some(self)
     }
 }
 
-/// What YouTube Music plays: the song, playing or not (and waiting for its sound), how far (seconds) of how long,
-/// the options, the volume, the picture shown or not, the queue around the song (`queue`: from its song at
-/// `start`; `index`: this song's place in the whole queue; a radio's goes on and on), what it plays from
-/// ("Çok Güzel Gülüyorsun Mix"), and whether an ad plays.
+/// 播放狀態：歌曲、進度、佇列、選項與音量等。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Playback {
@@ -671,7 +689,6 @@ pub struct Playback {
     #[serde(default)]
     pub shuffle: bool,
     pub repeat: Repeat,
-    /// The page's player's volume, 0 to 1.
     #[serde(default)]
     pub volume: Option<f64>,
     #[serde(default)]
@@ -689,14 +706,14 @@ pub struct Playback {
 }
 
 impl Playback {
-    fn checked(mut self) -> Option<Self> {
-        self.track = self.track.checked()?;
-        self.queue = items(self.queue);
+    fn scrubbed(mut self) -> Option<Self> {
+        self.track = self.track.scrubbed()?;
+        self.queue = scrub_items(self.queue);
         Some(self)
     }
 }
 
-/// Whether the page is signed in (and the account's picture, on Google's image hosts only), and playing.
+/// 頁面的登入與播放狀態，連同帳戶頭像。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct State {
@@ -707,8 +724,8 @@ pub struct State {
 }
 
 impl State {
-    /// Only a picture on Google's image hosts passes, and only while signed in.
-    fn checked(mut self) -> Self {
+    fn scrubbed(mut self) -> Self {
+        // 頭像只在已登入時保留，而且必須來自 Google 的圖片主機。
         if !self.signed_in || !self.avatar.as_deref().is_some_and(is_youtube_image) {
             self.avatar = None;
         }
@@ -716,60 +733,56 @@ impl State {
     }
 }
 
+// ===== 二、回報與播放計時 =====
+
+/// 主機向外回報的事件。
 #[derive(Debug, PartialEq)]
 pub enum Report {
-    /// The music's spectrum, while the cab's Equalizer asks for it ([`speakers::read_spectrum`]).
     Spectrum(Vec<u8>),
     State(State),
-    /// The sign-in window opened (`true`) or closed.
     SignInWindow(bool),
-    /// Signed in in its window, and YouTube Music's page here is yet to say it's signed in (`true`), or it has
-    /// (or took too long: `false`).
     Confirming(bool),
     Answer(Box<Answer>),
-    /// What plays (`None`: nothing).
     Playback(Option<Box<Playback>>),
-    /// How long a play, next or previous took.
     Timing(Timing),
 }
 
-/// How long a play (or a next, a previous) took, in milliseconds: until the page had it, until the song
-/// sounded (`None`: not in 20 s). Times only, for the log.
+/// 一次播放操作所需的時間，只記錄時間與步驟種類。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Timing {
     pub action: &'static str,
     pub queued: u64,
     pub sounding: Option<u64>,
-    /// Its steps and their times (`player> 120, player 480, playing 900`): kinds of steps only.
     pub steps: String,
 }
 
-/// A play's steps as the page said them, only what a step is made of (its kind's letters, its time's digits,
-/// `> ! :` and the separators), and not too long.
-fn steps_of(said: &str) -> String {
-    said.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | ',' | '>' | '!' | ':')).take(2400).collect()
-}
-
-/// A play slower than this logs its steps.
-const SLOW_MS: u64 = 3000;
+// 播放慢過這個時間，日誌會附上步驟。
+const SLOW_PLAY_MS: u64 = 3000;
 
 impl Timing {
-    /// `[youtube music] next: ready in 120 ms, sound in 630 ms`
+    /// 計時的日誌行，例如 `[youtube music] next: ready in 120 ms, sound in 630 ms`。
     pub fn line(&self) -> String {
-        let sound = self.sounding.map_or_else(|| "no sound in 20 s".to_string(), |ms| format!("sound in {ms} ms"));
-        // The steps only when it was slow: where the time went.
-        let slow = self.sounding.is_none_or(|ms| ms > SLOW_MS);
-        let steps = if slow && !self.steps.is_empty() { format!(" (steps: {})", self.steps) } else { String::new() };
+        let sound = match self.sounding {
+            Some(ms) => format!("sound in {ms} ms"),
+            None => "no sound in 20 s".to_string(),
+        };
+        // 只有慢的播放才附上步驟，方便日後查時間花在哪裏。
+        let slow = self.sounding.is_none_or(|ms| ms > SLOW_PLAY_MS);
+        let steps = if slow && !self.steps.is_empty() {
+            format!(" (steps: {})", self.steps)
+        } else {
+            String::new()
+        };
         format!("[youtube music] {}: ready in {} ms, {sound}{steps}", self.action, self.queued)
     }
 }
 
-/// What the host tells YouTube Music's page of the cab (never the cabin page's to send): the truck's speakers
-/// (`None`: as it is, a truck whose speakers aren't known), the driver's head, and the camera outside (its
-/// distance, metres; 0: not known). As Apple Music's (apple_music.rs).
+// ===== 三、駕駛室狀態同步 =====
+
+/// 主機告訴頁面的駕駛室狀態，駕駛室頁面不可自行送出。
 #[derive(Debug, PartialEq, serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
-enum Cab {
+enum CabNote {
     Speakers {
         speakers: Option<Vec<Speaker>>,
     },
@@ -781,103 +794,102 @@ enum Cab {
         on: bool,
         distance: f32,
     },
-    /// The player's tone (the cab's Settings › Sound): bass, mid and treble, dB each.
     Equalizer {
         #[serde(flatten)]
         equalizer: Equalizer,
     },
-    /// The music's spectrum wanted (the cab's Equalizer open) or not: the page says it as it plays.
     Spectrum {
         on: bool,
     },
 }
 
-/// What the page was told last of the cab (sent again to a page that loaded anew): the truck's speakers (none:
-/// its sound as it is), and the speakers, head, camera and tone messages.
+/// 上次告訴頁面的駕駛室狀態，頁面重新載入後要再送一次。
 #[derive(Debug, Default)]
-struct Told {
-    speakers: Option<Option<Vec<Speaker>>>,
-    head: Option<Head>,
-    camera: Option<(bool, f32)>,
-    equalizer: Option<Equalizer>,
-    spectrum: Option<bool>,
-    messages: [Option<String>; 5],
+struct LastTold {
+    last_speakers: Option<Option<Vec<Speaker>>>,
+    last_head: Option<Head>,
+    last_camera: Option<(bool, f32)>,
+    last_equalizer: Option<Equalizer>,
+    last_spectrum: Option<bool>,
+    replay_messages: [Option<String>; 5],
 }
 
-/// Questions asked of the page, by id, until answered (the latest `MOST`: the app gives up on older ones).
+/// 已提出但未收到答覆的問題，只保留最近的一批。
 #[derive(Debug, Default)]
-struct Unanswered(BTreeMap<u32, String>);
+struct PendingQuestions(BTreeMap<u32, String>);
 
-impl Unanswered {
-    const MOST: usize = 32;
+impl PendingQuestions {
+    const CAP: usize = 32;
 
-    fn asked(&mut self, id: u32, sent: String) {
+    fn remember(&mut self, id: u32, sent: String) {
         self.0.insert(id, sent);
-        while self.0.len() > Self::MOST {
+        while self.0.len() > Self::CAP {
             self.0.pop_first();
         }
     }
 
-    fn answered(&mut self, id: u32) {
+    fn forget(&mut self, id: u32) {
         self.0.remove(&id);
     }
 
-    /// What to ask again, oldest first.
-    fn all(&self) -> Vec<String> {
+    // 重新提問時按原本次序，由最舊的一條開始。
+    fn replay_list(&self) -> Vec<String> {
         self.0.values().cloned().collect()
     }
 }
 
+// ===== 四、播放器主體 =====
+
+/// YouTube Music 播放器主體，持有隱藏的 WebView 與相關狀態。
 pub struct YouTubeMusic {
-    view: OffscreenWebView,
-    /// The page's size, the picture kept within it.
-    frame: PageSize,
-    sign_in: RefCell<Option<SignInWindow>>,
-    /// Signed in in its window, until the page here says it's signed in.
-    confirming: Confirming,
-    pending: RefCell<Vec<Report>>,
-    /// The app's questions not answered yet: asked again as the page is ready anew (a page that loads again,
-    /// signed in or out, misses what was sent while it loaded).
-    unanswered: RefCell<Unanswered>,
-    /// The cab's language, sent again to a page that loaded anew.
-    language: RefCell<Option<String>>,
-    /// The cab as the page was told it ([`YouTubeMusic::cab`]).
-    told: RefCell<Told>,
+    page_view: OffscreenWebView,
+    // 頁面尺寸，顯示畫面時不可超出這個範圍。
+    frame_size: PageSize,
+    sign_in_window: RefCell<Option<SignInWindow>>,
+    // 登入視窗已完成，但頁面尚未確認登入狀態的期間。
+    confirming_sign_in: Confirming,
+    queued_reports: RefCell<Vec<Report>>,
+    // 尚未收到答覆的問題；頁面重新載入後要逐條再問。
+    pending_questions: RefCell<PendingQuestions>,
+    // 駕駛室語言的訊息，頁面重新載入後要再送一次。
+    language_note: RefCell<Option<String>>,
+    // 上次告訴頁面的駕駛室狀態，見 `YouTubeMusic::cab`。
+    last_told: RefCell<LastTold>,
 }
 
 impl YouTubeMusic {
-    /// Opens YouTube Music's web player in a WebView of `stage`'s frame (`width` x `height`), hidden under the
-    /// cabin page, on `user_data`'s profile (the cabin page's, which YouTube's shares).
+    /// 在指定畫面範圍開啟隱藏的 YouTube Music 播放器，共用駕駛室的設定檔。
     pub fn start(stage: &Stage, width: u32, height: u32, user_data: &Path) -> Result<Self, webview::Error> {
-        let view = OffscreenWebView::new(stage, width, height, user_data)?;
-        view.log_as("youtube music")?;
-        view.show(false)?;
-        stage.add(&view, false)?;
-        // The truck speakers' sound first: the page's script makes its own of it.
-        view.add_startup_script(concat!(
+        let page_view = OffscreenWebView::new(stage, width, height, user_data)?;
+        // 日誌以 youtube music 標記，方便分辨來源。
+        page_view.log_as("youtube music")?;
+        page_view.show(false)?;
+        stage.add(&page_view, false)?;
+
+        // 先注入駕駛室聲音處理，再注入播放器腳本與同意頁面處理，次序不可調換。
+        page_view.add_startup_script(concat!(
             include_str!("cab_sound.js"),
             "\n",
             include_str!("youtube_music.js"),
             "\n",
             include_str!("consent.js")
         ))?;
-        crate::youtube::answer_consent(&view);
-        view.navigate(HOME)?;
+        // 處理同意頁面後才前往首頁，與原有啟動次序相同。
+        crate::youtube::answer_consent(&page_view);
+        page_view.navigate(HOME)?;
         Ok(Self {
-            view,
-            frame: stage.page_size(),
-            sign_in: RefCell::new(None),
-            confirming: Confirming::default(),
-            pending: RefCell::new(Vec::new()),
-            unanswered: RefCell::default(),
-            language: RefCell::new(None),
-            told: RefCell::default(),
+            page_view,
+            frame_size: stage.page_size(),
+            sign_in_window: RefCell::new(None),
+            confirming_sign_in: Confirming::default(),
+            queued_reports: RefCell::new(Vec::new()),
+            pending_questions: RefCell::default(),
+            language_note: RefCell::new(None),
+            last_told: RefCell::default(),
         })
     }
 
-    /// The truck's speakers (none: its sound plays as it is), the driver's head, and whether the camera is outside
-    /// the cab and how far (metres; 0: not known): the page is told the speakers as they change, the head as it moves,
-    /// the camera as it goes in or out or a quarter metre further, the tone as it's set and the spectrum as it's wanted (as Apple Music's).
+    /// 把喇叭、頭部、鏡頭、音調與頻譜需求告訴頁面，只在有變化時送出。
     pub fn cab(
         &self,
         speakers: Option<&[Speaker]>,
@@ -887,247 +899,271 @@ impl YouTubeMusic {
         equalizer: Equalizer,
         spectrum: bool,
     ) -> windows::core::Result<()> {
-        let mut told = self.told.borrow_mut();
-        // The head first: the speakers' loudness is set from where it is as they're placed.
-        if told.head != Some(head) && head.is_sound() {
-            told.head = Some(head);
-            let message = serde_json::to_string(&Cab::Head { head }).unwrap_or_default();
-            told.messages[1] = Some(message.clone());
-            self.view.post_json(&message)?;
+        let mut last_told = self.last_told.borrow_mut();
+        // 先送頭部位置：喇叭音量要按頭部所在位置計算。
+        if last_told.last_head != Some(head) && head.is_sound() {
+            last_told.last_head = Some(head);
+            let note = encode_note(&CabNote::Head { head });
+            last_told.replay_messages[1] = Some(note.clone());
+            self.page_view.post_json(&note)?;
         }
-        if told.speakers.as_ref().map(Option::as_deref) != Some(speakers) {
+        if last_told.last_speakers.as_ref().map(Option::as_deref) != Some(speakers) {
             let speakers = speakers.map(<[_]>::to_vec);
-            told.speakers = Some(speakers.clone());
-            let message = serde_json::to_string(&Cab::Speakers { speakers }).unwrap_or_default();
-            told.messages[0] = Some(message.clone());
-            self.view.post_json(&message)?;
+            last_told.last_speakers = Some(speakers.clone());
+            let note = encode_note(&CabNote::Speakers { speakers });
+            last_told.replay_messages[0] = Some(note.clone());
+            self.page_view.post_json(&note)?;
         }
-        let camera = (outside, if outside { (distance * 4.0).round() / 4.0 } else { 0.0 });
-        if told.camera != Some(camera) && camera.1.is_finite() {
-            told.camera = Some(camera);
-            let message = serde_json::to_string(&Cab::Outside { on: camera.0, distance: camera.1 }).unwrap_or_default();
-            told.messages[2] = Some(message.clone());
-            self.view.post_json(&message)?;
+        let camera = camera_note(outside, distance);
+        if last_told.last_camera != Some(camera) && camera.1.is_finite() {
+            last_told.last_camera = Some(camera);
+            let note = encode_note(&CabNote::Outside { on: camera.0, distance: camera.1 });
+            last_told.replay_messages[2] = Some(note.clone());
+            self.page_view.post_json(&note)?;
         }
-        if told.equalizer != Some(equalizer) {
-            told.equalizer = Some(equalizer);
-            let message = serde_json::to_string(&Cab::Equalizer { equalizer }).unwrap_or_default();
-            told.messages[3] = Some(message.clone());
-            self.view.post_json(&message)?;
+        if last_told.last_equalizer != Some(equalizer) {
+            last_told.last_equalizer = Some(equalizer);
+            let note = encode_note(&CabNote::Equalizer { equalizer });
+            last_told.replay_messages[3] = Some(note.clone());
+            self.page_view.post_json(&note)?;
         }
-        if told.spectrum != Some(spectrum) {
-            told.spectrum = Some(spectrum);
-            let message = serde_json::to_string(&Cab::Spectrum { on: spectrum }).unwrap_or_default();
-            told.messages[4] = Some(message.clone());
-            self.view.post_json(&message)?;
+        if last_told.last_spectrum != Some(spectrum) {
+            last_told.last_spectrum = Some(spectrum);
+            let note = encode_note(&CabNote::Spectrum { on: spectrum });
+            last_told.replay_messages[4] = Some(note.clone());
+            self.page_view.post_json(&note)?;
         }
         Ok(())
     }
 
+    /// 處理駕駛室頁面送來的指令。
     pub fn command(&self, command: &Command) -> windows::core::Result<()> {
         match command {
             Command::SignIn => {
-                self.open_sign_in();
+                self.bring_up_sign_in();
                 Ok(())
             }
-            // The whole page scaled down into the picture's rectangle, shown (the page itself shows only its video;
-            // scaled, not resized: YouTube Music keeps its own layout, its player bar's buttons and all).
+            // 整個頁面縮放進指定矩形顯示，不改變頁面本身的版面。
             Command::Show { x, y, width, height } => {
-                let page = self.frame.get();
+                let page = self.frame_size.get();
                 let (x, y, width, height) = within(page, *x, *y, *width, *height);
-                self.view.fit(page, x, y, width, height)?;
-                self.view.show(true)
+                self.page_view.fit(page, x, y, width, height)?;
+                self.page_view.show(true)
             }
-            Command::Hide => self.view.show(false),
-            // The profile's cookies (YouTube's too), then the page again, signed out.
+            Command::Hide => self.page_view.show(false),
+            // 清除共用設定檔的 cookie，YouTube 一併登出，然後重新載入頁面。
             Command::SignOut => {
-                self.view.delete_cookies()?;
+                self.page_view.delete_cookies()?;
                 self.reload()
             }
             Command::Ask { id, question } => {
-                if !question.is_sound() {
-                    // Not a question for YouTube Music: failed at once, so the app isn't left waiting.
-                    let answer = Answer { answer: *id, failed: true, ..Default::default() };
-                    self.pending.borrow_mut().push(Report::Answer(Box::new(answer)));
+                if !question.shape_ok() {
+                    // 問題格式不合要求，立即回覆失敗，不讓介面一直等待。
+                    self.queued_reports
+                        .borrow_mut()
+                        .push(Report::Answer(Box::new(failed_answer(*id))));
                     return Ok(());
                 }
-                let sent = serde_json::to_string(command).unwrap_or_default();
-                self.unanswered.borrow_mut().asked(*id, sent.clone());
-                self.view.post_json(&sent)
+                let sent = encode_note(command);
+                self.pending_questions.borrow_mut().remember(*id, sent.clone());
+                self.page_view.post_json(&sent)
             }
-            Command::Language { .. } if command.for_page() => {
-                let sent = serde_json::to_string(command).unwrap_or_default();
-                *self.language.borrow_mut() = Some(sent.clone());
-                self.view.post_json(&sent)
+            Command::Language { .. } if command.may_go_to_page() => {
+                let sent = encode_note(command);
+                *self.language_note.borrow_mut() = Some(sent.clone());
+                self.page_view.post_json(&sent)
             }
-            _ if command.for_page() => self.view.post_json(&serde_json::to_string(command).unwrap_or_default()),
+            _ if command.may_go_to_page() => self.page_view.post_json(&encode_note(command)),
             _ => Ok(()),
         }
     }
 
-    /// The page again (signed in or out elsewhere: YouTube's page shares the sign-in).
+    /// 重新載入頁面，例如登入狀態在另一邊改變之後。
     pub fn reload(&self) -> windows::core::Result<()> {
-        self.view.navigate(HOME)
+        self.page_view.navigate(HOME)
     }
 
-    /// Google's sign-in window, opened (or brought forward if it is).
-    fn open_sign_in(&self) {
-        let mut sign_in = self.sign_in.borrow_mut();
-        if let Some(window) = sign_in.as_ref() {
-            window.bring_forward();
+    fn bring_up_sign_in(&self) {
+        let mut window_slot = self.sign_in_window.borrow_mut();
+        if let Some(existing) = window_slot.as_ref() {
+            existing.bring_forward();
             return;
         }
-        match SignInWindow::open(self.view.environment(), &signin::YOUTUBE_MUSIC) {
-            Ok(window) => {
-                *sign_in = Some(window);
-                self.pending.borrow_mut().push(Report::SignInWindow(true));
+        match SignInWindow::open(self.page_view.environment(), &signin::YOUTUBE_MUSIC) {
+            Ok(opened) => {
+                *window_slot = Some(opened);
+                self.queued_reports.borrow_mut().push(Report::SignInWindow(true));
             }
             Err(e) => crate::startup::mark(&format!("host: the YouTube Music sign-in window couldn't open: {e}")),
         }
     }
 
-    /// What YouTube Music's page said since the last call, and the sign-in window opening or closing (signed in,
-    /// the web player here loads again, signed in).
+    /// 取走自上次呼叫以來累積的回報，連同登入視窗的開關狀態。
     pub fn take_reports(&self) -> Vec<Report> {
-        let mut reports = std::mem::take(&mut *self.pending.borrow_mut());
-        let progress = self.sign_in.borrow().as_ref().map(SignInWindow::progress);
-        if let Some(progress @ (Progress::SignedIn | Progress::Closed)) = progress {
-            self.sign_in.borrow_mut().take();
-            reports.push(Report::SignInWindow(false));
-            if progress == Progress::SignedIn {
-                let _ = self.reload();
-                self.confirming.start();
-                reports.push(Report::Confirming(true));
-            }
-        }
-        for message in self.view.take_page_messages() {
-            if let Some(bars) = speakers::read_spectrum(&message) {
+        let mut reports = std::mem::take(&mut *self.queued_reports.borrow_mut());
+        self.drain_sign_in_window(&mut reports);
+        for raw in self.page_view.take_page_messages() {
+            if let Some(bars) = speakers::read_spectrum(&raw) {
                 reports.push(Report::Spectrum(bars));
                 continue;
             }
-            match read_message(&message) {
-                Some(Message::Timing(timing)) => reports.push(Report::Timing(timing)),
-                Some(Message::Ready) => {
-                    // A page loaded anew: the language, the cab as it is, and the questions it missed.
-                    if let Some(language) = self.language.borrow().as_deref() {
-                        let _ = self.view.post_json(language);
-                    }
-                    for told in self.told.borrow().messages.iter().flatten() {
-                        let _ = self.view.post_json(told);
-                    }
-                    for sent in self.unanswered.borrow().all() {
-                        let _ = self.view.post_json(&sent);
-                    }
-                }
-                Some(Message::State(state)) => reports.push(Report::State(state)),
-                Some(Message::Answer(answer)) => {
-                    self.unanswered.borrow_mut().answered(answer.answer);
+            match decode_page_note(&raw) {
+                Some(PageNote::TimingNote(timing)) => reports.push(Report::Timing(timing)),
+                Some(PageNote::Loaded) => self.replay_after_load(),
+                Some(PageNote::StateNote(state)) => reports.push(Report::State(state)),
+                Some(PageNote::AnswerNote(answer)) => {
+                    self.pending_questions.borrow_mut().forget(answer.answer);
                     reports.push(Report::Answer(answer));
                 }
-                Some(Message::Playback(playback)) => reports.push(Report::Playback(playback)),
+                Some(PageNote::PlaybackNote(playback)) => reports.push(Report::Playback(playback)),
                 None => {}
             }
         }
-        let signed_in = reports.iter().rev().find_map(|report| match report {
-            Report::State(state) => Some(state.signed_in),
-            _ => None,
-        });
-        if self.confirming.ended(signed_in) {
+        if self.confirming_sign_in.ended(latest_signed_in(&reports)) {
             reports.push(Report::Confirming(false));
         }
         reports
     }
 
-    /// Whether the WebView failed since the last call (it's then closed and started again when needed).
+    // 登入視窗關閉或完成登入時，補上相應回報；完成登入後重新載入頁面。
+    fn drain_sign_in_window(&self, reports: &mut Vec<Report>) {
+        let progress = self.sign_in_window.borrow().as_ref().map(SignInWindow::progress);
+        if let Some(progress @ (Progress::SignedIn | Progress::Closed)) = progress {
+            self.sign_in_window.borrow_mut().take();
+            reports.push(Report::SignInWindow(false));
+            if progress == Progress::SignedIn {
+                let _ = self.reload();
+                self.confirming_sign_in.start();
+                reports.push(Report::Confirming(true));
+            }
+        }
+    }
+
+    // 頁面重新載入後，補送語言、駕駛室狀態，以及載入期間錯過的問題。
+    fn replay_after_load(&self) {
+        if let Some(language) = self.language_note.borrow().as_deref() {
+            let _ = self.page_view.post_json(language);
+        }
+        for note in self.last_told.borrow().replay_messages.iter().flatten() {
+            let _ = self.page_view.post_json(note);
+        }
+        for sent in self.pending_questions.borrow().replay_list() {
+            let _ = self.page_view.post_json(&sent);
+        }
+    }
+
+    /// WebView 自上次呼叫以來是否失敗。
     pub fn failed(&self) -> bool {
-        self.view.take_failure().is_some()
+        self.page_view.take_failure().is_some()
     }
 
-    /// Takes the WebView off the frame; it closes as it's dropped.
+    /// 把 WebView 移出畫面，之後隨物件釋放而關閉。
     pub fn close(self, stage: &Stage) {
-        let _ = stage.remove(&self.view);
+        let _ = stage.remove(&self.page_view);
     }
 }
 
-/// A message of YouTube Music's page (`youtube_music.js`).
+// ===== 五、頁面訊息解碼 =====
+
+/// 頁面送回主機的訊息種類。
 #[derive(Debug, PartialEq)]
-enum Message {
-    /// The page is ready (loaded anew).
-    Ready,
-    Timing(Timing),
-    State(State),
-    Answer(Box<Answer>),
-    Playback(Option<Box<Playback>>),
+enum PageNote {
+    // 頁面已重新載入並準備就緒。
+    Loaded,
+    TimingNote(Timing),
+    StateNote(State),
+    AnswerNote(Box<Answer>),
+    PlaybackNote(Option<Box<Playback>>),
 }
 
-fn read_message(message: &str) -> Option<Message> {
-    let value: serde_json::Value = serde_json::from_str(message).ok()?;
+fn decode_page_note(raw: &str) -> Option<PageNote> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
     if value.get("ready").and_then(serde_json::Value::as_bool) == Some(true) {
-        return Some(Message::Ready);
+        return Some(PageNote::Loaded);
     }
     if let Some(timing) = value.get("timing") {
-        let action = match timing.get("action").and_then(serde_json::Value::as_str) {
-            Some("next") => "next",
-            Some("previous") => "previous",
-            Some("jump") => "jump",
-            Some("shuffle") => "shuffle",
-            _ => "play",
-        };
-        return Some(Message::Timing(Timing {
-            action,
-            queued: timing.get("queued")?.as_u64()?,
-            sounding: timing.get("sounding").and_then(serde_json::Value::as_u64),
-            steps: steps_of(timing.get("steps").and_then(serde_json::Value::as_str).unwrap_or("")),
-        }));
+        return timing_note(timing);
     }
     if value.get("answer").is_some() {
-        return match serde_json::from_value::<Answer>(value.clone()) {
-            Ok(answer) => Some(Message::Answer(Box::new(answer.checked()))),
-            // An answer that doesn't read (YouTube Music changed what it says): failed, so the app isn't left
-            // waiting.
-            Err(_) => {
-                let id = value.get("answer").and_then(serde_json::Value::as_u64)?;
-                Some(Message::Answer(Box::new(Answer {
-                    answer: u32::try_from(id).ok()?,
-                    failed: true,
-                    ..Default::default()
-                })))
-            }
-        };
+        return answer_note(&value);
     }
     if let Some(playback) = value.get("playback") {
-        if playback.is_null() {
-            return Some(Message::Playback(None));
-        }
-        return serde_json::from_value::<Playback>(playback.clone())
-            .ok()
-            .and_then(Playback::checked)
-            .map(|p| Message::Playback(Some(Box::new(p))));
+        return playback_note(playback);
     }
-    serde_json::from_value::<State>(value).ok().map(|state| Message::State(state.checked()))
+    serde_json::from_value::<State>(value).ok().map(|state| PageNote::StateNote(state.scrubbed()))
 }
 
-/// `{"type":"youtubeMusic","signedIn":true,"playing":false,"signingIn":false,"avatar":…}` for the cabin page
-/// (`null` fields when YouTube Music isn't running).
+// 播放計時：動作名稱只接受已知幾種，其餘一律當作一般播放。
+fn timing_note(timing: &serde_json::Value) -> Option<PageNote> {
+    Some(PageNote::TimingNote(Timing {
+        action: timing_action_name(timing.get("action").and_then(serde_json::Value::as_str)),
+        queued: timing.get("queued")?.as_u64()?,
+        sounding: timing.get("sounding").and_then(serde_json::Value::as_u64),
+        steps: clean_step_text(timing.get("steps").and_then(serde_json::Value::as_str).unwrap_or("")),
+    }))
+}
+
+fn timing_action_name(name: Option<&str>) -> &'static str {
+    match name {
+        Some("next") => "next",
+        Some("previous") => "previous",
+        Some("jump") => "jump",
+        Some("shuffle") => "shuffle",
+        _ => "play",
+    }
+}
+
+// 問題答覆：讀不懂的答覆也回覆失敗，不讓介面一直等待。
+fn answer_note(value: &serde_json::Value) -> Option<PageNote> {
+    match serde_json::from_value::<Answer>(value.clone()) {
+        Ok(answer) => Some(PageNote::AnswerNote(Box::new(answer.scrubbed()))),
+        Err(_) => {
+            let id = value.get("answer").and_then(serde_json::Value::as_u64)?;
+            Some(PageNote::AnswerNote(Box::new(failed_answer(u32::try_from(id).ok()?))))
+        }
+    }
+}
+
+fn playback_note(playback: &serde_json::Value) -> Option<PageNote> {
+    if playback.is_null() {
+        return Some(PageNote::PlaybackNote(None));
+    }
+    serde_json::from_value::<Playback>(playback.clone())
+        .ok()
+        .and_then(Playback::scrubbed)
+        .map(|found| PageNote::PlaybackNote(Some(Box::new(found))))
+}
+
+// 一批回報裏面，最近一次說明的登入狀態。
+fn latest_signed_in(reports: &[Report]) -> Option<bool> {
+    reports.iter().rev().find_map(|report| match report {
+        Report::State(state) => Some(state.signed_in),
+        _ => None,
+    })
+}
+
+// ===== 六、送往駕駛室頁面的訊息 =====
+
+/// 送往駕駛室頁面的登入狀態訊息，未運行時欄位為 null。
 pub fn state_message(state: Option<&State>, signing_in: bool) -> String {
     serde_json::json!({
         "type": "youtubeMusic",
-        "signedIn": state.map(|s| s.signed_in),
-        "playing": state.map(|s| s.playing),
+        "signedIn": state.map(|state| state.signed_in),
+        "playing": state.map(|state| state.playing),
         "signingIn": signing_in,
-        "avatar": state.and_then(|s| s.avatar.as_deref()),
+        "avatar": state.and_then(|state| state.avatar.as_deref()),
     })
     .to_string()
 }
 
-/// `{"type":"youtubeMusicAnswer","id":…,"home":{…}}`: YouTube Music's answer to the app's question.
+/// 送往駕駛室頁面的問題答覆訊息。
 pub fn answer_message(answer: &Answer) -> String {
-    let mut message = serde_json::to_value(answer).unwrap_or_default();
-    message["type"] = "youtubeMusicAnswer".into();
-    message.to_string()
+    let mut payload = serde_json::to_value(answer).unwrap_or_default();
+    payload["type"] = "youtubeMusicAnswer".into();
+    payload.to_string()
 }
 
-/// `{"type":"youtubeMusicPlayback","playback":{…}}` (`null`: nothing plays).
+/// 送往駕駛室頁面的播放狀態訊息，沒有播放時為 null。
 pub fn playback_message(playback: Option<&Playback>) -> String {
     serde_json::json!({ "type": "youtubeMusicPlayback", "playback": playback }).to_string()
 }
@@ -1136,6 +1172,7 @@ pub fn playback_message(playback: Option<&Playback>) -> String {
 mod tests {
     use super::*;
 
+    // 駕駛室頁面的指令可以正確讀入。
     #[test]
     fn reads_the_cabin_pages_commands() {
         let ask: Command =
@@ -1171,12 +1208,12 @@ mod tests {
         );
         let queue: Command = serde_json::from_str(r#"{"action":"queue","video":"aQ6TGi2m88A","next":true}"#).unwrap();
         assert_eq!(queue, Command::Queue { video: "aQ6TGi2m88A".into(), next: true });
-        assert!(queue.for_page());
-        assert!(!Command::Queue { video: "not a video".into(), next: false }.for_page());
+        assert!(queue.may_go_to_page());
+        assert!(!Command::Queue { video: "not a video".into(), next: false }.may_go_to_page());
         assert!(serde_json::from_str::<Command>(r#"{"action":"explode"}"#).is_err());
     }
 
-    /// Only ids, params and tokens of YouTube's shapes reach the page's requests.
+    // 只有形狀正確的識別碼、params 與 token 才會送往頁面。
     #[test]
     fn passes_the_page_only_what_is_sound() {
         let watch = |video: &str, playlist: &str, params: &str| Command::Play {
@@ -1187,34 +1224,34 @@ mod tests {
                 index: Some(3),
             }),
         };
-        assert!(watch("aQ6TGi2m88A", "OLAK5uy_lztoHXVL7K8hxR11HHrPoTToI82sTq8bs", "wAEB8gECKAE%3D").for_page());
-        assert!(!watch("aQ6TGi2m88A/../x", "OLAK5uy", "wAEB").for_page());
-        assert!(!watch("aQ6TGi2m88A", "PL\"x", "wAEB").for_page());
-        assert!(!watch("aQ6TGi2m88A", "PL1", "a b").for_page());
-        assert!(!Command::Play { watch: Some(Watch::default()) }.for_page());
-        assert!(Command::Play { watch: None }.for_page());
-        assert!(Command::Language { code: "tr".into() }.for_page());
-        assert!(Command::Language { code: "pt-PT".into() }.for_page());
-        assert!(!Command::Language { code: "tr&x=1".into() }.for_page());
-        assert!(!Command::SignIn.for_page() && !Command::SignOut.for_page() && !Command::Start.for_page());
-        // Placing the picture is the host's own.
-        assert!(!Command::Show { x: 0.0, y: 0.0, width: 10, height: 10 }.for_page() && !Command::Hide.for_page());
+        assert!(watch("aQ6TGi2m88A", "OLAK5uy_lztoHXVL7K8hxR11HHrPoTToI82sTq8bs", "wAEB8gECKAE%3D").may_go_to_page());
+        assert!(!watch("aQ6TGi2m88A/../x", "OLAK5uy", "wAEB").may_go_to_page());
+        assert!(!watch("aQ6TGi2m88A", "PL\"x", "wAEB").may_go_to_page());
+        assert!(!watch("aQ6TGi2m88A", "PL1", "a b").may_go_to_page());
+        assert!(!Command::Play { watch: Some(Watch::default()) }.may_go_to_page());
+        assert!(Command::Play { watch: None }.may_go_to_page());
+        assert!(Command::Language { code: "tr".into() }.may_go_to_page());
+        assert!(Command::Language { code: "pt-PT".into() }.may_go_to_page());
+        assert!(!Command::Language { code: "tr&x=1".into() }.may_go_to_page());
+        assert!(!Command::SignIn.may_go_to_page() && !Command::SignOut.may_go_to_page() && !Command::Start.may_go_to_page());
+
+        assert!(!Command::Show { x: 0.0, y: 0.0, width: 10, height: 10 }.may_go_to_page() && !Command::Hide.may_go_to_page());
 
         let browse = |id: &str, params: Option<&str>| {
-            Question::Browse { page: Browse { id: id.into(), params: params.map(Into::into) } }.is_sound()
+            Question::Browse { page: Browse { id: id.into(), params: params.map(Into::into) } }.shape_ok()
         };
         assert!(browse("FEmusic_moods_and_genres_category", Some("ggMPOg1uX1JOQWZFeDByc2Jm")));
         assert!(browse("VLPL8BVGIGDrLq5BhO7l_vKl581Q-qoKEGbd", None));
         assert!(!browse("../me", None));
         assert!(!browse("FEmusic_home", Some("x y")));
-        assert!(Question::Search { query: "tarkan".into(), filter: None, more: None }.is_sound());
-        assert!(!Question::Search { query: String::new(), filter: None, more: None }.is_sound());
-        assert!(!Question::Search { query: "x".repeat(201), filter: None, more: None }.is_sound());
-        assert!(!Question::Lyrics { video: "short".into() }.is_sound());
-        assert!(!Question::Collection { id: "MPREb_jaQYKnBAjG4".into(), more: Some("<script>".into()) }.is_sound());
+        assert!(Question::Search { query: "tarkan".into(), filter: None, more: None }.shape_ok());
+        assert!(!Question::Search { query: String::new(), filter: None, more: None }.shape_ok());
+        assert!(!Question::Search { query: "x".repeat(201), filter: None, more: None }.shape_ok());
+        assert!(!Question::Lyrics { video: "short".into() }.shape_ok());
+        assert!(!Question::Collection { id: "MPREb_jaQYKnBAjG4".into(), more: Some("<script>".into()) }.shape_ok());
     }
 
-    /// Commands go to the page as the app wrote them.
+    // 指令送往頁面時，寫法與介面送來時一致。
     #[test]
     fn writes_the_page_its_commands_as_the_app_sent_them() {
         let ask =
@@ -1233,8 +1270,7 @@ mod tests {
         );
     }
 
-    /// Only YouTube's own image hosts, colours of one shape and sound ids pass from the page's answers; anything
-    /// else it says is dropped.
+    // 頁面答覆只保留要顯示的欄位，其餘丟棄。
     #[test]
     fn reads_only_whats_shown_of_the_pages_answers() {
         let message = r##"{"answer":5,"home":{"background":"https://lh3.googleusercontent.com/bg=w1280","chips":[{"label":"Relax","params":"ggMPOg1u"},{"label":"x","params":"a b"}],
@@ -1245,7 +1281,7 @@ mod tests {
               {"kind":"mood","title":"Chill","image":"https://evil.example/x.png","color":"#ff00aa",
                "browse":{"id":"FEmusic_moods_and_genres_category","params":"ggMPOg1u"}},
               {"kind":"album","title":"X","color":"red","browse":{"id":"../x"}}]}],"more":"4qmFsgK"}}"##;
-        let Some(Message::Answer(answer)) = read_message(message) else { panic!("an answer") };
+        let Some(PageNote::AnswerNote(answer)) = decode_page_note(message) else { panic!("an answer") };
         let home = answer.home.as_ref().unwrap();
         assert_eq!(home.chips[0].params.as_deref(), Some("ggMPOg1u"));
         assert_eq!(home.chips[1].params, None);
@@ -1258,44 +1294,46 @@ mod tests {
         assert_eq!(items[2].browse, None);
         assert_eq!(home.more.as_deref(), Some("4qmFsgK"));
         assert_eq!(home.background.as_deref(), Some("https://lh3.googleusercontent.com/bg=w1280"));
-        let Some(Message::Answer(elsewhere)) =
-            read_message(r#"{"answer":7,"home":{"background":"https://evil.example/bg.png","sections":[]}}"#)
+        let Some(PageNote::AnswerNote(elsewhere)) =
+            decode_page_note(r#"{"answer":7,"home":{"background":"https://evil.example/bg.png","sections":[]}}"#)
         else {
             panic!("an answer")
         };
         assert_eq!(elsewhere.home.unwrap().background, None);
-        // Nothing but the fields above goes on to the cabin page.
+
         assert!(!answer_message(&answer).contains("extra"));
-        // An answer that doesn't read is failed.
-        let Some(Message::Answer(failed)) = read_message(r#"{"answer":6,"home":{"sections":"no"}}"#) else {
+
+        let Some(PageNote::AnswerNote(failed)) = decode_page_note(r#"{"answer":6,"home":{"sections":"no"}}"#) else {
             panic!("an answer")
         };
         assert!(failed.failed && failed.answer == 6);
     }
 
+    // 播放狀態可以正確讀入。
     #[test]
     fn reads_what_plays() {
         let message = r#"{"playback":{"track":{"video":"aQ6TGi2m88A","title":"Çok Güzel Gülüyorsun","artists":"BLOK3 & Poizi",
             "image":"https://i.ytimg.com/vi/x/hq.jpg","duration":241,"kind":"song","like":"like","hasVideo":false},
             "playing":true,"loading":false,"position":12.5,"duration":241,"shuffle":false,"repeat":"off","volume":0.5,
             "video":false,"queue":[{"kind":"song","title":"Next","video":"A7ShtPRP2Mc"}],"index":0,"from":"Mix","ad":false}}"#;
-        let Some(Message::Playback(Some(playback))) = read_message(message) else { panic!("a playback") };
+        let Some(PageNote::PlaybackNote(Some(playback))) = decode_page_note(message) else { panic!("a playback") };
         assert_eq!(playback.track.like, Rating::Like);
         assert_eq!(playback.queue.len(), 1);
-        assert_eq!(read_message(r#"{"playback":null}"#), Some(Message::Playback(None)));
-        // A song whose id isn't one: nothing read.
+        assert_eq!(decode_page_note(r#"{"playback":null}"#), Some(PageNote::PlaybackNote(None)));
+
         assert_eq!(
-            read_message(
+            decode_page_note(
                 r#"{"playback":{"track":{"video":"x","title":"t","kind":"song"},"playing":true,"repeat":"off"}}"#
             ),
             None
         );
     }
 
+    // 帳戶只讀登入狀態與頭像。
     #[test]
     fn reads_the_account_as_only_signed_in_and_its_picture() {
-        let read = |message: &str| match read_message(message) {
-            Some(Message::State(state)) => state,
+        let read = |message: &str| match decode_page_note(message) {
+            Some(PageNote::StateNote(state)) => state,
             other => panic!("a state, not {other:?}"),
         };
         let state = read(r#"{"signedIn":true,"playing":false,"avatar":"https://yt3.ggpht.com/me=s88","name":"x"}"#);
@@ -1308,9 +1346,10 @@ mod tests {
         );
     }
 
+    // 日誌只記錄時間與步驟種類。
     #[test]
     fn logs_only_times_and_kinds_of_steps() {
-        let Some(Message::Timing(timing)) = read_message(
+        let Some(PageNote::TimingNote(timing)) = decode_page_note(
             r#"{"timing":{"action":"next","queued":120,"sounding":4200,"steps":"player> 10, player 400, <b>x</b>"}}"#,
         ) else {
             panic!("a timing")
@@ -1323,37 +1362,37 @@ mod tests {
         assert_eq!(quick.line(), "[youtube music] play: ready in 50 ms, sound in 600 ms");
     }
 
-    /// The page is told the cab as Apple Music's is.
+    // 告訴頁面的駕駛室狀態寫法正確。
     #[test]
     fn tells_the_page_the_cab() {
         assert_eq!(
-            serde_json::to_string(&Cab::Speakers { speakers: None }).unwrap(),
+            serde_json::to_string(&CabNote::Speakers { speakers: None }).unwrap(),
             r#"{"action":"speakers","speakers":null}"#
         );
         assert_eq!(
-            serde_json::to_string(&Cab::Outside { on: true, distance: 6.25 }).unwrap(),
+            serde_json::to_string(&CabNote::Outside { on: true, distance: 6.25 }).unwrap(),
             r#"{"action":"outside","on":true,"distance":6.25}"#
         );
-        // Not the cabin page's to send.
+
         assert!(serde_json::from_str::<Command>(r#"{"action":"speakers","speakers":null}"#).is_err());
     }
 
+    // 未答覆的問題只保留最近的一批。
     #[test]
     fn holds_questions_until_answered_the_latest_only() {
-        let mut unanswered = Unanswered::default();
+        let mut pending = PendingQuestions::default();
         for id in 0..40 {
-            unanswered.asked(id, format!("q{id}"));
+            pending.remember(id, format!("q{id}"));
         }
-        unanswered.answered(39);
-        let all = unanswered.all();
-        assert_eq!(all.len(), 31);
-        assert_eq!(all[0], "q8");
+        pending.forget(39);
+        let replayed = pending.replay_list();
+        assert_eq!(replayed.len(), 31);
+        assert_eq!(replayed[0], "q8");
     }
 
-    /// What an answer holds, in a line: its sections' styles and sizes, its first titles (YouTube Music's
-    /// catalogue, never an account's).
-    fn summary(answer: &Answer) -> String {
-        let shelves = |page: &Page| {
+    // 把答覆濃縮成一行，方便實機測試時查看。
+    fn answer_summary(answer: &Answer) -> String {
+        let shelf_text = |page: &Page| {
             page.sections
                 .iter()
                 .map(|s| {
@@ -1372,11 +1411,11 @@ mod tests {
                 page.chips.len(),
                 page.more.is_some(),
                 page.background.is_some(),
-                shelves(page)
+                shelf_text(page)
             );
         }
         if let Some(page) = answer.related.as_ref().or(answer.library.as_ref()) {
-            return shelves(page);
+            return shelf_text(page);
         }
         if let Some(found) = &answer.search {
             let top = found.top.as_ref().map_or("-".into(), |t| format!("{:?}:{}", t.kind, t.title));
@@ -1430,32 +1469,29 @@ mod tests {
         "nothing".into()
     }
 
-    /// The real thing: a song YouTube shows its warning before ("this video may contain disturbing images"), as a
-    /// player's (2026-10-27: loading, then paused at 0 s, again and again) plays, its sound running on. Muted. Needs
-    /// the network and WebView2: `cargo test -p westplay-host -- --ignored plays_a_song_youtube_warns_about`, or
-    /// another song by WESTPLAY_YOUTUBE_WARNED.
+    // 實機測試：播放 YouTube 會先顯示警告的歌曲，需要網絡與 WebView2。
     #[test]
     #[ignore = "plays a song from music.youtube.com"]
     fn plays_a_song_youtube_warns_about() {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let video = std::env::var("WESTPLAY_YOUTUBE_WARNED").unwrap_or_else(|_| "kzOXY8Kj_xc".to_owned());
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-music-warned-{}", std::process::id()));
+        let profile_dir = std::env::temp_dir().join(format!("westplay-youtube-music-warned-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
-        let music = YouTubeMusic::start(&stage, 1280, 720, &user_data).unwrap();
-        music.view.set_muted(true).unwrap();
-        // What the page last said of its playing: playing, loading, where, which song.
+        let music_player = YouTubeMusic::start(&stage, 1280, 720, &profile_dir).unwrap();
+        music_player.page_view.set_muted(true).unwrap();
+
         type Said = (bool, bool, f64, String);
         let mut last: Option<Said> = None;
         let mut ready = false;
-        // Whether `until` came within `seconds`.
+
         let mut pump = |seconds: f64, until: &dyn Fn(&Said, bool) -> bool| -> bool {
             let from = std::time::Instant::now();
             while from.elapsed().as_secs_f64() < seconds {
                 crate::pump_messages();
                 std::thread::sleep(std::time::Duration::from_millis(20));
-                for report in music.take_reports() {
+                for report in music_player.take_reports() {
                     match report {
                         Report::Playback(Some(p)) => {
                             let now = (p.playing, p.loading, p.position, p.track.video.clone());
@@ -1464,7 +1500,7 @@ mod tests {
                             }
                             last = Some(now);
                         }
-                        // The page ready: it says what it is (signed in, playing) once it is.
+
                         Report::State(_) => ready = true,
                         _ => {}
                     }
@@ -1475,18 +1511,18 @@ mod tests {
             }
             false
         };
-        // Loaded (past YouTube's cookie page, where it shows: a page more to load), ready to be asked.
+
         let started = std::time::Instant::now();
         assert!(pump(90.0, &|_, ready| ready), "the page not ready in 90 s");
         println!("ready after {:.1} s", started.elapsed().as_secs_f32());
         let watch = Watch { video: Some(video.clone()), ..Default::default() };
         let asked = std::time::Instant::now();
-        music.command(&Command::Play { watch: Some(watch) }).unwrap();
-        // Playing it, three seconds in.
+        music_player.command(&Command::Play { watch: Some(watch) }).unwrap();
+
         pump(40.0, &|(playing, _, position, track), _| *playing && *position > 3.0 && *track == video);
         println!("after {:.1} s: {last:?}", asked.elapsed().as_secs_f32());
-        let page = music
-            .view
+        let page = music_player
+            .page_view
             .evaluate(
                 r#"(() => {
                   const v = document.querySelector('video')
@@ -1498,35 +1534,34 @@ mod tests {
                 })()"#,
             )
             .unwrap();
-        // Where the page is, and YouTube's word on the song (a warning, a sign-in asked for, or none).
+
         println!("the page: {page}");
-        drop(music);
-        let _ = std::fs::remove_dir_all(&user_data);
+        drop(music_player);
+        let _ = std::fs::remove_dir_all(&profile_dir);
         assert!(
             last.as_ref().is_some_and(|(playing, _, position, track)| *playing && *position > 3.0 && *track == video),
             "not playing 3 s in within 40 s: {last:?}"
         );
     }
 
-    /// A music video's picture as Now Playing shows it (the page scaled into a small rectangle of the screen):
-    /// where the page lays its video out, measured, and the page photographed (`WESTPLAY_CAPTURE`, a folder).
+    // 實機測試：音樂影片畫面填滿指定矩形。
     #[test]
     #[ignore = "plays a music video from music.youtube.com"]
     fn a_music_videos_picture_fills_its_rectangle() {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-music-picture-{}", std::process::id()));
+        let profile_dir = std::env::temp_dir().join(format!("westplay-youtube-music-picture-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
-        let music = YouTubeMusic::start(&stage, 1280, 720, &user_data).unwrap();
-        music.view.set_muted(true).unwrap();
+        let music_player = YouTubeMusic::start(&stage, 1280, 720, &profile_dir).unwrap();
+        music_player.page_view.set_muted(true).unwrap();
         let mut playing_video = false;
         let mut pump = |seconds: f64| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs_f64(seconds);
             while std::time::Instant::now() < until {
                 crate::pump_messages();
                 std::thread::sleep(std::time::Duration::from_millis(20));
-                for report in music.take_reports() {
+                for report in music_player.take_reports() {
                     if let Report::Playback(Some(p)) = report {
                         playing_video |= p.playing && p.track.has_video;
                     }
@@ -1535,15 +1570,15 @@ mod tests {
         };
         pump(8.0);
         let watch = Watch { video: Some("dQw4w9WgXcQ".into()), ..Default::default() };
-        music.command(&Command::Play { watch: Some(watch) }).unwrap();
+        music_player.command(&Command::Play { watch: Some(watch) }).unwrap();
         pump(8.0);
-        music.command(&Command::Video { on: true }).unwrap();
+        music_player.command(&Command::Video { on: true }).unwrap();
         pump(6.0);
-        // As Now Playing asks: a rectangle of the screen, the page scaled into it.
-        music.command(&Command::Show { x: 300.0, y: 160.0, width: 460, height: 259 }).unwrap();
+
+        music_player.command(&Command::Show { x: 300.0, y: 160.0, width: 460, height: 259 }).unwrap();
         pump(3.0);
-        let measured = music
-            .view
+        let measured = music_player
+            .page_view
             .evaluate(
                 r#"(() => {
                   const box = (e) => e && (({ x, y, width, height }) => ({ x, y, width, height }))(e.getBoundingClientRect())
@@ -1569,27 +1604,25 @@ mod tests {
         println!("playing a video: {playing_video}\n{measured}");
         if let Some(folder) = std::env::var_os("WESTPLAY_CAPTURE") {
             let path = std::path::PathBuf::from(folder).join("youtube-music-video.png");
-            music.view.capture_png(&path).unwrap();
+            music_player.page_view.capture_png(&path).unwrap();
             println!("photographed: {}", path.display());
         }
-        drop(music);
-        let _ = std::fs::remove_dir_all(&user_data);
+        drop(music_player);
+        let _ = std::fs::remove_dir_all(&profile_dir);
     }
 
-    /// YouTube Music in the hidden WebView, signed out (a fresh profile, deleted after): every question answered,
-    /// then a play, next, previous, pause, play on, seek, repeat, shuffle and a jump, each said once where it ends
-    /// up (never paused on the way to the next song).
+    // 實機測試：隱藏播放器回答問題並完成一連串播放操作。
     #[test]
     #[ignore = "plays from music.youtube.com"]
     fn answers_and_plays_in_the_hidden_web_player() {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        let user_data = std::env::temp_dir().join(format!("westplay-youtube-music-{}", std::process::id()));
+        let profile_dir = std::env::temp_dir().join(format!("westplay-youtube-music-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
-        let music = YouTubeMusic::start(&stage, 1280, 720, &user_data).unwrap();
-        // Never heard: whatever the page does with its own volume, the WebView makes no sound.
-        music.view.set_muted(true).unwrap();
+        let music_player = YouTubeMusic::start(&stage, 1280, 720, &profile_dir).unwrap();
+
+        music_player.page_view.set_muted(true).unwrap();
         let started = std::time::Instant::now();
         let mut answers: BTreeMap<u32, Box<Answer>> = BTreeMap::new();
         let mut said: Vec<(f64, Playback)> = Vec::new();
@@ -1604,7 +1637,7 @@ mod tests {
             while std::time::Instant::now() < until {
                 crate::pump_messages();
                 std::thread::sleep(std::time::Duration::from_millis(20));
-                for report in music.take_reports() {
+                for report in music_player.take_reports() {
                     let at = started.elapsed().as_secs_f64();
                     match report {
                         Report::State(state) => {
@@ -1662,7 +1695,7 @@ mod tests {
             let id = next_id;
             next_id += 1;
             let shown = format!("{question:?}");
-            music.command(&Command::Ask { id, question }).unwrap();
+            music_player.command(&Command::Ask { id, question }).unwrap();
             for _ in 0..100 {
                 pump(0.1, answers, said, timings, ready);
                 if answers.contains_key(&id) {
@@ -1670,7 +1703,7 @@ mod tests {
                 }
             }
             let answer = answers.remove(&id).unwrap_or_else(|| panic!("no answer to {shown}"));
-            println!("{shown}\n    => {}", summary(&answer));
+            println!("{shown}\n    => {}", answer_summary(&answer));
             answer
         };
         let home = ask(Question::Home { chip: None, more: None }, &mut answers, &mut said, &mut timings, &mut ready);
@@ -1750,20 +1783,17 @@ mod tests {
         ask(Question::Related { video: video.clone() }, &mut answers, &mut said, &mut timings, &mut ready);
         ask(Question::Library { shelf: Shelf::Playlists }, &mut answers, &mut said, &mut timings, &mut ready);
 
-        // Playing: the playlist found (a long queue) from its third song, else the album's first, else the song
-        // found; at 2 % (and never heard: the WebView is muted).
-        music.command(&Command::Volume { percent: 2.0 }).unwrap();
+        music_player.command(&Command::Volume { percent: 2.0 }).unwrap();
         let watch = long
             .or_else(|| album.and_then(|a| a.collection).and_then(|c| c.tracks.first().and_then(|t| t.play.clone())))
             .or(song.play.clone())
             .expect("something to play");
-        // A command (made from what was said so far), then what's said for `seconds`; where its reports start.
-        // What was said so far, by when.
+
         type Said = [(f64, Playback)];
         let mut act = |name: &str, command: &dyn Fn(&Said) -> Command, seconds: f64| {
             println!("{name}");
             let from = said.len();
-            music.command(&command(&said)).unwrap();
+            music_player.command(&command(&said)).unwrap();
             pump(seconds, &mut answers, &mut said, &mut timings, &mut ready);
             from
         };
@@ -1782,10 +1812,9 @@ mod tests {
         let jumped = act("jump two on", &two_on, 10.0);
         let queued = act("play next", &|_| Command::Queue { video: video.clone(), next: true }, 2.0);
         act("pause", &|_| Command::Pause, 1.0);
-        music.close(&stage);
-        let _ = std::fs::remove_dir_all(&user_data);
+        music_player.close(&stage);
+        let _ = std::fs::remove_dir_all(&profile_dir);
 
-        // Each change of song is said playing all the way (loading till its sound comes), never paused between.
         for (name, from) in [("play", played), ("next", nexted), ("previous", previous), ("jump", jumped)] {
             let paused = said[from..].iter().take_while(|(_, p)| p.loading || !p.playing).any(|(_, p)| !p.playing);
             let reports: Vec<_> = said[from..].iter().map(|(_, p)| (p.playing, p.loading)).take(6).collect();
@@ -1793,8 +1822,7 @@ mod tests {
         }
         assert!(timings.iter().any(|t| t.action == "play" && t.sounding.is_some()), "never sounded: {timings:?}");
         assert!(said.iter().all(|(_, p)| !p.ad), "an ad played");
-        // Each repeat as asked where it ends up, before the next is asked (the presses went round, off, all, one, off:
-        // owner 2026-11-16).
+
         for (asked, from, to) in [
             (Repeat::All, repeated_all, repeated_one),
             (Repeat::One, repeated_one, repeated_off),
@@ -1803,13 +1831,90 @@ mod tests {
             let ended = said[..to].last().map(|(_, p)| p.repeat);
             assert_eq!(ended, Some(asked), "repeat asked {asked:?}: {:?}", &said[from..to]);
         }
-        // Play next: the song right after the one playing.
+
         let after = said[queued..]
             .last()
             .map(|(_, p)| p.queue.get((p.index + 1 - p.start) as usize).and_then(|i| i.video.clone()));
         assert_eq!(after, Some(Some(video.clone())), "play next didn't queue it");
-        // The cab's volume (2 %) held through every song (YouTube Music puts back its own as each loads).
+
         let volumes: Vec<_> = said[played..].iter().filter_map(|(_, p)| p.volume).collect();
         assert!(volumes.iter().all(|v| (v - 0.02).abs() < 0.005), "the volume didn't hold: {volumes:?}");
+    }
+
+    #[test]
+    fn identifier_and_params_boundaries() {
+        assert!(!identifier_shape_ok(""));
+        assert!(identifier_shape_ok(&"a".repeat(128)));
+        assert!(!identifier_shape_ok(&"a".repeat(129)));
+        assert!(!identifier_shape_ok("a/b"));
+        assert!(identifier_shape_ok("VLPL-abc_123"));
+        assert!(!params_shape_ok(""));
+        assert!(!params_shape_ok(&"a".repeat(513)));
+        assert!(colour_shape_ok("#00aF9c"));
+        assert!(!colour_shape_ok("#00aF9"));
+        assert!(!colour_shape_ok("00aF9c"));
+        assert_eq!(keep_continuation(Some("4qmFsgK".into())), Some("4qmFsgK".into()));
+        assert_eq!(keep_continuation(Some(String::new())), None);
+        assert_eq!(keep_continuation(None), None);
+        assert!(!continuation_shape_ok(&Some(String::new())));
+        assert!(continuation_shape_ok(&None));
+    }
+
+    #[test]
+    fn step_text_is_cleaned_and_capped() {
+        assert_eq!(clean_step_text("player> 10, <b>"), "player> 10, b>");
+        assert_eq!(clean_step_text(&"a".repeat(3000)).chars().count(), 2400);
+    }
+
+    #[test]
+    fn timing_line_covers_slow_and_silent_plays() {
+        let silent = Timing { action: "next", queued: 10, sounding: None, steps: "player 1".into() };
+        assert_eq!(
+            silent.line(),
+            "[youtube music] next: ready in 10 ms, no sound in 20 s (steps: player 1)"
+        );
+        let slow = Timing { action: "play", queued: 10, sounding: Some(3001), steps: String::new() };
+        assert_eq!(slow.line(), "[youtube music] play: ready in 10 ms, sound in 3001 ms");
+    }
+
+    #[test]
+    fn page_notes_default_unknown_timing_action_to_play() {
+        assert_eq!(decode_page_note(r#"{"ready":true}"#), Some(PageNote::Loaded));
+        let Some(PageNote::TimingNote(timing)) =
+            decode_page_note(r#"{"timing":{"action":"mystery","queued":5}}"#)
+        else {
+            panic!("a timing")
+        };
+        assert_eq!(timing.action, "play");
+        assert_eq!(timing.sounding, None);
+        assert_eq!(decode_page_note(r#"{"timing":{"action":"next"}}"#), None);
+        assert_eq!(decode_page_note("not json"), None);
+    }
+
+    #[test]
+    fn pending_questions_keep_only_the_latest() {
+        let mut pending = PendingQuestions::default();
+        for id in 0..32 {
+            pending.remember(id, format!("q{id}"));
+        }
+        assert_eq!(pending.replay_list().len(), 32);
+        pending.remember(32, "q32".into());
+        let replayed = pending.replay_list();
+        assert_eq!(replayed.len(), 32);
+        assert_eq!(replayed[0], "q1");
+        pending.forget(32);
+        assert_eq!(pending.replay_list().len(), 31);
+    }
+
+    #[test]
+    fn camera_distance_is_rounded_to_quarter_metres() {
+        assert_eq!(camera_note(true, 6.13), (true, 6.25));
+        assert_eq!(camera_note(false, 6.13), (false, 0.0));
+    }
+
+    #[test]
+    fn failed_answers_carry_only_the_id() {
+        let answer = failed_answer(42);
+        assert!(answer.failed && answer.answer == 42 && answer.home.is_none());
     }
 }

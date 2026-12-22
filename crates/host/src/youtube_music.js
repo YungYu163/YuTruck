@@ -1,55 +1,53 @@
-// WestPlay, in YouTube Music's web player (youtube_music.rs): YouTube Music's own page, run hidden under the cab.
-// The YouTube Music app the player sees is WestPlay's own; this answers its questions and plays as it asks,
-// through the page's own player:
+// YestPlay 的 YouTube Music 後端橋（注入 music.youtube.com 頁面，與 youtube_music.rs 配合）。
 //
-// - Questions (Home, Explore, a page, a search, an album's, playlist's or artist's page, the Library, a song's
-//   words and what goes with it) are asked of YouTube Music's API as its own site asks them, from this page
-//   (its identity, and its sign-in when there is one).
-// - Playing is the page's own: a play is its own move to the song (as a click on it is), and the controls are
-//   its player bar's own (next, previous, shuffle, repeat), so its queue, radio and autoplay are YouTube
-//   Music's as ever. What plays is said as the page has it.
-// - Signing in is Google's own page, in a window on the desktop; the page then loads again, signed in.
+// 駕駛室看到的音樂介面是 YestPlay 自己的；真正播歌的是這個被藏在中控底下的原站頁面。
+// 本腳本在頁面內代辦三件事：
+//   1. 查資料：首頁、探索、搜尋、專輯／播放清單／歌手頁、資料庫、歌詞與相關推薦，
+//      全部用原站自己的 Innertube API 在本頁發問（帶本頁身分與登入狀態）。
+//   2. 播歌：播放等同在原站點一首歌（走它的佇列、電台與自動播放），
+//      下一首／上一首／隨機／循環按的是播放列自己的按鈕；播甚麼就如實回報甚麼。
+//   3. 登入：由桌面視窗開 Google 自己的登入頁，登入後本頁重新載入。
 //
-// Nothing of the account leaves the page: its session cookie only signs its requests (as YouTube Music's own
-// site signs them), to YouTube. Of the account, only whether it's signed in and its picture (for the account's
-// button), never its name.
+// 帳戶資料不離開本頁：工作階段 cookie 只用來簽署送往 YouTube 的請求（與原站做法相同）；
+// 回報給主機的只有「是否已登入」與頭像圖片，永不回報帳戶名稱。
 ;(() => {
+  // 只在 YouTube Music 的最上層頁面工作，子框架一概不碰。
   if (location.hostname !== 'music.youtube.com' || window.top !== window) return
-  const post = (message) => window.chrome?.webview?.postMessage(message)
-  const stringify = JSON.stringify
-  const parse = JSON.parse
 
-  // --- No ads -------------------------------------------------------------------------------------------------
-  //
-  // YouTube Music's player data says where ads go; taken out wherever it comes from (as uBlock Origin does),
-  // the player plays none.
-  const AD_KEYS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams']
-  const strip = (data) => {
+  // ---- 與主機的橋、以及被改寫前先保存的原生函數 -------------------------------------------
+  const sendHost = (message) => window.chrome?.webview?.postMessage(message)
+  const encodeJson = JSON.stringify
+  const decodeJson = JSON.parse
+  const nativeResponseJson = Response.prototype.json
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+  // ---- 廣告欄位清除 -----------------------------------------------------------------------
+  // 播放器資料裏標明廣告位置的欄位，在任何入口（JSON.parse、Response.json、
+  // 初始播放器回應）進來時先摘掉，播放器便無廣告可播。範圍只限這四個欄位，不擴大。
+  const AD_FIELDS = ['adPlacements', 'adSlots', 'playerAds', 'adBreakHeartbeatParams']
+  function purgeAdFields(data) {
     if (data && typeof data === 'object') {
-      for (const key of AD_KEYS) delete data[key]
-      if (data.playerResponse) strip(data.playerResponse)
+      for (const field of AD_FIELDS) delete data[field]
+      if (data.playerResponse) purgeAdFields(data.playerResponse)
     }
     return data
   }
   JSON.parse = function (...args) {
-    return strip(parse.apply(this, args))
+    return purgeAdFields(decodeJson.apply(this, args))
   }
-  const json = Response.prototype.json
   Response.prototype.json = async function () {
-    return strip(await json.call(this))
+    return purgeAdFields(await nativeResponseJson.call(this))
   }
-  let initial
+  let heldPlayerResponse
   Object.defineProperty(window, 'ytInitialPlayerResponse', {
     configurable: true,
-    get: () => initial,
-    set: (value) => (initial = strip(value)),
+    get: () => heldPlayerResponse,
+    set: (value) => (heldPlayerResponse = purgeAdFields(value)),
   })
 
-  // --- Past YouTube's warning -------------------------------------------------------------------------------------
-  //
-  // A song YouTube shows a warning before ("this video may contain disturbing images: I understand and want to
-  // continue") stood still at 0 s behind it, nobody there to press continue (a player's, 2026-10-27; YouTube's
-  // own was fixed so, youtube.js). The player's request for a song says continue, as that button's does.
+  // ---- 略過內容警告 -----------------------------------------------------------------------
+  // 某些歌曲原站會先彈「內容可能令人不安，是否繼續」的警告；頁面藏在中控下無人可按，
+  // 歌曲便停在開頭。播放請求裏直接表明已確認，與按下繼續按鈕送出的內容相同。
   JSON.stringify = function (value, ...rest) {
     try {
       if (typeof value?.videoId === 'string' && value.context?.client && value.playbackContext) {
@@ -57,16 +55,14 @@
         value.racyCheckOk = true
       }
     } catch {}
-    return stringify.call(this, value, ...rest)
+    return encodeJson.call(this, value, ...rest)
   }
 
-  // --- Only the picture ------------------------------------------------------------------------------------------
-  //
-  // The page is hidden under the cab, shown only where Now Playing shows a music video's picture (the host places
-  // it there): everything but the video invisible, the video over the whole page, all of it shown (bars where its
-  // shape isn't the page's).
-  const style = document.createElement('style')
-  style.textContent = `
+  // ---- 畫面只留影片 -----------------------------------------------------------------------
+  // 本頁平時藏在中控底下，只在「正在播放」需要顯示 MV 畫面時由主機把它放到對應位置：
+  // 因此全頁隱藏、只留影片本身鋪滿整個頁面，比例不合時留黑邊、畫面完整不裁切。
+  const veilStyle = document.createElement('style')
+  veilStyle.textContent = `
     html, body { background: #000 !important; overflow: hidden !important; }
     body * { visibility: hidden !important; }
     #movie_player, #movie_player .html5-video-container, #movie_player video { visibility: visible !important; }
@@ -81,129 +77,138 @@
       rotate: none !important; filter: none !important; perspective: none !important; contain: none !important;
       will-change: auto !important; container-type: normal !important; }
   `
-  const addStyle = () => {
-    const parent = document.head || document.documentElement
-    if (parent) parent.appendChild(style)
-    else requestAnimationFrame(addStyle)
+  function mountVeil() {
+    const host = document.head || document.documentElement
+    if (host) host.appendChild(veilStyle)
+    else requestAnimationFrame(mountVeil)
   }
-  addStyle()
+  mountVeil()
 
-  // --- How long playing takes, step by step: for the host's log, the kinds of steps and their times only
-  // (YouTube's requests by kind, the player's and the media element's own events), never addresses or contents.
-  const steps = { since: null, list: [], media: [] }
-  const step = (what) => {
-    if (steps.since !== null && steps.list.length < 60) {
-      steps.list.push(`${what} ${Math.round(performance.now() - steps.since)}`)
+  // ---- 播放耗時診斷 -----------------------------------------------------------------------
+  // 記錄一次切歌各階段花了多久，交主機寫入日誌：只記請求種類與播放器／媒體事件的時刻，
+  // 不記任何網址或內容。
+  const diag = { startedAt: null, marks: [], detachFns: [] }
+  function markDiag(what) {
+    if (diag.startedAt !== null && diag.marks.length < 60) {
+      diag.marks.push(`${what} ${Math.round(performance.now() - diag.startedAt)}`)
     }
   }
-  const REQUESTS = [
+  const TRACKED_REQUESTS = [
     [/\/youtubei\/v1\/player/, 'player'],
     [/\/youtubei\/v1\/next/, 'next'],
     [/\/videoplayback/, 'media'],
   ]
-  const kindOf = (url) => REQUESTS.find(([pattern]) => pattern.test(String(url)))?.[1] ?? null
-  const pageFetch = window.fetch.bind(window)
+  const requestKind = (url) => TRACKED_REQUESTS.find(([pattern]) => pattern.test(String(url)))?.[1] ?? null
+  const nativeFetch = window.fetch.bind(window)
   window.fetch = function (input, init) {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input?.url ?? '')
-    const kind = steps.since === null ? null : kindOf(url)
-    const asked = pageFetch(input, init)
+    const kind = diag.startedAt === null ? null : requestKind(url)
+    const pending = nativeFetch(input, init)
     if (kind) {
-      step(`${kind}>`)
-      asked.then(
-        (response) => step(response.ok ? kind : `${kind}!${response.status}`),
-        (error) => step(`${kind}!${error?.name ?? 'error'}`),
+      markDiag(`${kind}>`)
+      pending.then(
+        (response) => markDiag(response.ok ? kind : `${kind}!${response.status}`),
+        (error) => markDiag(`${kind}!${error?.name ?? 'error'}`),
       )
     }
-    return asked
+    return pending
   }
-  const pageOpen = XMLHttpRequest.prototype.open
+  const nativeXhrOpen = XMLHttpRequest.prototype.open
   XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-    const kind = steps.since === null ? null : kindOf(url)
+    const kind = diag.startedAt === null ? null : requestKind(url)
     if (kind) {
-      step(`${kind}>`)
+      markDiag(`${kind}>`)
       this.addEventListener(
         'loadend',
-        () => step(this.status >= 200 && this.status < 400 ? kind : `${kind}!${this.status}`),
+        () => markDiag(this.status >= 200 && this.status < 400 ? kind : `${kind}!${this.status}`),
         {
           once: true,
         },
       )
     }
-    return pageOpen.call(this, method, url, ...rest)
+    return nativeXhrOpen.call(this, method, url, ...rest)
   }
-  const MEDIA_EVENTS = ['loadstart', 'loadedmetadata', 'canplay', 'playing', 'waiting', 'stalled']
-  const startSteps = () => {
-    steps.since = performance.now()
-    steps.list = []
-    const element = media()
+  const MEDIA_MARKS = ['loadstart', 'loadedmetadata', 'canplay', 'playing', 'waiting', 'stalled']
+  function beginDiag() {
+    diag.startedAt = performance.now()
+    diag.marks = []
+    const element = mediaElement()
     if (element) {
-      for (const name of MEDIA_EVENTS) {
-        const heard = () => step(name)
+      for (const name of MEDIA_MARKS) {
+        const heard = () => markDiag(name)
         element.addEventListener(name, heard)
-        steps.media.push(() => element.removeEventListener(name, heard))
+        diag.detachFns.push(() => element.removeEventListener(name, heard))
       }
     }
   }
-  const stopSteps = () => {
-    const said = steps.list.join(', ')
-    steps.since = null
-    steps.media.splice(0).forEach((remove) => remove())
-    return said
+  function endDiag() {
+    const summary = diag.marks.join(', ')
+    diag.startedAt = null
+    diag.detachFns.splice(0).forEach((detach) => detach())
+    return summary
   }
 
-  // --- The page's own parts -----------------------------------------------------------------------------------
-
-  const app = () => document.querySelector('ytmusic-app')
-  // YouTube's player (play, pause, seek, the time, the volume).
-  const player = () => {
+  // ---- 原站頁面的零件定位 -----------------------------------------------------------------
+  function appRoot() {
+    return document.querySelector('ytmusic-app')
+  }
+  // YouTube 播放器本體（播放／暫停／跳轉／時間／音量）；未就緒時回傳 null。
+  function moviePlayer() {
     const element = document.getElementById('movie_player')
     return typeof element?.getPlayerState === 'function' ? element : null
   }
-  // The player bar, and its own buttons (shuffle, repeat): pressed as the player presses them. The bar builds its
-  // buttons in its own time (a command can come before they're there): waited for, 3 s at most.
-  const bar = () => document.querySelector('ytmusic-player-bar')
-  const press = async (name) => {
+  function playerBar() {
+    return document.querySelector('ytmusic-player-bar')
+  }
+  // 播放列自己的按鈕（隨機、循環）要等它建好才按得到：指令可能比按鈕早到，最多等 3 秒。
+  async function tapBarButton(name) {
     for (let waited = 0; waited < 3000; waited += 50) {
-      const button = bar()?.querySelector(`.${name}`)
+      const button = playerBar()?.querySelector(`.${name}`)
       if (button) {
         button.click()
         return true
       }
-      await new Promise((resolve) => setTimeout(resolve, 50))
+      await sleep(50)
     }
     return false
   }
-  // The page's store: its queue (songs, the one playing, repeat, shuffle), likes, the player's state.
-  const store = () => document.querySelector('ytmusic-player-queue')?.queue?.store?.store ?? null
-  const state = () => {
+  // 原站的狀態倉庫：佇列（歌曲、正在播哪首、循環、隨機）、按讚、播放器狀態都在裏面。
+  function queueStore() {
+    return document.querySelector('ytmusic-player-queue')?.queue?.store?.store ?? null
+  }
+  function storeSnapshot() {
     try {
-      return store()?.getState?.() ?? null
+      return queueStore()?.getState?.() ?? null
     } catch {
       return null
     }
   }
-  const media = () => document.querySelector('video.html5-main-video') ?? document.querySelector('video')
-  // The player page's Song/Video switch: its `playback-mode` (`ATV_PREFERRED`, the song; `OMV_PREFERRED`, its
-  // music video) and whether the song playing has a video (`selected-item-has-video`).
-  const toggle = () => document.querySelector('ytmusic-av-toggle')
+  function mediaElement() {
+    return document.querySelector('video.html5-main-video') ?? document.querySelector('video')
+  }
+  // 播放頁的「歌曲／影片」切換：playback-mode 表示目前選哪邊（ATV_PREFERRED 為歌曲、
+  // OMV_PREFERRED 為 MV），selected-item-has-video 表示這首歌有沒有影片。
+  function avToggle() {
+    return document.querySelector('ytmusic-av-toggle')
+  }
 
-  const ready = new Promise((resolve) => {
-    const look = () => {
-      if (window.ytcfg?.get?.('INNERTUBE_CONTEXT') && app() && player() && store()) resolve()
-      else setTimeout(look, 200)
+  // 頁面可用了沒有：設定、應用、播放器、倉庫四樣齊全才算就緒，之前每 200 毫秒看一次。
+  const pageReady = new Promise((resolve) => {
+    const probe = () => {
+      if (window.ytcfg?.get?.('INNERTUBE_CONTEXT') && appRoot() && moviePlayer() && queueStore()) resolve()
+      else setTimeout(probe, 200)
     }
-    look()
+    probe()
   })
 
-  // --- Asking YouTube Music, as its own site asks ----------------------------------------------------------
-
-  let language = null
-  const signedIn = () => !!window.ytcfg?.get?.('LOGGED_IN')
-  // Signed in, YouTube Music's own site signs its requests with a hash of its session cookie (SAPISIDHASH); so
-  // do these. The cookie never leaves this page but in that hash, to YouTube, as its own site sends it.
-  const ORIGIN = 'https://music.youtube.com'
-  const authorization = async () => {
-    if (!signedIn()) return {}
+  // ---- 向 YouTube Music 發問（與原站自己的問法相同） --------------------------------------
+  let preferredLanguage = null
+  const hasSession = () => !!window.ytcfg?.get?.('LOGGED_IN')
+  // 已登入時，原站以工作階段 cookie 的雜湊（SAPISIDHASH）簽署請求，這裏照做；
+  // cookie 本身不離開本頁，送往 YouTube 的只有雜湊，與原站相同。
+  const MUSIC_ORIGIN = 'https://music.youtube.com'
+  async function authHeaders() {
+    if (!hasSession()) return {}
     const cookie = document.cookie
       .split('; ')
       .find((c) => c.startsWith('SAPISID=') || c.startsWith('__Secure-3PAPISID='))
@@ -211,17 +216,17 @@
     const now = Math.floor(Date.now() / 1000)
     const digest = await crypto.subtle.digest(
       'SHA-1',
-      new TextEncoder().encode(`${now} ${cookie.split('=')[1]} ${ORIGIN}`),
+      new TextEncoder().encode(`${now} ${cookie.split('=')[1]} ${MUSIC_ORIGIN}`),
     )
     const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
-    return { Authorization: `SAPISIDHASH ${now}_${hash}`, 'X-Goog-AuthUser': '0', 'X-Origin': ORIGIN }
+    return { Authorization: `SAPISIDHASH ${now}_${hash}`, 'X-Goog-AuthUser': '0', 'X-Origin': MUSIC_ORIGIN }
   }
-  const innertube = async (endpoint, body) => {
-    await ready
+  async function callInnertube(endpoint, body) {
+    await pageReady
     const context = structuredClone(window.ytcfg.get('INNERTUBE_CONTEXT'))
-    if (language) context.client.hl = language
+    if (preferredLanguage) context.client.hl = preferredLanguage
     const visitor = window.ytcfg.get('VISITOR_DATA')
-    const response = await pageFetch(`/youtubei/v1/${endpoint}?prettyPrint=false`, {
+    const response = await nativeFetch(`/youtubei/v1/${endpoint}?prettyPrint=false`, {
       method: 'POST',
       credentials: 'same-origin',
       headers: {
@@ -229,37 +234,42 @@
         'X-Youtube-Client-Name': String(window.ytcfg.get('INNERTUBE_CONTEXT_CLIENT_NAME') ?? 67),
         'X-Youtube-Client-Version': context.client.clientVersion,
         ...(visitor ? { 'X-Goog-Visitor-Id': visitor } : {}),
-        ...(await authorization()),
+        ...(await authHeaders()),
       },
-      body: stringify({ context, ...body }),
+      body: encodeJson({ context, ...body }),
     })
     if (!response.ok) throw new Error(`${endpoint}: ${response.status}`)
-    return json.call(response)
+    return nativeResponseJson.call(response)
   }
 
-  // --- What the app shows, from YouTube Music's answers -----------------------------------------------------
-
-  // A text as YouTube sends it: plain, or in runs.
-  const text = (t) => (typeof t === 'string' ? t : (t?.simpleText ?? t?.runs?.map((run) => run.text).join('') ?? ''))
-  // A picture at about `size` pixels: Google's image hosts size it by its address (`=w60-h60-…`, `=s192`), a
-  // video's thumbnail is the widest there is.
-  const picture = (thumbnails, size = 544) => {
-    const list = (thumbnails ?? []).filter((each) => each?.url)
-    if (!list.length) return null
-    let url = list.reduce((a, b) => ((b.width ?? 0) > (a.width ?? 0) ? b : a)).url
+  // ---- 把 YouTube Music 的回應翻成駕駛室介面的形狀 ----------------------------------------
+  // 文字欄位有兩種寫法：純字串，或一段段 runs 拼起來。
+  function readText(t) {
+    return typeof t === 'string' ? t : (t?.simpleText ?? t?.runs?.map((run) => run.text).join('') ?? '')
+  }
+  // 取一張約 size 像素的圖：Google 圖床的網址自帶尺寸參數（=w60-h60-…、=s192），改寫即可；
+  // 影片縮圖則取最闊的一張。
+  function pickArtwork(thumbnails, size = 544) {
+    const usable = (thumbnails ?? []).filter((each) => each?.url)
+    if (!usable.length) return null
+    let url = usable.reduce((a, b) => ((b.width ?? 0) > (a.width ?? 0) ? b : a)).url
     if (url.startsWith('//')) url = `https:${url}`
     if (/googleusercontent\.com|ggpht\.com/.test(url)) {
       url = url.replace(/=w\d+-h\d+/, `=w${size}-h${size}`).replace(/=s\d+(?=[-?]|$)/, `=s${size}`)
     }
     return url
   }
-  const thumbnailsOf = (renderer) =>
-    renderer?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ??
-    renderer?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails ??
-    renderer?.thumbnail?.thumbnails ??
-    renderer?.thumbnail?.croppedSquareThumbnailRenderer?.thumbnail?.thumbnails ??
-    null
-  const PAGES = {
+  function artworkSources(renderer) {
+    return (
+      renderer?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails ??
+      renderer?.thumbnailRenderer?.musicThumbnailRenderer?.thumbnail?.thumbnails ??
+      renderer?.thumbnail?.thumbnails ??
+      renderer?.thumbnail?.croppedSquareThumbnailRenderer?.thumbnail?.thumbnails ??
+      null
+    )
+  }
+  // 原站的頁面種類／影片種類，對應到介面用的短名。
+  const PAGE_KINDS = {
     MUSIC_PAGE_TYPE_ALBUM: 'album',
     MUSIC_PAGE_TYPE_AUDIOBOOK: 'album',
     MUSIC_PAGE_TYPE_PLAYLIST: 'playlist',
@@ -268,23 +278,24 @@
     MUSIC_PAGE_TYPE_USER_CHANNEL: 'channel',
     MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE: 'podcast',
   }
-  const VIDEOS = {
+  const VIDEO_KINDS = {
     MUSIC_VIDEO_TYPE_ATV: 'song',
     MUSIC_VIDEO_TYPE_OMV: 'video',
     MUSIC_VIDEO_TYPE_UGC: 'video',
     MUSIC_VIDEO_TYPE_OFFICIAL_SOURCE_MUSIC: 'video',
     MUSIC_VIDEO_TYPE_PODCAST_EPISODE: 'episode',
   }
-  const pageTypeOf = (browse) =>
-    browse?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType ?? null
-  const videoTypeOf = (watch) =>
-    watch?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType ?? null
-  const browseOf = (endpoint) => {
-    const browse = endpoint?.browseEndpoint
-    return browse?.browseId ? { id: browse.browseId, ...(browse.params ? { params: browse.params } : {}) } : null
+  const pageKindOf = (browseEndpoint) =>
+    browseEndpoint?.browseEndpointContextSupportedConfigs?.browseEndpointContextMusicConfig?.pageType ?? null
+  const videoKindOf = (watchEndpoint) =>
+    watchEndpoint?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType ?? null
+  // 一個「去某頁」的目標。
+  function browseTarget(endpoint) {
+    const target = endpoint?.browseEndpoint
+    return target?.browseId ? { id: target.browseId, ...(target.params ? { params: target.params } : {}) } : null
   }
-  // Playing it: a song (from a list, at its place), or a list (shuffled, a radio: YouTube's own params).
-  const watchOf = (endpoint) => {
+  // 一個「播它」的目標：一首歌（在清單中的位置），或整個清單（隨機／電台用原站自己的參數）。
+  function watchTarget(endpoint) {
     const watch = endpoint?.watchEndpoint
     if (watch?.videoId || watch?.playlistId) {
       return {
@@ -297,229 +308,245 @@
     const list = endpoint?.watchPlaylistEndpoint
     return list?.playlistId ? { playlist: list.playlistId, ...(list.params ? { params: list.params } : {}) } : null
   }
-  const overlayPlay = (renderer) =>
-    (renderer?.overlay ?? renderer?.thumbnailOverlay)?.musicItemThumbnailOverlayRenderer?.content
-      ?.musicPlayButtonRenderer?.playNavigationEndpoint ?? null
-  // The first of a text's runs that goes to a page of this kind (a song's artist, its album).
-  const runTo = (texts, kinds) => {
+  // 縮圖上播放按鈕指向的目標。
+  function overlayWatch(renderer) {
+    return (
+      (renderer?.overlay ?? renderer?.thumbnailOverlay)?.musicItemThumbnailOverlayRenderer?.content
+        ?.musicPlayButtonRenderer?.playNavigationEndpoint ?? null
+    )
+  }
+  // 一段文字裏第一個連去指定種類頁面的片段（例如歌曲的歌手、所屬專輯）。
+  function linkedPage(texts, kinds) {
     for (const t of texts) {
       for (const run of t?.runs ?? []) {
-        if (kinds.includes(PAGES[pageTypeOf(run.navigationEndpoint?.browseEndpoint)]))
-          return browseOf(run.navigationEndpoint)
+        if (kinds.includes(PAGE_KINDS[pageKindOf(run.navigationEndpoint?.browseEndpoint)]))
+          return browseTarget(run.navigationEndpoint)
       }
     }
     return null
   }
-  const explicitIn = (badges) =>
+  const hasExplicitBadge = (badges) =>
     (badges ?? []).some((badge) => badge?.musicInlineBadgeRenderer?.icon?.iconType === 'MUSIC_EXPLICIT_BADGE')
-  // An ARGB colour as YouTube writes it (a number), as `#rrggbb`.
-  const colorOf = (argb) => {
+  // 原站以數字寫的 ARGB 顏色，轉成 #rrggbb。
+  function argbToCss(argb) {
     const value = Number(argb)
     return Number.isFinite(value) && value > 0 ? `#${(value & 0xffffff).toString(16).padStart(6, '0')}` : null
   }
 
-  // A card (an album's, a playlist's, an artist's, a video's), side by side with others.
-  const fromCard = (r) => {
-    const browse = browseOf(r.navigationEndpoint)
-    const play = watchOf(overlayPlay(r)) ?? watchOf(r.navigationEndpoint)
+  // 卡片（專輯／播放清單／歌手／影片），與其他卡片並排顯示的那種。
+  function convertCard(r) {
+    const target = browseTarget(r.navigationEndpoint)
+    const play = watchTarget(overlayWatch(r)) ?? watchTarget(r.navigationEndpoint)
     const watch = r.navigationEndpoint?.watchEndpoint
     const kind =
-      PAGES[pageTypeOf(r.navigationEndpoint?.browseEndpoint)] ?? VIDEOS[videoTypeOf(watch)] ?? (watch ? 'video' : null)
+      PAGE_KINDS[pageKindOf(r.navigationEndpoint?.browseEndpoint)] ??
+      VIDEO_KINDS[videoKindOf(watch)] ??
+      (watch ? 'video' : null)
     if (!kind) return null
     return {
       kind,
-      title: text(r.title),
-      subtitle: text(r.subtitle),
-      image: picture(thumbnailsOf(r)),
-      ...(browse ? { browse } : {}),
-      ...(play ? { play } : {}),
+      title: readText(r.title),
+      subtitle: readText(r.subtitle),
+      image: pickArtwork(artworkSources(r)),
+      ...(target && { browse: target }),
+      ...(play && { play }),
       ...(watch?.videoId ? { video: watch.videoId } : {}),
       ...(kind === 'song' || kind === 'video'
-        ? { artist: runTo([r.subtitle], ['artist', 'channel']) ?? undefined }
+        ? { artist: linkedPage([r.subtitle], ['artist', 'channel']) ?? undefined }
         : {}),
-      explicit: explicitIn(r.subtitleBadges),
+      explicit: hasExplicitBadge(r.subtitleBadges),
     }
   }
-  // A row (a song's, or anything a search or a list finds): its columns of text, its length, its play.
-  const fromRow = (r) => {
+  // 一行（歌曲，或搜尋／清單找得到的任何東西）：幾欄文字、長度、播放目標。
+  function convertRow(r) {
     const columns = (r.flexColumns ?? []).map((c) => c.musicResponsiveListItemFlexColumnRenderer?.text)
     const titleRun = columns[0]?.runs?.[0]
     const play =
-      watchOf(overlayPlay(r)) ?? watchOf(titleRun?.navigationEndpoint) ?? watchOf(r.navigationEndpoint) ?? null
+      watchTarget(overlayWatch(r)) ?? watchTarget(titleRun?.navigationEndpoint) ?? watchTarget(r.navigationEndpoint) ?? null
     const watchEndpoint =
-      overlayPlay(r)?.watchEndpoint ??
-      titleRun?.navigationEndpoint?.watchEndpoint ??
-      r.navigationEndpoint?.watchEndpoint
-    const browse = browseOf(r.navigationEndpoint)
+      overlayWatch(r)?.watchEndpoint ?? titleRun?.navigationEndpoint?.watchEndpoint ?? r.navigationEndpoint?.watchEndpoint
+    const target = browseTarget(r.navigationEndpoint)
     const video = r.playlistItemData?.videoId ?? watchEndpoint?.videoId ?? null
     const kind =
-      (video ? (VIDEOS[videoTypeOf(watchEndpoint)] ?? 'song') : null) ??
-      PAGES[pageTypeOf(r.navigationEndpoint?.browseEndpoint)] ??
+      (video ? (VIDEO_KINDS[videoKindOf(watchEndpoint)] ?? 'song') : null) ??
+      PAGE_KINDS[pageKindOf(r.navigationEndpoint?.browseEndpoint)] ??
       null
     if (!kind) return null
     return {
       kind,
-      title: text(columns[0]),
-      subtitle: columns.slice(1).map(text).filter(Boolean).join(' • '),
-      image: picture(thumbnailsOf(r), 226),
-      ...(browse ? { browse } : {}),
-      ...(play ? { play } : {}),
-      ...(video ? { video } : {}),
-      ...(video ? { artist: runTo(columns.slice(1), ['artist', 'channel']) ?? undefined } : {}),
-      ...(video ? { album: runTo(columns.slice(1), ['album']) ?? undefined } : {}),
-      duration: text(r.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text),
-      explicit: explicitIn(r.badges),
-      rank: text(r.index) || text(r.customIndexColumn?.musicCustomIndexColumnRenderer?.text),
+      title: readText(columns[0]),
+      subtitle: columns.slice(1).map(readText).filter(Boolean).join(' • '),
+      image: pickArtwork(artworkSources(r), 226),
+      ...(target && { browse: target }),
+      ...(play && { play }),
+      ...(video && { video }),
+      ...(video ? { artist: linkedPage(columns.slice(1), ['artist', 'channel']) ?? undefined } : {}),
+      ...(video ? { album: linkedPage(columns.slice(1), ['album']) ?? undefined } : {}),
+      duration: readText(r.fixedColumns?.[0]?.musicResponsiveListItemFixedColumnRenderer?.text),
+      explicit: hasExplicitBadge(r.badges),
+      rank: readText(r.index) || readText(r.customIndexColumn?.musicCustomIndexColumnRenderer?.text),
     }
   }
-  // A mood's or genre's button (or Explore's own: New releases, Charts, Moods & genres).
-  const fromButton = (r) => {
-    const browse = browseOf(r.clickCommand)
-    return browse
+  // 心情／曲風按鈕（或探索頁自己的：新發行、排行榜、心情與曲風）。
+  function convertButton(r) {
+    const target = browseTarget(r.clickCommand)
+    return target
       ? {
           kind: 'mood',
-          title: text(r.buttonText),
+          title: readText(r.buttonText),
           subtitle: '',
-          browse,
-          color: colorOf(r.solid?.leftStripeColor) ?? undefined,
+          browse: target,
+          color: argbToCss(r.solid?.leftStripeColor) ?? undefined,
         }
       : null
   }
-  // A podcast's episode, as Home lists them.
-  const fromEpisode = (r) => {
-    const play = watchOf(r.onTap) ?? watchOf(overlayPlay(r))
+  // 首頁列出的 Podcast 單集。
+  function convertEpisode(r) {
+    const play = watchTarget(r.onTap) ?? watchTarget(overlayWatch(r))
     return play
       ? {
           kind: 'episode',
-          title: text(r.title),
-          subtitle: text(r.subtitle),
-          image: picture(thumbnailsOf(r)),
+          title: readText(r.title),
+          subtitle: readText(r.subtitle),
+          image: pickArtwork(artworkSources(r)),
           play,
           ...(play.video ? { video: play.video } : {}),
         }
       : null
   }
-  const item = (content) => {
+  // 依 renderer 種類分派到對應的轉換；讀不懂的一項直接略過，不拖垮整頁。
+  const ITEM_CONVERTERS = {
+    musicTwoRowItemRenderer: convertCard,
+    musicResponsiveListItemRenderer: convertRow,
+    musicNavigationButtonRenderer: convertButton,
+    musicMultiRowListItemRenderer: convertEpisode,
+  }
+  function convertItem(content) {
     try {
-      if (content?.musicTwoRowItemRenderer) return fromCard(content.musicTwoRowItemRenderer)
-      if (content?.musicResponsiveListItemRenderer) return fromRow(content.musicResponsiveListItemRenderer)
-      if (content?.musicNavigationButtonRenderer) return fromButton(content.musicNavigationButtonRenderer)
-      if (content?.musicMultiRowListItemRenderer) return fromEpisode(content.musicMultiRowListItemRenderer)
+      for (const [field, convert] of Object.entries(ITEM_CONVERTERS)) {
+        if (content?.[field]) return convert(content[field])
+      }
     } catch {
-      // One that doesn't read is left out.
+      // 讀不懂的一項略過。
     }
     return null
   }
-  const items = (contents) => (contents ?? []).map(item).filter((each) => each?.title)
+  const convertItems = (contents) => (contents ?? []).map(convertItem).filter((each) => each?.title)
 
-  // A page's shelves, as YouTube Music lays them out.
-  const sections = (contents) => {
+  // 一頁的各個區塊，照原站的排法。
+  function convertSections(contents) {
     const found = []
     for (const content of contents ?? []) {
       const carousel = content.musicCarouselShelfRenderer ?? content.musicImmersiveCarouselShelfRenderer
+      const shelf = content.musicShelfRenderer ?? content.musicPlaylistShelfRenderer
+      const grid = content.gridRenderer
+      const about = content.musicDescriptionShelfRenderer
       if (carousel) {
         const header =
           carousel.header?.musicCarouselShelfBasicHeaderRenderer ??
           carousel.header?.musicImmersiveCarouselShelfBasicHeaderRenderer
-        const list = items(carousel.contents)
+        const list = convertItems(carousel.contents)
         if (!list.length) continue
         const rows = carousel.contents?.[0]?.musicResponsiveListItemRenderer
         const buttons = carousel.contents?.[0]?.musicNavigationButtonRenderer
-        const more = browseOf(header?.moreContentButton?.buttonRenderer?.navigationEndpoint)
+        const more = browseTarget(header?.moreContentButton?.buttonRenderer?.navigationEndpoint)
         found.push({
-          title: text(header?.title),
-          strapline: text(header?.strapline),
+          title: readText(header?.title),
+          strapline: readText(header?.strapline),
           style: buttons ? 'moodRows' : rows ? 'columns' : 'shelf',
           items: list,
-          ...(more ? { more } : {}),
+          ...(more && { more }),
         })
-        continue
-      }
-      const shelf = content.musicShelfRenderer ?? content.musicPlaylistShelfRenderer
-      if (shelf) {
-        const list = items(shelf.contents)
+      } else if (shelf) {
+        const list = convertItems(shelf.contents)
         if (!list.length) continue
-        const more = browseOf(shelf.bottomEndpoint)
-        found.push({ title: text(shelf.title), style: 'songs', items: list, ...(more ? { more } : {}) })
-        continue
-      }
-      const grid = content.gridRenderer
-      if (grid) {
-        const list = items(grid.items)
+        const more = browseTarget(shelf.bottomEndpoint)
+        found.push({ title: readText(shelf.title), style: 'songs', items: list, ...(more && { more }) })
+      } else if (grid) {
+        const list = convertItems(grid.items)
         if (!list.length) continue
         const buttons = grid.items?.[0]?.musicNavigationButtonRenderer
         found.push({
-          title: text(grid.header?.gridHeaderRenderer?.title),
+          title: readText(grid.header?.gridHeaderRenderer?.title),
           style: buttons ? 'moods' : 'shelf',
           items: list,
         })
-        continue
+      } else if (about) {
+        const words = readText(about.description)
+        if (words) found.push({ title: readText(about.header), style: 'about', items: [], text: words })
+      } else if (content.itemSectionRenderer) {
+        found.push(...convertSections(content.itemSectionRenderer.contents))
       }
-      const about = content.musicDescriptionShelfRenderer
-      if (about) {
-        const words = text(about.description)
-        if (words) found.push({ title: text(about.header), style: 'about', items: [], text: words })
-        continue
-      }
-      if (content.itemSectionRenderer) found.push(...sections(content.itemSectionRenderer.contents))
     }
     return found
   }
-  const chipsOf = (header) =>
-    (header?.chipCloudRenderer?.chips ?? [])
+  function convertChips(header) {
+    return (header?.chipCloudRenderer?.chips ?? [])
       .map((chip) => chip.chipCloudChipRenderer)
       .filter(Boolean)
       .map((chip) => {
         const params =
           chip.navigationEndpoint?.browseEndpoint?.params ?? chip.navigationEndpoint?.searchEndpoint?.params
-        return { label: text(chip.text), ...(params ? { params } : {}), selected: Boolean(chip.isSelected) }
+        return { label: readText(chip.text), ...(params ? { params } : {}), selected: Boolean(chip.isSelected) }
       })
       .filter((chip) => chip.label)
-  // The token for more of a list, wherever YouTube puts it.
-  const moreOf = (list) =>
+  }
+  // 「載入更多」的續傳憑證，原站放在哪裏就從哪裏取。
+  const continuationOf = (list) =>
     list?.continuations?.[0]?.nextContinuationData?.continuation ??
     list?.contents?.at?.(-1)?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token ??
     null
 
-  // A page as YouTube Music answers it (one column, or a header and a column beside it), as shelves.
-  const pageOf = (found) => {
+  // 一頁的回應（單欄，或頁首加旁邊一欄），整理成區塊。
+  function assemblePage(found) {
     const single =
       found?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer
     const double = found?.contents?.twoColumnBrowseResultsRenderer
     const list = single ?? double?.secondaryContents?.sectionListRenderer ?? found?.contents?.sectionListRenderer
     const header = found?.header?.musicHeaderRenderer ?? found?.header?.musicImmersiveHeaderRenderer
-    // The picture YouTube Music shows behind its page's top (Home's, as its mood is).
-    const background = picture(found?.background?.musicThumbnailRenderer?.thumbnail?.thumbnails, 1280)
+    // 頁面頂部背後的圖（首頁隨心情而變的那張）。
+    const background = pickArtwork(found?.background?.musicThumbnailRenderer?.thumbnail?.thumbnails, 1280)
     return {
-      title: text(header?.title),
-      ...(background ? { background } : {}),
-      chips: chipsOf(list?.header),
-      sections: sections(list?.contents),
-      ...(moreOf(list) ? { more: moreOf(list) } : {}),
+      title: readText(header?.title),
+      ...(background && { background }),
+      chips: convertChips(list?.header),
+      sections: convertSections(list?.contents),
+      ...(continuationOf(list) ? { more: continuationOf(list) } : {}),
     }
   }
-  // More of a page: its next shelves.
-  const morePage = (found) => {
+  // 一頁的下一批區塊。
+  function assembleMorePage(found) {
     const list = found?.continuationContents?.sectionListContinuation
-    return { chips: [], sections: sections(list?.contents), ...(moreOf(list) ? { more: moreOf(list) } : {}) }
+    return { chips: [], sections: convertSections(list?.contents), ...(continuationOf(list) ? { more: continuationOf(list) } : {}) }
   }
 
-  const home = async ({ chip, more }) => {
-    if (more) return morePage(await innertube('browse', { continuation: more }))
-    return pageOf(await innertube('browse', { browseId: 'FEmusic_home', ...(chip ? { params: chip } : {}) }))
+  // ---- 各種查詢 ---------------------------------------------------------------------------
+  async function queryHome({ chip, more }) {
+    if (more) return assembleMorePage(await callInnertube('browse', { continuation: more }))
+    return assemblePage(await callInnertube('browse', { browseId: 'FEmusic_home', ...(chip ? { params: chip } : {}) }))
   }
-  const explore = async () => pageOf(await innertube('browse', { browseId: 'FEmusic_explore' }))
-  const browse = async ({ page }) =>
-    pageOf(await innertube('browse', { browseId: page.id, ...(page.params ? { params: page.params } : {}) }))
+  async function queryExplore() {
+    return assemblePage(await callInnertube('browse', { browseId: 'FEmusic_explore' }))
+  }
+  async function queryBrowse({ page }) {
+    return assemblePage(
+      await callInnertube('browse', { browseId: page.id, ...(page.params ? { params: page.params } : {}) }),
+    )
+  }
 
-  // A search: its best match (a card, with its songs), then everything else, one row each; or one kind only.
-  const search = async ({ query, filter, more }) => {
+  // 搜尋：最佳結果（一張卡，連同它的歌曲），其餘逐行列出；或只看某一種。
+  async function querySearch({ query, filter, more }) {
     if (more) {
-      const found = await innertube('search', { continuation: more })
+      const found = await callInnertube('search', { continuation: more })
       const list = found?.continuationContents?.musicShelfContinuation
-      return { topSongs: [], chips: [], items: items(list?.contents), ...(moreOf(list) ? { more: moreOf(list) } : {}) }
+      return {
+        topSongs: [],
+        chips: [],
+        items: convertItems(list?.contents),
+        ...(continuationOf(list) ? { more: continuationOf(list) } : {}),
+      }
     }
-    const found = await innertube('search', { query, ...(filter ? { params: filter } : {}) })
+    const found = await callInnertube('search', { query, ...(filter ? { params: filter } : {}) })
     const list = found?.contents?.tabbedSearchResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer
     let top = null
     let topSongs = []
@@ -527,56 +554,56 @@
     let token = null
     for (const content of list?.contents ?? []) {
       const card = content.musicCardShelfRenderer
+      const shelf = content.musicShelfRenderer
       if (card) {
-        const browse = browseOf(card.title?.runs?.[0]?.navigationEndpoint) ?? browseOf(card.onTap)
+        const target = browseTarget(card.title?.runs?.[0]?.navigationEndpoint) ?? browseTarget(card.onTap)
         const play =
-          watchOf(card.onTap) ?? watchOf(card.title?.runs?.[0]?.navigationEndpoint) ?? watchOf(overlayPlay(card))
+          watchTarget(card.onTap) ??
+          watchTarget(card.title?.runs?.[0]?.navigationEndpoint) ??
+          watchTarget(overlayWatch(card))
         const watch = card.onTap?.watchEndpoint ?? card.title?.runs?.[0]?.navigationEndpoint?.watchEndpoint
         const kind =
-          PAGES[pageTypeOf((card.title?.runs?.[0]?.navigationEndpoint ?? card.onTap)?.browseEndpoint)] ??
-          (watch ? (VIDEOS[videoTypeOf(watch)] ?? 'song') : null)
+          PAGE_KINDS[pageKindOf((card.title?.runs?.[0]?.navigationEndpoint ?? card.onTap)?.browseEndpoint)] ??
+          (watch ? (VIDEO_KINDS[videoKindOf(watch)] ?? 'song') : null)
         if (kind) {
           top = {
             kind,
-            title: text(card.title),
-            subtitle: text(card.subtitle),
-            image: picture(thumbnailsOf(card)),
-            ...(browse ? { browse } : {}),
-            ...(play ? { play } : {}),
+            title: readText(card.title),
+            subtitle: readText(card.subtitle),
+            image: pickArtwork(artworkSources(card)),
+            ...(target && { browse: target }),
+            ...(play && { play }),
             ...(watch?.videoId ? { video: watch.videoId } : {}),
           }
         }
-        topSongs = items(card.contents)
-        continue
+        topSongs = convertItems(card.contents)
+      } else if (shelf) {
+        rows.push(...convertItems(shelf.contents))
+        token = continuationOf(shelf) ?? token
+      } else if (content.itemSectionRenderer) {
+        rows.push(...convertItems(content.itemSectionRenderer.contents))
       }
-      const shelf = content.musicShelfRenderer
-      if (shelf) {
-        rows.push(...items(shelf.contents))
-        token = moreOf(shelf) ?? token
-        continue
-      }
-      if (content.itemSectionRenderer) rows.push(...items(content.itemSectionRenderer.contents))
     }
     return {
-      ...(top ? { top } : {}),
+      ...(top && { top }),
       topSongs,
-      chips: chipsOf(list?.header),
+      chips: convertChips(list?.header),
       items: rows,
-      ...(token ? { more: token } : {}),
+      ...(token && { more: token }),
     }
   }
 
-  const suggest = async ({ query }) => {
+  async function querySuggest({ query }) {
     if (!query.trim()) return { texts: [], items: [] }
-    const found = await innertube('music/get_search_suggestions', { input: query })
+    const found = await callInnertube('music/get_search_suggestions', { input: query })
     const texts = []
     const rows = []
     for (const part of found?.contents ?? []) {
       for (const content of part.searchSuggestionsSectionRenderer?.contents ?? []) {
-        const words = text(content.searchSuggestionRenderer?.suggestion)
+        const words = readText(content.searchSuggestionRenderer?.suggestion)
         if (words) texts.push(words)
         else {
-          const row = item(content)
+          const row = convertItem(content)
           if (row?.title) rows.push(row)
         }
       }
@@ -584,11 +611,11 @@
     return { texts, items: rows }
   }
 
-  // An album's or playlist's page: its header (what it is, its lines, its cover, its words, playing,
-  // shuffling, its radio, whether it's in the Library), its songs, and more of them.
-  const collection = async ({ id, more }) => {
+  // 專輯／播放清單頁：頁首（是甚麼、幾行說明、封面、介紹、播放／隨機／電台、
+  // 是否已在資料庫）、歌曲清單，以及其餘區塊。
+  async function queryCollection({ id, more }) {
     if (more) {
-      const found = await innertube('browse', { continuation: more })
+      const found = await callInnertube('browse', { continuation: more })
       const list =
         found?.onResponseReceivedActions?.[0]?.appendContinuationItemsAction?.continuationItems ??
         found?.continuationContents?.musicPlaylistShelfContinuation?.contents ??
@@ -597,9 +624,9 @@
         list.at(-1)?.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token ??
         found?.continuationContents?.musicPlaylistShelfContinuation?.continuations?.[0]?.nextContinuationData
           ?.continuation
-      return { kind: 'playlist', title: '', tracks: items(list), sections: [], ...(token ? { more: token } : {}) }
+      return { kind: 'playlist', title: '', tracks: convertItems(list), sections: [], ...(token && { more: token }) }
     }
-    const found = await innertube('browse', { browseId: id })
+    const found = await callInnertube('browse', { browseId: id })
     const double = found?.contents?.twoColumnBrowseResultsRenderer
     const head =
       double?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents?.[0]?.musicResponsiveHeaderRenderer ??
@@ -613,60 +640,60 @@
     let radio = null
     let saved = null
     for (const button of head?.buttons ?? []) {
-      if (button.musicPlayButtonRenderer) play = watchOf(button.musicPlayButtonRenderer.playNavigationEndpoint)
+      if (button.musicPlayButtonRenderer) play = watchTarget(button.musicPlayButtonRenderer.playNavigationEndpoint)
       if (button.toggleButtonRenderer) saved = Boolean(button.toggleButtonRenderer.isToggled)
       for (const entry of button.menuRenderer?.items ?? []) {
         const menu = entry.menuNavigationItemRenderer
         const icon = menu?.icon?.iconType
-        if (icon === 'MUSIC_SHUFFLE') shuffle = watchOf(menu.navigationEndpoint)
-        if (icon === 'MIX') radio = watchOf(menu.navigationEndpoint)
+        if (icon === 'MUSIC_SHUFFLE') shuffle = watchTarget(menu.navigationEndpoint)
+        if (icon === 'MIX') radio = watchTarget(menu.navigationEndpoint)
       }
     }
     const kind = id.startsWith('MPRE') ? 'album' : 'playlist'
-    const by = runTo([head?.straplineTextOne], ['artist', 'channel', 'album'])
+    const by = linkedPage([head?.straplineTextOne], ['artist', 'channel', 'album'])
     return {
       kind,
-      title: text(head?.title),
-      subtitle: text(head?.subtitle),
-      second: text(head?.secondSubtitle),
-      by: text(head?.straplineTextOne),
-      ...(by ? { byPage: by } : {}),
-      image: picture(thumbnailsOf(head) ?? head?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails),
-      description: text(head?.description?.musicDescriptionShelfRenderer?.description),
-      ...(play ? { play } : {}),
-      ...(shuffle ? { shuffle } : {}),
-      ...(radio ? { radio } : {}),
+      title: readText(head?.title),
+      subtitle: readText(head?.subtitle),
+      second: readText(head?.secondSubtitle),
+      by: readText(head?.straplineTextOne),
+      ...(by && { byPage: by }),
+      image: pickArtwork(artworkSources(head) ?? head?.thumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails),
+      description: readText(head?.description?.musicDescriptionShelfRenderer?.description),
+      ...(play && { play }),
+      ...(shuffle && { shuffle }),
+      ...(radio && { radio }),
       ...(play?.playlist ? { playlist: play.playlist } : {}),
-      ...(signedIn() && saved !== null ? { saved } : {}),
-      tracks: items(shelf?.contents),
-      sections: sections(secondary.filter((c) => !c.musicShelfRenderer && !c.musicPlaylistShelfRenderer)),
-      ...(moreOf(shelf) ? { more: moreOf(shelf) } : {}),
+      ...(hasSession() && saved !== null ? { saved } : {}),
+      tracks: convertItems(shelf?.contents),
+      sections: convertSections(secondary.filter((c) => !c.musicShelfRenderer && !c.musicPlaylistShelfRenderer)),
+      ...(continuationOf(shelf) ? { more: continuationOf(shelf) } : {}),
     }
   }
 
-  const artist = async ({ id }) => {
-    const found = await innertube('browse', { browseId: id })
+  async function queryArtist({ id }) {
+    const found = await callInnertube('browse', { browseId: id })
     const head = found?.header?.musicImmersiveHeaderRenderer ?? found?.header?.musicVisualHeaderRenderer
     const list =
       found?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer
-    const shuffle = watchOf(head?.playButton?.buttonRenderer?.navigationEndpoint)
-    const radio = watchOf(head?.startRadioButton?.buttonRenderer?.navigationEndpoint)
+    const shuffle = watchTarget(head?.playButton?.buttonRenderer?.navigationEndpoint)
+    const radio = watchTarget(head?.startRadioButton?.buttonRenderer?.navigationEndpoint)
     return {
-      name: text(head?.title),
-      description: text(head?.description),
-      image: picture(
-        thumbnailsOf(head) ?? head?.foregroundThumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails,
+      name: readText(head?.title),
+      description: readText(head?.description),
+      image: pickArtwork(
+        artworkSources(head) ?? head?.foregroundThumbnail?.musicThumbnailRenderer?.thumbnail?.thumbnails,
         1440,
       ),
-      subscribers: text(head?.subscriptionButton?.subscribeButtonRenderer?.subscriberCountText),
-      ...(shuffle ? { shuffle } : {}),
-      ...(radio ? { radio } : {}),
-      sections: sections(list?.contents),
+      subscribers: readText(head?.subscriptionButton?.subscribeButtonRenderer?.subscriberCountText),
+      ...(shuffle && { shuffle }),
+      ...(radio && { radio }),
+      sections: convertSections(list?.contents),
     }
   }
 
-  // The Library's lists (signed in), each YouTube Music's own page of it.
-  const SHELVES = {
+  // 資料庫的各個清單（需登入），每個都是原站自己的頁面。
+  const LIBRARY_SHELVES = {
     playlists: 'FEmusic_liked_playlists',
     songs: 'FEmusic_liked_videos',
     albums: 'FEmusic_liked_albums',
@@ -674,14 +701,14 @@
     subscriptions: 'FEmusic_library_corpus_artists',
     history: 'FEmusic_history',
   }
-  const library = async ({ shelf }) => {
-    if (!signedIn()) return { chips: [], sections: [] }
-    return pageOf(await innertube('browse', { browseId: SHELVES[shelf] ?? SHELVES.playlists }))
+  async function queryLibrary({ shelf }) {
+    if (!hasSession()) return { chips: [], sections: [] }
+    return assemblePage(await callInnertube('browse', { browseId: LIBRARY_SHELVES[shelf] ?? LIBRARY_SHELVES.playlists }))
   }
 
-  // A song's watch page's tabs (Up next, Lyrics, Comments, Related): the page each of the latter two opens.
-  const tabsOf = async (video) => {
-    const found = await innertube('next', { videoId: video, isAudioOnly: true })
+  // 歌曲播放頁的分頁（接下來、歌詞、留言、相關）：後兩者各自開啟的頁面。
+  async function watchTabs(video) {
+    const found = await callInnertube('next', { videoId: video, isAudioOnly: true })
     const tabs =
       found?.contents?.singleColumnMusicWatchNextResultsRenderer?.tabbedRenderer?.watchNextTabbedResultsRenderer
         ?.tabs ?? []
@@ -692,142 +719,150 @@
         ?.browseEndpoint?.browseId ?? null
     return { lyrics: page('MPLYt'), related: page('MPTRt') }
   }
-  const lyrics = async ({ video }) => {
-    const { lyrics: page } = await tabsOf(video)
+  async function queryLyrics({ video }) {
+    const { lyrics: page } = await watchTabs(video)
     if (!page) return { text: '', source: '' }
-    const found = await innertube('browse', { browseId: page })
+    const found = await callInnertube('browse', { browseId: page })
     const shelf = (found?.contents?.sectionListRenderer?.contents ?? [])
       .map((c) => c.musicDescriptionShelfRenderer)
       .find(Boolean)
-    return { text: text(shelf?.description), source: text(shelf?.footer) }
+    return { text: readText(shelf?.description), source: readText(shelf?.footer) }
   }
-  const related = async ({ video }) => {
-    const { related: page } = await tabsOf(video)
+  async function queryRelated({ video }) {
+    const { related: page } = await watchTabs(video)
     if (!page) return { chips: [], sections: [] }
-    const found = await innertube('browse', { browseId: page })
-    return { chips: [], sections: sections(found?.contents?.sectionListRenderer?.contents) }
+    const found = await callInnertube('browse', { browseId: page })
+    return { chips: [], sections: convertSections(found?.contents?.sectionListRenderer?.contents) }
   }
 
-  const QUESTIONS = { home, explore, browse, search, suggest, collection, artist, library, lyrics, related }
-  // An answer, asked of YouTube Music again once should it fail (a moment's trouble: a dropped connection);
-  // failed only then.
-  const answer = async (id, question) => {
-    const asked = QUESTIONS[question?.ask]
-    if (!asked) {
-      post({ answer: id, failed: true })
+  const QUERY_HANDLERS = {
+    home: queryHome,
+    explore: queryExplore,
+    browse: queryBrowse,
+    search: querySearch,
+    suggest: querySuggest,
+    collection: queryCollection,
+    artist: queryArtist,
+    library: queryLibrary,
+    lyrics: queryLyrics,
+    related: queryRelated,
+  }
+  // 回答一個問題；失敗時隔一會兒再問一次（例如連線一時中斷），兩次都失敗才報失敗。
+  async function handleQuestion(id, question) {
+    const handler = QUERY_HANDLERS[question?.ask]
+    if (!handler) {
+      sendHost({ answer: id, failed: true })
       return
     }
     for (const wait of [0, 600]) {
-      if (wait) await new Promise((resolve) => setTimeout(resolve, wait))
+      if (wait) await sleep(wait)
       try {
-        post({ answer: id, [question.ask]: await asked(question) })
+        sendHost({ answer: id, [question.ask]: await handler(question) })
         return
       } catch {
-        // Once more, or failed.
+        // 再試一次，或報失敗。
       }
     }
-    post({ answer: id, failed: true })
+    sendHost({ answer: id, failed: true })
   }
 
-  // --- Playing --------------------------------------------------------------------------------------------------
-
-  // YouTube's player's states.
-  const UNSTARTED = -1
-  const ENDED = 0
-  const PLAYING = 1
-  const PAUSED = 2
-  const BUFFERING = 3
-  const CUED = 5
-  const videoNow = () => {
+  // ---- 播放狀態 ---------------------------------------------------------------------------
+  // YouTube 播放器的狀態碼。
+  const PS_UNSTARTED = -1
+  const PS_ENDED = 0
+  const PS_PLAYING = 1
+  const PS_PAUSED = 2
+  const PS_BUFFERING = 3
+  const PS_CUED = 5
+  function currentVideoId() {
     try {
-      return player()?.getVideoData?.()?.video_id || null
+      return moviePlayer()?.getVideoData?.()?.video_id || null
     } catch {
       return null
     }
   }
-  const playerState = () => {
+  function playerStateCode() {
     try {
-      return player()?.getPlayerState?.() ?? UNSTARTED
+      return moviePlayer()?.getPlayerState?.() ?? PS_UNSTARTED
     } catch {
-      return UNSTARTED
+      return PS_UNSTARTED
     }
   }
-  // Its sound coming: the media element playing, its time moving.
-  const audible = () => {
-    const element = media()
+  // 聲音真的出來了沒有：媒體元素在播、時間在走、資料夠用。
+  function isAudible() {
+    const element = mediaElement()
     return Boolean(element && !element.paused && element.currentTime > 0.05 && element.readyState >= 3)
   }
 
-  // Whether the player wants it playing: pressed play (or a song, next, previous), not pause. Between songs
-  // (one ended, the next not started), and while a song loads, it's said as playing, waiting for its sound.
-  let wanted = false
-  // The song that has sounded (loading is only a song's wait for its first sound: played on after a pause, or
-  // sought, its sound is back within a moment, and YouTube Music's own player shows no waiting for that).
-  let sounded = null
-  // Since when the player has been between songs (ended, not started, cued) while wanted: a moment of it is the
-  // way to the next song; long, it's stopped (the queue's end).
-  let between = null
-  const BETWEEN_MOST = 4000
-  const isPlaying = () => {
-    const now = playerState()
-    if (now === PLAYING || now === BUFFERING) return true
-    if (now === PAUSED) return false
-    if (!wanted) return false
-    between ??= performance.now()
-    return performance.now() - between < BETWEEN_MOST
+  // 駕駛室想不想它播：按了播放（或點歌、下一首、上一首），而不是暫停。兩首歌之間
+  // （一首播完、下一首未開始）與載入期間，都當作播放中、等聲音出來。
+  let playIntent = false
+  // 已出過聲的那首歌：載入只指等第一聲；暫停後續播或跳轉，聲音轉眼便回來，
+  // 原站播放器也不會為此顯示等待。
+  let soundedVideo = null
+  // 想播但卡在兩首之間（播完／未開始／已備好）是從何時起：短暫是去下一首的路上，
+  // 太久便是停了（佇列到尾）。
+  let betweenSince = null
+  const BETWEEN_LIMIT_MS = 4000
+  function computePlaying() {
+    const code = playerStateCode()
+    if (code === PS_PLAYING || code === PS_BUFFERING) return true
+    if (code === PS_PAUSED) return false
+    if (!playIntent) return false
+    betweenSince ??= performance.now()
+    return performance.now() - betweenSince < BETWEEN_LIMIT_MS
   }
-  const isLoading = () => {
-    const video = videoNow()
-    if (playerState() === PLAYING && audible()) sounded = video
-    return isPlaying() && video !== sounded
+  function computeLoading() {
+    const video = currentVideoId()
+    if (playerStateCode() === PS_PLAYING && isAudible()) soundedVideo = video
+    return computePlaying() && video !== soundedVideo
   }
-  // While it loads, looked at often: said again the moment its sound comes.
-  let loadingWatch = null
-  const watchLoading = () => {
-    if (loadingWatch) return
+  // 載入期間勤看一點：聲音一出來便立刻再回報。
+  let loadingTimer = null
+  function armLoadingWatch() {
+    if (loadingTimer) return
     const since = performance.now()
-    loadingWatch = setInterval(() => {
-      if (isLoading() && performance.now() - since < 30000) return
-      clearInterval(loadingWatch)
-      loadingWatch = null
-      tellPlayback()
+    loadingTimer = setInterval(() => {
+      if (computeLoading() && performance.now() - since < 30000) return
+      clearInterval(loadingTimer)
+      loadingTimer = null
+      reportPlayback()
     }, 120)
   }
 
-  // A change of song under way (a play, a skip, a jump): the player passes through no song, unstarted and
-  // buffering on the way; none of that is said, only where it ends up (the new song, playing or loading).
-  let changing = 0
-  const settle = async (change) => {
-    changing++
+  // 切歌進行中（點歌、跳首、跳到佇列某首）：途中播放器會經過「無歌／未開始／緩衝」，
+  // 這些都不回報，只報最後落點（新歌，播放中或載入中）。
+  let changeDepth = 0
+  async function runChange(change) {
+    changeDepth++
     try {
       await change()
     } finally {
-      changing--
-      tellPlayback()
+      changeDepth--
+      reportPlayback()
     }
   }
-  // Until the song isn't `before` any more and the page's queue has it (what's said of it: its title, its
-  // artists), or 6 s on.
-  const songChanged = (before) =>
-    new Promise((resolve) => {
+  // 等到歌已不是 before、且原站佇列裏有它（回報要用它的歌名、歌手），或等滿 6 秒。
+  function waitSongChange(before) {
+    return new Promise((resolve) => {
       const since = performance.now()
       const look = setInterval(() => {
-        const now = videoNow()
-        const known = now && now !== before && queueItems().some((entry) => panelOf(entry, now))
+        const now = currentVideoId()
+        const known = now && now !== before && queueEntries().some((entry) => panelFor(entry, now))
         if (known || performance.now() - since > 6000) {
           clearInterval(look)
           resolve()
         }
       }, 40)
     })
+  }
 
-  // How long a play took: until the page had the song, and until its sound came; said to the host, which logs
-  // it (times only).
-  const timePlay = (started, queued, action, before) => {
-    const done = (sounding) => post({ timing: { action, queued, sounding, steps: stopSteps() } })
+  // 一次點歌花了多久：到原站拿到歌為止、到聲音出來為止；只報時間，主機寫入日誌。
+  function measurePlay(started, queued, action, before) {
+    const done = (sounding) => sendHost({ timing: { action, queued, sounding, steps: endDiag() } })
     const check = () => {
-      const moved = before === null || videoNow() !== before
-      if (moved && playerState() === PLAYING && audible()) {
+      const moved = before === null || currentVideoId() !== before
+      if (moved && playerStateCode() === PS_PLAYING && isAudible()) {
         clearInterval(looking)
         clearTimeout(giveUp)
         done(Math.round(performance.now() - started))
@@ -841,11 +876,12 @@
     check()
   }
 
-  // The page's own move to a song or a list (as a click on it is): its queue, its radio, its autoplay.
-  const navigate = (endpoint) =>
-    app()?.dispatchEvent(new CustomEvent('yt-navigate', { bubbles: true, composed: true, detail: { endpoint } }))
-  const endpointOf = (watch) =>
-    watch.video
+  // 原站自己跳去一首歌或一個清單（與在原站點它相同）：它的佇列、電台、自動播放都照舊。
+  function navigatePage(endpoint) {
+    appRoot()?.dispatchEvent(new CustomEvent('yt-navigate', { bubbles: true, composed: true, detail: { endpoint } }))
+  }
+  function endpointFor(watch) {
+    return watch.video
       ? {
           watchEndpoint: {
             videoId: watch.video,
@@ -855,139 +891,140 @@
           },
         }
       : { watchPlaylistEndpoint: { playlistId: watch.playlist, ...(watch.params ? { params: watch.params } : {}) } }
+  }
 
-  // A song changed by the page's own hand (a play, a skip, a jump), timed.
-  const change = (action, move) =>
-    settle(async () => {
-      await ready
-      // Back, late in a song, is its start again (YouTube Music's own Back): not a change of song.
-      if (action === 'previous' && (Number(player()?.getCurrentTime?.()) || 0) > 3) {
-        player()?.seekTo(0, true)
+  // 由原站自己手動切歌（點歌、跳首、跳佇列），並計時。
+  function performChange(action, move) {
+    return runChange(async () => {
+      await pageReady
+      // 一首歌播到後段按「上一首」，是回到這首的開頭（原站自己的做法），不算切歌。
+      if (action === 'previous' && (Number(moviePlayer()?.getCurrentTime?.()) || 0) > 3) {
+        moviePlayer()?.seekTo(0, true)
         return
       }
       const started = performance.now()
-      const before = videoNow()
-      wanted = true
-      sounded = null
-      between = null
-      startSteps()
+      const before = currentVideoId()
+      playIntent = true
+      soundedVideo = null
+      betweenSince = null
+      beginDiag()
       move()
-      await songChanged(before)
-      timePlay(started, Math.round(performance.now() - started), action, before)
+      await waitSongChange(before)
+      measurePlay(started, Math.round(performance.now() - started), action, before)
     })
+  }
 
-  const queueItems = () => state()?.queue?.items ?? []
-  // A queue entry's song: the entry's own, or (an entry with a song and its music video) whichever of the two
-  // is `video` (the one playing), else the one the page shows first. With `video` and neither is it, none.
-  const panelOf = (entry, video = null) => {
+  const queueEntries = () => storeSnapshot()?.queue?.items ?? []
+  // 佇列一項的歌：它自己的，或（一項同時有歌曲版與 MV 版時）與 video 相符的那個
+  // （正在播的那個），否則原站先顯示的那個。指定了 video 而兩者都不符，則沒有。
+  function panelFor(entry, video = null) {
     const own = entry?.playlistPanelVideoRenderer
     const wrapper = entry?.playlistPanelVideoWrapperRenderer
-    const both = [
+    const candidates = [
       own ?? wrapper?.primaryRenderer?.playlistPanelVideoRenderer,
       ...(wrapper?.counterpart ?? []).map((each) => each?.counterpartRenderer?.playlistPanelVideoRenderer),
     ].filter(Boolean)
-    if (video) return both.find((each) => each.videoId === video) ?? null
-    return both[0] ?? null
+    if (video) return candidates.find((each) => each.videoId === video) ?? null
+    return candidates[0] ?? null
   }
 
-  // The volume the cab asked for (0 to 100; `null`: the page's own). YouTube Music puts back its own saved
-  // volume as each song loads: set again then, and kept in the page's own saved volume too.
-  let volume = null
-  const keepVolume = () => {
-    const p = player()
-    if (volume === null || !p) return
-    if (Number(p.getVolume?.()) !== volume) p.setVolume(volume)
+  // 駕駛室要求的音量（0 至 100；null 表示用原站自己的）。原站每載入一首歌便把自己
+  // 存好的音量放回去，所以那時再設一次，也寫進原站存音量的位置。
+  let cabVolume = null
+  function applyCabVolume() {
+    const p = moviePlayer()
+    if (cabVolume === null || !p) return
+    if (Number(p.getVolume?.()) !== cabVolume) p.setVolume(cabVolume)
     if (p.isMuted?.()) p.unMute()
     try {
       const now = Date.now()
       localStorage.setItem(
         'yt-player-volume',
-        stringify({ data: stringify({ volume, muted: false }), expiration: now + 30 * 86400000, creation: now }),
+        encodeJson({ data: encodeJson({ volume: cabVolume, muted: false }), expiration: now + 30 * 86400000, creation: now }),
       )
     } catch {
-      // Not kept: set again as each song loads all the same.
+      // 存不下也沒關係：每首歌載入時仍會再設一次。
     }
   }
 
-  const CONTROLS = {
+  // ---- 駕駛室的控制指令 -------------------------------------------------------------------
+  const COMMANDS = {
     play: ({ watch }) => {
-      if (watch) return change('play', () => navigate(endpointOf(watch)))
-      wanted = true
-      between = null
-      return ready.then(() => player()?.playVideo())
+      if (watch) return performChange('play', () => navigatePage(endpointFor(watch)))
+      playIntent = true
+      betweenSince = null
+      return pageReady.then(() => moviePlayer()?.playVideo())
     },
     pause: async () => {
-      await ready
-      wanted = false
-      player()?.pauseVideo()
+      await pageReady
+      playIntent = false
+      moviePlayer()?.pauseVideo()
     },
-    // The player's own next and previous, which go through the page's queue (as its bar's buttons do, which
-    // aren't always there yet).
-    next: () => change('next', () => player()?.nextVideo()),
-    // Within a song's first seconds, the one before; later, its start (YouTube Music's own Back).
-    previous: () => change('previous', () => player()?.previousVideo()),
+    // 播放器自己的下一首／上一首，走原站佇列（與播放列按鈕相同，而按鈕未必已建好）。
+    next: () => performChange('next', () => moviePlayer()?.nextVideo()),
+    // 一首歌頭幾秒內是上一首，之後是回到開頭（原站自己的「上一首」）。
+    previous: () => performChange('previous', () => moviePlayer()?.previousVideo()),
     seek: async ({ seconds }) => {
-      await ready
-      player()?.seekTo(Math.max(0, Number(seconds) || 0), true)
-      tellPlayback()
+      await pageReady
+      moviePlayer()?.seekTo(Math.max(0, Number(seconds) || 0), true)
+      reportPlayback()
     },
     volume: async ({ percent }) => {
-      await ready
-      volume = Math.round(Math.min(100, Math.max(0, Number(percent) || 0)))
-      keepVolume()
-      tellPlayback()
+      await pageReady
+      cabVolume = Math.round(Math.min(100, Math.max(0, Number(percent) || 0)))
+      applyCabVolume()
+      reportPlayback()
     },
-    // The player bar's own Shuffle, when it isn't as asked. YouTube Music's web player shuffles its whole queue
-    // and plays it from its first song (and, shuffle off, the queue as it was from its first): a change of song.
+    // 播放列自己的隨機開關，未如要求時才按。原站網頁版隨機是把整個佇列打亂、
+    // 由第一首播起（關掉隨機則佇列還原、也是由第一首）：算一次切歌。
     shuffle: async ({ on }) => {
-      await ready
-      if (Boolean(state()?.queue?.shuffleEnabled) === Boolean(on)) return tellPlayback()
-      return change('shuffle', () => press('shuffle'))
+      await pageReady
+      if (Boolean(storeSnapshot()?.queue?.shuffleEnabled) === Boolean(on)) return reportPlayback()
+      return performChange('shuffle', () => tapBarButton('shuffle'))
     },
-    // The player bar's own Repeat goes off, all, one: pressed until it's as asked, each press taken by the page's
-    // store before the next (1 s at most). Pressed again after a fixed 60 ms, the store not having taken the press
-    // yet, the presses went round: off, all, one, off (owner 2026-11-16: "you turn looping on and it turns it back
-    // off"). A press the store never takes: no more pressed.
+    // 播放列自己的循環是關→全部→單曲輪流按：按到如要求為止，每按一次等倉庫收下
+    // 才按下一次（最多等 1 秒）。若固定隔一小段便再按、倉庫還未收下，按壓便會繞圈：
+    // 關、全部、單曲、又關。倉庫始終不收的按壓，不再按下去。
     repeat: async ({ mode }) => {
-      await ready
+      await pageReady
       const want = { off: 'NONE', all: 'ALL', one: 'ONE' }[mode] ?? 'NONE'
-      const now = () => state()?.queue?.repeatMode ?? 'NONE'
+      const now = () => storeSnapshot()?.queue?.repeatMode ?? 'NONE'
       for (let pressed = 0; pressed < 3 && now() !== want; pressed++) {
         const before = now()
-        if (!(await press('repeat'))) break
+        if (!(await tapBarButton('repeat'))) break
         for (let waited = 0; waited < 1000 && now() === before; waited += 50) {
-          await new Promise((resolve) => setTimeout(resolve, 50))
+          await sleep(50)
         }
         if (now() === before) break
       }
-      tellPlayback()
+      reportPlayback()
     },
-    // A song of the queue: the queue's own move to it, as a click on it is.
+    // 佇列裏的一首：用佇列自己的跳法，與在原站點它相同。
     jump: ({ index }) => {
-      const endpoint = panelOf(queueItems()[Number(index)])?.navigationEndpoint
-      return endpoint ? change('jump', () => navigate(endpoint)) : Promise.resolve()
+      const endpoint = panelFor(queueEntries()[Number(index)])?.navigationEndpoint
+      return endpoint ? performChange('jump', () => navigatePage(endpoint)) : Promise.resolve()
     },
     like: async ({ video, like }) => {
       const endpoint = { like: 'like/like', dislike: 'like/dislike' }[like] ?? 'like/removelike'
-      await innertube(endpoint, { target: { videoId: video } })
-      likes.set(video, like)
-      tellPlayback()
+      await callInnertube(endpoint, { target: { videoId: video } })
+      likeOverrides.set(video, like)
+      reportPlayback()
     },
     save: async ({ playlist, on }) => {
-      await innertube(on ? 'like/like' : 'like/removelike', { target: { playlistId: playlist } })
+      await callInnertube(on ? 'like/like' : 'like/removelike', { target: { playlistId: playlist } })
     },
-    // A song into the queue, after the one playing or at its end, as the page's own ⋮ menu puts it there (Play
-    // next, Add to queue): its queue entry asked of YouTube Music, then added to the page's own queue.
+    // 把一首歌放進佇列（正在播的之後，或佇列末尾），與原站自己的 ⋮ 選單
+    // （下一首播放／加入佇列）相同：先向原站取它的佇列項，再加進原站佇列。
     queue: async ({ video, next }) => {
-      await ready
-      const found = await innertube('music/get_queue', { videoIds: [video] })
+      await pageReady
+      const found = await callInnertube('music/get_queue', { videoIds: [video] })
       const entry = found?.queueDatas?.[0]?.content
-      const now = state()?.queue
+      const now = storeSnapshot()?.queue
       if (!entry || !now) throw new Error('not queued')
       if (typeof found.queueContextParams === 'string') {
-        store().dispatch({ type: 'SET_QUEUE_CONTEXT_PARAMS', payload: found.queueContextParams })
+        queueStore().dispatch({ type: 'SET_QUEUE_CONTEXT_PARAMS', payload: found.queueContextParams })
       }
-      store().dispatch({
+      queueStore().dispatch({
         type: 'ADD_ITEMS',
         payload: {
           nextQueueItemId: now.nextQueueItemId,
@@ -996,56 +1033,55 @@
           shouldAssignIds: true,
         },
       })
-      tellPlayback()
+      reportPlayback()
     },
-    // The Song/Video switch: the page's own, pressed (Song, its starting side, plays the song; Video, its music
-    // video, the picture shown in Now Playing).
+    // 「歌曲／影片」切換：按原站自己的（歌曲是起始那邊，播歌曲；影片播 MV，
+    // 畫面在「正在播放」裏顯示）。
     video: async ({ on }) => {
-      await ready
-      toggle()
+      await pageReady
+      avToggle()
         ?.querySelector(on ? '.video-button' : '.song-button')
         ?.click()
-      setTimeout(tellPlayback, 300)
+      setTimeout(reportPlayback, 300)
     },
     language: ({ code }) => {
-      // A language tag (`de`, `pt-PT`, `zh-TW`), as YouTube's own `hl` has them; the host let no other through.
-      language = typeof code === 'string' && /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,4}){0,2}$/.test(code) ? code : null
+      // 語言標籤（de、pt-PT、zh-TW），與原站 hl 的寫法相同；主機只放行這種形狀。
+      preferredLanguage = typeof code === 'string' && /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,4}){0,2}$/.test(code) ? code : null
       return Promise.resolve()
     },
   }
 
-  // --- What plays -----------------------------------------------------------------------------------------------
-
-  // Likes as changed here, by song (the page's own store says the rest).
-  const likes = new Map()
-  const LIKES = { LIKE: 'like', DISLIKE: 'dislike' }
-  const likeOf = (video) => {
-    if (likes.has(video)) return likes.get(video)
-    const stored = state()?.likeStatus?.videos?.[video] ?? bar()?.likeButtonRenderer?.likeStatus
-    return LIKES[stored] ?? 'none'
+  // ---- 正在播甚麼 -------------------------------------------------------------------------
+  // 在這裏改過的按讚，按歌曲記下（其餘由原站倉庫說了算）。
+  const likeOverrides = new Map()
+  const LIKE_WORDS = { LIKE: 'like', DISLIKE: 'dislike' }
+  function likeWordFor(video) {
+    if (likeOverrides.has(video)) return likeOverrides.get(video)
+    const stored = storeSnapshot()?.likeStatus?.videos?.[video] ?? playerBar()?.likeButtonRenderer?.likeStatus
+    return LIKE_WORDS[stored] ?? 'none'
   }
 
-  // A song of the queue, as the app shows it in Up next.
-  const queued = (entry) => {
-    const r = panelOf(entry)
+  // 佇列裏的一首，如「接下來」清單裏顯示的。
+  function convertQueued(entry) {
+    const r = panelFor(entry)
     if (!r?.videoId) return null
     const watch = r.navigationEndpoint?.watchEndpoint
     return {
-      kind: VIDEOS[videoTypeOf(watch)] ?? 'song',
-      title: text(r.title),
-      subtitle: text(r.shortBylineText) || text(r.longBylineText),
-      image: picture(r.thumbnail?.thumbnails, 226),
+      kind: VIDEO_KINDS[videoKindOf(watch)] ?? 'song',
+      title: readText(r.title),
+      subtitle: readText(r.shortBylineText) || readText(r.longBylineText),
+      image: pickArtwork(r.thumbnail?.thumbnails, 226),
       video: r.videoId,
-      duration: text(r.lengthText),
+      duration: readText(r.lengthText),
     }
   }
-  // The song playing, as Now Playing shows it: from the queue's own entry for it (its artists, album and
-  // cover), the player's own length.
-  const trackOf = (entry, video) => {
-    const r = panelOf(entry, video)
+  // 正在播的那首，如「正在播放」顯示的：取自佇列裏它自己的那一項（歌手、專輯、封面），
+  // 長度用播放器的。
+  function describeTrack(entry, video) {
+    const r = panelFor(entry, video)
     const watch = r?.navigationEndpoint?.watchEndpoint
-    const kind = VIDEOS[videoTypeOf(watch)] ?? 'song'
-    // "BLOK3 & Poizi • KAYIP PERSONA • 2026": the artists, then the album (a video's: its views).
+    const kind = VIDEO_KINDS[videoKindOf(watch)] ?? 'song'
+    // 「歌手 • 專輯 • 年份」：先歌手，後專輯（影片的話後面是觀看次數）。
     const parts = (r?.longBylineText?.runs ?? []).reduce(
       (all, run) => {
         if (run.text === ' • ') all.push([])
@@ -1056,66 +1092,67 @@
     )
     const words = (runs) => runs?.map((run) => run.text).join('') ?? ''
     const albumRuns = parts.find((runs) =>
-      runs.some((run) => PAGES[pageTypeOf(run.navigationEndpoint?.browseEndpoint)] === 'album'),
+      runs.some((run) => PAGE_KINDS[pageKindOf(run.navigationEndpoint?.browseEndpoint)] === 'album'),
     )
-    const data = player()?.getVideoData?.() ?? {}
+    const data = moviePlayer()?.getVideoData?.() ?? {}
     return {
       video,
-      title: text(r?.title) || data.title || '',
+      title: readText(r?.title) || data.title || '',
       artists: words(parts[0]) || data.author || '',
-      ...(runTo([r?.longBylineText], ['artist', 'channel'])
-        ? { artist: runTo([r?.longBylineText], ['artist', 'channel']) }
+      ...(linkedPage([r?.longBylineText], ['artist', 'channel'])
+        ? { artist: linkedPage([r?.longBylineText], ['artist', 'channel']) }
         : {}),
       album: words(albumRuns),
-      ...(runTo([r?.longBylineText], ['album']) ? { albumPage: runTo([r?.longBylineText], ['album']) } : {}),
-      image: picture(r?.thumbnail?.thumbnails, 1080),
-      duration: Number(player()?.getDuration?.()) || 0,
+      ...(linkedPage([r?.longBylineText], ['album']) ? { albumPage: linkedPage([r?.longBylineText], ['album']) } : {}),
+      image: pickArtwork(r?.thumbnail?.thumbnails, 1080),
+      duration: Number(moviePlayer()?.getDuration?.()) || 0,
       kind,
-      like: likeOf(video),
-      // A picture to show: the page's own Song/Video switch says the song has one (a music video).
-      hasVideo: Boolean(toggle()?.hasAttribute('selected-item-has-video')),
+      like: likeWordFor(video),
+      // 有沒有畫面可顯示：原站的「歌曲／影片」切換表明這首歌有影片（MV）。
+      hasVideo: Boolean(avToggle()?.hasAttribute('selected-item-has-video')),
     }
   }
 
-  let telling = Promise.resolve()
-  const tellPlayback = () => {
-    telling = telling
+  // 回報串行化：一次未報完，下一次排隊，避免新舊次序倒轉。
+  let reportChain = Promise.resolve()
+  function reportPlayback() {
+    reportChain = reportChain
       .then(async () => {
-        if (changing > 0) return
-        await ready
-        const p = player()
-        const video = videoNow()
-        const all = queueItems()
+        if (changeDepth > 0) return
+        await pageReady
+        const p = moviePlayer()
+        const video = currentVideoId()
+        const all = queueEntries()
         if (!video || !p) {
-          // Nothing plays only once the queue is empty (between songs, the player has none for a moment).
-          if (!all.length) post({ playback: null })
+          // 佇列空了才算甚麼都沒播（兩首之間播放器會短暫沒有歌）。
+          if (!all.length) sendHost({ playback: null })
           return
         }
-        const at = all.findIndex((entry) => panelOf(entry, video))
-        const index = at >= 0 ? at : Math.max(0, Number(state()?.queue?.selectedItemIndex) || 0)
+        const at = all.findIndex((entry) => panelFor(entry, video))
+        const index = at >= 0 ? at : Math.max(0, Number(storeSnapshot()?.queue?.selectedItemIndex) || 0)
         const start = Math.max(0, index - 20)
         const queue = all
           .slice(start, start + 100)
-          .map(queued)
+          .map(convertQueued)
           .filter(Boolean)
-        const loading = isLoading()
-        if (loading) watchLoading()
-        const now = state()
-        post({
+        const loading = computeLoading()
+        if (loading) armLoadingWatch()
+        const now = storeSnapshot()
+        sendHost({
           playback: {
-            track: trackOf(all[index], video),
-            playing: isPlaying(),
+            track: describeTrack(all[index], video),
+            playing: computePlaying(),
             loading,
             position: Math.max(0, Number(p.getCurrentTime?.()) || 0),
             duration: Number(p.getDuration?.()) || 0,
             shuffle: Boolean(now?.queue?.shuffleEnabled),
             repeat: { ALL: 'all', ONE: 'one' }[now?.queue?.repeatMode] ?? 'off',
             volume: typeof p.getVolume === 'function' ? (p.isMuted?.() ? 0 : Number(p.getVolume()) / 100) : null,
-            video: toggle()?.getAttribute('playback-mode') === 'OMV_PREFERRED',
+            video: avToggle()?.getAttribute('playback-mode') === 'OMV_PREFERRED',
             queue,
             start,
             index,
-            from: text(now?.queue?.header?.subtitle),
+            from: readText(now?.queue?.header?.subtitle),
             ad: Boolean(now?.player?.adPlaying),
           },
         })
@@ -1123,113 +1160,111 @@
       .catch(() => {})
   }
 
-  // --- The app's commands, and the account ----------------------------------------------------------------
-
-  // The truck's own speakers (cab_sound.js, loaded first): the player's media element, told the speakers, the
-  // head and the camera by the host.
-  const cab = window.westplayCabSound?.(() => media(), post)
-  if (cab) setInterval(() => cab.tick(), 250)
-  const CAB = {
-    speakers: (data) => cab?.speakers(data.speakers),
-    head: (data) => cab?.head(data),
-    outside: (data) => cab?.outside(data.on, data.distance),
-    equalizer: (data) => cab?.equalizer(data),
-    spectrum: (data) => cab?.spectrum(data.on),
+  // ---- 車廂音響、主機訊息分派、帳戶 -------------------------------------------------------
+  // 貨車自己的喇叭（cab_sound.js，先載入）：把播放器的媒體元素交給它，
+  // 喇叭位置、頭部與鏡頭位置由主機告訴它。
+  const cabSound = window.westplayCabSound?.(() => mediaElement(), sendHost)
+  if (cabSound) setInterval(() => cabSound.tick(), 250)
+  const CAB_COMMANDS = {
+    speakers: (data) => cabSound?.speakers(data.speakers),
+    head: (data) => cabSound?.head(data),
+    outside: (data) => cabSound?.outside(data.on, data.distance),
+    equalizer: (data) => cabSound?.equalizer(data),
+    spectrum: (data) => cabSound?.spectrum(data.on),
   }
 
   window.chrome?.webview?.addEventListener('message', ({ data }) => {
-    if (CAB[data?.action]) CAB[data.action](data)
-    else if (data?.action === 'ask') answer(data.id, data.question)
-    else CONTROLS[data?.action]?.(data)?.catch?.(() => {})
+    if (CAB_COMMANDS[data?.action]) CAB_COMMANDS[data.action](data)
+    else if (data?.action === 'ask') handleQuestion(data.id, data.question)
+    else COMMANDS[data?.action]?.(data)?.catch?.(() => {})
   })
 
-  // The account's picture, asked once it's signed in (YouTube's account menu: its picture only).
-  const avatar = { url: null, asked: false }
-  const askAvatar = async () => {
-    avatar.asked = true
-    const found = await innertube('account/account_menu', {}).catch(() => null)
+  // 帳戶頭像：登入後問一次（原站帳戶選單，只取圖片）。
+  const avatarState = { url: null, asked: false }
+  async function fetchAvatar() {
+    avatarState.asked = true
+    const found = await callInnertube('account/account_menu', {}).catch(() => null)
     const header =
       found?.actions?.[0]?.openPopupAction?.popup?.multiPageMenuRenderer?.header?.activeAccountHeaderRenderer
-    avatar.url = picture(header?.accountPhoto?.thumbnails, 160)
-    tellState(true)
+    avatarState.url = pickArtwork(header?.accountPhoto?.thumbnails, 160)
+    reportState(true)
   }
 
-  // Signed in or not (and the account's picture), and playing.
-  let told = ''
-  const tellState = (always = false) => {
+  // 是否已登入（連同頭像），以及是否播放中；沒變就不重複回報，除非要求必報。
+  let lastStateJson = ''
+  function reportState(always = false) {
     if (!window.ytcfg?.get?.('INNERTUBE_CONTEXT')) return
-    const now = signedIn()
-    if (now && !avatar.asked) askAvatar()
-    if (!now) Object.assign(avatar, { url: null, asked: false })
-    const said = stringify({ signedIn: now, playing: isPlaying(), avatar: avatar.url })
-    if (said === told && !always) return
-    told = said
-    post(parse(said))
+    const now = hasSession()
+    if (now && !avatarState.asked) fetchAvatar()
+    if (!now) Object.assign(avatarState, { url: null, asked: false })
+    const said = encodeJson({ signedIn: now, playing: computePlaying(), avatar: avatarState.url })
+    if (said === lastStateJson && !always) return
+    lastStateJson = said
+    sendHost(decodeJson(said))
   }
 
-  // YouTube Music asks, after a while with no one touching the page, whether anyone's still listening, and
-  // pauses until answered. The player is listening (the page is driven from the cab): its clock of the last
-  // touch is kept fresh.
+  // 原站久無人碰頁面便會問「還在聽嗎」並暫停等答覆。駕駛室一直在聽
+  // （頁面由中控操控），把「上次觸碰」的時鐘保持新鮮。
   setInterval(() => {
     window._lact = Date.now()
   }, 60000)
 
-  ready.then(() => {
-    // This page is ready (a page loaded anew: the questions it missed are asked again).
-    post({ ready: true })
-    const p = player()
-    const STATES = {
-      [UNSTARTED]: 'unstarted',
-      [ENDED]: 'ended',
-      [PLAYING]: 'playing',
-      [PAUSED]: 'paused',
-      [BUFFERING]: 'buffering',
-      [CUED]: 'cued',
+  pageReady.then(() => {
+    // 本頁就緒（新載入的一頁：它錯過的問題會被重新問一次）。
+    sendHost({ ready: true })
+    const p = moviePlayer()
+    const STATE_NAMES = {
+      [PS_UNSTARTED]: 'unstarted',
+      [PS_ENDED]: 'ended',
+      [PS_PLAYING]: 'playing',
+      [PS_PAUSED]: 'paused',
+      [PS_BUFFERING]: 'buffering',
+      [PS_CUED]: 'cued',
     }
     p.addEventListener('onStateChange', (now) => {
-      step(`yt:${STATES[now] ?? now}`)
-      keepVolume()
-      if (now === PLAYING || now === BUFFERING || now === PAUSED) between = null
-      // Paused by the page itself (its own reasons): as it is.
-      if (now === PAUSED && changing === 0) wanted = false
-      if (now === PLAYING) wanted = true
-      tellPlayback()
-      tellState()
+      markDiag(`yt:${STATE_NAMES[now] ?? now}`)
+      applyCabVolume()
+      if (now === PS_PLAYING || now === PS_BUFFERING || now === PS_PAUSED) betweenSince = null
+      // 頁面自己暫停（它自己的原因）：照實反映。
+      if (now === PS_PAUSED && changeDepth === 0) playIntent = false
+      if (now === PS_PLAYING) playIntent = true
+      reportPlayback()
+      reportState()
     })
     p.addEventListener('onVolumeChange', () => {
-      // The page's own volume put back over the cab's: the cab's again.
-      if (volume !== null && Number(p.getVolume?.()) !== volume) setTimeout(keepVolume, 0)
-      tellPlayback()
+      // 原站把自己的音量蓋回駕駛室的之上：再設回駕駛室的。
+      if (cabVolume !== null && Number(p.getVolume?.()) !== cabVolume) setTimeout(applyCabVolume, 0)
+      reportPlayback()
     })
-    // The queue, the song, repeat and shuffle, likes: said again when what the app shows of them changes.
-    let shown = ''
-    store().subscribe(() => {
-      const now = state()
-      const said = stringify([
+    // 佇列、歌曲、循環與隨機、按讚：介面顯示的內容有變才再回報。
+    let lastShownJson = ''
+    queueStore().subscribe(() => {
+      const now = storeSnapshot()
+      const said = encodeJson([
         now?.queue?.items?.length,
         now?.queue?.selectedItemIndex,
         now?.queue?.repeatMode,
         now?.queue?.shuffleEnabled,
         now?.player?.adPlaying,
         now?.queue?.playbackContentMode,
-        text(now?.queue?.header?.subtitle),
+        readText(now?.queue?.header?.subtitle),
       ])
-      if (said === shown) return
-      shown = said
-      tellPlayback()
+      if (said === lastShownJson) return
+      lastShownJson = said
+      reportPlayback()
     })
-    // Seeking moves the time: said again then (the app runs the time on by itself while it plays).
+    // 跳轉會令時間跳動：那時再回報（播放中介面自己會把時間走下去）。
     let lastTime = 0
     let lastAt = performance.now()
     setInterval(() => {
       const time = Number(p.getCurrentTime?.()) || 0
-      const expected = lastTime + (playerState() === PLAYING ? (performance.now() - lastAt) / 1000 : 0)
-      if (Math.abs(time - expected) > 2) tellPlayback()
+      const expected = lastTime + (playerStateCode() === PS_PLAYING ? (performance.now() - lastAt) / 1000 : 0)
+      if (Math.abs(time - expected) > 2) reportPlayback()
       lastTime = time
       lastAt = performance.now()
     }, 500)
-    tellState(true)
-    tellPlayback()
+    reportState(true)
+    reportPlayback()
   })
-  setInterval(() => tellState(), 1000)
+  setInterval(() => reportState(), 1000)
 })()
