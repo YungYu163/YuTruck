@@ -1,12 +1,8 @@
-/* YestPlay companion 主外殼樣式（第 6 批第三部分：樣式收尾，獨立重寫）。
-   只負責四件事：頁面地基、左欄導覽、頁面欄位與彈窗外殼、視窗框。
-   各頁自己的卡片樣式在 pages/*.css，平板與房間在 room/room.css，
-   本檔不再夾帶任何單頁樣式。
-   色彩分工（美感前五項）：冰青只表示可按／選中，琥珀只表示狀態，
-   紅色只表示危險動作；字體三級（標題 31／內文 14／說明 11–12.5）；
-   按下回饋 160ms，入場只用 transform/opacity；卡片圓角與間距全域統一。
-   渲染穩定：外殼表面近乎不透明、不疊 backdrop blur、不跑常駐動畫，
-   避免 WebView2 在部分 Windows/GPU 組合下渲染器耗盡。 */
+/* YestPlay 陪伴視窗外殼樣式：地基、左欄導覽、頁面欄位、彈窗與視窗框。
+   單頁卡片樣式歸各頁自己的樣式檔，平板與房間歸 room/room.css，本檔不夾帶單頁樣式。
+   色彩分工固定：冰青表示可按與選中，琥珀表示狀態，紅色只給危險動作；
+   字級三層（標題 31／內文 14／說明 11–12.5），按下回饋 160ms，入場只動 transform 與 opacity。
+   外殼表面近乎不透明、不疊 backdrop blur、不跑常駐動畫，避免 WebView2 渲染負擔過重。 */
 
 /* ---------- 地基 ---------- */
 
@@ -50,7 +46,7 @@ button {
   color: inherit;
 }
 
-/* 載入中／載入失敗的空白頁：深 petrol 底，置中一行字。 */
+/* 設定狀態未到時的空白頁：深 petrol 底色，訊息置中。 */
 .cp-blank {
   display: grid;
   place-items: center;
@@ -74,8 +70,7 @@ button {
 
 /* ---------- 設計令牌與房間底色 ---------- */
 
-/* 覆寫 room.css 的中性令牌為冷鏈身分：深 petrol、冰青、琥珀訊號。
-   Onboarding 與 companion 共用 .ob 根，兩邊同一套色。 */
+/* 覆寫 room.css 的中性令牌為冷鏈身分色；首次設定與陪伴視窗共用 .ob 根，同一套色。 */
 .ob {
   --room: #04151d;
   --text: #f2fbff;
@@ -95,25 +90,25 @@ button {
     linear-gradient(145deg, #04151d 0%, #062633 52%, #031018 100%);
 }
 
-/* 背景兩道斜光紋：冷鏈貨櫃的反光，只作氛圍，不擋操作。 */
+/* 背景兩道斜光紋作氛圍，不攔截操作。 */
 .ob::before {
   content: '';
   position: absolute;
   inset: 0;
-  pointer-events: none;
   background:
     linear-gradient(115deg, transparent 0 58%, rgb(125 225 242 / 0.045) 58% 58.35%, transparent 58.35%),
     linear-gradient(115deg, transparent 0 72%, rgb(255 183 3 / 0.05) 72% 72.25%, transparent 72.25%);
+  pointer-events: none;
 }
 
-/* ---------- 平板姿勢（companion 階段） ---------- */
+/* ---------- 平板姿勢 ---------- */
 
-/* 陪伴頁：平板縮小轉向頁面，停在右側作該分區的示意。 */
+/* 陪伴階段：平板縮小並轉向頁面，停在右側作分區示意。 */
 .cp .ts[data-pose='aside'] {
   transform: translate3d(262px, -3svh, 0) scale(0.47) rotateY(-22deg) rotateX(2deg);
 }
 
-/* 教學：平板正對玩家放大使用（Lesson.css 再微調位置與橫幅）。 */
+/* 教學階段：平板正對玩家放大，細部位置由 Lesson.css 微調。 */
 .cp .ts[data-pose='full'] {
   transform: translate3d(0, -8svh, 0) scale(1.27);
 }
@@ -126,7 +121,7 @@ button {
   animation: none;
 }
 
-/* 渲染穩定：陪伴階段平板不跑倒影、浮動與傾斜過渡，橫幅改深 petrol。 */
+/* 陪伴階段停用倒影、浮動與傾斜過渡，保渲染穩定；橫幅改深 petrol。 */
 .cp .ts-banner {
   background: rgb(4 38 50 / 0.92);
 }
@@ -136,15 +131,15 @@ button {
 }
 
 .cp .ts-bezel {
-  animation: none;
   -webkit-box-reflect: none;
+  animation: none;
 }
 
 .cp .ts-tilt {
   transition: none;
 }
 
-/* 按住操作鍵時玻璃上的觸控層：系統游標隱藏，改用駕駛室游標。 */
+/* 按住操作鍵時的觸控層：隱藏系統游標，改用駕駛室游標。 */
 .ts-touch {
   position: absolute;
   inset: 0;
@@ -156,7 +151,7 @@ button {
   cursor: none;
 }
 
-/* 玩家自己的游標即時跟隨（導覽示範游標則滑行，見 room.css）。 */
+/* 玩家游標即時跟隨，不作滑行過渡。 */
 .ts-cursor[data-live] {
   transition: opacity 200ms ease;
 }
@@ -234,7 +229,7 @@ button {
   white-space: nowrap;
 }
 
-/* 連線狀態：一顆點加一行字；顏色只表狀態，不可按。 */
+/* 連線狀態以色點加一行字表示，只表狀態、不可按。 */
 .cp-state {
   display: flex;
   align-items: center;
@@ -309,7 +304,7 @@ button {
   white-space: nowrap;
 }
 
-/* 分區目前值：安靜的次級字，過長省略，數字等寬不跳動。 */
+/* 分區目前值以次級字顯示，過長省略，數字等寬避免跳動。 */
 .cp-row span {
   overflow: hidden;
   max-width: 96px;
@@ -334,7 +329,7 @@ button {
   transform: scale(0.97);
 }
 
-/* 目前分區的光：冰青膠囊滑到該列，琥珀左條表目前位置。 */
+/* 目前分區的冰青膠囊高亮，左側琥珀條標示位置。 */
 .cp-lit {
   position: absolute;
   left: 12px;
@@ -351,7 +346,7 @@ button {
   animation: ob-in 900ms var(--ease) 300ms backwards;
 }
 
-/* 左欄底的版本卡：琥珀只表版本狀態，GPL 非官方聲明常駐。 */
+/* 左欄底部版本卡：琥珀表版本狀態，非官方聲明常駐顯示。 */
 .cp-fork {
   flex-shrink: 0;
   margin-top: auto;
@@ -387,7 +382,7 @@ button {
 
 /* ---------- 頁面欄位 ---------- */
 
-/* 頁面文字欄停在左欄與平板之間；卡片由各頁自己排版。 */
+/* 頁面文字欄停在左欄與平板之間，卡片排版歸各頁。 */
 .ob-words[data-place='page'] {
   top: 36px;
   bottom: 24px;
@@ -401,7 +396,7 @@ button {
   letter-spacing: -0.045em;
 }
 
-/* 頁面內容整體捲動，上下緣淡出；子卡不被 flex 擠壓。 */
+/* 頁面內容整體捲動，上下緣淡出，子卡不被 flex 擠壓。 */
 .cp .ob-content {
   padding-bottom: 28px;
   mask-image: linear-gradient(to bottom, transparent, black 8px, black calc(100% - 12px), transparent);
@@ -411,8 +406,7 @@ button {
   flex-shrink: 0;
 }
 
-/* 教學文字在平板下方：寬欄置中，字級收一級讓平板做主角。
-   Lesson.css 再預留完成步高度，令每步文字頂邊對齊。 */
+/* 教學文字置於平板下方寬欄，字級收一級讓平板做主角。 */
 .cp[data-phase='lesson'] .ob-words[data-place='below'] {
   bottom: 22px;
   width: 720px;
@@ -432,7 +426,7 @@ button {
   margin-top: 12px;
 }
 
-/* room 元件的危險旗標：紅色只給卸載一類不可逆動作。 */
+/* 危險旗標：紅色只給卸載一類不可逆動作。 */
 .ob-button[data-danger] {
   background: var(--red);
   color: #fff;
@@ -448,7 +442,7 @@ button {
 
 /* ---------- 彈窗外殼 ---------- */
 
-/* 遮罩：房間壓暗，彈窗置中；不疊模糊，保渲染穩定。 */
+/* 遮罩壓暗房間並置中彈窗，不疊模糊。 */
 .cp-veil {
   position: absolute;
   inset: 0;
@@ -465,7 +459,7 @@ button {
   }
 }
 
-/* 彈窗本體：深 petrol、冰青邊，彈簧升起；語言選擇等頁在此之上加自己的前綴。 */
+/* 彈窗本體：深 petrol 配冰青邊，彈簧升起；各彈窗在此之上加自己的樣式。 */
 .cp-sheet {
   display: flex;
   flex-direction: column;
@@ -510,7 +504,7 @@ button {
   margin-top: 4px;
 }
 
-/* 卸載完成離開：整個房間淡出至黑，時序由卸載流程把關。 */
+/* 卸載完成離開時整個房間淡出，時序由卸載流程把關。 */
 .cp[data-leaving-pc] > * {
   opacity: 0;
   transition: opacity 1600ms ease 200ms;
@@ -518,7 +512,7 @@ button {
 
 /* ---------- 視窗框 ---------- */
 
-/* Tauri 視窗透明無邊框，900x600 表面即外殼；不加模糊與常駐動畫。 */
+/* Tauri 視窗透明無邊框，表面即外殼；不加模糊與常駐動畫。 */
 .yp-window {
   display: grid;
   place-items: center;
@@ -563,7 +557,7 @@ button {
   cursor: grabbing;
 }
 
-/* 頂部拖拽提示線：冰青到琥珀的漸層，半透明不搶戲。 */
+/* 頂部拖拽提示線：冰青至琥珀漸層，半透明不搶戲。 */
 .yp-drag i {
   position: absolute;
   top: 9px;
@@ -636,7 +630,7 @@ button {
   outline-offset: 2px;
 }
 
-/* 減少動態：外殼入場與滑動即時到位，內容不變。 */
+/* 減少動態偏好下，入場與滑動即時到位，內容不變。 */
 @media (prefers-reduced-motion: reduce) {
   .cp-lit,
   .cp-veil,

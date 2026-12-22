@@ -1,37 +1,43 @@
 import type { CustomWallpaper, IconSet } from './customize'
 
 /**
- * Messages from the WestPlay host to the cabin page (WebView2 web messages). Mirrors the Rust side:
- * `westplay_shared::Telemetry`, `westplay_shared::TruckInfo`, the screen layout the game draws WestPlay on
- * (an id from crates/shared/screen_layouts.txt), and the app's dev commands.
+ * 駕駛室頁面與主機之間的訊息合約。
+ *
+ * 本檔只定義兩邊共用的資料形狀，以及頁面收發訊息的薄橋接層：
+ * 主機經 WebView2 把遊戲與播放器狀態送進頁面，頁面則把操作要求送回主機。
+ * 所有 type／action 字串都是與主機約定的協定值，不可自行改名。
  */
 
+// ---------------------------------------------------------------------------
+// 一、車輛與任務狀態
+// ---------------------------------------------------------------------------
+
+/** 遊戲即時遙測：位置、姿態、動力、導航與燈光等一幀快照。 */
 export interface Telemetry {
   x: number
   y: number
   z: number
-  /** Turns (0..1), 0 = north. */
+  /** 航向以圈為單位（0 至 1），0 為正北。 */
   heading: number
   pitch: number
   roll: number
-  /** m/s, negative when reversing. */
+  /** 車速（米／秒），倒車時為負。 */
   speed: number
   engineRpm: number
   gear: number
   displayedGear: number
   cruiseControlSpeed: number
-  /** Litres. */
+  /** 燃油量（公升）。 */
   fuel: number
-  /** km. */
+  /** 續航距離（公里）。 */
   fuelRange: number
-  /** m / s / m/s (0 = no limit known). */
+  /** 導航剩餘距離（米）、時間（秒）與限速（米／秒，0 表示未知）。 */
   navigationDistance: number
   navigationTime: number
   navigationSpeedLimit: number
-  /** Minutes since day 0, 00:00 (day 0 is a Monday): the player's own time, which a job's times are in. */
+  /** 玩家自身遊戲時間：自第 0 日 00:00 起的分鐘數（第 0 日為星期一），任務時間以此為準。 */
   gameTime: number
-  /** In a Convoy session, the session's time less the player's own, in-game minutes (0 out of one): the cab's
-   * clock shows `gameTime` plus this ([`cabClock`]). */
+  /** 聯機（Convoy）時段時間與玩家自身時間之差（遊戲分鐘）；不在聯機時為 0。 */
   multiplayerTimeOffset: number
   localScale: number
   dashboardBacklight: number
@@ -45,211 +51,66 @@ export interface Telemetry {
   paused: boolean
 }
 
-/** The time the cab's clock shows (minutes since day 0, 00:00): the game's, or in a Convoy session the
- * session's, shifted by `shift` minutes, the time zone where the truck is with the profile's time zones on
- * (the cab's `clockShift`, cabin/state/timeZone.ts: an hour on in Finland, an hour back in the UK).
- * Everything shown as a time goes by it; whether a job is late, by `gameTime`. */
+/**
+ * 車機時鐘顯示的時間（自第 0 日 00:00 起的分鐘數）。
+ * 聯機時跟隨時段時間，再加上所在地時區的偏移（shift，分鐘）；
+ * 但判斷任務是否遲到仍應使用 gameTime 本身。
+ */
 export function cabClock(telemetry: Telemetry, shift: number): number {
-  // A telemetry without it (none sent yet) is out of a session.
-  return telemetry.gameTime + (telemetry.multiplayerTimeOffset || 0) + shift
+  const sessionDelta = telemetry.multiplayerTimeOffset || 0
+  return telemetry.gameTime + sessionDelta + shift
 }
 
+/** 目前貨車的識別資料；顯示名稱已由遊戲本地化。 */
 export interface TruckInfo {
-  /** e.g. "daf" */
+  /** 品牌代號，例如 "daf"。 */
   brandId: string
-  /** Display brand, localized by the game, e.g. "DAF". */
+  /** 品牌顯示名，例如 "DAF"。 */
   brand: string
-  /** Model id, e.g. "vehicle.daf.2021". */
+  /** 車型代號，例如 "vehicle.daf.2021"。 */
   id: string
-  /** Display model name, localized by the game, e.g. "XG+". */
+  /** 車型顯示名，例如 "XG+"。 */
   name: string
 }
 
-/** The player's job (`westplay_shared::JobInfo`): names localized by the game. */
+/** 目前任務資料；地名與公司名已由遊戲本地化。 */
 export interface JobInfo {
-  /** There is a job. */
+  /** 是否有進行中的任務。 */
   active: boolean
-  /** The cargo is on: delivering it (otherwise on the way to pick it up). */
+  /** 貨物是否已上車（運送中）；否則為前往取貨途中。 */
   cargoLoaded: boolean
-  /** A special transport (no companies). */
+  /** 是否為特殊運輸（無公司）。 */
   special: boolean
   cargo: string
-  /** kg. */
+  /** 貨物重量（公斤）。 */
   cargoMass: number
   sourceCity: string
   sourceCompany: string
   destinationCity: string
   destinationCompany: string
-  /** When the delivery window ends: minutes since day 0, 00:00 (as `Telemetry.gameTime`). */
+  /** 交貨時限結束時刻，格式同 Telemetry.gameTime。 */
   deliveryTime: number
   plannedDistanceKm: number
   income: number
 }
 
-/** What a keybind does: the music's volume a step up or down, or it paused or played on; or, a volume key held
- * (two seconds: owner 2026-11-03), the next song or the one before (or the song's start, past its first seconds). */
+/** SDK 在無車時回報空字串；此守衛判斷是否真的有車。 */
+export function hasTruck(truck: TruckInfo | null): truck is TruckInfo {
+  return truck !== null && truck.brandId !== ''
+}
+
+/**
+ * 玩家自訂按鍵的動作：音量步進、播放／暫停、亮度步進；
+ * 長按音量鍵（兩秒）則跳至下一首／上一首（或回到本曲開頭）。
+ */
 export type KeybindAction =
   'volumeUp' | 'volumeDown' | 'playPause' | 'nextTrack' | 'previousTrack' | 'brightnessDown' | 'brightnessUp'
 
-export type HostMessage =
-  | { type: 'telemetry'; data: Telemetry }
-  | { type: 'truck'; data: TruckInfo }
-  | { type: 'job'; data: JobInfo }
-  /** `null` until the game has drawn a WestPlay screen. Checked against the known ids on arrival. */
-  | { type: 'screen'; layout: string | null }
-  /** The settings the page applies: whether the truck's own strip stays beside WestPlay
-   * (`westplay_host::settings::TruckStrip`), the wallpaper (`null`: none chosen yet) and the player's icon set
-   * (`null`: WestPlay's own). Sent as the page loads and whenever they change. */
-  | {
-      type: 'settings'
-      truckStrip: string
-      wallpaper?: string | null
-      iconSet?: string | null
-      /** Light or dark icons, or as the screen is (`IconStyle`). */
-      iconStyle?: string
-      /** Whether the map's buildings rise from it. */
-      buildings?: boolean
-      /** Whether its roads rise to their real heights. */
-      roads?: boolean
-      /** The player's own tone curve (Settings › Equalizer), and whether it plays (Custom) or not (Recommended). */
-      equalizer?: Equalizer
-      equalizerCustom?: boolean
-      /** The language chosen in the companion (a game code, `de_de`); `null`: the game's. */
-      language?: string | null
-      /** Which overlapping music/video apps show on Home. */
-      apps?: Partial<Record<'music' | 'spotify' | 'youtube' | 'youtubeMusic', boolean>>
-    }
-  /** The player's own wallpapers and icon sets (shared/customize.ts), their files at `CABIN_FILES`. */
-  | { type: 'customize'; wallpapers: CustomWallpaper[]; iconSets: IconSet[] }
-  /** The music's spectrum as it plays, while the page asks for it (`spectrum`): bars from the lows to the
-   * highs, spaced by octaves, each 0 (silent) to 255; all 0 when it stops. */
-  | { type: 'spectrum'; bars: number[] }
-  /** Whether the host draws the screen's cursor (into the frames the game takes, where the mouse is at once), or
-   * the page draws its own (crates/host cursor.rs). */
-  | { type: 'cursor'; host: boolean }
-  /** The cities whose garages the player owns, and their headquarters', from their latest save. */
-  | { type: 'garages'; owned: string[]; headquarters: string | null }
-  /** The game's answer to the page's `route` request `id`. */
-  | { type: 'routeAnswer'; id: number; answer: RouteAnswer }
-  /** WestPlay's own routes for the page's `routes` request `id` (none: no road graph, or no way there). */
-  | { type: 'routes'; id: number; routes: PlannedRoute[] }
-  /** What route `index` offered for the page's `routes` request `id` is drawn from, read from the game's files as the
-   * game's route is (`route` and `routePaths`): its map nodes, `[x, z, forward x, forward z]`, the ways through its
-   * junctions and how far right of its way it runs. Each as it's read: one across the map takes seconds. */
-  | {
-      type: 'offeredWays'
-      id: number
-      index: number
-      nodes: [number, number, number, number][]
-      paths: [number, [number, number][]][]
-      shifts: [number, number][]
-    }
-  /** Whether the game's GPS follows the route picked (`follow` request `id`): `answer` "ownWay" when the
-   * game takes another way however held, else the game's answer. */
-  | { type: 'followed'; id: number; follows: boolean; answer: string }
-  /** What stopping at each place of the page's `detours` request `id` adds to the trip (seconds on the map's
-   * ground, in the order asked; `null`: not known). */
-  | { type: 'detours'; id: number; seconds: (number | null)[] }
-  /** What the player typed on their own keyboard, oldest first (a paste comes as its text). */
-  | { type: 'typed'; events: TypedEvent[] }
-  /** Whether the player's own keyboard types into the field selected. */
-  | { type: 'typingState'; state: TypingState }
-  /** Whether the player plays on a map by HVT, which WestPlay doesn't allow; and the game's language. */
-  | { type: 'mapBlock'; hvt: boolean; language: string | null }
-  /** Whether the player's profile has the game's time zones on (its clock the time where the truck is). */
-  | { type: 'timeZones'; on: boolean }
-  /** The player's profile's units (its `g_mph`): miles and mph (`true`), or kilometres and km/h; `null` when its
-   * options don't say. */
-  | { type: 'units'; mph: boolean | null }
-  /** The game's GPS route: its map nodes in order, `[x, z, forward x, forward z, distance left, height]` (metres;
-   * the road's direction, either way along it; the distance left from the node to the destination, as the
-   * game counts distances). `null` without a route. */
-  | { type: 'route'; id: number | null; nodes: [number, number, number, number, number, number][] | null }
-  /** The ways through the route's junctions (the junction's own lanes, from the game's files): each from
-   * the node it starts at to the next, as `[x, z]` points; and the turns there, by the same node: the
-   * turn (`right`, `exit-left`, `roundabout`…), its angle (degrees, right positive) and a roundabout's
-   * exit; and how far to the right of its way the route runs at its nodes on roads (metres: on the
-   * carriageway it drives on, where a road is drawn as two), by node. */
-  | {
-      type: 'routePaths'
-      id: number
-      paths: [number, [number, number][]][]
-      maneuvers: [number, string, number, number | null][]
-      shifts: [number, number][]
-    }
-  /** The truck's progress along the route: the index of the map node ahead of it. */
-  | { type: 'routeNext'; next: number }
-  /** Open (or close) WestPlay on the truck's screen: the companion window's switch. */
-  | { type: 'westplay'; open: boolean }
-  /** How YouTube's player plays (`null`: YouTube isn't running). */
-  | { type: 'youtube'; state: YouTubeState | null }
-  /** YouTube's answer to the page's question `id` (a `youtube` command with an `id`). */
-  | ({ type: 'youtubeAnswer'; id: number } & YouTubeAnswer)
-  /** Whether the game's window shows (`false`: minimised, or on another desktop; in front or not: Lossless
-   * Scaling's window is in front of it). */
-  | { type: 'gameShown'; shown: boolean }
-  /** The player's stops along the route `id`: their map nodes' indices in it, ascending (not WestPlay's own
-   * waypoints, nor the destination). */
-  | { type: 'routeStops'; id: number | null; stops: number[] }
-  /** The game's menu gone while it's still paused: its still picture before the truck moves on. */
-  | { type: 'menuGone'; gone: boolean }
-  /** A keybind of the player's (the companion's Controls), pressed in the game. */
-  | { type: 'keybind'; action: KeybindAction }
-  /** Whether the game runs. As it closes, the host closes the web players; the page powers off and forgets
-   * its last telemetry. */
-  | { type: 'game'; running: boolean }
-  /** Whether the game runs under TruckersMP (the page shows its other players, from TruckersMP's map feed). */
-  /** Whether the game runs under TruckersMP, and which game it is (`null`: not said yet). */
-  | { type: 'truckersmp'; on: boolean; game?: 'ets2' | 'ats' | null }
-  /** Under TruckersMP, the players around the player from its SDK (the plugin's): its game server's id, the
-   * player's own number on it, and each other player's number, world x and z (m) and heading (turns); `null`s
-   * and none when there are none to tell. */
-  | { type: 'nearby'; server: number | null; local: number | null; players: [number, number, number, number][] }
-  /** Whether YouTube is signed in, and the picture to show for the player: nothing else of the account. */
-  | { type: 'youtubeAccount'; signedIn: boolean; avatar: string | null }
-  /** Whether Google's sign-in window is open on the PC's desktop. */
-  | { type: 'youtubeSignIn'; open: boolean }
-  /** The map the cab shows: its folder in WestPlay's maps (served at `https://westplay.maps/`), and when it
-   * was built; `null` for none (none built yet). */
-  | { type: 'map'; folder: string | null; built: number | null }
-  /** Spotify's web player: whether it's signed in and playing (`null`: not running), and whether its sign-in
-   * window is open on the PC's desktop. Nothing else of the account. */
-  | { type: 'spotify'; signedIn: boolean | null; playing: boolean | null; signingIn: boolean }
-  /** Spotify's answer to the Spotify app's question `id` (`failed`: Spotify didn't answer). */
-  | ({ type: 'spotifyAnswer'; id: number; failed?: boolean } & Partial<SpotifyAnswers>)
-  /** What Spotify plays (on WestPlay, or elsewhere on the account through Spotify Connect); `null`: nothing. */
-  | { type: 'spotifyPlayback'; playback: SpotifyPlayback | null }
-  /** Apple Music's web player: whether it's signed in and playing (`null`: not running), and whether its
-   * sign-in window is open on the PC. */
-  | {
-      type: 'appleMusic'
-      signedIn: boolean | null
-      playing: boolean | null
-      signingIn: boolean
-      /** The account's picture (its Apple Music profile's), if it has one. */
-      avatar: string | null
-    }
-  /** Apple Music's answer to the Music app's question `id` (`failed`: Apple Music didn't answer). */
-  | ({ type: 'appleMusicAnswer'; id: number; failed?: boolean } & Partial<AppleMusicAnswers>)
-  /** What Apple Music plays; `null`: nothing. */
-  | { type: 'appleMusicPlayback'; playback: AppleMusicPlayback | null }
-  /** YouTube Music's web player: whether it's signed in and playing (`null`: not running), whether its sign-in
-   * window is open on the PC, and the account's picture (Google's). YouTube's sign-in: they share it. */
-  | {
-      type: 'youtubeMusic'
-      signedIn: boolean | null
-      playing: boolean | null
-      signingIn: boolean
-      avatar: string | null
-    }
-  /** YouTube Music's answer to the app's question `id` (`failed`: YouTube Music didn't answer). */
-  | ({ type: 'youtubeMusicAnswer'; id: number; failed?: boolean } & Partial<YouTubeMusicAnswers>)
-  /** What YouTube Music plays; `null`: nothing. */
-  | { type: 'youtubeMusicPlayback'; playback: YouTubeMusicPlayback | null }
+// ---------------------------------------------------------------------------
+// 二、等化器
+// ---------------------------------------------------------------------------
 
-/** Messages from the cabin page to the host. */
-/** The players' tone controls, as a car stereo's: bass, mid and treble, in dB each (`EQUALIZER_MOST` either way;
- * the host's `speakers::Equalizer`). */
+/** 三段音調控制（低／中／高），單位為分貝。 */
 export interface Equalizer {
   bass: number
   mid: number
@@ -258,77 +119,57 @@ export interface Equalizer {
 
 export const EQUALIZER_BANDS = ['bass', 'mid', 'treble'] as const satisfies readonly (keyof Equalizer)[]
 
-/** How far each band goes, dB (the host's `Equalizer::MOST`). */
+/** 每段可調範圍的上限（分貝），下限為其相反數。 */
 export const EQUALIZER_MOST = 6
 
+/** 平坦曲線：三段皆不增減。 */
 export const FLAT: Equalizer = { bass: 0, mid: 0, treble: 0 }
 
-/** The tone as the host may send it: each band a whole number of dB within the range (anything else flat). */
-export function toEqualizer(value: unknown): Equalizer {
-  const told = (value ?? {}) as Partial<Record<keyof Equalizer, unknown>>
-  const band = (db: unknown) =>
-    typeof db === 'number' && Number.isFinite(db)
-      ? Math.max(-EQUALIZER_MOST, Math.min(EQUALIZER_MOST, Math.round(db)))
-      : 0
-  return { bass: band(told.bass), mid: band(told.mid), treble: band(told.treble) }
+/** 把單段未知輸入收斂為範圍內的整數分貝；非有限數字一律作 0。 */
+function clampBandValue(raw: unknown): number {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0
+  return Math.max(-EQUALIZER_MOST, Math.min(EQUALIZER_MOST, Math.round(raw)))
 }
 
-export type PageMessage =
-  | { type: 'ready' }
-  /** A startup stage reached (the boot screens shown), for the host's startup log. */
-  | { type: 'startup'; stage: string }
-  /** The cab's guidance (the next turn it shows and how far), every 30 s while there's a route, for the host's log
-   * (cabin/maps/guidanceLog.ts). */
-  | { type: 'guidance'; line: string }
-  /** Whether WestPlay is open on the truck's screen (or the truck's original screen shows): posted as the
-   * page connects and whenever it changes, for the companion window. */
-  | { type: 'westplay'; open: boolean }
-  /** The wallpaper chosen in Settings (wallpapers.ts), kept with WestPlay's settings (the companion's too). */
-  | { type: 'wallpaper'; id: string }
-  /** The Vehicle Bar (the truck's strip) kept or not, chosen in Settings › Appearance, kept the same way. */
-  | { type: 'truckStrip'; strip: 'auto' | 'off' }
-  /** The players' tone, set in Settings › Equalizer: the player's curve, and whether it plays (Custom) or the
-   * speakers as tuned (Recommended); kept with WestPlay's settings and played by every player. */
-  | ({ type: 'equalizer'; custom: boolean } & Equalizer)
-  /** The music's spectrum wanted (Settings › Equalizer open) or not: the host answers `spectrum` as it plays. */
-  | { type: 'spectrum'; on: boolean }
-  /** The screen's brightness, set in Settings › Appearance: the slider's place, 0 to 1. The host scales the light of
-   * the whole frame the game shows with it (crates/host brightness.rs). */
-  | { type: 'brightness'; level: number }
-  /** Whether what's under the cursor is light: the host draws it dark there. */
-  | { type: 'cursorLight'; light: boolean }
-  /** Where the host's cursor may be seen (page pixels): the CarPlay area, its corners round as its black ones, a
-   * little inside the frame's edge (shell/cursorArea.ts). */
-  | { type: 'cursorArea'; area: { left: number; top: number; right: number; bottom: number; radius: number } }
-  /** A change to the game's GPS route (Maps' search), at a map node (its uid, hex) for going or adding a
-   * stop; the host answers with `routeAnswer` and the same `id`. */
-  | { type: 'route'; id: number; action: RouteAction; node?: string }
-  /** The routes to a map node (its uid, hex; or to `also`, if a route comes to that last) from where the truck is, to
-   * offer before Go (Directions). */
-  | { type: 'routes'; id: number; node: string; also?: string }
-  /** Go along the route at `index` of those offered for `routes` request `id`: the host hands it to the
-   * game's GPS and answers `followed`. */
-  | { type: 'follow'; id: number; index: number }
-  /** What stopping at each of these map nodes (uids, hex) would add to the trip the game's route makes. */
-  | { type: 'detours'; id: number; nodes: string[] }
-  /** The text field selected, a number that changes with every selection (0: none), for the player's own
-   * keyboard to type into while the truck stands still. */
-  | { type: 'typing'; selection: number }
-  /** A command for YouTube's player, or a question for YouTube (answered with `youtubeAnswer`). */
-  | { type: 'youtube'; command: YouTubeCommand }
-  /** A command for Spotify's web player (`westplay_host::spotify::Command`): `show` places it, in the frame's
-   * pixels, where the Spotify app cuts the page open. */
-  | { type: 'spotify'; command: SpotifyCommand }
-  /** A command for Apple Music's web player (`westplay_host::apple_music::Command`). */
-  | { type: 'appleMusic'; command: AppleMusicCommand }
-  /** A command for YouTube Music's web player (`westplay_host::youtube_music::Command`). */
-  | { type: 'youtubeMusic'; command: YouTubeMusicCommand }
+/** 把主機送來的未知形狀整理成合法等化器設定，缺漏或不合法的段落作 0。 */
+export function toEqualizer(value: unknown): Equalizer {
+  const incoming = (value ?? {}) as Partial<Record<keyof Equalizer, unknown>>
+  const result = {} as Equalizer
+  for (const bandName of EQUALIZER_BANDS) {
+    result[bandName] = clampBandValue(incoming[bandName])
+  }
+  return result
+}
 
-/** What the Spotify app asks of Spotify's web player (`westplay_host::spotify::Command`), run hidden by the
- * host: its sign-in, a question (answered with `spotifyAnswer` and the same `id`), and the player's controls
- * (`play` with a context plays it, from `track`; without, it plays on). */
+// ---------------------------------------------------------------------------
+// 三、共用歌詞形狀（Spotify 與 Apple Music 共用）
+// ---------------------------------------------------------------------------
+
+/**
+ * 一首歌的歌詞：逐行連同演唱時刻（synced 時為秒數，end 為 0 表示至下一行為止）、
+ * 段落起點、來源、配色與是否由右至左書寫。lines 為空表示無歌詞。
+ */
+export interface Lyrics {
+  synced: boolean
+  lines: { start: number; end: number; text: string; stanza?: boolean }[]
+  provider?: string
+  writers?: string[]
+  colors?: { background: string; text: string; highlight: string }
+  rtl?: boolean
+}
+
+// ---------------------------------------------------------------------------
+// 四、Spotify
+// ---------------------------------------------------------------------------
+
+export type SpotifyRepeat = 'off' | 'all' | 'one'
+
+/**
+ * 頁面要求 Spotify 網頁播放器執行的命令，由主機在隱藏狀態下代行：
+ * 登入流程、查詢（以同一 id 回覆 spotifyAnswer）與播放控制。
+ * play 帶 context 時播放該內容（可由 track 起），不帶則繼續播放。
+ */
 export type SpotifyCommand =
-  /** Run (hidden), saying whether it's signed in (the Spotify app opened). */
   | { action: 'start' }
   | { action: 'signIn' }
   | { action: 'signUp' }
@@ -339,38 +180,33 @@ export type SpotifyCommand =
   | { action: 'next' }
   | { action: 'previous' }
   | { action: 'seek'; seconds: number }
-  /** The playing device's volume (Spotify's own), 0 to 100. */
+  /** 播放裝置自身的音量，0 至 100。 */
   | { action: 'volume'; percent: number }
-  /** The cab's fade, in the page's own player: its volume times `level` (0 to 1; 1, as Spotify has it). */
+  /** 車機淡出係數：頁面播放器音量乘以 level（0 至 1）。 */
   | { action: 'fade'; level: number }
   | { action: 'shuffle'; on: boolean }
   | { action: 'repeat'; mode: SpotifyRepeat }
-  /** Into Liked Songs or Your Library (`on`), or out of it. */
+  /** 加入（on）或移出 Liked Songs／Your Library。 */
   | { action: 'save'; uri: string; on: boolean }
 
-export type SpotifyRepeat = 'off' | 'all' | 'one'
-
-/** What a row, a card or a shortcut shows: under its name, a card shows its description (or who it's by), a
- * row what it is and who it's by ("Playlist • Spotify", built in the cab's language). A song as a card (Home's
- * Trending songs) plays from its album (`context`). */
+/** 清單列、卡片或捷徑所顯示的一個項目。 */
 export interface SpotifyItem {
   uri: string
   kind: 'playlist' | 'album' | 'artist' | 'show' | 'liked' | 'track'
   name: string
-  /** The playlist's owner, the album's artists, the podcast's publisher, the song's artists ("" for an
-   * artist). */
+  /** 擁有人／藝人／出版者等副標來源；藝人本身為空字串。 */
   by: string
   description: string
-  /** Liked Songs' count (its row says it in place of an owner). */
+  /** Liked Songs 的曲目數，列上以此取代擁有人。 */
   songs?: number
   image: string | null
-  /** The cover's own colour (Spotify extracts one for every image): pages and the player are washed in it. */
+  /** 封面主色，頁面與播放器以此暈染。 */
   color: string
   pinned?: boolean
   downloaded?: boolean
-  /** In Your Library (Spotify says, signed in). */
+  /** 是否已在 Your Library（登入後由 Spotify 回報）。 */
   saved?: boolean
-  /** A song's album. */
+  /** 歌曲所屬專輯，作播放 context。 */
   context?: string
 }
 
@@ -386,22 +222,22 @@ export interface SpotifyTrack {
   album: { uri: string; name: string }
   image: string | null
   color: string
-  /** Seconds. */
+  /** 長度（秒）。 */
   duration: number
   explicit: boolean
-  /** In Liked Songs (Spotify says, signed in). */
+  /** 是否已在 Liked Songs（登入後由 Spotify 回報）。 */
   saved?: boolean
 }
 
-/** A playlist's or album's page. */
+/** 播放清單或專輯頁。 */
 export interface SpotifyCollection {
   item: SpotifyItem
   description: string
-  /** "Spotify", or the album's artist; and an album's year. */
+  /** 擁有人顯示名；專輯另有年份。 */
   owner: string
   year: number | null
   tracks: SpotifyTrack[]
-  /** Where its songs go on, while there are more than these: asked as the question's `more`. */
+  /** 尚有更多曲目時的續取憑證，查詢時以 more 帶回。 */
   more?: string
 }
 
@@ -413,24 +249,24 @@ export interface SpotifyArtist {
   releases: SpotifyItem[]
 }
 
-/** Home: Spotify's chips (each a facet of Home, its own words), its shortcuts, and its shelves. */
+/** Spotify 首頁：分類標籤、捷徑與各個貨架。 */
 export interface SpotifyHome {
   chips: { id: string; label: string }[]
   shortcuts: SpotifyItem[]
-  /** Its shelves; `recent`: Spotify's Recently played. */
+  /** 貨架清單；recent 標記 Recently played。 */
   sections: { title: string; items: SpotifyItem[]; recent?: boolean }[]
 }
 
 export interface SpotifyCategory {
   name: string
   color: string
-  /** A cover leaning in its corner, as Spotify's tiles have. */
+  /** 斜置於角落的封面，如 Spotify 分類磚的樣式。 */
   cover: SpotifyItem | null
 }
 
 export interface SpotifyResults {
   top: SpotifyItem | null
-  /** The top result when it's a song. */
+  /** 首要結果為歌曲時的歌曲本體。 */
   topTrack: SpotifyTrack | null
   tracks: SpotifyTrack[]
   artists: SpotifyItem[]
@@ -438,9 +274,7 @@ export interface SpotifyResults {
   albums: SpotifyItem[]
 }
 
-/** What the Spotify app asks Spotify: Home (a facet of it, `''` for all; the player's own signed in,
- * Spotify's public one otherwise), Your Library, Browse all, a search, a playlist's or album's page, an
- * artist's. */
+/** 向 Spotify 提出的查詢種類。 */
 export type SpotifyQuestion =
   | { ask: 'home'; facet: string; signedIn: boolean }
   | { ask: 'lyrics'; uri: string }
@@ -450,7 +284,7 @@ export type SpotifyQuestion =
   | { ask: 'collection'; uri: string; more?: string }
   | { ask: 'artist'; uri: string }
 
-/** Each question's answer, by the question. */
+/** 各查詢對應的答案形狀，以 ask 值為鍵。 */
 export interface SpotifyAnswers {
   home: SpotifyHome
   library: SpotifyItem[]
@@ -461,8 +295,7 @@ export interface SpotifyAnswers {
   lyrics: Lyrics
 }
 
-/** What Spotify plays: the song, where it plays from, how far (seconds, as the host said it), the options,
- * and the songs to come. */
+/** Spotify 目前播放狀態；track 為 null 表示未播放。 */
 export interface SpotifyPlayback {
   track: SpotifyTrack | null
   context: { uri: string; name: string; kind: SpotifyItem['kind'] } | null
@@ -471,24 +304,30 @@ export interface SpotifyPlayback {
   duration: number
   shuffle: boolean
   repeat: SpotifyRepeat
-  /** The playing device's volume, 0 to 1 (`null`: none Spotify can set). */
+  /** 播放裝置音量 0 至 1；null 表示無可設定音量的裝置。 */
   volume: number | null
-  /** Playing on WestPlay's own device, not another of the account's (a phone); missing: taken as here. */
+  /** 是否在本機裝置播放（而非帳戶其他裝置）；缺漏時視為本機。 */
   here?: boolean
   next: SpotifyTrack[]
 }
 
-/** What the Music app asks of Apple Music's web player (`westplay_host::apple_music::Command`), run hidden by
- * the host: its sign-in (MusicKit's own window, on the PC), a question (answered with `appleMusicAnswer` and
- * the same `id`), and the player's controls. Ids are Apple Music's type and its own id: `albums:1440…`. */
+// ---------------------------------------------------------------------------
+// 五、Apple Music
+// ---------------------------------------------------------------------------
+
+export type AppleMusicRepeat = 'off' | 'all' | 'one'
+export type AppleMusicShelf = 'recent' | 'playlists' | 'artists' | 'albums' | 'songs'
+
+/**
+ * 頁面要求 Apple Music 網頁播放器執行的命令，由主機隱藏代行。
+ * id 形如「類型:原 id」，例如 albums:1440…。
+ */
 export type AppleMusicCommand =
-  /** Run (hidden), saying whether it's signed in (the Music app opened). */
   | { action: 'start' }
   | { action: 'signIn' }
   | { action: 'signOut' }
   | { action: 'ask'; id: number; question: AppleMusicQuestion }
-  /** An album, playlist, station, artist or song (`id`), or a list of songs (`songs`), from `index`; with
-   * neither, play on. */
+  /** 播放指定項目（id）或歌曲清單（songs，由 index 起）；兩者皆無則繼續播放。 */
   | { action: 'play'; id?: string; songs?: string[]; index?: number; shuffle?: boolean }
   | { action: 'pause' }
   | { action: 'next' }
@@ -497,20 +336,15 @@ export type AppleMusicCommand =
   | { action: 'volume'; percent: number }
   | { action: 'shuffle'; on: boolean }
   | { action: 'repeat'; mode: AppleMusicRepeat }
-  /** A song of the queue, `offset` songs on. */
+  /** 跳至佇列中其後 offset 首。 */
   | { action: 'jump'; offset: number }
   | { action: 'favorite'; id: string; on: boolean }
   | { action: 'add'; id: string }
 
-export type AppleMusicRepeat = 'off' | 'all' | 'one'
-export type AppleMusicShelf = 'recent' | 'playlists' | 'artists' | 'albums' | 'songs'
-
-/** A card or row: what it is, its name, who it's by (an album's artist, a playlist's curator, a station's
- * tagline), Apple's editors' note, its cover (and a wide picture, Apple's editors' own) and the cover's
- * colour. */
+/** 卡片或清單列：類型、名稱、副標、編輯推薦語、封面與主色。 */
 export interface AppleMusicItem {
   id: string
-  /** A folder: of the Library's playlists. */
+  /** folder 為資料庫播放清單的資料夾。 */
   kind: 'album' | 'playlist' | 'artist' | 'station' | 'song' | 'curator' | 'folder'
   name: string
   by: string
@@ -519,11 +353,11 @@ export interface AppleMusicItem {
   wide: string | null
   color: string
   explicit: boolean
-  /** A live station (Apple Music 1…). */
+  /** 是否為直播電台（如 Apple Music 1）。 */
   live: boolean
-  /** A big card's label ("UPDATED PLAYLIST"). */
+  /** 大卡標籤，例如 "UPDATED PLAYLIST"。 */
   label?: string
-  /** A favourite (the Library's lists say). */
+  /** 是否為最愛（資料庫清單回報）。 */
   favorite?: boolean
 }
 
@@ -536,24 +370,24 @@ export interface AppleMusicTrack {
   artistId: string | null
   image: string | null
   color: string
-  /** Seconds. */
+  /** 長度（秒）。 */
   duration: number
   explicit: boolean
-  /** Its number on its album. */
+  /** 在專輯中的曲序。 */
   number: number | null
-  /** A favourite (Apple Music says, signed in, for the song playing). */
+  /** 是否為最愛（登入後針對播放中歌曲回報）。 */
   favorite?: boolean
 }
 
 export interface AppleMusicSection {
   title: string
-  /** Big cards with the editors' pictures, a shelf of covers, what was played lately, or songs. */
+  /** 呈現方式：編輯大圖卡、封面貨架、最近播放或歌曲列。 */
   style: 'hero' | 'shelf' | 'recent' | 'songs'
   items: AppleMusicItem[]
   songs: AppleMusicTrack[]
 }
 
-/** Home, New, Radio or a category's page. */
+/** 首頁、新發行、電台或分類頁。 */
 export interface AppleMusicPage {
   sections: AppleMusicSection[]
 }
@@ -584,14 +418,12 @@ export interface AppleMusicResults {
 export interface AppleMusicLibrary {
   items: AppleMusicItem[]
   songs: AppleMusicTrack[]
-  /** The sorts the list has (Apple Music's own, named in the cab's language; a playlist's unnamed: the cab
-   * names them), and the one it's in. */
+  /** 可選排序方式（名稱以車機語言顯示）與目前排序。 */
   sorts: { id: string; label: string }[]
   sort: string | null
 }
 
-/** What the Music app asks Apple Music: Home (signed in), New, Radio, Search's categories, a category's page,
- * a search, an album's or playlist's page, an artist's, a list of the Library. */
+/** 向 Apple Music 提出的查詢種類。 */
 export type AppleMusicQuestion =
   | { ask: 'home' }
   | { ask: 'new' }
@@ -617,41 +449,39 @@ export interface AppleMusicAnswers {
   lyrics: Lyrics
 }
 
-/** A song's words, as Apple Music and Spotify answer them (`westplay_host::lyrics::Lyrics`): line by line with
- * when each is sung (`synced`; seconds, `end` 0: until the next), where a stanza starts, where they're from
- * (Spotify's provider, Apple Music's songwriters), Spotify's colours for them, and whether they're written
- * right to left. No lines: no words for the song. */
-export interface Lyrics {
-  synced: boolean
-  lines: { start: number; end: number; text: string; stanza?: boolean }[]
-  provider?: string
-  writers?: string[]
-  colors?: { background: string; text: string; highlight: string }
-  rtl?: boolean
-}
-
-/** What Apple Music plays: the song, where from (as the app asked for it), how far (seconds), whether it's
- * the song's 90-second preview (signed out, or no subscription), the options, the volume and what's next. */
+/** Apple Music 目前播放狀態；track 為 null 表示未播放。 */
 export interface AppleMusicPlayback {
   track: AppleMusicTrack | null
   context: { id: string; name: string; kind: AppleMusicItem['kind'] } | null
   playing: boolean
-  /** Playing as asked, its sound not come yet (loading, waiting for its stream, seeking): its time still. */
+  /** 已要求播放但聲音未到（載入／緩衝／尋找中），時間靜止。 */
   loading?: boolean
   position: number
   duration: number
+  /** 是否為 90 秒預覽（未登入或無訂閱）。 */
   preview: boolean
   shuffle: boolean
   repeat: AppleMusicRepeat
-  /** The page's player's volume, 0 to 1. */
+  /** 頁面播放器音量 0 至 1。 */
   volume: number | null
   next: AppleMusicTrack[]
 }
 
-/** What the YouTube Music app asks of YouTube Music's web player (`westplay_host::youtube_music::Command`), run
- * hidden by the host: its sign-in (Google's, YouTube's own: they share it), a question (answered with
- * `youtubeMusicAnswer` and the same `id`), the language it answers in, and the player's controls (`play` with
- * `watch` plays it; without, it plays on). */
+// ---------------------------------------------------------------------------
+// 六、YouTube Music
+// ---------------------------------------------------------------------------
+
+export type YouTubeMusicRepeat = 'off' | 'all' | 'one'
+export type YouTubeMusicRating = 'like' | 'dislike' | 'none'
+export type YouTubeMusicShelf = 'playlists' | 'songs' | 'albums' | 'artists' | 'subscriptions' | 'history'
+export type YouTubeMusicKind =
+  'song' | 'video' | 'episode' | 'album' | 'playlist' | 'artist' | 'channel' | 'podcast' | 'mood'
+export type YouTubeMusicStyle = 'shelf' | 'columns' | 'songs' | 'moods' | 'moodRows' | 'about'
+
+/**
+ * 頁面要求 YouTube Music 網頁播放器執行的命令，由主機隱藏代行；
+ * 登入與 YouTube 共用 Google 帳戶。play 帶 watch 時播放該內容，不帶則繼續。
+ */
 export type YouTubeMusicCommand =
   | { action: 'start' }
   | { action: 'signIn' }
@@ -666,27 +496,20 @@ export type YouTubeMusicCommand =
   | { action: 'volume'; percent: number }
   | { action: 'shuffle'; on: boolean }
   | { action: 'repeat'; mode: YouTubeMusicRepeat }
-  /** The queue's song at `index` (its place in the whole queue). */
+  /** 跳至佇列中 index 位置的歌曲（全佇列計）。 */
   | { action: 'jump'; index: number }
   | { action: 'like'; video: string; like: YouTubeMusicRating }
-  /** A song into the queue: right after the one playing (`next`), or at its end. */
+  /** 把歌曲插入佇列：next 為緊接目前歌曲之後，否則加到末尾。 */
   | { action: 'queue'; video: string; next: boolean }
-  /** An album or playlist (its playlist id) saved to the Library, or taken out. */
+  /** 把專輯／播放清單存入（on）或移出資料庫。 */
   | { action: 'save'; playlist: string; on: boolean }
-  /** The Song/Video switch: the music video's picture (`true`), or the song. */
+  /** Song／Video 切換：true 顯示音樂影片畫面。 */
   | { action: 'video'; on: boolean }
-  /** The music video's picture placed at this rectangle of the frame (pixels), under the page; or none. */
+  /** 把音樂影片畫面放到畫格的指定矩形（像素，位於頁面之下）。 */
   | { action: 'show'; x: number; y: number; width: number; height: number }
   | { action: 'hide' }
 
-export type YouTubeMusicRepeat = 'off' | 'all' | 'one'
-export type YouTubeMusicRating = 'like' | 'dislike' | 'none'
-export type YouTubeMusicShelf = 'playlists' | 'songs' | 'albums' | 'artists' | 'subscriptions' | 'history'
-export type YouTubeMusicKind =
-  'song' | 'video' | 'episode' | 'album' | 'playlist' | 'artist' | 'channel' | 'podcast' | 'mood'
-
-/** Playing something: a song (`video`), from a list (`playlist`, at `index`), with YouTube's own `params` (a
- * radio, a shuffle), as YouTube Music's answers give them. */
+/** 播放目標：歌曲、清單（連同位置）與 YouTube 自帶參數（電台／隨機等）。 */
 export interface YouTubeMusicWatch {
   video?: string
   playlist?: string
@@ -694,14 +517,13 @@ export interface YouTubeMusicWatch {
   index?: number
 }
 
-/** A page of YouTube Music's: its id, and its params (a mood's, a chart's). */
+/** YouTube Music 的一個頁面參照：id 連同其參數（心情／榜單等）。 */
 export interface YouTubeMusicBrowse {
   id: string
   params?: string
 }
 
-/** A card or a row: what it is, its title and YouTube Music's own line under it, its picture, its page,
- * playing it, a song's id, artist and album pages and length, a mood's colour, its place (a number). */
+/** 卡片或清單列：標題、副標、圖片、目標頁、播放目標與歌曲附加資料。 */
 export interface YouTubeMusicItem {
   kind: YouTubeMusicKind
   title: string
@@ -718,10 +540,6 @@ export interface YouTubeMusicItem {
   rank?: string
 }
 
-/** Square covers side by side; songs in columns of four (Quick picks); songs one under another; mood
- * buttons, all of them or in rows side by side; words. */
-export type YouTubeMusicStyle = 'shelf' | 'columns' | 'songs' | 'moods' | 'moodRows' | 'about'
-
 export interface YouTubeMusicSection {
   title: string
   strapline?: string
@@ -737,10 +555,10 @@ export interface YouTubeMusicChip {
   selected?: boolean
 }
 
-/** Home, Explore, a page, a song's Related, the Library's: its choices, shelves and the token for more. */
+/** 首頁、探索、一般頁面、歌曲 Related 或資料庫頁。 */
 export interface YouTubeMusicPage {
   title?: string
-  /** The picture YouTube Music shows behind its top (Home's, as its mood is). */
+  /** 頁面頂部背景圖（首頁隨心情而變）。 */
   background?: string
   chips: YouTubeMusicChip[]
   sections: YouTubeMusicSection[]
@@ -794,6 +612,7 @@ export interface YouTubeMusicLyrics {
   source: string
 }
 
+/** 向 YouTube Music 提出的查詢種類。 */
 export type YouTubeMusicQuestion =
   | { ask: 'home'; chip?: string; more?: string }
   | { ask: 'explore' }
@@ -819,8 +638,7 @@ export interface YouTubeMusicAnswers {
   related: YouTubeMusicPage
 }
 
-/** The song playing: its id, title, artists (and their page), album (and its page), cover, length, kind, like,
- * and whether it has a music video to show. */
+/** 播放中的歌曲資料。 */
 export interface YouTubeMusicTrack {
   video: string
   title: string
@@ -835,9 +653,7 @@ export interface YouTubeMusicTrack {
   hasVideo: boolean
 }
 
-/** What YouTube Music plays: the song, playing (and waiting for its sound), how far, the options, the volume,
- * the Song/Video switch, the queue around the song (`queue` from the whole queue's `start`; `index`: the
- * song's place in the whole queue), what it plays from, and whether an ad plays. */
+/** YouTube Music 目前播放狀態，含佇列位置與廣告標記。 */
 export interface YouTubeMusicPlayback {
   track: YouTubeMusicTrack
   playing: boolean
@@ -848,6 +664,7 @@ export interface YouTubeMusicPlayback {
   repeat: YouTubeMusicRepeat
   volume: number | null
   video: boolean
+  /** 佇列片段；start 為其在全佇列的起點，index 為目前歌曲位置。 */
   queue: YouTubeMusicItem[]
   start: number
   index: number
@@ -855,8 +672,11 @@ export interface YouTubeMusicPlayback {
   ad: boolean
 }
 
-/** What the YouTube app asks of YouTube's player (hidden, under the page) or of YouTube (`westplay_host::
- * youtube::Command`). `show` places the video, in the frame's pixels. */
+// ---------------------------------------------------------------------------
+// 七、YouTube
+// ---------------------------------------------------------------------------
+
+/** 頁面要求 YouTube 播放器（隱藏於頁面之下）或 YouTube 本身執行的命令。 */
 export type YouTubeCommand =
   | { action: 'load'; video: string; start?: number }
   | { action: 'play' }
@@ -869,6 +689,7 @@ export type YouTubeCommand =
   | { action: 'audioTrack'; id: string }
   | { action: 'stableVolume'; on: boolean }
   | { action: 'voiceBoost'; on: boolean }
+  /** 把影片畫面放到畫格指定位置（像素）。 */
   | { action: 'show'; x: number; y: number; width: number; height: number; crop?: boolean }
   | { action: 'hide' }
   | { action: 'close' }
@@ -883,28 +704,29 @@ export type YouTubeCommand =
   | { action: 'signIn' }
   | { action: 'signOut' }
 
-/** How YouTube's player plays. `state`: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued. */
+/**
+ * YouTube 播放器狀態。state 沿用播放器編碼：
+ * -1 未開始、0 已結束、1 播放中、2 已暫停、3 緩衝中、5 已排入。
+ */
 export interface YouTubeState {
   video: string | null
   title: string
   author: string
   live: boolean
   state: number
-  /** Seconds. */
+  /** 目前時刻（秒）。 */
   time: number
   duration: number
   volume: number
   ad: boolean
-  /** The video's captions (YouTube's id for each: `.en`, `a.en` automatic) and the one shown (`null`: none). */
+  /** 可用字幕軌（YouTube 的 id，如 .en、a.en 為自動字幕）與目前顯示者（null 為無）。 */
   captions: { track: string; name: string }[]
   caption: string | null
-  /** The qualities the video has, best first (`hd1080`, "1080p60"); the one chosen (`auto`: YouTube's own
-   * choice), and the one playing ("720p"). */
+  /** 可用畫質（最佳在前）與所選／實際播放畫質；auto 為 YouTube 自行選擇。 */
   qualities: { quality: string; label: string }[]
   quality: string
   qualityLabel: string
-  /** The speeds it can play at and the one it plays at; its audio tracks (none: only its own) and the one
-   * playing; YouTube's Stable volume and Voice boost (`null`: the video doesn't offer it). */
+  /** 可選速度、目前速度、音軌與目前音軌；Stable volume／Voice boost 為 null 表示影片不提供。 */
   rates: number[]
   rate: number
   audioTracks: { id: string; name: string; original: boolean }[]
@@ -913,25 +735,25 @@ export interface YouTubeState {
   voiceBoost: boolean | null
 }
 
-/** A video as the YouTube app lists it; its texts are YouTube's own, in the cabin's language. */
+/** 清單中的一條影片；文字皆為 YouTube 原文（車機語言）。 */
 export interface YouTubeVideo {
   video: string
   title: string
   channel: string
   avatar: string | null
   thumbnail: string | null
-  /** "13:34"; empty for a live video. */
+  /** 長度文字如 "13:34"；直播為空。 */
   duration: string
-  /** "17K", "14 Mn" */
+  /** 觀看數文字如 "17K"。 */
   views: string
-  /** "2 days ago" */
+  /** 發佈時間文字如 "2 days ago"。 */
   age: string
   live: boolean
-  /** Its channel's id, to open the channel (absent: not known). */
+  /** 頻道 id（未知時缺漏）。 */
   channelId?: string
 }
 
-/** A channel; its texts are YouTube's ("@LofiGirl", "15.8M subscribers", "468 videos"). */
+/** 一個頻道；文字皆為 YouTube 原文。 */
 export interface YouTubeChannel {
   channel: string
   name: string
@@ -940,12 +762,11 @@ export interface YouTubeChannel {
   handle: string
   subscribers: string
   videos: string
-  /** Whether the signed-in player is subscribed (`null`: not signed in, or not known). */
+  /** 是否已訂閱；null 表示未登入或未知。 */
   subscribed?: boolean | null
 }
 
-/** A playlist; its texts are YouTube's ("13 videos", "2M views"). In a search, `after`: how many of the
- * search's videos come before it. */
+/** 一個播放清單；after 為搜尋結果中排在其前的影片數。 */
 export interface YouTubePlaylist {
   playlist: string
   title: string
@@ -957,34 +778,38 @@ export interface YouTubePlaylist {
   after: number
 }
 
-/** YouTube's answer: videos (and the token for more), suggestions, or that it didn't answer. */
+/** YouTube 查詢的答案；failed 表示未獲回覆。 */
 export interface YouTubeAnswer {
   videos?: YouTubeVideo[]
   more?: string | null
   suggestions?: string[]
-  /** Channels a search found; the channel a channel's page is. */
   channels?: YouTubeChannel[]
   channel?: YouTubeChannel | null
-  /** Playlists a search found; the playlist a playlist's page is. */
   playlists?: YouTubePlaylist[]
   playlist?: YouTubePlaylist | null
   failed?: boolean
 }
 
-/** Text typed, or a key with a meaning of its own. */
+// ---------------------------------------------------------------------------
+// 八、鍵盤輸入與路線規劃
+// ---------------------------------------------------------------------------
+
+/** 輸入的一個單位：一段文字，或有特殊意義的按鍵。 */
 export type TypedEvent = { text: string } | { key: 'backspace' | 'wordBackspace' | 'enter' | 'escape' }
 
-/** Whether the player's own keyboard types into the field selected: no field selected (`off`), typing, or
- * the keys the game's (`paused`: the truck moved, or the field was selected while it moved). */
+/**
+ * 玩家實體鍵盤是否正輸入至所選欄位：
+ * off 為未選欄位、typing 為輸入中、paused 為按鍵歸遊戲（車輛移動等情況）。
+ */
 export type TypingState = 'off' | 'typing' | 'paused'
 
-/** What the page asks of the game's route: a stop added (before a job's destination), the route to a place
- * alone (not on a job), or no more stops. */
+/** 對遊戲路線的要求：加中途站、單獨前往某地，或清除中途站。 */
 export type RouteAction = 'addStop' | 'go' | 'end'
 
-/** A route WestPlay planned (crates/host planner.rs): what it's planned for, its length (metres) and time
- * (seconds), both on the map's ground (the page gives them in the game's scale), and its line through its
- * map nodes (`[x, z]`, metres). */
+/**
+ * 主機自行規劃的一條路線：規劃取向、長度（米）與時間（秒，均以地圖地面計，
+ * 頁面再換算為遊戲比例），以及沿地圖節點的折線（[x, z]，米）。
+ */
 export interface PlannedRoute {
   plan: 'fastest' | 'shortest' | 'smallRoads' | 'other'
   length: number
@@ -992,12 +817,199 @@ export interface PlannedRoute {
   line: [number, number][]
 }
 
-/** How the game answered: done, or why not (`noAnswer`: no game to ask, or it didn't answer in time;
- * `elevated`: the game runs as administrator, so WestPlay can't see its route, a `followed` answer's). */
+/**
+ * 遊戲對路線要求的回覆：done 為完成，其餘為未能完成的原因
+ * （noAnswer 為無遊戲可問或逾時；elevated 為遊戲以管理員身分運行而無法讀取其路線）。
+ */
 export type RouteAnswer =
   'done' | 'alreadyThere' | 'onJob' | 'full' | 'noSuchNode' | 'unsupported' | 'unexpected' | 'noAnswer' | 'elevated'
 
-interface WebViewBridge {
+// ---------------------------------------------------------------------------
+// 九、主機送往頁面的訊息
+// ---------------------------------------------------------------------------
+
+/** 主機送往駕駛室頁面的全部訊息，以 type 區分。 */
+export type HostMessage =
+  | { type: 'telemetry'; data: Telemetry }
+  | { type: 'truck'; data: TruckInfo }
+  | { type: 'job'; data: JobInfo }
+  /** 遊戲正繪製的畫面佈局 id；未繪製任何畫面時為 null，到達時會核對已知 id。 */
+  | { type: 'screen'; layout: string | null }
+  /** 頁面需套用的設定；載入時及每次變更時送出。 */
+  | {
+      type: 'settings'
+      truckStrip: string
+      wallpaper?: string | null
+      iconSet?: string | null
+      iconStyle?: string
+      /** 地圖建築是否立體升起。 */
+      buildings?: boolean
+      /** 地圖道路是否升至真實高度。 */
+      roads?: boolean
+      equalizer?: Equalizer
+      equalizerCustom?: boolean
+      /** 伴隨程式選定的語言（遊戲代碼如 de_de）；null 為跟隨遊戲。 */
+      language?: string | null
+      /** 首頁顯示哪些重疊的音樂／影片應用。 */
+      apps?: Partial<Record<'music' | 'spotify' | 'youtube' | 'youtubeMusic', boolean>>
+    }
+  /** 玩家自訂桌布與圖示集清單。 */
+  | { type: 'customize'; wallpapers: CustomWallpaper[]; iconSets: IconSet[] }
+  /** 播放中的頻譜柱（低頻至高頻、八度間隔，每柱 0 至 255；停止時全 0），僅在頁面要求期間送出。 */
+  | { type: 'spectrum'; bars: number[] }
+  /** 游標由主機繪製（true）或由頁面自繪。 */
+  | { type: 'cursor'; host: boolean }
+  /** 玩家擁有車庫的城市與總部城市，來自最近存檔。 */
+  | { type: 'garages'; owned: string[]; headquarters: string | null }
+  /** 對頁面 route 要求（id）的遊戲回覆。 */
+  | { type: 'routeAnswer'; id: number; answer: RouteAnswer }
+  /** 對頁面 routes 要求（id）的主機自規劃路線；空清單表示無路網或無路可達。 */
+  | { type: 'routes'; id: number; routes: PlannedRoute[] }
+  /**
+   * routes 要求中第 index 條路線的繪製依據，逐條讀取後送出：
+   * 地圖節點 [x, z, 前向 x, 前向 z]、路口走法與偏右距離。
+   */
+  | {
+      type: 'offeredWays'
+      id: number
+      index: number
+      nodes: [number, number, number, number][]
+      paths: [number, [number, number][]][]
+      shifts: [number, number][]
+    }
+  /** 遊戲 GPS 是否跟隨所選路線；answer 為 "ownWay" 表示遊戲堅持另走他路。 */
+  | { type: 'followed'; id: number; follows: boolean; answer: string }
+  /** detours 要求中各停靠點增加的行程秒數（依提問次序；null 為未知）。 */
+  | { type: 'detours'; id: number; seconds: (number | null)[] }
+  /** 玩家在實體鍵盤輸入的內容（舊至新；貼上以整段文字到達）。 */
+  | { type: 'typed'; events: TypedEvent[] }
+  | { type: 'typingState'; state: TypingState }
+  /** 是否在不支援的地圖上遊玩，以及遊戲語言。 */
+  | { type: 'mapBlock'; hvt: boolean; language: string | null }
+  /** 玩家檔案是否開啟遊戲時區（時鐘顯示貨車所在地時間）。 */
+  | { type: 'timeZones'; on: boolean }
+  /** 玩家檔案的單位設定：true 為英里／mph，false 為公里／km/h，null 為未有說明。 */
+  | { type: 'units'; mph: boolean | null }
+  /**
+   * 遊戲 GPS 路線的節點序列 [x, z, 前向 x, 前向 z, 剩餘距離, 高度]（米）；
+   * 無路線時 nodes 為 null。
+   */
+  | { type: 'route'; id: number | null; nodes: [number, number, number, number, number, number][] | null }
+  /** 路線各路口的走法、轉向（種類、角度、圓環出口）與偏右距離，均以節點索引標記。 */
+  | {
+      type: 'routePaths'
+      id: number
+      paths: [number, [number, number][]][]
+      maneuvers: [number, string, number, number | null][]
+      shifts: [number, number][]
+    }
+  /** 貨車在路線上的進度：前方節點的索引。 */
+  | { type: 'routeNext'; next: number }
+  /** 在貨車畫面上開啟／關閉車機（伴隨程式的開關）。 */
+  | { type: 'westplay'; open: boolean }
+  /** YouTube 播放器狀態；null 表示未運行。 */
+  | { type: 'youtube'; state: YouTubeState | null }
+  /** 對帶 id 的 youtube 查詢的回覆。 */
+  | ({ type: 'youtubeAnswer'; id: number } & YouTubeAnswer)
+  /** 遊戲視窗是否可見（false 為最小化或在其他桌面）。 */
+  | { type: 'gameShown'; shown: boolean }
+  /** 玩家在路線 id 上自設的中途站節點索引（升序，不含目的地）。 */
+  | { type: 'routeStops'; id: number | null; stops: number[] }
+  /** 遊戲選單已消失但仍暫停：貨車移動前的靜止畫面。 */
+  | { type: 'menuGone'; gone: boolean }
+  /** 玩家自訂按鍵在遊戲中被按下。 */
+  | { type: 'keybind'; action: KeybindAction }
+  /** 遊戲是否運行中；關閉時頁面斷電並忘記最後遙測。 */
+  | { type: 'game'; running: boolean }
+  /** 是否在 TruckersMP 下運行，及是哪款遊戲（缺漏／null 為未說明）。 */
+  | { type: 'truckersmp'; on: boolean; game?: 'ets2' | 'ats' | null }
+  /** TruckersMP 下附近玩家：伺服器 id、自身編號，及他人編號與世界座標／航向。 */
+  | { type: 'nearby'; server: number | null; local: number | null; players: [number, number, number, number][] }
+  /** YouTube 是否已登入及帳戶頭像（不含其他帳戶資料）。 */
+  | { type: 'youtubeAccount'; signedIn: boolean; avatar: string | null }
+  /** Google 登入視窗是否在桌面開啟。 */
+  | { type: 'youtubeSignIn'; open: boolean }
+  /** 車機顯示的地圖資料夾與建置時刻；null 表示尚無地圖。 */
+  | { type: 'map'; folder: string | null; built: number | null }
+  /** Spotify 網頁播放器狀態（null 為未運行）與登入視窗是否開啟。 */
+  | { type: 'spotify'; signedIn: boolean | null; playing: boolean | null; signingIn: boolean }
+  /** 對 Spotify 查詢 id 的回覆；failed 表示未獲回覆。 */
+  | ({ type: 'spotifyAnswer'; id: number; failed?: boolean } & Partial<SpotifyAnswers>)
+  /** Spotify 播放狀態；null 表示未播放。 */
+  | { type: 'spotifyPlayback'; playback: SpotifyPlayback | null }
+  /** Apple Music 網頁播放器狀態（null 為未運行）、登入視窗與帳戶頭像。 */
+  | {
+      type: 'appleMusic'
+      signedIn: boolean | null
+      playing: boolean | null
+      signingIn: boolean
+      avatar: string | null
+    }
+  /** 對 Apple Music 查詢 id 的回覆；failed 表示未獲回覆。 */
+  | ({ type: 'appleMusicAnswer'; id: number; failed?: boolean } & Partial<AppleMusicAnswers>)
+  /** Apple Music 播放狀態；null 表示未播放。 */
+  | { type: 'appleMusicPlayback'; playback: AppleMusicPlayback | null }
+  /** YouTube Music 網頁播放器狀態（null 為未運行）、登入視窗與帳戶頭像。 */
+  | {
+      type: 'youtubeMusic'
+      signedIn: boolean | null
+      playing: boolean | null
+      signingIn: boolean
+      avatar: string | null
+    }
+  /** 對 YouTube Music 查詢 id 的回覆；failed 表示未獲回覆。 */
+  | ({ type: 'youtubeMusicAnswer'; id: number; failed?: boolean } & Partial<YouTubeMusicAnswers>)
+  /** YouTube Music 播放狀態；null 表示未播放。 */
+  | { type: 'youtubeMusicPlayback'; playback: YouTubeMusicPlayback | null }
+
+// ---------------------------------------------------------------------------
+// 十、頁面送往主機的訊息
+// ---------------------------------------------------------------------------
+
+/** 駕駛室頁面送往主機的全部訊息，以 type 區分。 */
+export type PageMessage =
+  | { type: 'ready' }
+  /** 啟動階段進度，供主機啟動日誌記錄。 */
+  | { type: 'startup'; stage: string }
+  /** 車機導航提示摘要，有路線時每 30 秒送出一次供主機日誌記錄。 */
+  | { type: 'guidance'; line: string }
+  /** 車機是否在貨車畫面上開啟；連接時及每次變更時送出，供伴隨程式顯示。 */
+  | { type: 'westplay'; open: boolean }
+  /** 設定中選定的桌布，存入主機設定。 */
+  | { type: 'wallpaper'; id: string }
+  /** 是否保留貨車自身資訊條，存入主機設定。 */
+  | { type: 'truckStrip'; strip: 'auto' | 'off' }
+  /** 等化器曲線與是否啟用自訂曲線，存入設定並供所有播放器使用。 */
+  | ({ type: 'equalizer'; custom: boolean } & Equalizer)
+  /** 是否需要頻譜資料（等化器設定頁開啟期間）。 */
+  | { type: 'spectrum'; on: boolean }
+  /** 畫面亮度滑桿位置（0 至 1），主機據此縮放整幀光度。 */
+  | { type: 'brightness'; level: number }
+  /** 游標之下是否為淺色，主機據此把游標繪成深色。 */
+  | { type: 'cursorLight'; light: boolean }
+  /** 主機游標可見範圍（頁面像素，含圓角半徑）。 */
+  | { type: 'cursorArea'; area: { left: number; top: number; right: number; bottom: number; radius: number } }
+  /** 變更遊戲 GPS 路線（地圖搜尋），主機以 routeAnswer 連同同一 id 回覆。 */
+  | { type: 'route'; id: number; action: RouteAction; node?: string }
+  /** 查詢前往某地圖節點的候選路線（出發前供選擇）。 */
+  | { type: 'routes'; id: number; node: string; also?: string }
+  /** 沿 routes 要求 id 的第 index 條候選路線出發，主機以 followed 回覆。 */
+  | { type: 'follow'; id: number; index: number }
+  /** 查詢停靠各節點會為現行路線增加多少行程。 */
+  | { type: 'detours'; id: number; nodes: string[] }
+  /** 目前選定的文字欄位編號（每次選取遞增，0 為無），供實體鍵盤輸入。 */
+  | { type: 'typing'; selection: number }
+  | { type: 'youtube'; command: YouTubeCommand }
+  | { type: 'spotify'; command: SpotifyCommand }
+  | { type: 'appleMusic'; command: AppleMusicCommand }
+  | { type: 'youtubeMusic'; command: YouTubeMusicCommand }
+
+// ---------------------------------------------------------------------------
+// 十一、WebView2 橋接層
+// ---------------------------------------------------------------------------
+
+/** 主機注入頁面的訊息通道；僅在 WebView2 環境存在。 */
+interface HostBridgeChannel {
   addEventListener(type: 'message', listener: (event: { data: HostMessage }) => void): void
   removeEventListener(type: 'message', listener: (event: { data: HostMessage }) => void): void
   postMessage(message: PageMessage): void
@@ -1005,54 +1017,56 @@ interface WebViewBridge {
 
 declare global {
   interface Window {
-    chrome?: { webview?: WebViewBridge }
+    chrome?: { webview?: HostBridgeChannel }
   }
 }
 
-/** The cabin page as a live demo in the companion's onboarding (`cabin.html?demo`): never the host's page,
- * even inside a WebView2 (the companion's own). See cabin/demo.ts. */
-export const IS_DEMO = typeof location !== 'undefined' && new URLSearchParams(location.search).has('demo')
-
-/** Whether the page runs inside the WestPlay host (and not in a plain browser preview, nor as the demo). */
-export function isInHost(): boolean {
-  return !IS_DEMO && window.chrome?.webview !== undefined
+/** 取得主機通道；普通瀏覽器預覽時為 undefined。 */
+function currentBridge(): HostBridgeChannel | undefined {
+  return window.chrome?.webview
 }
 
 /**
- * Calls `listener` for every host message. Returns the unsubscribe function.
+ * 是否為伴隨程式引導中的即時示範頁（網址帶 demo 參數）：
+ * 即使在 WebView2 內也不是主機頁面。
+ */
+export const IS_DEMO = typeof location !== 'undefined' && new URLSearchParams(location.search).has('demo')
+
+/** 頁面是否在主機內運行（非普通瀏覽器預覽，亦非示範頁）。 */
+export function isInHost(): boolean {
+  return !IS_DEMO && currentBridge() !== undefined
+}
+
+/**
+ * 訂閱主機訊息，回傳取消訂閱函數。
  *
- * Subscribing also tells the host the page is ready, so it sends the current state again: anything it
- * sent before this page (re)loaded was lost, and some state (like the truck) is only sent on change.
+ * 訂閱同時通知主機頁面已就緒，令其重送目前狀態：
+ * 頁面（重新）載入前送出的狀態已遺失，而部分狀態只在變更時才送出。
+ * 單一訊息處理出錯不會中斷其餘訊息的派發，同一類錯誤只記錄一次。
  */
 export function subscribeHostMessages(listener: (message: HostMessage) => void): () => void {
-  const webview = window.chrome?.webview
-  if (!webview) return () => {}
-  const reported = new Set<string>()
-  const onMessage = (event: { data: HostMessage }) => {
-    // One malformed message (a newer plugin, a half-written state) must not break dispatch of the
-    // rest: telemetry keeps flowing even if, say, a route message throws in its handler.
+  const bridge = currentBridge()
+  if (!bridge) return () => {}
+  const alreadyReported = new Set<string>()
+  const dispatch = (event: { data: HostMessage }) => {
     try {
-      if (!event.data || typeof event.data.type !== 'string') return
-      listener(event.data)
+      const incoming = event.data
+      if (!incoming || typeof incoming.type !== 'string') return
+      listener(incoming)
     } catch (error) {
       const kind = event.data?.type ?? 'unknown'
-      if (!reported.has(kind)) {
-        reported.add(kind)
+      if (!alreadyReported.has(kind)) {
+        alreadyReported.add(kind)
         console.error(`host message ${kind} failed`, error)
       }
     }
   }
-  webview.addEventListener('message', onMessage)
-  webview.postMessage({ type: 'ready' })
-  return () => webview.removeEventListener('message', onMessage)
+  bridge.addEventListener('message', dispatch)
+  bridge.postMessage({ type: 'ready' })
+  return () => bridge.removeEventListener('message', dispatch)
 }
 
-/** Sends a message to the host (nothing happens in a plain browser preview). */
+/** 向主機送出訊息；普通瀏覽器預覽時不作任何事。 */
 export function postToHost(message: PageMessage): void {
-  window.chrome?.webview?.postMessage(message)
-}
-
-/** A truck with no identity (the SDK reports empty strings when there is no truck). */
-export function hasTruck(truck: TruckInfo | null): truck is TruckInfo {
-  return truck !== null && truck.brandId !== ''
+  currentBridge()?.postMessage(message)
 }

@@ -1,97 +1,115 @@
 import { call } from './bridge'
 import type { HostStatus } from './useHostStatus'
 
-/** An install of the game. Mirrors the app's `setup::GameInfo`. */
-/** Which of SCS's truck games. Mirrors the app's `game::Kind`. */
+/**
+ * 安裝與設定流程的資料形狀及主程式指令。
+ * 型別鏡像主程式 setup 模組的回傳結構，欄位名稱與值域不可自行更改；
+ * 本檔只負責轉發指令，不含任何開啟或安裝邏輯本身。
+ */
+
+// ── 遊戲種類 ──────────────────────────────────────────────────────
+
+/** SCS 的兩款貨車遊戲，鏡像主程式 game::Kind。 */
 export type GameKind = 'ets2' | 'ats'
 
-/** Each game's name, as it's known in every language (a title, never in a sentence: names are declined). */
+/** 兩款遊戲的正式名稱：屬專有名詞，各語言相同，不放進句子中使用。 */
 export const GAME_NAMES: Record<GameKind, string> = {
   ets2: 'Euro Truck Simulator 2',
   ats: 'American Truck Simulator',
 }
 
-/** Each game's short name, as players say it (the list's line under Setup). */
+/** 玩家慣用的簡稱，用於設定清單的遊戲名稱下方。 */
 export const GAME_SHORT_NAMES: Record<GameKind, string> = { ets2: 'ETS2', ats: 'ATS' }
 
-/** The games WestPlay works with, in the order the companion lists them. */
+/** 本程式支援的遊戲，順序即 companion 列出時的次序。 */
 export const GAME_KINDS: GameKind[] = ['ets2', 'ats']
 
+// ── 遊戲安裝資料 ──────────────────────────────────────────────────
+
+/** 電腦上的一份遊戲安裝，鏡像主程式 setup::GameInfo。 */
 export interface GameInfo {
   kind: GameKind
   dir: string
   foundBy: 'steam' | 'installed' | 'chosen'
   version: string | null
-  /** WestPlay has been tried with this version. */
+  /** 本程式是否已在這個遊戲版本上試行過。 */
   tested: boolean
   dlcs: number
 }
 
-/** Mirrors the app's `setup::SetupState`. */
+/** 整體設定狀態，鏡像主程式 setup::SetupState。 */
 export interface SetupState {
-  /** The onboarding was gone through: the companion opens on its own pages. */
+  /** 新手引導是否已完成；完成後 companion 直接開啟自身頁面。 */
   finished: boolean
-  /** The game WestPlay is set up in, if it is: ETS2's, else the one set up (until the companion shows each). */
+  /** 目前已設定好的遊戲（優先 ETS2，否則取已設定的一款）；未設定時為 null。 */
   game: GameInfo | null
-  /** Every game WestPlay is set up in. */
+  /** 所有已設定好的遊戲。 */
   games: GameInfo[]
-  /** WestPlay was updated since it put its plugin and mod into that game: the new ones go in once it's
-   * closed (`FinishUpdate`). */
+  /** 程式更新後，遊戲內的插件與模組需要換新；待遊戲關閉後補裝。 */
   updated: boolean
-  /** Those games, each to put the new plugin and mod into. */
+  /** 需要補裝新插件與模組的遊戲。 */
   outdated: GameInfo[]
-  /** Every install of the game found on the PC. */
+  /** 在電腦上找到的全部遊戲安裝。 */
   found: GameInfo[]
   gameRunning: boolean
-  /** The onboarding's language, a game language code (`tr_tr`): the game's own (or one set to try it out,
-   * `WESTPLAY_LANGUAGE`); `null` before the game was ever started: then Windows'. */
+  /**
+   * 引導流程使用的語言代碼（如 `tr_tr`）：取自遊戲本身，
+   * 或試用時以 WESTPLAY_LANGUAGE 指定；遊戲從未啟動過時為 null，
+   * 此時改用 Windows 的語言。
+   */
   language: string | null
 }
 
-/** What a check of the game found. Mirrors the app's `setup::GameCheck`. */
-export interface GameCheck {
-  game: GameInfo
-  /** How many DLCs the game has (one per Steam DLC: paint jobs and flags packs count too). */
-  dlcs: number
-  /** Those that change the map, by name. */
-  mapDlcs: string[]
-  /** The most recently saved first. */
-  profiles: ProfileCheck[]
-  /** The trucks WestPlay is made for, and whether the player can have it in each. */
-  trucks: TruckCheck[]
-  /** Why WestPlay's mod can't be built from this game, if it can't. */
-  modProblem: string | null
-  plugin: 'missing' | 'current' | 'different'
-  /** Other CarPlay apps installed in the game, which take the trucks' screens: to be removed. */
-  otherApps: 'ymnOne'[]
-}
+// ── 遊戲檢查結果 ──────────────────────────────────────────────────
 
+/** 一輛受支援貨車在遊戲內的可用情況。 */
 export interface TruckCheck {
-  /** `scania-smart-dash`: the names with words in them are put in the player's language. */
+  /** 識別碼（如 `scania-smart-dash`）；含詞語的名稱會譯成玩家語言顯示。 */
   id: string
-  /** In English. */
+  /** 英文名稱。 */
   name: string
-  /** `notYet`: in the game, but WestPlay doesn't draw on its screen yet. */
+  /** `notYet` 表示遊戲內已有此車，但螢幕尚未支援繪製。 */
   fit: 'ready' | 'notInGame' | 'notYet'
-  /** A mod's truck, not the game's. */
+  /** 是否來自模組而非遊戲本體。 */
   fromMod: boolean
 }
 
+/** 一個玩家檔案的地圖檢查結果。 */
 export interface ProfileCheck {
   name: string
-  /** Its folder: the host's state of its map names it (`ProfileMap.dir`). */
+  /** 檔案所在資料夾；主機地圖狀態以此識別（ProfileMap.dir）。 */
   dir: string
-  /** `europe`, or a standalone map mod's. */
+  /** 地圖名稱，如 `europe`，或獨立地圖模組的名稱。 */
   map: string
-  /** The mods that change its map, as the game names them. */
+  /** 會改變此地圖的模組，名稱取自遊戲本身的標示。 */
   mapMods: string[]
-  /** Map mods WestPlay couldn't read. */
+  /** 無法讀取的地圖模組數量。 */
   unreadable: number
-  /** It plays HVT's map, which WestPlay doesn't allow. */
+  /** 是否使用不獲允許的 HVT 地圖。 */
   hvtMap: boolean
 }
 
-/** Mirrors the app's `setup::PluginOutcome`. */
+/** 檢查一份遊戲安裝所得的結果，鏡像主程式 setup::GameCheck。 */
+export interface GameCheck {
+  game: GameInfo
+  /** DLC 總數（每個 Steam DLC 計一項，塗裝與旗幟包亦計算在內）。 */
+  dlcs: number
+  /** 會改變地圖的 DLC 名稱。 */
+  mapDlcs: string[]
+  /** 玩家檔案清單，最近儲存的排最前。 */
+  profiles: ProfileCheck[]
+  /** 受支援的貨車，以及玩家在每輛車上是否可用。 */
+  trucks: TruckCheck[]
+  /** 無法以此遊戲建立模組的原因；可以建立時為 null。 */
+  modProblem: string | null
+  plugin: 'missing' | 'current' | 'different'
+  /** 遊戲內其他佔用貨車螢幕的 CarPlay 類程式，需要移除。 */
+  otherApps: 'ymnOne'[]
+}
+
+// ── 安裝與解除安裝結果 ────────────────────────────────────────────
+
+/** 插件處理的結果，鏡像主程式 setup::PluginOutcome。 */
 export type PluginOutcome =
   | { state: 'installed' }
   | { state: 'inUse' }
@@ -99,50 +117,79 @@ export type PluginOutcome =
   | { state: 'declined' }
   | { state: 'failed'; error: string }
 
-/** Mirrors the app's `setup::InstallReport`. */
+/** 裝入遊戲的回報，鏡像主程式 setup::InstallReport。 */
 export interface InstallReport {
   plugin: PluginOutcome
   modError: string | null
-  /** WestPlay is set up in this game: its map is built next. */
+  /** 已成功設定於此遊戲；下一步是建立其地圖。 */
   done: boolean
 }
 
-export const setupState = () => call<SetupState>('setup_state')
-export const gameRunning = () => call<boolean>('game_running')
-/** Every profile's map prepared again, one by one (failed ones too); the cab keeps its map meanwhile. */
-/** The maps in `folders` (`ProfileMap.folder`) prepared again; none given: every map. */
-export const prepareMapsAgain = (folders?: string[]) => call<void>('prepare_maps_again', { folders: folders ?? null })
-/** Windows' folder picker: the game there, `null` if the player cancelled; rejects for a folder that isn't it. */
-export const chooseGameFolder = (title: string) => call<GameInfo | null>('choose_game_folder', { title })
-export const checkGame = (dir: string) => call<GameCheck>('check_game', { dir })
-export const installIntoGame = (dir: string, administrator: boolean) =>
-  call<InstallReport>('install_into_game', { dir, administrator })
-export const finishSetup = () => call<void>('finish_setup')
-
-/** Where the companion serves the player's maps (app/src/main.rs, `westplay-maps`). */
-const MAPS = 'http://westplay-maps.localhost'
-
-export function defaultMapAddress(status: HostStatus | null): { base: string; built: number | null } | null {
-  return status?.mapFolder ? { base: `${MAPS}/${encodeURIComponent(status.mapFolder)}`, built: status.mapBuilt } : null
-}
-
-/** What taking WestPlay out of the game did. Mirrors the app's `setup::UninstallReport`; its `plugin` is
- * `installed` once the plugin is gone (the install's outcomes, the other way round). */
+/**
+ * 從遊戲移除的回報，鏡像主程式 setup::UninstallReport。
+ * 其中的 plugin 為 `installed` 時，代表插件已成功移除
+ * （沿用安裝結果的狀態值，方向相反）。
+ */
 export interface UninstallReport {
   plugin: PluginOutcome
   modError: string | null
   profilesChanged: number
   profilesFailed: number
-  /** WestPlay is out of the game: it can leave the PC next. */
+  /** 已完全離開遊戲；下一步可離開電腦。 */
   done: boolean
 }
 
-/** Takes WestPlay out of the game (its profiles' mods, its screens, the plugin), the game closed. */
+// ── 設定流程指令 ──────────────────────────────────────────────────
+
+export const setupState = () => call<SetupState>('setup_state')
+export const gameRunning = () => call<boolean>('game_running')
+
+/**
+ * 重新準備地圖：給出資料夾（ProfileMap.folder）時只重做那些地圖，
+ * 未給出時重做全部，包括先前失敗的；期間駕駛室繼續使用現有地圖。
+ */
+export const prepareMapsAgain = (folders?: string[]) =>
+  call<void>('prepare_maps_again', { folders: folders ?? null })
+
+/**
+ * 開啟 Windows 資料夾選擇器：回傳所選位置的遊戲，
+ * 玩家取消時為 null；所選資料夾並非遊戲時以錯誤拒絕。
+ */
+export const chooseGameFolder = (title: string) => call<GameInfo | null>('choose_game_folder', { title })
+
+export const checkGame = (dir: string) => call<GameCheck>('check_game', { dir })
+
+export const installIntoGame = (dir: string, administrator: boolean) =>
+  call<InstallReport>('install_into_game', { dir, administrator })
+
+export const finishSetup = () => call<void>('finish_setup')
+
+// ── 地圖位址 ──────────────────────────────────────────────────────
+
+/** companion 提供玩家地圖的本機來源（主程式 main.rs 的 westplay-maps）。 */
+const MAP_ORIGIN = 'http://westplay-maps.localhost'
+
+/** 由主機狀態組出目前地圖的位址與建立時間；未有地圖資料夾時為 null。 */
+export function defaultMapAddress(status: HostStatus | null): { base: string; built: number | null } | null {
+  if (!status?.mapFolder) return null
+  return { base: `${MAP_ORIGIN}/${encodeURIComponent(status.mapFolder)}`, built: status.mapBuilt }
+}
+
+// ── 解除安裝指令 ──────────────────────────────────────────────────
+
+/** 在遊戲關閉時，把本程式從遊戲中移除（檔案模組、螢幕設定與插件）。 */
 export const uninstallFromGame = (administrator: boolean) =>
   call<UninstallReport>('uninstall_from_game', { administrator })
-/** WestPlay's data goes while the uninstall shows it going (it can take a while): its engine stops, then the
- * sign-ins, and unless `keep`, the maps, the player's own looks and the settings. */
+
+/**
+ * 在解除安裝畫面顯示進度期間清除程式資料（可能需時）：
+ * 先停止引擎，再清除登入資料；除非 keep 為真，
+ * 地圖、玩家自訂外觀與設定亦一併清除。
+ */
 export const removeData = (keep: boolean) => call<void>('remove_data', { keep })
-/** WestPlay leaves the PC (what was in use until it ends, and the app if it was installed), keeping settings
- * and maps if `keep`, and quits. */
+
+/**
+ * 離開電腦並結束程式：移除使用中的檔案與已安裝的程式本體；
+ * keep 為真時保留設定與地圖。
+ */
 export const leavePc = (keep: boolean) => call<void>('leave_pc', { keep })

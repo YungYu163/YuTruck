@@ -51,24 +51,21 @@ import './companion.css'
 import './shell.css'
 
 /**
- * Companion 主外殼（第 7 批收尾，獨立重寫）。
- * 首次執行走 Onboarding，其後教學（Lesson／Tour／Launch），
- * 最後進入分區房間：左欄導覽、中間頁面、右側平板預覽。
- * 分區、階段、姿勢、光暈、轉場時序與原版逐項一致；
- * 開啟邏輯不在此處，未作任何改動。
- * 文案沿用語言系統 43 種語言；載入與主機無回應訊息
- * 沿用原有中文提示，不新增文案鍵。
+ * 陪伴視窗外殼：等主機交回設定狀態後，決定走首次設定、教學或分區房間。
+ * 左欄導覽、中欄分區頁、右側平板預覽；階段、姿勢、光暈與轉場時序按既定排版保留，
+ * 視窗開啟流程不改。文案來自既有語言系統，不新增文案鍵；載入提示沿用原有中文。
  */
 
-const SECTION_GROUPS: SectionId[][] = [
+// 左欄分組次序即導覽與教學巡覽的共同次序，不要分開維護兩份。
+const NAV_GROUPS: SectionId[][] = [
   ['screen', 'controls', 'customize'],
   ['accounts', 'map'],
   ['setup', 'about'],
   ['support'],
 ]
-const TOUR_ORDER = SECTION_GROUPS.flat()
+const TOUR_SEQUENCE = NAV_GROUPS.flat()
 
-const SECTION_PAGES: Record<SectionId, ComponentType<PageProps>> = {
+const PAGE_BY_SECTION: Record<SectionId, ComponentType<PageProps>> = {
   screen: ScreenPage,
   controls: Controls,
   customize: Customize,
@@ -79,7 +76,8 @@ const SECTION_PAGES: Record<SectionId, ComponentType<PageProps>> = {
   support: Support,
 }
 
-const SECTION_GLOW: Record<SectionId, string> = {
+// 每個分區在房間背景投下的光暈色，隨目前分區切換。
+const GLOW_BY_SECTION: Record<SectionId, string> = {
   screen: GLOW.home,
   controls: GLOW.home,
   customize: GLOW.home,
@@ -90,75 +88,37 @@ const SECTION_GLOW: Record<SectionId, string> = {
   support: GLOW.home,
 }
 
-type Phase = 'lesson' | 'tour' | 'launch' | 'room'
-const PHASE_POSE: Record<Phase, Pose> = { lesson: 'full', tour: 'aside', launch: 'final', room: 'aside' }
+type RoomPhase = 'lesson' | 'tour' | 'launch' | 'room'
 
-const SETUP_TIMEOUT_MS = 15_000
-const PAGE_LEAVE_MS = 220
-const DIVE_SETTLE_MS = 1300
-const POSE_FALLBACK_MS = 150
-const GO_DEDUPE_MS = 500
-const REBOOT_GAP_MS = 450
+// 平板在各階段的停靠姿勢：教學時正對玩家，其餘退到右側。
+const POSE_BY_PHASE: Record<RoomPhase, Pose> = { lesson: 'full', tour: 'aside', launch: 'final', room: 'aside' }
+
+// 各段等待時間集中列明，調整節奏時只改這裡。
+const SETUP_WAIT_MS = 15_000
+const SECTION_LEAVE_MS = 220
+const DIVE_WINDOW_MS = 1300
+const POSE_TIMER_MS = 150
+const ROUTE_DEDUPE_MS = 500
+const POWER_CYCLE_GAP_MS = 450
 
 export function Companion() {
   const status = useHostStatus()
   const settings = useSettings()
-  const [setup, setSetup] = useState<SetupState | null>(null)
-  const [setupError, setSetupError] = useState<string | null>(null)
-  const [setupAttempt, setSetupAttempt] = useState(0)
   const [tutorial, setTutorial] = useState<'lesson' | 'launch' | null>(PREVIEW_TUTORIAL)
   const [gameStopped, closeGameStopped] = useGameStopped(status)
+  const { setup, setSetup, setupError, retrySetup } = useSetupGate()
 
-  useEffect(() => {
-    let alive = true
-    const timeout = new Promise<never>((_, reject) =>
-      window.setTimeout(() => reject(new Error('YestPlay 主機無回應，請重試')), SETUP_TIMEOUT_MS),
-    )
-    Promise.race([setupState(), timeout]).then(
-      (loaded) => {
-        if (!alive) return
-        setSetup(loaded)
-        setSetupError(null)
-      },
-      (failure: unknown) => {
-        if (!alive) return
-        recordDiagnosticError(failure)
-        setSetupError(String(failure))
-      },
-    )
-    return () => {
-      alive = false
-    }
-  }, [setupAttempt])
-
-  useShowWhenReady(setup !== null || setupError !== null)
+  useRevealWhenReady(setup !== null || setupError !== null)
 
   if (!setup) {
     return (
       <WindowChrome>
-        <div className="cp-blank">
-          {setupError ? (
-            <div className="cp-shell-load-error">
-              <p>{setupError}</p>
-              <button
-                type="button"
-                className="cp-shell-retry"
-                onClick={() => {
-                  setSetupError(null)
-                  setSetupAttempt((attempt) => attempt + 1)
-                }}
-              >
-                重試
-              </button>
-            </div>
-          ) : (
-            'YestPlay 載入中…'
-          )}
-        </div>
+        <LoadGate error={setupError} onRetry={retrySetup} />
       </WindowChrome>
     )
   }
 
+  // 遊戲停止提示可疊在首次設定與房間之上，兩邊共用同一份。
   const over = gameStopped && (
     <GameStoppedSheet
       cw={companionWords(chosenLanguage(settings.settings?.language, setup.language))}
@@ -181,7 +141,7 @@ export function Companion() {
 
   return (
     <WindowChrome>
-      <Room
+      <CabRoom
         setup={setup}
         refreshSetup={() => setupState().then(setSetup, recordDiagnosticError)}
         status={status}
@@ -197,8 +157,62 @@ export function Companion() {
   )
 }
 
-/** 視窗先隱藏，首屏繪製後才顯示，避免空白閃爍。 */
-function useShowWhenReady(ready: boolean) {
+// 向主機索取設定狀態並設等待上限；逾時視為無回應，由載入畫面提供重試。
+function useSetupGate() {
+  const [setup, setSetup] = useState<SetupState | null>(null)
+  const [setupError, setSetupError] = useState<string | null>(null)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    let alive = true
+    const timeout = new Promise<never>((_, reject) =>
+      window.setTimeout(() => reject(new Error('YestPlay 主機無回應，請重試')), SETUP_WAIT_MS),
+    )
+    Promise.race([setupState(), timeout]).then(
+      (loaded) => {
+        if (!alive) return
+        setSetup(loaded)
+        setSetupError(null)
+      },
+      (failure: unknown) => {
+        if (!alive) return
+        recordDiagnosticError(failure)
+        setSetupError(String(failure))
+      },
+    )
+    return () => {
+      alive = false
+    }
+  }, [attempt])
+
+  const retrySetup = () => {
+    setSetupError(null)
+    setAttempt((count) => count + 1)
+  }
+
+  return { setup, setSetup, setupError, retrySetup }
+}
+
+/** 設定狀態未到之前只顯示載入字句；失敗時改顯示原因與重試按鈕。 */
+function LoadGate({ error, onRetry }: { error: string | null; onRetry: () => void }) {
+  return (
+    <div className="cp-blank">
+      {error ? (
+        <div className="cp-shell-load-error">
+          <p>{error}</p>
+          <button type="button" className="cp-shell-retry" onClick={onRetry}>
+            重試
+          </button>
+        </div>
+      ) : (
+        'YestPlay 載入中…'
+      )}
+    </div>
+  )
+}
+
+// 首屏就緒後連等兩幀才請主機顯示視窗，並補送 focus 令鍵盤操作即時生效。
+function useRevealWhenReady(ready: boolean) {
   useEffect(() => {
     if (!ready) return
     let frame = requestAnimationFrame(() => {
@@ -213,58 +227,57 @@ function useShowWhenReady(ready: boolean) {
   }, [ready])
 }
 
-/** 平板由潛入姿勢回到階段姿勢；視窗未繪製時以計時器保底。 */
-function useArrivedPose(): boolean {
-  const [arrived, setArrived] = useState(false)
+// 平板先以潛入姿勢入場，下一幀回到階段姿勢；幀遲遲不來時以計時器保底。
+function useSettledPose(): boolean {
+  const [settled, setSettled] = useState(false)
   useEffect(() => {
-    const frame = requestAnimationFrame(() => setArrived(true))
-    const timer = window.setTimeout(() => setArrived(true), POSE_FALLBACK_MS)
+    const settle = () => setSettled(true)
+    const frame = requestAnimationFrame(settle)
+    const timer = window.setTimeout(settle, POSE_TIMER_MS)
     return () => {
       cancelAnimationFrame(frame)
       window.clearTimeout(timer)
     }
   }, [])
-  return arrived
+  return settled
 }
 
-/** 指標傾斜：合併至每幀一次、量化後才寫入 CSS 變數，減輕 WebView2 壓力。 */
-function useTilt(root: RefObject<HTMLDivElement | null>) {
-  const frame = useRef<number | null>(null)
-  const lastValue = useRef('')
+// 傾斜值量化到二十分之一，微小移動不重寫 CSS 變數。
+function quantizeTilt(value: number): number {
+  return Math.round(value * 20) / 20
+}
+
+// 指標移動帶動平板輕微傾斜：每幀最多一次，座標換算成 -1 至 1 寫入 CSS 變數。
+function usePointerTilt(root: RefObject<HTMLDivElement | null>) {
+  const pendingFrame = useRef<number | null>(null)
+  const lastWritten = useRef('')
   useEffect(
     () => () => {
-      if (frame.current !== null) cancelAnimationFrame(frame.current)
+      if (pendingFrame.current !== null) cancelAnimationFrame(pendingFrame.current)
     },
     [],
   )
   return (event: ReactPointerEvent) => {
-    if (frame.current !== null) return
+    if (pendingFrame.current !== null) return
     const { clientX, clientY } = event
-    frame.current = requestAnimationFrame(() => {
-      frame.current = null
+    pendingFrame.current = requestAnimationFrame(() => {
+      pendingFrame.current = null
       const box = root.current?.getBoundingClientRect()
       if (!box) return
-      const quantize = (value: number) => Math.round(value * 20) / 20
-      const x = quantize(((clientX - box.left) / box.width) * 2 - 1)
-      const y = quantize(((clientY - box.top) / box.height) * 2 - 1)
+      const x = quantizeTilt(((clientX - box.left) / box.width) * 2 - 1)
+      const y = quantizeTilt(((clientY - box.top) / box.height) * 2 - 1)
       const value = `${x},${y}`
-      if (value === lastValue.current) return
-      lastValue.current = value
+      if (value === lastWritten.current) return
+      lastWritten.current = value
       root.current?.style.setProperty('--tilt-x', x.toFixed(2))
       root.current?.style.setProperty('--tilt-y', y.toFixed(2))
     })
   }
 }
 
-function Room({
-  setup,
-  refreshSetup,
-  status,
-  settings,
-  tutorial = null,
-  tutorialDone,
-  over,
-}: {
+type GlassCursorState = { x: number; y: number; pressing: boolean }
+
+interface CabRoomProps {
   setup: SetupState
   refreshSetup: () => void
   status: HostStatus | null
@@ -272,216 +285,174 @@ function Room({
   tutorial?: 'lesson' | 'launch' | null
   tutorialDone?: () => void
   over?: ReactNode
-}) {
-  const code = chosenLanguage(settings.settings?.language, setup.language)
-  const words = wordsFor(code)
-  const cw = companionWords(code)
-  const [section, setSection] = useState<SectionId>('screen')
-  const [leaving, setLeaving] = useState(false)
-  const [phase, setPhase] = useState<Phase>(tutorial ?? 'room')
-  const arrivedPose = useArrivedPose()
-  const pose: Pose = arrivedPose ? PHASE_POSE[phase] : 'dive'
+}
+
+function CabRoom({ setup, refreshSetup, status, settings, tutorial = null, tutorialDone, over }: CabRoomProps) {
+  const languageCode = chosenLanguage(settings.settings?.language, setup.language)
+  const dictionary = wordsFor(languageCode)
+  const copy = companionWords(languageCode)
+  const [current, setCurrent] = useState<SectionId>('screen')
+  const [sectionLeaving, setSectionLeaving] = useState(false)
+  const [stage, setStage] = useState<RoomPhase>(tutorial ?? 'room')
+  const settledPose = useSettledPose()
+  const tabletPose: Pose = settledPose ? POSE_BY_PHASE[stage] : 'dive'
   const interactionKey = settings.settings?.interaction.key ?? DEFAULT_KEY
-  const held = useHeldKey(interactionKey, settings.settings?.interaction.mode ?? 'hold', phase === 'lesson')
+  const keyHeld = useHeldKey(interactionKey, settings.settings?.interaction.mode ?? 'hold', stage === 'lesson')
   const demo = useDemo()
-  const [powered, setPowered] = useState(false)
-  const [banner, setBanner] = useState<Banner | null>(null)
-  const [scanning, setScanning] = useState(false)
-  const [glow, setGlow] = useState(GLOW.home)
-  const [cursor, setCursor] = useState<{ x: number; y: number; pressing: boolean } | null>(null)
   const [checks, setChecks] = useState<Record<string, GameCheck>>({})
-  const checked = useCallback((dir: string, check: GameCheck) => setChecks((known) => ({ ...known, [dir]: check })), [])
-  const signedIn = useSignedIn(status)
+  const recordCheck = useCallback(
+    (dir: string, check: GameCheck) => setChecks((known) => ({ ...known, [dir]: check })),
+    [],
+  )
+  const accountsSignedIn = useSignedIn(status)
   useAskOnce()
-  const [uninstalling, setUninstalling] = useState(false)
-  const [choosingLanguage, setChoosingLanguage] = useState(false)
-  const [leavingPc, setLeavingPc] = useState(false)
+  const [showUninstall, setShowUninstall] = useState(false)
+  const [showLanguage, setShowLanguage] = useState(false)
+  const [farewell, setFarewell] = useState(false)
   const { custom, refresh: refreshCustom } = useCustomizations()
-  const root = useRef<HTMLDivElement>(null)
-  const tilt = useTilt(root)
-  const diveEndsAt = useRef(performance.now() + DIVE_SETTLE_MS)
+  const roomRoot = useRef<HTMLDivElement>(null)
+  const handleTilt = usePointerTilt(roomRoot)
+  const diveDeadline = useRef(performance.now() + DIVE_WINDOW_MS)
   const mapProgress = useMapProgress(status)
-  const { send } = demo
+  const { send: sendToTablet } = demo
 
-  const look = settings.settings?.look
-  useEffect(() => {
-    if (!demo.ready || !custom) return
-    send({
-      type: 'looks',
-      custom,
-      base: FILES_BASE,
-      wallpaper: look?.wallpaper ?? null,
-      iconSet: look?.iconSet ?? null,
-      iconStyle: look?.iconStyle ?? 'auto',
-    })
-  }, [demo.ready, custom, look?.wallpaper, look?.iconSet, look?.iconStyle, send])
+  const tablet = useTabletSync({ demo, custom, settings, status, languageCode, sectionLeaving, diveDeadline })
+  const { screen, tabletOn, tabletBanner, scanActive, tabletGlow, glassCursor } = tablet
 
-  const lastGo = useRef<{ route: string; at: number } | null>(null)
-  const screen: Screen = {
-    send,
-    go: (route) => {
-      const now = performance.now()
-      if (lastGo.current?.route === route && now - lastGo.current.at < GO_DEDUPE_MS) return
-      lastGo.current = { route, at: now }
-      send({ type: 'go', to: route })
-    },
-    locate: demo.locate,
-    ready: demo.ready,
-    banner: setBanner,
-    scan: setScanning,
-    glow: setGlow,
-    cursor: setCursor,
-    reboot: () => {
-      send({ type: 'power', on: false })
-      window.setTimeout(() => send({ type: 'power', on: true }), REBOOT_GAP_MS)
-    },
-    powered,
-    leaving,
-    settling: () => Math.max(0, diveEndsAt.current - performance.now()),
-  }
-
-  useEffect(() => {
-    if (!demo.ready || powered) return
-    send({ type: 'power', on: true })
-    setPowered(true)
-  }, [demo.ready, powered, send])
-
-  useEffect(() => {
-    if (demo.ready) send({ type: 'language', code })
-  }, [demo.ready, code, send])
-
-  const map = defaultMapAddress(status)
-  const mapKey = map ? `${map.base}#${map.built}` : ''
-  useEffect(() => {
-    if (map) send({ type: 'map', base: map.base, built: map.built })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mapKey, demo.ready, send])
-
-  const open = (next: SectionId) => {
-    if (next === section || leaving) return
-    setLeaving(true)
+  // 切換分區先讓舊頁退場，短暫停頓後才換上新頁；退場期間不接受再切。
+  const openSection = (next: SectionId) => {
+    if (next === current || sectionLeaving) return
+    setSectionLeaving(true)
     window.setTimeout(() => {
-      setSection(next)
-      setLeaving(false)
-    }, PAGE_LEAVE_MS)
+      setCurrent(next)
+      setSectionLeaving(false)
+    }, SECTION_LEAVE_MS)
   }
 
-  const nextInTour = () => {
-    const at = TOUR_ORDER.indexOf(section)
-    if (at === TOUR_ORDER.length - 1) setPhase('launch')
-    else open(TOUR_ORDER[at + 1])
+  // 教學巡覽沿左欄次序逐區前進，走完最後一區便進入啟動階段。
+  const advanceTour = () => {
+    const at = TOUR_SEQUENCE.indexOf(current)
+    if (at === TOUR_SEQUENCE.length - 1) setStage('launch')
+    else openSection(TOUR_SEQUENCE[at + 1])
   }
 
-  const roomShown = phase === 'tour' || phase === 'room'
-  const page: PageProps = {
+  const navVisible = stage === 'tour' || stage === 'room'
+  const pageProps: PageProps = {
     status,
     settings,
     setup,
     refreshSetup,
-    cw,
+    cw: copy,
     checks,
     mapProgress,
-    checked,
-    signedIn,
-    uninstall: () => setUninstalling(true),
-    chooseLanguage: () => setChoosingLanguage(true),
+    checked: recordCheck,
+    signedIn: accountsSignedIn,
+    uninstall: () => setShowUninstall(true),
+    chooseLanguage: () => setShowLanguage(true),
     custom,
     refreshCustom,
-    tutorial: () => setPhase('lesson'),
+    tutorial: () => setStage('lesson'),
   }
-  const SectionPage = SECTION_PAGES[section]
+  const ActivePage = PAGE_BY_SECTION[current]
 
   return (
     <div
-      ref={root}
+      ref={roomRoot}
       className="ob cp"
-      lang={words.locale}
-      data-power={powered || undefined}
-      data-leaving-pc={leavingPc || undefined}
-      data-phase={phase}
-      style={{ '--section-glow': SECTION_GLOW[section] } as CSSProperties}
-      onPointerMove={tilt}
+      lang={dictionary.locale}
+      data-power={tabletOn || undefined}
+      data-leaving-pc={farewell || undefined}
+      data-phase={stage}
+      style={{ '--section-glow': GLOW_BY_SECTION[current] } as CSSProperties}
+      onPointerMove={handleTilt}
     >
-      {settings.error && phase === 'room' && (
+      {settings.error && stage === 'room' && (
         <div className="cp-shell-settings-error" role="alert">
           {settings.error}
         </div>
       )}
-      <TruckScreen frame={demo.frame} ready={demo.ready} pose={pose} glow={glow} banner={banner} scanning={scanning}>
+      <TruckScreen
+        frame={demo.frame}
+        ready={demo.ready}
+        pose={tabletPose}
+        glow={tabletGlow}
+        banner={tabletBanner}
+        scanning={scanActive}
+      >
         <GlassCursor
-          x={cursor?.x ?? 640}
-          y={cursor?.y ?? 420}
-          pressing={cursor?.pressing ?? false}
-          visible={cursor !== null}
+          x={glassCursor?.x ?? 640}
+          y={glassCursor?.y ?? 420}
+          pressing={glassCursor?.pressing ?? false}
+          visible={glassCursor !== null}
         />
-        {phase === 'lesson' && <TouchLayer active={held} press={(at) => send({ type: 'press', ...at })} />}
+        {stage === 'lesson' && <TouchLayer active={keyHeld} press={(at) => sendToTablet({ type: 'press', ...at })} />}
       </TruckScreen>
-      <WordsContext.Provider value={{ words, code }}>
-        <RoomText.Provider value={{ locale: words.locale, back: words.back }}>
+      <WordsContext.Provider value={{ words: dictionary, code: languageCode }}>
+        <RoomText.Provider value={{ locale: dictionary.locale, back: dictionary.back }}>
           <ScreenContext.Provider value={screen}>
-            {phase === 'lesson' && (
+            {stage === 'lesson' && (
               <Lesson
-                cw={cw}
+                cw={copy}
                 interactionKey={interactionKey}
-                held={held}
+                held={keyHeld}
                 route={demo.route}
                 next={() => {
-                  open('screen')
-                  setPhase('tour')
+                  openSection('screen')
+                  setStage('tour')
                 }}
               />
             )}
-            {phase === 'launch' && (
+            {stage === 'launch' && (
               <Launch
                 done={() => {
-                  setPhase('room')
+                  setStage('room')
                   tutorialDone?.()
                 }}
               />
             )}
-            {roomShown && (
-              <SectionList
-                section={section}
-                open={open}
-                cw={cw}
-                words={words}
+            {navVisible && (
+              <SideNav
+                section={current}
+                open={openSection}
+                cw={copy}
+                words={dictionary}
                 status={status}
-                signedIn={signedIn}
+                signedIn={accountsSignedIn}
                 settings={settings}
                 setup={setup}
                 mapProgress={mapProgress}
               />
             )}
-            {roomShown && (
+            {navVisible && (
               <PageBoundary
-                key={section}
-                title={cw.pageFailed.title}
-                text={cw.pageFailed.text}
-                retry={cw.pageFailed.retry}
+                key={current}
+                title={copy.pageFailed.title}
+                text={copy.pageFailed.text}
+                retry={copy.pageFailed.retry}
               >
-                <SectionPage {...page} />
+                <ActivePage {...pageProps} />
               </PageBoundary>
             )}
-            {phase === 'tour' && (
+            {stage === 'tour' && (
               <TourCard
-                cw={cw}
-                section={section}
-                last={section === TOUR_ORDER[TOUR_ORDER.length - 1]}
-                next={nextInTour}
+                cw={copy}
+                section={current}
+                last={current === TOUR_SEQUENCE[TOUR_SEQUENCE.length - 1]}
+                next={advanceTour}
               />
             )}
-            {choosingLanguage && (
+            {showLanguage && (
               <LanguageSheet
-                cw={cw}
+                cw={copy}
                 settings={settings}
                 game={chosenLanguage(null, setup.language)}
-                close={() => setChoosingLanguage(false)}
+                close={() => setShowLanguage(false)}
               />
             )}
-            {uninstalling && (
-              <UninstallSheet cw={cw} close={() => setUninstalling(false)} farewell={() => setLeavingPc(true)} />
+            {showUninstall && (
+              <UninstallSheet cw={copy} close={() => setShowUninstall(false)} farewell={() => setFarewell(true)} />
             )}
-            {phase === 'room' && <FinishUpdate cw={cw} setup={setup} />}
+            {stage === 'room' && <FinishUpdate cw={copy} setup={setup} />}
             {over}
           </ScreenContext.Provider>
         </RoomText.Provider>
@@ -490,56 +461,113 @@ function Room({
   )
 }
 
-function sidebarValues({
-  cw,
-  words,
-  status,
-  signedIn,
-  keyName,
-  setup,
-  mapProgress,
-  version,
-}: {
-  cw: ResolvedCompanionWords
-  words: Words
+// 平板預覽狀態與同步集中在此：外觀、電源、語言、地圖有變即推送，
+// 並組裝分區頁共用的畫面介面；導航去重，重啟先關後開留間隔。
+function useTabletSync(input: {
+  demo: ReturnType<typeof useDemo>
+  custom: ReturnType<typeof useCustomizations>['custom']
+  settings: SettingsState
   status: HostStatus | null
-  signedIn: SignedIn
-  keyName: string
-  setup: SetupState
-  mapProgress: MapProgress
-  version: string
-}): Record<SectionId, string> {
-  const state = screenState(status)
-  const accounts =
-    signedIn.youtube === null && signedIn.spotify === null && signedIn.appleMusic === null
-      ? ''
-      : [signedIn.youtube && 'YouTube', signedIn.spotify && 'Spotify', signedIn.appleMusic && 'Apple Music']
-          .filter(Boolean)
-          .join(', ') || cw.values.none
-  return {
-    screen:
-      state === 'live'
-        ? cw.values.on
-        : state === 'original'
-          ? cw.values.off
-          : state === 'notInCab'
-            ? cw.values.waiting
-            : state === 'unsupported'
-              ? cw.screen.screenUnsupported
-              : '',
-    controls: keyName,
-    customize: '',
-    accounts,
-    map: mapValue(status, mapProgress, cw, words),
-    setup: GAME_KINDS.filter((kind) => setup.games.some((game) => game.kind === kind))
-      .map((kind) => GAME_SHORT_NAMES[kind])
-      .join(' & '),
-    about: version,
-    support: '',
+  languageCode: ReturnType<typeof chosenLanguage>
+  sectionLeaving: boolean
+  diveDeadline: { current: number }
+}) {
+  const { demo, custom, settings, status, languageCode, sectionLeaving, diveDeadline } = input
+  const sendToTablet = demo.send
+  const [tabletOn, setTabletOn] = useState(false)
+  const [tabletBanner, setTabletBanner] = useState<Banner | null>(null)
+  const [scanActive, setScanActive] = useState(false)
+  const [tabletGlow, setTabletGlow] = useState(GLOW.home)
+  const [glassCursor, setGlassCursor] = useState<GlassCursorState | null>(null)
+  const look = settings.settings?.look
+
+  useEffect(() => {
+    if (!demo.ready || !custom) return
+    sendToTablet({
+      type: 'looks',
+      custom,
+      base: FILES_BASE,
+      wallpaper: look?.wallpaper ?? null,
+      iconSet: look?.iconSet ?? null,
+      iconStyle: look?.iconStyle ?? 'auto',
+    })
+  }, [demo.ready, custom, look?.wallpaper, look?.iconSet, look?.iconStyle, sendToTablet])
+
+  const lastRoute = useRef<{ route: string; at: number } | null>(null)
+  const screen: Screen = {
+    send: sendToTablet,
+    go: (route) => {
+      const now = performance.now()
+      if (lastRoute.current?.route === route && now - lastRoute.current.at < ROUTE_DEDUPE_MS) return
+      lastRoute.current = { route, at: now }
+      sendToTablet({ type: 'go', to: route })
+    },
+    locate: demo.locate,
+    ready: demo.ready,
+    banner: setTabletBanner,
+    scan: setScanActive,
+    glow: setTabletGlow,
+    cursor: setGlassCursor,
+    reboot: () => {
+      sendToTablet({ type: 'power', on: false })
+      window.setTimeout(() => sendToTablet({ type: 'power', on: true }), POWER_CYCLE_GAP_MS)
+    },
+    powered: tabletOn,
+    leaving: sectionLeaving,
+    settling: () => Math.max(0, diveDeadline.current - performance.now()),
+  }
+
+  useEffect(() => {
+    if (!demo.ready || tabletOn) return
+    sendToTablet({ type: 'power', on: true })
+    setTabletOn(true)
+  }, [demo.ready, tabletOn, sendToTablet])
+
+  useEffect(() => {
+    if (demo.ready) sendToTablet({ type: 'language', code: languageCode })
+  }, [demo.ready, languageCode, sendToTablet])
+
+  const mapAddress = defaultMapAddress(status)
+  const mapKey = mapAddress ? `${mapAddress.base}#${mapAddress.built}` : ''
+  useEffect(() => {
+    if (mapAddress) sendToTablet({ type: 'map', base: mapAddress.base, built: mapAddress.built })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mapKey, demo.ready, sendToTablet])
+
+  return { screen, tabletOn, tabletBanner, scanActive, tabletGlow, glassCursor }
+}
+
+// 左欄每列右側的目前值：沒有值得顯示的狀態時留空，不放佔位字。
+function screenNavValue(state: ReturnType<typeof screenState>, cw: ResolvedCompanionWords): string {
+  switch (state) {
+    case 'live':
+      return cw.values.on
+    case 'original':
+      return cw.values.off
+    case 'notInCab':
+      return cw.values.waiting
+    case 'unsupported':
+      return cw.screen.screenUnsupported
+    default:
+      return ''
   }
 }
 
-function mapValue(status: HostStatus | null, progress: MapProgress, cw: ResolvedCompanionWords, words: Words): string {
+function accountsNavValue(signedIn: SignedIn, cw: ResolvedCompanionWords): string {
+  if (signedIn.youtube === null && signedIn.spotify === null && signedIn.appleMusic === null) return ''
+  return (
+    [signedIn.youtube && 'YouTube', signedIn.spotify && 'Spotify', signedIn.appleMusic && 'Apple Music']
+      .filter(Boolean)
+      .join(', ') || cw.values.none
+  )
+}
+
+function mapNavValue(
+  status: HostStatus | null,
+  progress: MapProgress,
+  cw: ResolvedCompanionWords,
+  words: Words,
+): string {
   switch (status?.map.state) {
     case 'ready':
     case 'building':
@@ -555,7 +583,36 @@ function mapValue(status: HostStatus | null, progress: MapProgress, cw: Resolved
   }
 }
 
-function useVersion(): string {
+function gamesNavValue(setup: SetupState): string {
+  return GAME_KINDS.filter((kind) => setup.games.some((game) => game.kind === kind))
+    .map((kind) => GAME_SHORT_NAMES[kind])
+    .join(' & ')
+}
+
+function navValues(
+  cw: ResolvedCompanionWords,
+  words: Words,
+  status: HostStatus | null,
+  signedIn: SignedIn,
+  keyName: string,
+  setup: SetupState,
+  mapProgress: MapProgress,
+  version: string,
+): Record<SectionId, string> {
+  return {
+    screen: screenNavValue(screenState(status), cw),
+    controls: keyName,
+    customize: '',
+    accounts: accountsNavValue(signedIn, cw),
+    map: mapNavValue(status, mapProgress, cw, words),
+    setup: gamesNavValue(setup),
+    about: version,
+    support: '',
+  }
+}
+
+// 版本號向主機查詢；查詢不到時退回品牌模組的版本字串，來源不變。
+function useAppVersionLabel(): string {
   const [version, setVersion] = useState('')
   useEffect(() => {
     appVersion().then(setVersion, () => setVersion(BRAND.version))
@@ -563,17 +620,7 @@ function useVersion(): string {
   return version
 }
 
-function SectionList({
-  section,
-  open,
-  cw,
-  words,
-  status,
-  signedIn,
-  settings,
-  setup,
-  mapProgress,
-}: {
+interface SideNavProps {
   section: SectionId
   open(section: SectionId): void
   cw: ResolvedCompanionWords
@@ -583,61 +630,115 @@ function SectionList({
   settings: SettingsState
   setup: SetupState
   mapProgress: MapProgress
-}) {
-  const list = useRef<HTMLElement>(null)
-  const [lit, setLit] = useState<{ top: number; height: number } | null>(null)
-  const version = useVersion()
-  const state = screenState(status)
-  const host = useHostFreshness()
-  const keyName = useKeyName(settings.settings?.interaction.key ?? DEFAULT_KEY, words)
+}
 
+function SideNav({ section, open, cw, words, status, signedIn, settings, setup, mapProgress }: SideNavProps) {
+  const navRef = useRef<HTMLElement>(null)
+  const [highlight, setHighlight] = useState<{ top: number; height: number } | null>(null)
+  const version = useAppVersionLabel()
+  const screenMode = screenState(status)
+  const hostFreshness = useHostFreshness()
+  const interactionKeyName = useKeyName(settings.settings?.interaction.key ?? DEFAULT_KEY, words)
+
+  // 高亮膠囊跟隨目前分區列的位置與高度，切區時滑過去。
   useLayoutEffect(() => {
-    const row = list.current?.querySelector<HTMLElement>(`[data-section="${section}"]`)
-    if (row) setLit({ top: row.offsetTop, height: row.offsetHeight })
+    const row = navRef.current?.querySelector<HTMLElement>(`[data-section="${section}"]`)
+    if (row) setHighlight({ top: row.offsetTop, height: row.offsetHeight })
   }, [section])
 
-  const value = sidebarValues({ cw, words, status, signedIn, keyName, setup, mapProgress, version })
-  let place = 2
+  const valueBySection = navValues(cw, words, status, signedIn, interactionKeyName, setup, mapProgress, version)
+  // 入場次序由上而下遞增；品牌列固定最先，分區列由 2 起。
+  let entranceOrder = 2
 
   return (
-    <nav ref={list} className="cp-list" aria-label={BRAND.name}>
-      <header className="cp-brand ob-in" style={n(0)}>
-        <img src={BRAND.logo} alt="" />
-        <span>
-          <b>{BRAND.name}</b>
-          <span className="cp-tagline">{cw.brand.tagline}</span>
-          <span className="cp-state" data-state={state}>
-            <i />
-            {host.freshness === 'stale'
-              ? `主機無回應${host.ageSeconds ? ` ${host.ageSeconds}s` : ''}`
-              : cw.state[state]}
-          </span>
-        </span>
-      </header>
-      {lit && <i className="cp-lit" style={{ top: lit.top, height: lit.height }} />}
-      {SECTION_GROUPS.map((group, groupIndex) => (
+    <nav ref={navRef} className="cp-list" aria-label={BRAND.name}>
+      <BrandHeader cw={cw} screenMode={screenMode} hostFreshness={hostFreshness} />
+      {highlight && <i className="cp-lit" style={{ top: highlight.top, height: highlight.height }} />}
+      {NAV_GROUPS.map((group, groupIndex) => (
         <div key={groupIndex} className="cp-group">
           {group.map((id) => (
-            <button
+            <NavRow
               key={id}
-              type="button"
-              className="cp-row ob-in"
-              style={n(place++)}
-              data-section={id}
-              data-here={id === section || undefined}
-              onClick={() => open(id)}
-            >
-              <b>{cw.sections[id]}</b>
-              <span>{value[id]}</span>
-            </button>
+              id={id}
+              label={cw.sections[id]}
+              value={valueBySection[id]}
+              here={id === section}
+              order={entranceOrder++}
+              onOpen={open}
+            />
           ))}
         </div>
       ))}
-      <footer className="cp-fork ob-in" style={n(place++)}>
-        <b>{cw.brand.edition}</b>
-        <span>{BRAND.version}</span>
-        <small>{cw.brand.fork}</small>
-      </footer>
+      <VersionCard cw={cw} order={entranceOrder++} />
     </nav>
+  )
+}
+
+/** 左欄頂部：品牌標誌、標語與連線狀態；主機久未回應時改示等待秒數。 */
+function BrandHeader({
+  cw,
+  screenMode,
+  hostFreshness,
+}: {
+  cw: ResolvedCompanionWords
+  screenMode: ReturnType<typeof screenState>
+  hostFreshness: ReturnType<typeof useHostFreshness>
+}) {
+  return (
+    <header className="cp-brand ob-in" style={n(0)}>
+      <img src={BRAND.logo} alt="" />
+      <span>
+        <b>{BRAND.name}</b>
+        <span className="cp-tagline">{cw.brand.tagline}</span>
+        <span className="cp-state" data-state={screenMode}>
+          <i />
+          {hostFreshness.freshness === 'stale'
+            ? `主機無回應${hostFreshness.ageSeconds ? ` ${hostFreshness.ageSeconds}s` : ''}`
+            : cw.state[screenMode]}
+        </span>
+      </span>
+    </header>
+  )
+}
+
+/** 左欄單列：分區名稱加目前值，整列可按。 */
+function NavRow({
+  id,
+  label,
+  value,
+  here,
+  order,
+  onOpen,
+}: {
+  id: SectionId
+  label: string
+  value: string
+  here: boolean
+  order: number
+  onOpen(section: SectionId): void
+}) {
+  return (
+    <button
+      type="button"
+      className="cp-row ob-in"
+      style={n(order)}
+      data-section={id}
+      data-here={here || undefined}
+      onClick={() => onOpen(id)}
+    >
+      <b>{label}</b>
+      <span>{value}</span>
+    </button>
+  )
+}
+
+/** 左欄底部的版本卡：版本字串沿用品牌模組來源，不在此寫死。 */
+function VersionCard({ cw, order }: { cw: ResolvedCompanionWords; order: number }) {
+  return (
+    <footer className="cp-fork ob-in" style={n(order)}>
+      <b>{cw.brand.edition}</b>
+      <span>{BRAND.version}</span>
+      <small>{cw.brand.fork}</small>
+    </footer>
   )
 }

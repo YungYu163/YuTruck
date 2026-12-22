@@ -7,12 +7,32 @@ import { recordDiagnosticError } from './diagnostics'
 import { SerialQueue } from './settingsQueue'
 
 /**
- * 玩家設定狀態（第 7 批收尾，獨立重寫）。
- * 型別鏡像主機側 Settings，欄位與值域不變；
- * 載入失敗以退避重試（1／2／4／8 秒封頂，共五次嘗試），
- * 儲存經佇列逐一執行，樂觀更新，失敗回滾至主機保留值，
- * 較新的變更或 settings-changed 事件永遠勝過舊回應。
+ * 玩家設定狀態。
+ * 型別鏡像主機側 Settings，欄位與值域不變。載入失敗時以退避
+ * 間隔重試（1／2／4／8 秒封頂，共五次嘗試）；儲存經佇列逐一
+ * 執行並先樂觀更新，失敗時回滾至主機保留的值。較新的變更或
+ * settings-changed 事件永遠勝過舊回應，舊回應不會覆蓋新狀態。
  */
+
+// ── 設定值域 ──────────────────────────────────────────────────────
+
+export type CoachSpeakers = 'driver' | 'passengers'
+export type TruckStrip = 'auto' | 'off'
+export type PerfMode = 'low' | 'balanced' | 'high'
+export type FrameRate = 'fps30' | 'fps60'
+export type KeyCode = number
+export type KeyPreset = 'leftAlt' | 'rightCtrl' | 'mouseBack' | 'mouseForward'
+export type InteractionMode = 'hold' | 'toggle'
+export type KeybindId = 'volumeUp' | 'volumeDown' | 'playPause' | 'brightnessDown' | 'brightnessUp'
+
+/** 一個按鍵綁定：按鍵本身，以及是否需同時按住互動鍵。 */
+export interface Binding {
+  key: KeyCode
+  withInteractionKey: boolean
+}
+
+// ── 設定本體 ──────────────────────────────────────────────────────
+
 export interface Settings {
   interaction: {
     key: KeyCode
@@ -47,14 +67,7 @@ export interface Settings {
   apps: AppShow
 }
 
-export type CoachSpeakers = 'driver' | 'passengers'
-export type TruckStrip = 'auto' | 'off'
-export type PerfMode = 'low' | 'balanced' | 'high'
-export type FrameRate = 'fps30' | 'fps60'
-export type KeyCode = number
-export type KeyPreset = 'leftAlt' | 'rightCtrl' | 'mouseBack' | 'mouseForward'
-export type InteractionMode = 'hold' | 'toggle'
-export type KeybindId = 'volumeUp' | 'volumeDown' | 'playPause' | 'brightnessDown' | 'brightnessUp'
+// ── 預設值與範圍 ──────────────────────────────────────────────────
 
 export const KEY_PRESETS: Record<KeyPreset, KeyCode> = {
   leftAlt: 0xa4,
@@ -67,12 +80,9 @@ export const DEFAULT_KEY = KEY_PRESETS.leftAlt
 
 export const KEYBIND_IDS: KeybindId[] = ['volumeDown', 'playPause', 'volumeUp', 'brightnessDown', 'brightnessUp']
 
-export interface Binding {
-  key: KeyCode
-  withInteractionKey: boolean
-}
-
 export const SENSITIVITY = { min: 0.5, max: 3, step: 0.1 }
+
+// ── 對外狀態 ──────────────────────────────────────────────────────
 
 export interface SettingsState {
   settings: Settings | null
@@ -80,65 +90,87 @@ export interface SettingsState {
   error: string | null
 }
 
+// ── 載入重試 ──────────────────────────────────────────────────────
+
 const LOAD_ATTEMPTS = 5
-const retryDelayMs = (attempt: number) => Math.min(8000, 1000 * 2 ** attempt)
+const LOAD_RETRY_CAP_MS = 8000
+
+/** 載入重試的退避間隔：逐次加倍，封頂八秒。 */
+function loadRetryDelayMs(attempt: number): number {
+  return Math.min(LOAD_RETRY_CAP_MS, 1000 * 2 ** attempt)
+}
+
+/** 把失敗記入診斷記錄，並回傳可顯示的錯誤文字。 */
+function describeFailure(failure: unknown): string {
+  recordDiagnosticError(failure)
+  return String(failure)
+}
+
+// ── Hook ──────────────────────────────────────────────────────────
 
 export function useSettings(): SettingsState {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const queue = useRef(new SerialQueue())
-  const generation = useRef(0)
+  // 儲存佇列：確保多次更新逐一送往主機，不會互相交錯。
+  const saveQueue = useRef(new SerialQueue())
+  // 修訂編號：每次外部變更或新儲存都會推進，舊回應據此被辨識為過期。
+  const revision = useRef(0)
 
   useEffect(() => {
-    let alive = true
-    let timer: ReturnType<typeof setTimeout> | null = null
+    let mounted = true
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
 
-    const load = (attempt: number) => {
-      const mine = generation.current
+    const attemptLoad = (attempt: number): void => {
+      const revisionAtStart = revision.current
       call<Settings>('get_settings').then(
         (loaded) => {
-          if (!alive || generation.current !== mine) return
+          // 載入期間已有較新的變更或事件：這份結果已過期，不採用。
+          if (!mounted || revision.current !== revisionAtStart) return
           setSettings(loaded)
           setError(null)
         },
         (failure: unknown) => {
-          if (!alive) return
-          recordDiagnosticError(failure)
-          setError(String(failure))
-          if (attempt + 1 < LOAD_ATTEMPTS) timer = setTimeout(() => load(attempt + 1), retryDelayMs(attempt))
+          if (!mounted) return
+          setError(describeFailure(failure))
+          if (attempt + 1 < LOAD_ATTEMPTS) {
+            retryTimer = setTimeout(() => attemptLoad(attempt + 1), loadRetryDelayMs(attempt))
+          }
         },
       )
     }
-    load(0)
+    attemptLoad(0)
 
-    const unsubscribe = on<Settings>('settings-changed', (changed) => {
-      generation.current += 1
+    const stopListening = on<Settings>('settings-changed', (changed) => {
+      revision.current += 1
       setSettings(changed)
     })
+
     return () => {
-      alive = false
-      if (timer !== null) clearTimeout(timer)
-      unsubscribe()
+      mounted = false
+      if (retryTimer !== null) clearTimeout(retryTimer)
+      stopListening()
     }
   }, [])
 
   const update = useCallback(async (next: Settings) => {
-    const mine = ++generation.current
-    const isCurrent = () => generation.current === mine
+    const myRevision = ++revision.current
+    const stillCurrent = () => revision.current === myRevision
+    // 先樂觀顯示新設定，儲存結果回來後再以主機回傳值為準。
     setSettings(next)
-    await queue.current.run(async () => {
+    await saveQueue.current.run(async () => {
       try {
         const saved = await call<Settings>('update_settings', { settings: next })
-        if (isCurrent()) {
+        if (stillCurrent()) {
           setSettings(saved)
           setError(null)
         }
       } catch (failure) {
-        recordDiagnosticError(failure)
-        if (isCurrent()) setError(String(failure))
+        const message = describeFailure(failure)
+        if (stillCurrent()) setError(message)
+        // 回滾：重新讀取主機保留的值，令畫面回到真實狀態。
         try {
           const kept = await call<Settings>('get_settings')
-          if (isCurrent()) setSettings(kept)
+          if (stillCurrent()) setSettings(kept)
         } catch (rollbackFailure) {
           recordDiagnosticError(rollbackFailure)
         }
