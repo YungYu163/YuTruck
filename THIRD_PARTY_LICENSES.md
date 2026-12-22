@@ -327,7 +327,7 @@ each printed once with the libraries it covers. Written for each release by the 
 | tinyqueue | 3.0.0 | ISC | npm package |
 | zustand | 5.0.15 | MIT | npm package |
 
-Packages that carry no licence file of their own (their licence is as listed above): alloc-stdlib 0.3.0, i_key_sort 0.12.0, i_overlay 9.1.0, lofty 0.25.5, lofty_attr 0.13.0, ogg_pager 0.8.0, selectors 0.38.0, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, murmurhash-js 1.0.0.
+Packages that carry no licence file of their own (their licence is as listed above): alloc-stdlib 0.3.0, i_key_sort 0.12.0, i_overlay 9.1.0, lofty 0.25.5, lofty_attr 0.13.0, ogg_pager 0.8.0, webview2-com 0.39.1, webview2-com-macros 0.8.1, webview2-com-sys 0.39.1, murmurhash-js 1.0.0.
 
 ## Licence texts
 
@@ -3136,7 +3136,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
-### 37. Used by cssparser 0.37.0, cssparser-macros 0.7.1
+### 37. Used by cssparser 0.37.0, cssparser-macros 0.7.1, selectors 0.38.0
 
 ```
 Mozilla Public License Version 2.0

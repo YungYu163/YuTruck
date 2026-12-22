@@ -1,0 +1,13 @@
+# cargo-about 交叉核對設定（自家草案，移除 GPL 準備）。
+# 主路線是 tools/generate-third-party-licenses.mjs；本檔只供
+# `cargo about generate --locked --workspace --fail --format json`
+# 核對條數與授權種類，不取代 THIRD_PARTY_LICENSES.md。
+accepted = [
+    "MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause",
+    "Zlib", "Unicode-3.0", "Unlicense", "0BSD", "CC0-1.0",
+    "MIT-0", "MPL-2.0",
+]
+targets = ["x86_64-pc-windows-msvc"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }
