@@ -1,36 +1,36 @@
-// WestPlay, in Spotify's web player (spotify.rs): Spotify's own page, run hidden under the cab. The Spotify app
-// the player sees is WestPlay's own; this answers its questions and plays as it asks, from the page itself, as
-// the page's own code would:
+// YestPlay 的 Spotify 後端腳本：注入 Spotify 網頁播放器頁面，在頁面內部替駕駛室應用做事。
+// 駕駛室看到的 Spotify 應用是 YestPlay 自己的介面；這個腳本藏在頁面裏，負責兩類工作：
 //
-// - Questions (Home, Your Library, Browse all, a search, a playlist's, album's or artist's page) are asked of
-//   Spotify's own API (pathfinder) with the page's own session, its queries found in the page's own scripts
-//   (each query's name and hash, as the page defines them: they change with every release of the page).
-// - Playing something goes through Spotify Connect, the page's own way of telling a device what to play (it
-//   plays, itself being the device); its own buttons if Connect isn't there yet. Pausing and playing on, while
-//   it plays here, are the page's own button, and the cab's fades its own player's volume: Connect's commands
-//   go round Spotify's servers and back, its state comes later still, and a pause and a play on crossing there
-//   left the music stopped as the player came back to the game (owner 2026-10-24).
-// - What plays comes from Spotify Connect's state, as the page hears it, the songs' names and covers asked
-//   for.
+// 一、查詢：首頁、媒體庫、瀏覽、搜尋、播放清單／專輯／藝人頁面、歌詞。查詢走 Spotify
+//     自己的 pathfinder 介面，用頁面自己的登入工作階段發問；每個查詢的名稱與雜湊值
+//     從頁面自己的程式碼裏找，因為它們隨頁面每次改版而變。
+// 二、播放：經 Spotify Connect 指示裝置播放（這個頁面本身就是裝置）；Connect 未就緒時
+//     改按頁面自己的按鈕。在本頁播放時，暫停與繼續直接按頁面按鈕、淡入淡出直接調
+//     播放元素的音量，因為 Connect 指令要繞經伺服器往返，狀態回來更遲，離開與回到
+//     遊戲之間的一暫一播曾在途中交叉，令音樂停住。
 //
-// Nothing of the account leaves the page: its session (token, client token) and its devices stay here, only
-// used as the page uses them. The answers are what the app shows (names, covers, what plays), and the one
-// address that holds the account's name (Liked Songs') leaves as `spotify:collection:tracks`. Signed in or
-// not is all that's said of the account.
+// 正在播放甚麼，同樣以 Connect 的狀態為準（頁面聽到的那一份），歌曲名稱與封面再另行查詢。
+//
+// 帳戶資料不離開頁面：工作階段憑證與裝置清單只在頁面內按頁面原本的用法使用，送回
+// 駕駛室的只有應用要顯示的內容（名稱、封面、播放狀態）。「已按讚的歌曲」原址含有
+// 帳戶名稱，對外一律改寫為 spotify:collection:tracks；帳戶方面只回報是否已登入。
 ;(() => {
   if (location.hostname !== 'open.spotify.com' || window.top !== window) return
-  const post = (message) => window.chrome?.webview?.postMessage(message)
-  const pageFetch = window.fetch.bind(window)
+  const sendHost = (message) => window.chrome?.webview?.postMessage(message)
+  const rawFetch = window.fetch.bind(window)
+  const fail = (message) => {
+    throw new Error(message)
+  }
+  const clampShare = (value, high, low) => Math.min(high, Math.max(low, value))
 
-  // --- How long playing takes, step by step: for the host's log, the kinds of steps and their times only
-  // (Spotify's requests by kind, its player's element's events, its own state), never addresses or contents.
-  const steps = { since: null, action: null, list: [], timer: null }
-  const step = (what) => {
-    if (steps.since !== null && steps.list.length < 60) {
-      steps.list.push(`${what} ${Math.round(performance.now() - steps.since)}`)
+  // --- 播放耗時記錄：只記步驟種類與毫秒數，供主機日誌診斷；不記網址、不記內容 -------------
+  const timingLog = { startedAt: null, actionKind: null, entries: [], ticker: null }
+  const markStep = (stepName) => {
+    if (timingLog.startedAt !== null && timingLog.entries.length < 60) {
+      timingLog.entries.push(`${stepName} ${Math.round(performance.now() - timingLog.startedAt)}`)
     }
   }
-  const REQUESTS = [
+  const STEP_PATTERNS = [
     [/\/player\/command\//, 'command'],
     [/\/connect\/volume/, 'volume'],
     [/widevine-license/, 'licence'],
@@ -38,439 +38,472 @@
     [/\/storage-resolve\//, 'resolve'],
     [/\/(audio|seektables)\//, 'audio'],
   ]
-  const kindOf = (url) => REQUESTS.find(([pattern]) => pattern.test(String(url)))?.[1] ?? null
+  const stepKindFor = (requestUrl) =>
+    STEP_PATTERNS.find(([patternRe]) => patternRe.test(String(requestUrl)))?.[1] ?? null
+  const requestStepKind = (requestUrl) => (timingLog.startedAt === null ? null : stepKindFor(requestUrl))
 
-  // --- What the page sends, watched (never changed): its session, its queries, its device -----------------
+  // --- 旁觀頁面送出的請求（只看不改）：工作階段、查詢雜湊、Connect 裝置 -------------------
+  const SESSION_HEADER_NAMES = ['authorization', 'client-token', 'app-platform', 'spotify-app-version', 'accept-language']
+  const sessionState = { captured: null, waiters: [] }
+  const queryHashes = new Map()
+  // Connect 狀態：服務基址、本頁裝置（播放器自己的 40 字元識別碼）、觀察者給出的前綴
+  // （hobs_ 之後那截，本身不是裝置識別碼）、以及目前正在播放的裝置。
+  const connectState = { baseUrl: null, ownDevice: null, observerPrefix: null, activeDevice: null }
 
-  const AUTH_HEADERS = ['authorization', 'client-token', 'app-platform', 'spotify-app-version', 'accept-language']
-  const auth = { headers: null, waiting: [] }
-  const hashes = new Map()
-  // Spotify Connect: its address, this page's device (the player's own id, 40 characters), the start of it
-  // its observer gives (`hobs_` and the id, cut to 40 characters in all: not the device), and the device
-  // playing now.
-  const connect = { endpoint: null, device: null, observer: null, active: null }
-
-  const headersOf = (headers) => {
+  const toHeaders = (headerSource) => {
     try {
-      return new Headers(headers ?? undefined)
+      return new Headers(headerSource ?? undefined)
     } catch {
       return new Headers()
     }
   }
-  const tookSession = (headers) => {
-    auth.headers = Object.fromEntries(
-      AUTH_HEADERS.filter((name) => headers.get(name)).map((name) => [name, headers.get(name)]),
+  const adoptSession = (sentHeaders) => {
+    sessionState.captured = Object.fromEntries(
+      SESSION_HEADER_NAMES.filter((headerName) => sentHeaders.get(headerName)).map((headerName) => [
+        headerName,
+        sentHeaders.get(headerName),
+      ]),
     )
-    auth.waiting.splice(0).forEach((resolve) => resolve())
+    sessionState.waiters.splice(0).forEach((resolveWait) => resolveWait())
   }
-  const CONNECT = /^(https:\/\/[^/]+\/connect-state)\/v1\//
-  const OBSERVER = /\/connect-state\/v1\/devices\/hobs_([0-9a-f]+)/
-  // The device's own id: in the player's own requests (its commands, its playback's registration).
-  const DEVICE = /\/(?:player\/command\/from|track-playback\/v1\/devices)\/([0-9a-f]{40})(?:[/?]|$)/
-  const seen = (url, headers, body) => {
+  const CONNECT_BASE_RE = /^(https:\/\/[^/]+\/connect-state)\/v1\//
+  const OBSERVER_RE = /\/connect-state\/v1\/devices\/hobs_([0-9a-f]+)/
+  // 裝置自己的識別碼出現在播放器自己的請求裏（指令、播放登記）。
+  const DEVICE_RE = /\/(?:player\/command\/from|track-playback\/v1\/devices)\/([0-9a-f]{40})(?:[/?]|$)/
+  const observeOutgoing = (requestUrl, requestHeaders, requestBody) => {
     try {
-      if (url.includes('/pathfinder/')) {
-        const sent = headersOf(headers)
-        if (sent.get('authorization')) tookSession(sent)
-        if (typeof body === 'string') {
-          const query = JSON.parse(body)
-          const hash = query?.extensions?.persistedQuery?.sha256Hash
-          if (query?.operationName && hash) hashes.set(query.operationName, hash)
+      if (requestUrl.includes('/pathfinder/')) {
+        const sentHeaders = toHeaders(requestHeaders)
+        if (sentHeaders.get('authorization')) adoptSession(sentHeaders)
+        if (typeof requestBody === 'string') {
+          const parsedBody = JSON.parse(requestBody)
+          const queryHash = parsedBody?.extensions?.persistedQuery?.sha256Hash
+          if (parsedBody?.operationName && queryHash) queryHashes.set(parsedBody.operationName, queryHash)
         }
       }
-      const endpoint = url.match(CONNECT)
-      if (endpoint) connect.endpoint = endpoint[1]
-      const observer = url.match(OBSERVER)
-      if (observer) connect.observer = observer[1]
-      const device = url.match(DEVICE)
-      if (device) connect.device = device[1]
-      // The player registering itself: its id in what it sends.
-      if (/\/track-playback\/v1\/devices\/?$/.test(url) && typeof body === 'string') {
-        const id = JSON.parse(body)?.device?.device_id
-        if (/^[0-9a-f]{40}$/.test(id ?? '')) connect.device = id
+      const endpointMatch = requestUrl.match(CONNECT_BASE_RE)
+      if (endpointMatch) connectState.baseUrl = endpointMatch[1]
+      const observerMatch = requestUrl.match(OBSERVER_RE)
+      if (observerMatch) connectState.observerPrefix = observerMatch[1]
+      const deviceMatch = requestUrl.match(DEVICE_RE)
+      if (deviceMatch) connectState.ownDevice = deviceMatch[1]
+      // 播放器登記自己時，識別碼在它送出的內容裏。
+      if (/\/track-playback\/v1\/devices\/?$/.test(requestUrl) && typeof requestBody === 'string') {
+        const deviceId = JSON.parse(requestBody)?.device?.device_id
+        if (/^[0-9a-f]{40}$/.test(deviceId ?? '')) connectState.ownDevice = deviceId
       }
     } catch {
-      // Not ours to understand: the page's request goes on as it was.
+      // 看不懂的請求照原樣放行，不屬於我們處理的範圍。
     }
   }
 
-  window.fetch = function (input, init) {
-    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : (input?.url ?? '')
-    seen(url, init?.headers ?? (input instanceof Request ? input.headers : undefined), init?.body)
-    const response = pageFetch(input, init)
-    const kind = steps.since === null ? null : kindOf(url)
-    if (kind) {
-      step(`${kind}>`)
-      response.then(
-        () => step(kind),
-        () => step(`${kind}!`),
+  window.fetch = function (requestInput, requestInit) {
+    const requestUrl =
+      typeof requestInput === 'string'
+        ? requestInput
+        : requestInput instanceof URL
+          ? requestInput.href
+          : (requestInput?.url ?? '')
+    observeOutgoing(
+      requestUrl,
+      requestInit?.headers ?? (requestInput instanceof Request ? requestInput.headers : undefined),
+      requestInit?.body,
+    )
+    const responsePromise = rawFetch(requestInput, requestInit)
+    const stepKind = requestStepKind(requestUrl)
+    if (stepKind) {
+      markStep(`${stepKind}>`)
+      responsePromise.then(
+        () => markStep(stepKind),
+        () => markStep(`${stepKind}!`),
       )
     }
-    // The page's session renewed, and its device registered (the answer is the account's Connect state).
-    if (url.startsWith('https://open.spotify.com/api/token')) {
-      response
-        .then((r) => r.clone().json())
-        .then((token) => {
-          if (token?.accessToken && auth.headers) auth.headers.authorization = `Bearer ${token.accessToken}`
+    // 頁面續期工作階段時跟上新憑證；裝置登記的回覆即帳戶的 Connect 狀態，一併聽取。
+    if (requestUrl.startsWith('https://open.spotify.com/api/token')) {
+      responsePromise
+        .then((responseValue) => responseValue.clone().json())
+        .then((tokenData) => {
+          if (tokenData?.accessToken && sessionState.captured) {
+            sessionState.captured.authorization = `Bearer ${tokenData.accessToken}`
+          }
         })
         .catch(() => {})
     }
-    if (/\/connect-state\/v1\/devices\//.test(url)) {
-      response
-        .then((r) => r.clone().json())
-        .then(heardCluster)
+    if (/\/connect-state\/v1\/devices\//.test(requestUrl)) {
+      responsePromise
+        .then((responseValue) => responseValue.clone().json())
+        .then(onCluster)
         .catch(() => {})
     }
-    return response
+    return responsePromise
   }
 
-  const PAGE_REQUEST = Symbol('westplay')
-  const open = XMLHttpRequest.prototype.open
-  const setRequestHeader = XMLHttpRequest.prototype.setRequestHeader
-  const send = XMLHttpRequest.prototype.send
+  const XHR_MARK = Symbol('westplay')
+  const nativeOpen = XMLHttpRequest.prototype.open
+  const nativeSetRequestHeader = XMLHttpRequest.prototype.setRequestHeader
+  const nativeSend = XMLHttpRequest.prototype.send
   XMLHttpRequest.prototype.open = function (method, url) {
-    this[PAGE_REQUEST] = { url: String(url), headers: {} }
-    return open.apply(this, arguments)
+    this[XHR_MARK] = { url: String(url), headers: {} }
+    return nativeOpen.apply(this, arguments)
   }
   XMLHttpRequest.prototype.setRequestHeader = function (name, value) {
-    if (this[PAGE_REQUEST]) this[PAGE_REQUEST].headers[String(name).toLowerCase()] = value
-    return setRequestHeader.apply(this, arguments)
+    if (this[XHR_MARK]) this[XHR_MARK].headers[String(name).toLowerCase()] = value
+    return nativeSetRequestHeader.apply(this, arguments)
   }
   XMLHttpRequest.prototype.send = function (body) {
-    if (this[PAGE_REQUEST]) {
-      seen(this[PAGE_REQUEST].url, this[PAGE_REQUEST].headers, body)
-      const kind = steps.since === null ? null : kindOf(this[PAGE_REQUEST].url)
-      if (kind) {
-        step(`${kind}>`)
-        this.addEventListener('loadend', () => step(kind), { once: true })
+    if (this[XHR_MARK]) {
+      observeOutgoing(this[XHR_MARK].url, this[XHR_MARK].headers, body)
+      const stepKind = requestStepKind(this[XHR_MARK].url)
+      if (stepKind) {
+        markStep(`${stepKind}>`)
+        this.addEventListener('loadend', () => markStep(stepKind), { once: true })
       }
     }
-    return send.apply(this, arguments)
+    return nativeSend.apply(this, arguments)
   }
 
-  // Spotify Connect's state, as the page hears it on its dealer socket.
-  const PageSocket = window.WebSocket
-  window.WebSocket = new Proxy(PageSocket, {
+  // Connect 狀態經 dealer 插座推送，頁面聽到的那一份我們也聽。
+  const NativeWebSocket = window.WebSocket
+  window.WebSocket = new Proxy(NativeWebSocket, {
     construct(target, args) {
       const socket = Reflect.construct(target, args)
-      if (String(args[0]).includes('dealer')) socket.addEventListener('message', (event) => heardDealer(event.data))
+      if (String(args[0]).includes('dealer')) socket.addEventListener('message', (event) => onDealerMessage(event.data))
       return socket
     },
   })
 
-  const unpacked = async (text, headers) => {
-    const bytes = Uint8Array.from(atob(text), (c) => c.charCodeAt(0))
-    const gzip = /gzip/i.test(headers?.['Transfer-Encoding'] ?? '') || (bytes[0] === 0x1f && bytes[1] === 0x8b)
-    const stream = new Blob([bytes]).stream()
-    return JSON.parse(await new Response(gzip ? stream.pipeThrough(new DecompressionStream('gzip')) : stream).text())
+  const decodePayload = async (encodedText, payloadHeaders) => {
+    const bytes = Uint8Array.from(atob(encodedText), (char) => char.charCodeAt(0))
+    const gzipped =
+      /gzip/i.test(payloadHeaders?.['Transfer-Encoding'] ?? '') || (bytes[0] === 0x1f && bytes[1] === 0x8b)
+    const byteStream = new Blob([bytes]).stream()
+    return JSON.parse(
+      await new Response(gzipped ? byteStream.pipeThrough(new DecompressionStream('gzip')) : byteStream).text(),
+    )
   }
-  const heardDealer = async (data) => {
+  const onDealerMessage = async (rawData) => {
     try {
-      if (typeof data !== 'string') return
-      const message = JSON.parse(data)
-      if (!String(message.uri ?? '').startsWith('hm://connect-state/v1/cluster')) return
-      let payload = message.payloads?.[0]
-      if (typeof payload === 'string') payload = await unpacked(payload, message.headers)
-      heardCluster(payload)
+      if (typeof rawData !== 'string') return
+      const dealerMessage = JSON.parse(rawData)
+      if (!String(dealerMessage.uri ?? '').startsWith('hm://connect-state/v1/cluster')) return
+      let clusterPayload = dealerMessage.payloads?.[0]
+      if (typeof clusterPayload === 'string') clusterPayload = await decodePayload(clusterPayload, dealerMessage.headers)
+      onCluster(clusterPayload)
     } catch {
-      // A message the page reads its own way.
+      // 頁面自己會讀的訊息，讀不懂就放過。
     }
   }
 
-  // --- Its queries, from its scripts -------------------------------------------------------------------------
-
-  // How the page's scripts define each query: `("home","query","<sha256>",…)`.
-  const DEFINITION = /"([A-Za-z0-9]+)","(?:query|mutation)","([0-9a-f]{64})"/g
-  const SCRIPTS = /^https:\/\/open\.spotifycdn\.com\/cdn\/build\/web-player\/[^?#]+\.js$/
-  const scanned = new Set()
-  const scan = async () => {
-    const urls = [
-      ...performance.getEntriesByType('resource').map((entry) => entry.name),
-      ...[...document.scripts].map((script) => script.src),
-    ].filter((url) => SCRIPTS.test(url) && !scanned.has(url))
-    for (const url of new Set(urls)) {
-      scanned.add(url)
+  // --- 查詢定義：從頁面自己的程式碼裏找 -----------------------------------------------------
+  // 頁面程式碼裏每個查詢的定義形如 ("home","query","<sha256>",…)。
+  const QUERY_DEF_RE = /"([A-Za-z0-9]+)","(?:query|mutation)","([0-9a-f]{64})"/g
+  const PLAYER_SCRIPT_RE = /^https:\/\/open\.spotifycdn\.com\/cdn\/build\/web-player\/[^?#]+\.js$/
+  const scannedScripts = new Set()
+  const scanPlayerScripts = async () => {
+    const candidateUrls = [
+      ...performance.getEntriesByType('resource').map((resourceEntry) => resourceEntry.name),
+      ...[...document.scripts].map((scriptElement) => scriptElement.src),
+    ].filter((scriptUrl) => PLAYER_SCRIPT_RE.test(scriptUrl) && !scannedScripts.has(scriptUrl))
+    for (const scriptUrl of new Set(candidateUrls)) {
+      scannedScripts.add(scriptUrl)
       try {
-        const text = await (await pageFetch(url)).text()
-        for (const [, name, hash] of text.matchAll(DEFINITION)) if (!hashes.has(name)) hashes.set(name, hash)
+        const scriptText = await (await rawFetch(scriptUrl)).text()
+        for (const [, queryName, queryHash] of scriptText.matchAll(QUERY_DEF_RE)) {
+          if (!queryHashes.has(queryName)) queryHashes.set(queryName, queryHash)
+        }
       } catch {
-        scanned.delete(url)
+        scannedScripts.delete(scriptUrl)
       }
     }
   }
-  const hashOf = async (name) => {
-    if (!hashes.has(name)) await scan()
-    return hashes.get(name)
+  const lookupQueryHash = async (queryName) => {
+    if (!queryHashes.has(queryName)) await scanPlayerScripts()
+    return queryHashes.get(queryName)
   }
 
-  // The page's session: there as soon as the page has asked Spotify anything (it does as it loads).
-  const SESSION_WAIT = 20000
-  const session = () =>
-    auth.headers
+  // 工作階段在頁面第一次向 Spotify 發問時便已存在（載入時就會問），等它出現即可。
+  const SESSION_TIMEOUT_MS = 20000
+  const awaitSession = () =>
+    sessionState.captured
       ? Promise.resolve()
-      : new Promise((resolve, reject) => {
-          auth.waiting.push(resolve)
-          setTimeout(() => reject(new Error('no session')), SESSION_WAIT)
+      : new Promise((resolveWait, rejectWait) => {
+          sessionState.waiters.push(resolveWait)
+          setTimeout(() => rejectWait(new Error('no session')), SESSION_TIMEOUT_MS)
         })
 
-  const query = async (name, variables) => {
-    await session()
-    const hash = await hashOf(name)
-    if (!hash) throw new Error(`no query ${name}`)
-    const ask = () =>
-      pageFetch('https://api-partner.spotify.com/pathfinder/v2/query', {
+  const askPathfinder = async (operationNameValue, variablesValue) => {
+    await awaitSession()
+    const queryHash = await lookupQueryHash(operationNameValue)
+    if (!queryHash) fail(`no query ${operationNameValue}`)
+    const sendQuery = () =>
+      rawFetch('https://api-partner.spotify.com/pathfinder/v2/query', {
         method: 'POST',
         headers: {
-          ...auth.headers,
+          ...sessionState.captured,
           'content-type': 'application/json;charset=UTF-8',
           accept: 'application/json',
         },
         body: JSON.stringify({
-          variables,
-          operationName: name,
-          extensions: { persistedQuery: { version: 1, sha256Hash: hash } },
+          variables: variablesValue,
+          operationName: operationNameValue,
+          extensions: { persistedQuery: { version: 1, sha256Hash: queryHash } },
         }),
       })
-    let response = await ask()
-    // The session ran out: the page renews it; asked again with the new one.
-    if (response.status === 401) {
-      auth.headers = null
-      await session()
-      response = await ask()
+    let responseValue = await sendQuery()
+    // 工作階段過期：等頁面續期後用新憑證再問一次。
+    if (responseValue.status === 401) {
+      sessionState.captured = null
+      await awaitSession()
+      responseValue = await sendQuery()
     }
-    if (!response.ok) throw new Error(`${name}: ${response.status}`)
-    const json = await response.json()
-    if (!json?.data) throw new Error(`${name}: no data`)
-    return json.data
+    if (!responseValue.ok) fail(`${operationNameValue}: ${responseValue.status}`)
+    const responseJson = await responseValue.json()
+    if (!responseJson?.data) fail(`${operationNameValue}: no data`)
+    return responseJson.data
   }
 
-  // --- Spotify's answers, cut down to what the app shows ------------------------------------------------------
+  // --- 把 Spotify 的回覆裁剪成應用要顯示的形狀 ------------------------------------------------
+  const DEFAULT_COLOUR = '#535353'
+  const LIKED_URI = 'spotify:collection:tracks'
+  // 「已按讚的歌曲」原址含有帳戶名稱，只留在頁面內，永不外送。
+  let likedRealUri = null
+  let likedTitle = null
 
-  const FALLBACK = '#535353'
-  const LIKED = 'spotify:collection:tracks'
-  // Liked Songs' own address (it holds the account's name): kept here, never told.
-  let likedUri = null
-  let likedName = null
-
-  const outward = (uri) => {
-    if (!uri) return uri
-    if (/^spotify:user:[^:]+:collection$/.test(uri) || uri === likedUri) {
-      likedUri = likedUri ?? uri
-      return LIKED
+  const toPublicUri = (uriValue) => {
+    if (!uriValue) return uriValue
+    if (/^spotify:user:[^:]+:collection$/.test(uriValue) || uriValue === likedRealUri) {
+      likedRealUri = likedRealUri ?? uriValue
+      return LIKED_URI
     }
-    const old = uri.match(/^spotify:user:[^:]+:playlist:([A-Za-z0-9]+)$/)
-    return old ? `spotify:playlist:${old[1]}` : uri
+    const legacyMatch = uriValue.match(/^spotify:user:[^:]+:playlist:([A-Za-z0-9]+)$/)
+    return legacyMatch ? `spotify:playlist:${legacyMatch[1]}` : uriValue
   }
-  const inward = (uri) => (uri === LIKED ? (likedUri ?? uri) : uri)
+  const toRealUri = (uriValue) => (uriValue === LIKED_URI ? (likedRealUri ?? uriValue) : uriValue)
 
-  const unwrap = (wrapper) => wrapper?.data ?? wrapper ?? null
-  const image = (sources) => {
-    const list = (sources ?? []).filter((source) => source?.url)
-    if (list.length === 0) return null
-    const sized = list.filter((source) => source.width).sort((a, b) => a.width - b.width)
-    return (sized.find((source) => source.width >= 300) ?? sized.at(-1) ?? list[0]).url
+  const unwrapData = (wrapper) => wrapper?.data ?? wrapper ?? null
+  const pickImage = (imageSources) => {
+    const usable = (imageSources ?? []).filter((source) => source?.url)
+    if (usable.length === 0) return null
+    const sized = usable.filter((source) => source.width).sort((a, b) => a.width - b.width)
+    return (sized.find((source) => source.width >= 300) ?? sized.at(-1) ?? usable[0]).url
   }
-  const colour = (colours) => {
-    const found = colours?.colorDark ?? colours?.colorRaw ?? colours?.colorLight
-    return found?.hex && !found.isFallback ? found.hex : FALLBACK
+  const pickColour = (colourSet) => {
+    const chosen = colourSet?.colorDark ?? colourSet?.colorRaw ?? colourSet?.colorLight
+    return chosen?.hex && !chosen.isFallback ? chosen.hex : DEFAULT_COLOUR
   }
-  const names = (artists) => (artists?.items ?? []).map((artist) => artist?.profile?.name).filter(Boolean)
-  // Spotify's descriptions are HTML (links to other playlists): their words only.
-  const words = (html) => {
-    if (!html) return ''
-    const page = new DOMParser().parseFromString(String(html), 'text/html')
-    return (page.body.textContent ?? '').replace(/\s+/g, ' ').trim()
+  const coverFields = (artwork) => ({
+    image: pickImage(artwork?.sources),
+    color: pickColour(artwork?.extractedColors),
+  })
+  const artistNames = (artistsData) =>
+    (artistsData?.items ?? []).map((artistEntry) => artistEntry?.profile?.name).filter(Boolean)
+  // Spotify 的簡介是 HTML（內含連往其他播放清單的連結），只取文字。
+  const plainWords = (htmlText) => {
+    if (!htmlText) return ''
+    const parsedPage = new DOMParser().parseFromString(String(htmlText), 'text/html')
+    return (parsedPage.body.textContent ?? '').replace(/\s+/g, ' ').trim()
   }
 
-  const track = (data, album) => {
-    if (data?.__typename && data.__typename !== 'Track') return null
-    if (!data?.uri?.startsWith('spotify:track:')) return null
-    const of = data.albumOfTrack ?? album ?? {}
-    const cover = of.coverArt ?? album?.coverArt
+  const shapeTrack = (rawTrack, albumArg) => {
+    if (rawTrack?.__typename && rawTrack.__typename !== 'Track') return null
+    if (!rawTrack?.uri?.startsWith('spotify:track:')) return null
+    const albumData = rawTrack.albumOfTrack ?? albumArg ?? {}
+    const coverArt = albumData.coverArt ?? albumArg?.coverArt
     return {
-      uri: data.uri,
-      name: data.name ?? '',
-      artists: (data.artists?.items ?? data.firstArtist?.items ?? [])
-        .map((artist) => ({
-          uri: artist.uri,
-          name: artist.profile?.name ?? '',
+      uri: rawTrack.uri,
+      name: rawTrack.name ?? '',
+      artists: (rawTrack.artists?.items ?? rawTrack.firstArtist?.items ?? [])
+        .map((artistEntry) => ({
+          uri: artistEntry.uri,
+          name: artistEntry.profile?.name ?? '',
         }))
-        .filter((artist) => artist.uri && artist.name),
+        .filter((artistEntry) => artistEntry.uri && artistEntry.name),
       album: {
-        uri: of.uri ?? album?.uri ?? '',
-        name: of.name ?? album?.name ?? '',
+        uri: albumData.uri ?? albumArg?.uri ?? '',
+        name: albumData.name ?? albumArg?.name ?? '',
       },
-      image: image(cover?.sources),
-      color: colour(cover?.extractedColors),
-      duration: Number((data.duration ?? data.trackDuration)?.totalMilliseconds ?? 0) / 1000,
-      explicit: data.contentRating?.label === 'EXPLICIT',
-      ...(typeof data.saved === 'boolean' ? { saved: data.saved } : {}),
+      image: pickImage(coverArt?.sources),
+      color: pickColour(coverArt?.extractedColors),
+      duration: Number((rawTrack.duration ?? rawTrack.trackDuration)?.totalMilliseconds ?? 0) / 1000,
+      explicit: rawTrack.contentRating?.label === 'EXPLICIT',
+      ...(typeof rawTrack.saved === 'boolean' ? { saved: rawTrack.saved } : {}),
     }
   }
 
-  const item = (data, extra = {}) => {
-    if (!data) return null
-    const base = { by: '', description: '', ...extra }
-    switch (data.__typename) {
+  const shapeItem = (rawItem, extraFields = {}) => {
+    if (!rawItem) return null
+    const baseFields = { by: '', description: '', ...extraFields }
+    switch (rawItem.__typename) {
       case 'Playlist': {
-        const picture = data.images?.items?.[0]
+        const picture = rawItem.images?.items?.[0]
         return {
-          ...base,
-          uri: outward(data.uri),
+          ...baseFields,
+          uri: toPublicUri(rawItem.uri),
           kind: 'playlist',
-          name: data.name ?? '',
-          by: unwrap(data.ownerV2)?.name ?? '',
-          description: words(data.description),
-          image: image(picture?.sources),
-          color: colour(picture?.extractedColors),
+          name: rawItem.name ?? '',
+          by: unwrapData(rawItem.ownerV2)?.name ?? '',
+          description: plainWords(rawItem.description),
+          ...coverFields(picture),
         }
       }
       case 'Album': {
-        const by = names(data.artists).join(', ')
+        const byLine = artistNames(rawItem.artists).join(', ')
         return {
-          ...base,
-          uri: data.uri,
+          ...baseFields,
+          uri: rawItem.uri,
           kind: 'album',
-          name: data.name ?? '',
-          by,
-          description: by,
-          image: image(data.coverArt?.sources),
-          color: colour(data.coverArt?.extractedColors),
+          name: rawItem.name ?? '',
+          by: byLine,
+          description: byLine,
+          ...coverFields(rawItem.coverArt),
         }
       }
       case 'Artist':
         return {
-          ...base,
-          uri: data.uri,
+          ...baseFields,
+          uri: rawItem.uri,
           kind: 'artist',
-          name: data.profile?.name ?? '',
-          image: image(data.visuals?.avatarImage?.sources),
-          color: colour(data.visuals?.avatarImage?.extractedColors),
+          name: rawItem.profile?.name ?? '',
+          ...coverFields(rawItem.visuals?.avatarImage),
         }
       case 'Podcast':
         return {
-          ...base,
-          uri: data.uri,
+          ...baseFields,
+          uri: rawItem.uri,
           kind: 'show',
-          name: data.name ?? '',
-          by: data.publisher?.name ?? '',
-          image: image(data.coverArt?.sources),
-          color: colour(data.coverArt?.extractedColors),
+          name: rawItem.name ?? '',
+          by: rawItem.publisher?.name ?? '',
+          ...coverFields(rawItem.coverArt),
         }
       case 'PseudoPlaylist': {
-        // Liked Songs (`spotify:collection:tracks`; the older `spotify:user:…:collection`); not Your Episodes.
-        if (data.uri !== LIKED && !/^spotify:user:[^:]+:collection$/.test(data.uri ?? '')) return null
-        likedUri = data.uri
-        likedName = data.name ?? likedName
+        // 只認「已按讚的歌曲」（新址或舊址），「你的集數」不算。
+        if (rawItem.uri !== LIKED_URI && !/^spotify:user:[^:]+:collection$/.test(rawItem.uri ?? '')) return null
+        likedRealUri = rawItem.uri
+        likedTitle = rawItem.name ?? likedTitle
         return {
-          ...base,
-          uri: LIKED,
+          ...baseFields,
+          uri: LIKED_URI,
           kind: 'liked',
-          name: data.name ?? '',
-          songs: Number(data.count ?? 0),
+          name: rawItem.name ?? '',
+          songs: Number(rawItem.count ?? 0),
           image: null,
-          color: colour(data.image?.extractedColors),
+          color: pickColour(rawItem.image?.extractedColors),
         }
       }
       case 'Track': {
-        const song = track(data)
-        if (!song) return null
+        const shaped = shapeTrack(rawItem)
+        if (!shaped) return null
+        const byLine = shaped.artists.map((artistEntry) => artistEntry.name).join(', ')
         return {
-          ...base,
-          uri: song.uri,
+          ...baseFields,
+          uri: shaped.uri,
           kind: 'track',
-          name: song.name,
-          by: song.artists.map((artist) => artist.name).join(', '),
-          description: song.artists.map((artist) => artist.name).join(', '),
-          image: song.image,
-          color: song.color,
-          context: song.album.uri,
+          name: shaped.name,
+          by: byLine,
+          description: shaped.artists.map((artistEntry) => artistEntry.name).join(', '),
+          image: shaped.image,
+          color: shaped.color,
+          context: shaped.album.uri,
         }
       }
       default:
         return null
     }
   }
-  const items = (list, pick = (entry) => entry) =>
-    (list ?? []).map((entry) => item(unwrap(pick(entry)))).filter((found) => found?.uri && found.name)
-  const label = (title) =>
-    title?.transformedLabel ?? title?.translatedBaseText ?? title?.text ?? (typeof title === 'string' ? title : '')
+  const shapeItems = (rawList, pickEntry = (entry) => entry) =>
+    (rawList ?? [])
+      .map((entry) => shapeItem(unwrapData(pickEntry(entry))))
+      .filter((shaped) => shaped?.uri && shaped.name)
+  const titleText = (titleData) =>
+    titleData?.transformedLabel ??
+    titleData?.translatedBaseText ??
+    titleData?.text ??
+    (typeof titleData === 'string' ? titleData : '')
 
-  const home = async ({ facet }) => {
-    const data = await query('home', {
+  const fetchHome = async ({ facet: facetValue }) => {
+    const homeData = await askPathfinder('home', {
       homeEndUserIntegration: 'INTEGRATION_WEB_PLAYER',
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       sp_t: '',
-      facet: facet ?? '',
+      facet: facetValue ?? '',
       sectionItemsLimit: 10,
       includeHomeChapterVideoCards: false,
       includeEpisodeContentRatingsV2: false,
     })
-    const page = data.home ?? {}
-    const sections = page.sectionContainer?.sections?.items ?? []
-    let shortcuts = []
-    const shelves = []
-    for (const section of sections) {
-      const found = items(section.sectionItems?.items, (entry) => entry.content)
-      if (found.length === 0) continue
-      if (/Short/i.test(section.data?.__typename ?? '')) shortcuts = shortcuts.length ? shortcuts : found
-      else {
-        // Spotify's Recently played shelf, as its own data names it (the app keeps it to show at once).
-        const recent = /RecentlyPlayed/i.test(section.data?.__typename ?? '')
-        shelves.push({ title: label(section.data?.title), items: found, ...(recent ? { recent } : {}) })
+    const homePage = homeData.home ?? {}
+    const homeSections = homePage.sectionContainer?.sections?.items ?? []
+    let shortcutItems = []
+    const shelfList = []
+    for (const sectionEntry of homeSections) {
+      const sectionItems = shapeItems(sectionEntry.sectionItems?.items, (entry) => entry.content)
+      if (sectionItems.length === 0) continue
+      if (/Short/i.test(sectionEntry.data?.__typename ?? '')) {
+        shortcutItems = shortcutItems.length ? shortcutItems : sectionItems
+      } else {
+        // 「最近播放」架子按 Spotify 自己的資料辨認，應用會留起即時顯示。
+        const isRecent = /RecentlyPlayed/i.test(sectionEntry.data?.__typename ?? '')
+        shelfList.push({
+          title: titleText(sectionEntry.data?.title),
+          items: sectionItems,
+          ...(isRecent ? { recent: isRecent } : {}),
+        })
       }
     }
-    const chips = (page.homeChips ?? [])
-      .map((chip) => ({
-        id: String(chip?.id ?? ''),
-        label: label(chip?.label),
+    const chipList = (homePage.homeChips ?? [])
+      .map((chipEntry) => ({
+        id: String(chipEntry?.id ?? ''),
+        label: titleText(chipEntry?.label),
       }))
-      .filter((chip) => chip.id && chip.label)
+      .filter((chipEntry) => chipEntry.id && chipEntry.label)
     return {
-      chips,
-      shortcuts: shortcuts.slice(0, 8),
-      sections: shelves.filter((shelf) => shelf.title),
+      chips: chipList,
+      shortcuts: shortcutItems.slice(0, 8),
+      sections: shelfList.filter((shelf) => shelf.title),
     }
   }
 
-  // A song's words: Spotify's own (its lyrics service, as its web player asks it, with the page's session), line
-  // by line with when each is sung, where they're from, and Spotify's colours for them; none (an empty answer)
-  // for a song without words.
-  const argb = (value) => {
-    const number = Number(value)
-    return Number.isFinite(number) ? `#${((number >>> 0) & 0xffffff).toString(16).padStart(6, '0')}` : null
+  // 歌詞：走 Spotify 自己的歌詞服務（網頁播放器問的那個），逐行連同演唱時間、來源與
+  // Spotify 給的配色；沒有歌詞的歌曲回空答案。
+  const emptyLyrics = () => ({ synced: false, lines: [] })
+  const argbToHex = (argbValue) => {
+    const numeric = Number(argbValue)
+    return Number.isFinite(numeric) ? `#${((numeric >>> 0) & 0xffffff).toString(16).padStart(6, '0')}` : null
   }
-  const lyrics = async ({ uri }) => {
-    const id = /^spotify:track:([0-9A-Za-z]{22})$/.exec(uri ?? '')?.[1]
-    if (!id) return { synced: false, lines: [] }
-    await session()
-    const response = await pageFetch(
-      `https://spclient.wg.spotify.com/color-lyrics/v2/track/${id}?format=json&vocalRemoval=false&market=from_token`,
-      { headers: { ...auth.headers, 'app-platform': 'WebPlayer', accept: 'application/json' } },
+  const fetchLyrics = async ({ uri: trackUri }) => {
+    const trackId = /^spotify:track:([0-9A-Za-z]{22})$/.exec(trackUri ?? '')?.[1]
+    if (!trackId) return emptyLyrics()
+    await awaitSession()
+    const lyricsResponse = await rawFetch(
+      `https://spclient.wg.spotify.com/color-lyrics/v2/track/${trackId}?format=json&vocalRemoval=false&market=from_token`,
+      { headers: { ...sessionState.captured, 'app-platform': 'WebPlayer', accept: 'application/json' } },
     )
-    // No words for the song.
-    if (response.status === 404) return { synced: false, lines: [] }
-    if (!response.ok) throw new Error(`lyrics: ${response.status}`)
-    const json = await response.json()
-    const found = json?.lyrics ?? {}
-    const synced = found.syncType === 'LINE_SYNCED'
-    const colors = json?.colors
-    const [background, text, highlight] = [colors?.background, colors?.text, colors?.highlightText].map(argb)
+    // 這首歌沒有歌詞。
+    if (lyricsResponse.status === 404) return emptyLyrics()
+    if (!lyricsResponse.ok) fail(`lyrics: ${lyricsResponse.status}`)
+    const lyricsJson = await lyricsResponse.json()
+    const lyricsData = lyricsJson?.lyrics ?? {}
+    const isSynced = lyricsData.syncType === 'LINE_SYNCED'
+    const colourSet = lyricsJson?.colors
+    const [bgColour, textColour, highlightColour] = [colourSet?.background, colourSet?.text, colourSet?.highlightText].map(
+      argbToHex,
+    )
     return {
-      synced,
-      lines: (found.lines ?? []).map((line) => ({
-        start: synced ? Number(line.startTimeMs) / 1000 || 0 : 0,
-        end: synced ? Number(line.endTimeMs) / 1000 || 0 : 0,
-        text: String(line.words ?? ''),
+      synced: isSynced,
+      lines: (lyricsData.lines ?? []).map((lineEntry) => ({
+        start: isSynced ? Number(lineEntry.startTimeMs) / 1000 || 0 : 0,
+        end: isSynced ? Number(lineEntry.endTimeMs) / 1000 || 0 : 0,
+        text: String(lineEntry.words ?? ''),
       })),
-      provider: String(found.providerDisplayName ?? found.provider ?? ''),
-      ...(background && text && highlight ? { colors: { background, text, highlight } } : {}),
-      rtl: Boolean(found.isRtlLanguage),
+      provider: String(lyricsData.providerDisplayName ?? lyricsData.provider ?? ''),
+      ...(bgColour && textColour && highlightColour
+        ? { colors: { background: bgColour, text: textColour, highlight: highlightColour } }
+        : {}),
+      rtl: Boolean(lyricsData.isRtlLanguage),
     }
   }
 
-  const library = async () => {
-    const data = await query('libraryV3', {
+  const fetchLibrary = async () => {
+    const libraryData = await askPathfinder('libraryV3', {
       filters: [],
       order: null,
       textFilter: null,
@@ -482,39 +515,41 @@
       folderUri: null,
       includeFoldersWhenFlattening: true,
     })
-    return (data.me?.libraryV3?.items ?? [])
-      .map((entry) => item(unwrap(entry.item), entry.pinned ? { pinned: true } : {}))
-      .filter((found) => found?.uri && found.name)
+    return (libraryData.me?.libraryV3?.items ?? [])
+      .map((entry) => shapeItem(unwrapData(entry.item), entry.pinned ? { pinned: true } : {}))
+      .filter((shaped) => shaped?.uri && shaped.name)
   }
 
-  const browse = async () => {
-    const data = await query('browseAll', {
+  const fetchBrowse = async () => {
+    const browseData = await askPathfinder('browseAll', {
       browseEndUserIntegration: 'INTEGRATION_WEB_PLAYER',
       pagePagination: { offset: 0, limit: 10 },
       sectionPagination: { offset: 0, limit: 99 },
     })
-    const tiles = (data.browseStart?.sections?.items ?? []).flatMap((section) => section.sectionItems?.items ?? [])
-    return tiles
-      .map((tile) => {
-        // A tile's card: `content.data.data.cardRepresentation` (a section container, wrapped twice).
-        const content = unwrap(tile.content)
-        const card = content?.data?.cardRepresentation ?? content?.cardRepresentation
-        const name = label(card?.title)
-        if (!name) return null
-        const color = card.backgroundColor?.hex ?? FALLBACK
-        const art = image(card.artwork?.sources)
+    const tileEntries = (browseData.browseStart?.sections?.items ?? []).flatMap(
+      (sectionEntry) => sectionEntry.sectionItems?.items ?? [],
+    )
+    return tileEntries
+      .map((tileEntry) => {
+        // 磚塊的卡片藏在 content.data.data.cardRepresentation（包了兩層的區段容器）。
+        const unwrapped = unwrapData(tileEntry.content)
+        const cardData = unwrapped?.data?.cardRepresentation ?? unwrapped?.cardRepresentation
+        const tileName = titleText(cardData?.title)
+        if (!tileName) return null
+        const tileColour = cardData.backgroundColor?.hex ?? DEFAULT_COLOUR
+        const artUrl = pickImage(cardData.artwork?.sources)
         return {
-          name,
-          color,
-          cover: art
+          name: tileName,
+          color: tileColour,
+          cover: artUrl
             ? {
-                uri: tile.uri ?? name,
+                uri: tileEntry.uri ?? tileName,
                 kind: 'playlist',
-                name,
+                name: tileName,
                 by: '',
                 description: '',
-                image: art,
-                color,
+                image: artUrl,
+                color: tileColour,
               }
             : null,
         }
@@ -522,9 +557,9 @@
       .filter(Boolean)
   }
 
-  const search = async ({ query: term }) => {
-    const data = await query('searchDesktop', {
-      searchTerm: term,
+  const fetchSearch = async ({ query: searchTerm }) => {
+    const searchData = await askPathfinder('searchDesktop', {
+      searchTerm,
       offset: 0,
       limit: 10,
       numberOfTopResults: 5,
@@ -534,694 +569,743 @@
       includeLocalConcertsField: false,
       includeAuthors: false,
     })
-    const found = data.searchV2 ?? {}
-    const tracks = (found.tracksV2?.items ?? []).map((entry) => track(unwrap(entry.item))).filter(Boolean)
-    let top = null
-    let topTrack = null
-    for (const entry of found.topResultsV2?.itemsV2 ?? []) {
-      const entity = unwrap(entry.item)
-      if (entity?.__typename === 'Track') topTrack = track(entity)
-      else top = item(entity)
-      if (top || topTrack) break
+    const results = searchData.searchV2 ?? {}
+    const trackList = (results.tracksV2?.items ?? [])
+      .map((entry) => shapeTrack(unwrapData(entry.item)))
+      .filter(Boolean)
+    let topItem = null
+    let topSong = null
+    for (const entry of results.topResultsV2?.itemsV2 ?? []) {
+      const entityData = unwrapData(entry.item)
+      if (entityData?.__typename === 'Track') topSong = shapeTrack(entityData)
+      else topItem = shapeItem(entityData)
+      if (topItem || topSong) break
     }
-    if (top) topTrack = null
+    if (topItem) topSong = null
     return {
-      top,
-      topTrack,
-      tracks,
-      artists: items(found.artists?.items),
-      playlists: [...items(found.playlists?.items), ...items(found.podcasts?.items)],
-      albums: items(found.albumsV2?.items),
+      top: topItem,
+      topTrack: topSong,
+      tracks: trackList,
+      artists: shapeItems(results.artists?.items),
+      playlists: [...shapeItems(results.playlists?.items), ...shapeItems(results.podcasts?.items)],
+      albums: shapeItems(results.albumsV2?.items),
     }
   }
 
-  // Where a page's songs go on after these (`count` of them read from `offset`, of `total`): the offset to ask
-  // more from (the question's `more`), while there are more. Spotify's own player asks the next as its list is
-  // scrolled near its end; Liked Songs and long playlists have thousands (a player's stopped at the first 50).
-  const after = (offset, count, total, limit) => {
-    const next = offset + count
-    const more = Number.isFinite(total) ? next < total : count === limit
-    return count > 0 && more ? String(next) : undefined
+  // 分頁續問的起點：已由 startOffset 讀了 readCount 首、總數 totalCount，尚有更多時回傳
+  // 下一頁起點（以字串形式，作下一次查詢的 more）。Spotify 自己的播放器捲近清單尾時
+  // 才問下一頁；「已按讚的歌曲」與長播放清單有數千首，不能只停在頭 50 首。
+  const nextOffset = (startOffset, readCount, totalCount, pageLimit) => {
+    const nextStart = startOffset + readCount
+    const hasMore = Number.isFinite(totalCount) ? nextStart < totalCount : readCount === pageLimit
+    return readCount > 0 && hasMore ? String(nextStart) : undefined
   }
 
-  const collection = async ({ uri, more }) => {
-    const offset = Number(more ?? 0) || 0
-    if (uri === LIKED) {
-      const limit = 50
-      const data = await query('fetchLibraryTracks', { offset, limit })
-      const page = data.me?.library?.tracks
-      const tracks = (page?.items ?? [])
-        .map((entry) => track({ uri: entry.track?._uri, ...unwrap(entry.track) }))
+  const fetchCollection = async ({ uri: pageUri, more: moreToken }) => {
+    const startOffset = Number(moreToken ?? 0) || 0
+    if (pageUri === LIKED_URI) {
+      const pageLimit = 50
+      const likedData = await askPathfinder('fetchLibraryTracks', { offset: startOffset, limit: pageLimit })
+      const tracksPage = likedData.me?.library?.tracks
+      const songList = (tracksPage?.items ?? [])
+        .map((entry) => shapeTrack({ uri: entry.track?._uri, ...unwrapData(entry.track) }))
         .filter(Boolean)
-        .map((song) => ({ ...song, saved: true }))
+        .map((shaped) => ({ ...shaped, saved: true }))
       return {
         item: {
-          uri: LIKED,
+          uri: LIKED_URI,
           kind: 'liked',
-          name: likedName ?? '',
+          name: likedTitle ?? '',
           by: '',
           description: '',
-          songs: Number(page?.totalCount ?? tracks.length),
+          songs: Number(tracksPage?.totalCount ?? songList.length),
           image: null,
           color: '#5038a0',
         },
         description: '',
         owner: '',
         year: null,
-        tracks,
-        more: after(offset, page?.items?.length ?? 0, Number(page?.totalCount), limit),
+        tracks: songList,
+        more: nextOffset(startOffset, tracksPage?.items?.length ?? 0, Number(tracksPage?.totalCount), pageLimit),
       }
     }
-    if (uri.startsWith('spotify:album:')) {
-      const limit = 50
-      const album = (await query('getAlbum', { uri, locale: '', offset, limit })).albumUnion
-      if (!album || album.__typename !== 'Album') throw new Error('no album')
-      const by = names(album.artists).join(', ')
-      const year = album.date?.isoString ? new Date(album.date.isoString).getUTCFullYear() : (album.date?.year ?? null)
+    if (pageUri.startsWith('spotify:album:')) {
+      const pageLimit = 50
+      const albumData = (
+        await askPathfinder('getAlbum', { uri: pageUri, locale: '', offset: startOffset, limit: pageLimit })
+      ).albumUnion
+      if (!albumData || albumData.__typename !== 'Album') fail('no album')
+      const byLine = artistNames(albumData.artists).join(', ')
+      const releaseYear = albumData.date?.isoString
+        ? new Date(albumData.date.isoString).getUTCFullYear()
+        : (albumData.date?.year ?? null)
       return {
         item: {
-          ...item(album),
-          ...(typeof album.saved === 'boolean' ? { saved: album.saved } : {}),
+          ...shapeItem(albumData),
+          ...(typeof albumData.saved === 'boolean' ? { saved: albumData.saved } : {}),
         },
         description: '',
-        owner: by,
-        year,
-        tracks: (album.tracksV2?.items ?? []).map((entry) => track(entry.track, album)).filter(Boolean),
-        more: after(offset, album.tracksV2?.items?.length ?? 0, Number(album.tracksV2?.totalCount), limit),
+        owner: byLine,
+        year: releaseYear,
+        tracks: (albumData.tracksV2?.items ?? []).map((entry) => shapeTrack(entry.track, albumData)).filter(Boolean),
+        more: nextOffset(
+          startOffset,
+          albumData.tracksV2?.items?.length ?? 0,
+          Number(albumData.tracksV2?.totalCount),
+          pageLimit,
+        ),
       }
     }
-    if (uri.startsWith('spotify:playlist:')) {
-      const limit = 100
-      const playlist = (
-        await query('fetchPlaylist', {
-          uri,
-          offset,
-          limit,
+    if (pageUri.startsWith('spotify:playlist:')) {
+      const pageLimit = 100
+      const playlistData = (
+        await askPathfinder('fetchPlaylist', {
+          uri: pageUri,
+          offset: startOffset,
+          limit: pageLimit,
           enableWatchFeedEntrypoint: false,
         })
       ).playlistV2
-      if (!playlist || playlist.__typename !== 'Playlist') throw new Error('no playlist')
-      const shown = item(playlist)
+      if (!playlistData || playlistData.__typename !== 'Playlist') fail('no playlist')
+      const shownItem = shapeItem(playlistData)
       return {
-        item: shown,
-        description: shown.description,
-        owner: shown.by,
+        item: shownItem,
+        description: shownItem.description,
+        owner: shownItem.by,
         year: null,
-        tracks: (playlist.content?.items ?? []).map((entry) => track(unwrap(entry.itemV2))).filter(Boolean),
-        more: after(offset, playlist.content?.items?.length ?? 0, Number(playlist.content?.totalCount), limit),
+        tracks: (playlistData.content?.items ?? [])
+          .map((entry) => shapeTrack(unwrapData(entry.itemV2)))
+          .filter(Boolean),
+        more: nextOffset(
+          startOffset,
+          playlistData.content?.items?.length ?? 0,
+          Number(playlistData.content?.totalCount),
+          pageLimit,
+        ),
       }
     }
-    throw new Error('not a page the app shows')
+    fail('not a page the app shows')
   }
 
-  const artist = async ({ uri }) => {
-    const found = (
-      await query('queryArtistOverview', {
-        uri,
+  const fetchArtist = async ({ uri: artistUri }) => {
+    const artistData = (
+      await askPathfinder('queryArtistOverview', {
+        uri: artistUri,
         locale: '',
         preReleaseV2: false,
       })
     ).artistUnion
-    if (!found || found.__typename !== 'Artist') throw new Error('no artist')
+    if (!artistData || artistData.__typename !== 'Artist') fail('no artist')
     return {
       item: {
-        ...item({ ...found, __typename: 'Artist' }),
-        ...(typeof found.saved === 'boolean' ? { saved: found.saved } : {}),
+        ...shapeItem({ ...artistData, __typename: 'Artist' }),
+        ...(typeof artistData.saved === 'boolean' ? { saved: artistData.saved } : {}),
       },
-      listeners: Number(found.stats?.monthlyListeners ?? 0),
-      verified: Boolean(found.profile?.verified ?? found.onPlatformReputationTrait?.verification?.isVerified),
-      popular: (found.discography?.topTracks?.items ?? [])
-        .map((entry) => track(entry.track))
+      listeners: Number(artistData.stats?.monthlyListeners ?? 0),
+      verified: Boolean(
+        artistData.profile?.verified ?? artistData.onPlatformReputationTrait?.verification?.isVerified,
+      ),
+      popular: (artistData.discography?.topTracks?.items ?? [])
+        .map((entry) => shapeTrack(entry.track))
         .filter(Boolean)
         .slice(0, 5),
-      releases: (found.discography?.popularReleasesAlbums?.items ?? [])
-        .map((album) =>
-          item({
-            ...album,
+      releases: (artistData.discography?.popularReleasesAlbums?.items ?? [])
+        .map((releaseEntry) =>
+          shapeItem({
+            ...releaseEntry,
             __typename: 'Album',
-            artists: album.artists ?? { items: [{ profile: found.profile }] },
+            artists: releaseEntry.artists ?? { items: [{ profile: artistData.profile }] },
           }),
         )
         .filter(Boolean),
     }
   }
 
-  const QUESTIONS = { home, library, browse, search, collection, artist, lyrics }
-  const answer = async (id, question) => {
+  const QUESTION_HANDLERS = {
+    home: fetchHome,
+    library: fetchLibrary,
+    browse: fetchBrowse,
+    search: fetchSearch,
+    collection: fetchCollection,
+    artist: fetchArtist,
+    lyrics: fetchLyrics,
+  }
+  const answerQuestion = async (answerId, questionData) => {
     try {
-      const asked = QUESTIONS[question?.ask]
-      if (!asked) throw new Error('not a question')
-      post({ answer: id, [question.ask]: await asked(question) })
+      const handler = QUESTION_HANDLERS[questionData?.ask]
+      if (!handler) fail('not a question')
+      sendHost({ answer: answerId, [questionData.ask]: await handler(questionData) })
     } catch {
-      post({ answer: id, failed: true })
+      sendHost({ answer: answerId, failed: true })
     }
   }
 
-  // --- Playing ----------------------------------------------------------------------------------------------
+  // --- 播放控制 -----------------------------------------------------------------------------------
+  const newCommandId = () =>
+    [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0')).join('')
 
-  const commandId = () =>
-    [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('')
-
-  // A Connect request from this page's device, to it (playing here) or to the one playing (the controls).
-  const connectRequest = async (method, path, body, here) => {
-    if (!connect.endpoint || !connect.device) throw new Error('no device')
-    await session()
-    const to = here ? connect.device : (connect.active ?? connect.device)
-    const response = await pageFetch(`${connect.endpoint}/v1/${path}/from/${connect.device}/to/${to}`, {
-      method,
-      headers: {
-        authorization: auth.headers.authorization,
-        'client-token': auth.headers['client-token'],
-        'content-type': 'application/json',
+  // 由本頁裝置發出的 Connect 請求：送往本頁（在本頁播放）或送往正在播放的裝置（遙控）。
+  const sendConnect = async (method, requestPath, requestBody, toHere) => {
+    if (!connectState.baseUrl || !connectState.ownDevice) fail('no device')
+    await awaitSession()
+    const targetDevice = toHere ? connectState.ownDevice : (connectState.activeDevice ?? connectState.ownDevice)
+    const connectResponse = await rawFetch(
+      `${connectState.baseUrl}/v1/${requestPath}/from/${connectState.ownDevice}/to/${targetDevice}`,
+      {
+        method,
+        headers: {
+          authorization: sessionState.captured.authorization,
+          'client-token': sessionState.captured['client-token'],
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(requestBody),
       },
-      body: JSON.stringify(body),
-    })
-    if (!response.ok) throw new Error(`${path}: ${response.status}`)
+    )
+    if (!connectResponse.ok) fail(`${requestPath}: ${connectResponse.status}`)
   }
-  const command = (endpoint, fields = {}, here = false) =>
-    connectRequest(
+  const sendCommand = (commandName, extraFields = {}, toHere = false) =>
+    sendConnect(
       'POST',
       'player/command',
-      { command: { ...fields, endpoint, logging_params: { command_id: commandId() } } },
-      here,
+      { command: { ...extraFields, endpoint: commandName, logging_params: { command_id: newCommandId() } } },
+      toHere,
     )
 
-  // The page's own buttons (whether it was there to press).
-  const press = (id) => {
-    const button = document.querySelector(`[data-testid="${id}"]`)
-    button?.click()
-    return Boolean(button)
+  // 按頁面自己的按鈕，回報按鈕是否存在。
+  const clickPageButton = (testId) => {
+    const buttonElement = document.querySelector(`[data-testid="${testId}"]`)
+    buttonElement?.click()
+    return Boolean(buttonElement)
   }
+  const commandOrButton = (commandPromise, testId) => commandPromise.catch(() => clickPageButton(testId))
 
-  // Playing on this page's device (WestPlay's), not another of the account's (a phone).
-  const here = () => !connect.active || !connect.device || connect.active === connect.device
-  // Whether Spotify's player plays in this page now: the element it plays from, playing (or loading to play on).
-  // Its own state, as it changes, where Connect's comes from Spotify's servers a moment later (and one sent before
-  // a pause can still say playing after it). Not the OS's media controls: Spotify leaves them at "none" here.
-  const playingLocally = () => {
-    const element = playingNow()
-    return Boolean(element && !element.paused && !element.ended)
+  // 是否在本頁裝置播放（而非帳戶的其他裝置，例如手機）。
+  const isPlayingHere = () =>
+    !connectState.activeDevice || !connectState.ownDevice || connectState.activeDevice === connectState.ownDevice
+  // 本頁播放器此刻是否真的在播：看播放元素本身（或正載入續播）。這是即時狀態，Connect
+  // 的狀態經伺服器回來較遲，暫停前送出的舊狀態還可能說正在播放。系統媒體控制在這裏
+  // 被 Spotify 留在無狀態，不可作準。
+  const elementPlayingHere = () => {
+    const mediaNode = currentNode()
+    return Boolean(mediaNode && !mediaNode.paused && !mediaNode.ended)
   }
-  // Paused or played on here: the page's own button, as its own state says it's needed (its own player at once,
-  // no round trip); Connect if the button isn't there.
-  // Paused at once by the button; played on by Connect, to this page (its Play button, pressed here, only tells
-  // Spotify's servers: nothing played in 20 s). A play on still on its way as the player leaves the game again
-  // finds the element paused: the pause asked last is kept as it lands (`pausedAt`).
-  let pausedAt = null
-  // An element silenced while its pause is kept (and its volume to give back): unheard until it's paused, or until
-  // the cab asks anything else of it.
-  let held = null
-  const release = () => {
-    if (held) held.element.volume = held.volume
-    held = null
+  // 在本頁暫停／繼續：暫停按頁面按鈕即時生效，不繞伺服器；按鈕不在才用 Connect。
+  // 繼續播放則經 Connect 送往本頁（在本頁按播放鍵只會通知伺服器，實測 20 秒也未出聲）。
+  // 若繼續指令尚在途中玩家又離開遊戲，元素仍是暫停狀態：最後一次暫停要求要守住
+  // （pauseRequestedAt），待它落地。
+  let pauseRequestedAt = null
+  // 守暫停期間被靜音的元素與要還原的音量：靜音到它暫停為止，或駕駛室另有要求為止。
+  let silenced = null
+  const restoreSilenced = () => {
+    if (silenced) silenced.node.volume = silenced.savedVolume
+    silenced = null
   }
-  const toggleHere = async (playing, endpoint) => {
-    if (playing) release()
-    pausedAt = playing ? null : performance.now()
-    if (playingLocally() === playing) return
-    if (!playing && press('control-button-playpause')) {
-      step('button')
+  const clearPauseGuard = () => {
+    pauseRequestedAt = null
+    restoreSilenced()
+  }
+  const toggleLocal = async (shouldPlay, commandName) => {
+    if (shouldPlay) restoreSilenced()
+    pauseRequestedAt = shouldPlay ? null : performance.now()
+    if (elementPlayingHere() === shouldPlay) return
+    if (!shouldPlay && clickPageButton('control-button-playpause')) {
+      markStep('button')
       return
     }
-    step('command')
-    await command(endpoint, {}, true)
+    markStep('command')
+    await sendCommand(commandName, {}, true)
   }
-  // The element starting a moment after a pause asked here, no play on asked since: paused again at once, by
-  // Connect (as it starts, the page's own button still says Play: pressed, it played on).
-  const keepPaused = () => {
-    if (pausedAt === null || performance.now() - pausedAt > 5000 || !here()) return
-    step('kept paused')
-    const element = playingNow()
-    if (element && !held) {
-      held = { element, volume: element.volume }
-      element.volume = 0
-      element.addEventListener('pause', release, { once: true })
+  // 暫停要求後元素才遲遲起播、期間又無繼續要求：立即再暫停，經 Connect 下令（起播一刻
+  // 頁面按鈕仍顯示播放圖示，按下去反而會續播）。
+  const guardPause = () => {
+    if (pauseRequestedAt === null || performance.now() - pauseRequestedAt > 5000 || !isPlayingHere()) return
+    markStep('kept paused')
+    const mediaNode = currentNode()
+    if (mediaNode && !silenced) {
+      silenced = { node: mediaNode, savedVolume: mediaNode.volume }
+      mediaNode.volume = 0
+      mediaNode.addEventListener('pause', restoreSilenced, { once: true })
     }
-    command('pause', {}, true).catch(() => {})
+    sendCommand('pause', {}, true).catch(() => {})
   }
 
-  // The cab's fade (leaving the game, coming back: musicWithGame.ts), here in the page: the playing element's
-  // volume, from Spotify's own (`level` 1) to silence and back, at once. Spotify's own volume, each change a
-  // round trip to its servers, came late and out of step with thirty steps a second; it stays as chosen.
-  let faded = null
-  const fadeTo = ({ level }) => {
-    release()
-    const element = playingNow()
-    if (!element) return
-    const share = Math.min(1, Math.max(0, Number(level) || 0))
-    // Spotify plays on in another element after a pause (it readies the next song in one): the one faded
-    // before back as it was, and this one faded from its own.
-    if (faded?.element !== element) {
-      if (faded) faded.element.volume = faded.base
-      faded = share < 1 ? { element, base: element.volume } : null
+  // 駕駛室的淡入淡出（離開／回到遊戲）在頁面內完成：直接調播放元素的音量，由 Spotify
+  // 原音量（level 為 1）到靜音再回來，即時生效。經 Connect 調 Spotify 音量每步都要繞
+  // 伺服器，又遲又跟不上每秒三十步的淡變；Spotify 自己的音量設定保持不動。
+  let fadeState = null
+  const applyFade = ({ level: levelValue }) => {
+    restoreSilenced()
+    const mediaNode = currentNode()
+    if (!mediaNode) return
+    const shareValue = clampShare(Number(levelValue) || 0, 1, 0)
+    // 暫停後 Spotify 可能換另一元素續播（它會預備下一首）：舊元素音量先還原，
+    // 新元素以其自身音量為淡變基準。
+    if (fadeState?.node !== mediaNode) {
+      if (fadeState) fadeState.node.volume = fadeState.baseVolume
+      fadeState = shareValue < 1 ? { node: mediaNode, baseVolume: mediaNode.volume } : null
     }
-    if (!faded) return
-    element.volume = faded.base * share
-    if (share >= 1) faded = null
+    if (!fadeState) return
+    mediaNode.volume = fadeState.baseVolume * shareValue
+    if (shareValue >= 1) fadeState = null
   }
 
-  // A play timed (`action`: play, resume, next, previous): from the cab's command until the song's time moves in
-  // the element playing it (not the one playing as it was asked, unless it plays on), said to the host with its
-  // steps; nothing in 20 s, said so. A new one takes over from one still waiting.
-  const timePlay = (action) => {
-    clearInterval(steps.timer)
-    steps.since = performance.now()
-    steps.action = action
-    steps.list = []
-    const before = playingNow()
-    const beforeAt = before && !before.paused ? before.currentTime : null
-    let last = null
-    steps.timer = setInterval(() => {
-      const took = Math.round(performance.now() - steps.since)
-      const element = playingNow()
-      const moving = Boolean(element && !element.paused && last?.[0] === element && element.currentTime > last[1])
-      last = element ? [element, element.currentTime] : null
-      const fresh =
-        action === 'resume' || element !== before || beforeAt === null || Math.abs(element.currentTime - beforeAt) > 1
-      if ((moving && fresh) || took > 20000) {
-        clearInterval(steps.timer)
-        post({ timing: { action, sounding: moving && fresh ? took : null, steps: steps.list.join(', ') } })
-        steps.since = null
+  // 播放計時（play／resume／next／previous）：由駕駛室下令起計，到歌曲時間在播放元素裏
+  // 真的移動為止（下令時那個元素不算，除非它續播），連同各步驟回報主機；20 秒未出聲
+  // 亦如實回報。新的計時會取代未完成的舊計時。
+  const beginTiming = (actionName) => {
+    clearInterval(timingLog.ticker)
+    timingLog.startedAt = performance.now()
+    timingLog.actionKind = actionName
+    timingLog.entries = []
+    const nodeBefore = currentNode()
+    const timeBefore = nodeBefore && !nodeBefore.paused ? nodeBefore.currentTime : null
+    let lastSample = null
+    timingLog.ticker = setInterval(() => {
+      const elapsedMs = Math.round(performance.now() - timingLog.startedAt)
+      const mediaNode = currentNode()
+      const isMoving = Boolean(
+        mediaNode && !mediaNode.paused && lastSample?.[0] === mediaNode && mediaNode.currentTime > lastSample[1],
+      )
+      lastSample = mediaNode ? [mediaNode, mediaNode.currentTime] : null
+      const isFresh =
+        actionName === 'resume' ||
+        mediaNode !== nodeBefore ||
+        timeBefore === null ||
+        Math.abs(mediaNode.currentTime - timeBefore) > 1
+      if ((isMoving && isFresh) || elapsedMs > 20000) {
+        clearInterval(timingLog.ticker)
+        sendHost({
+          timing: {
+            action: actionName,
+            sounding: isMoving && isFresh ? elapsedMs : null,
+            steps: timingLog.entries.join(', '),
+          },
+        })
+        timingLog.startedAt = null
       }
     }, 100)
   }
 
-  // Playing on the page itself (Connect not there, or refusing): the page goes to what's to play (in its own
-  // way, without loading again) and its own Play is pressed, or the song's own in its list.
-  const PAGES = { album: 'album', playlist: 'playlist', artist: 'artist', show: 'show', track: 'track' }
-  const pageOf = (uri) => {
-    if (uri === LIKED || /:collection$/.test(uri)) return '/collection/tracks'
-    const [, kind, id] = uri.split(':')
-    return PAGES[kind] && id ? `/${PAGES[kind]}/${id}` : null
+  // 在頁面本身播放（Connect 未就緒或拒絕時）：以頁面自己的方式前往目標頁（不重新載入），
+  // 按它的播放鍵，或按清單裏該歌曲自己的播放鍵。
+  const PAGE_SEGMENTS = { album: 'album', playlist: 'playlist', artist: 'artist', show: 'show', track: 'track' }
+  const pagePathFor = (uriValue) => {
+    if (uriValue === LIKED_URI || /:collection$/.test(uriValue)) return '/collection/tracks'
+    const [, segment, entityId] = uriValue.split(':')
+    return PAGE_SEGMENTS[segment] && entityId ? `/${PAGE_SEGMENTS[segment]}/${entityId}` : null
   }
-  const appears = (find, wait = 8000) =>
-    new Promise((resolve) => {
-      const started = Date.now()
-      const look = () => {
-        const found = find()
-        if (found || Date.now() - started > wait) resolve(found ?? null)
-        else setTimeout(look, 150)
+  const waitForElement = (findElement, waitMs = 8000) =>
+    new Promise((resolveWait) => {
+      const startedAt = Date.now()
+      const poll = () => {
+        const foundNode = findElement()
+        if (foundNode || Date.now() - startedAt > waitMs) resolveWait(foundNode ?? null)
+        else setTimeout(poll, 150)
       }
-      look()
+      poll()
     })
-  const playOnPage = async (context, song) => {
-    const page = pageOf(song && !context ? song : context)
-    if (!page) throw new Error('no page')
-    if (location.pathname !== page) {
-      history.pushState(null, '', page)
+  const playViaPage = async (contextUri, songUri) => {
+    const pagePath = pagePathFor(songUri && !contextUri ? songUri : contextUri)
+    if (!pagePath) fail('no page')
+    if (location.pathname !== pagePath) {
+      history.pushState(null, '', pagePath)
       dispatchEvent(new PopStateEvent('popstate', { state: null }))
     }
-    const id = song?.split(':')[2]
-    const row = id
-      ? await appears(() => document.querySelector(`[data-testid="tracklist-row"] a[href*="/track/${id}"]`), 5000)
+    const trackId = songUri?.split(':')[2]
+    const rowLink = trackId
+      ? await waitForElement(
+          () => document.querySelector(`[data-testid="tracklist-row"] a[href*="/track/${trackId}"]`),
+          5000,
+        )
       : null
-    const button = row
-      ? row.closest('[data-testid="tracklist-row"]')?.querySelector('button')
-      : await appears(() => document.querySelector('[data-testid="action-bar-row"] [data-testid="play-button"]'))
-    if (!button) throw new Error('no play button')
-    button.click()
+    const playButton = rowLink
+      ? rowLink.closest('[data-testid="tracklist-row"]')?.querySelector('button')
+      : await waitForElement(() => document.querySelector('[data-testid="action-bar-row"] [data-testid="play-button"]'))
+    if (!playButton) fail('no play button')
+    playButton.click()
   }
 
-  // The page's own volume slider, should Connect not be there.
-  const slideVolume = (share) => {
-    const input = document.querySelector('[data-testid="volume-bar"] input[type="range"]')
-    if (!input) return
-    const max = Number(input.max || 1)
-    const min = Number(input.min || 0)
+  // Connect 不在時，改推頁面自己的音量滑桿。
+  const setSliderVolume = (shareValue) => {
+    const slider = document.querySelector('[data-testid="volume-bar"] input[type="range"]')
+    if (!slider) return
+    const maxValue = Number(slider.max || 1)
+    const minValue = Number(slider.min || 0)
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(
-      input,
-      String(min + share * (max - min)),
+      slider,
+      String(minValue + shareValue * (maxValue - minValue)),
     )
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    input.dispatchEvent(new Event('change', { bubbles: true }))
+    slider.dispatchEvent(new Event('input', { bubbles: true }))
+    slider.dispatchEvent(new Event('change', { bubbles: true }))
   }
 
-  // The volume asked for and not sent yet (`null`: none), and whether a request is out. The cab fades the music
-  // out and in by its volume, a step every 30 ms, each one a request to Spotify's servers: sent all at once they
-  // could land out of order, leaving the music at one of the fade's steps, or silent, as the player came back to
-  // the game (owner 2026-10-23: "Alt tab, back, playback stops altogether"). One at a time, the newest asked for
-  // going out once the last is answered, Spotify ends on the volume asked for last.
-  let volumeWanted = null
-  let volumeSending = false
-  const sendVolume = async () => {
-    volumeSending = true
+  // 待送的音量（null 表示無）與是否已有請求在途。駕駛室淡變每 30 毫秒一步、每步一請求；
+  // 若全部同時送出，可能亂序落地，音樂停在淡變中途甚至靜音（玩家回到遊戲時播放全停）。
+  // 一次只送一個，待回覆後只送最新要求，Spotify 最終停在最後要求的音量。
+  let pendingVolume = null
+  let volumeInFlight = false
+  const flushVolume = async () => {
+    volumeInFlight = true
     try {
-      while (volumeWanted !== null) {
-        const share = volumeWanted
-        volumeWanted = null
-        await connectRequest('PUT', 'connect/volume', { volume: Math.round(share * 65535) }, false).catch(() =>
-          slideVolume(share),
+      while (pendingVolume !== null) {
+        const shareValue = pendingVolume
+        pendingVolume = null
+        await sendConnect('PUT', 'connect/volume', { volume: Math.round(shareValue * 65535) }, false).catch(() =>
+          setSliderVolume(shareValue),
         )
       }
     } finally {
-      volumeSending = false
+      volumeInFlight = false
     }
   }
 
-  const play = async ({ context, track: song }) => {
-    if (!context) {
-      if (here()) {
-        if (playingLocally()) return
-        timePlay('resume')
-        await toggleHere(true, 'resume')
+  const startPlayback = async ({ context: contextUri, track: songUri }) => {
+    if (!contextUri) {
+      if (isPlayingHere()) {
+        if (elementPlayingHere()) return
+        beginTiming('resume')
+        await toggleLocal(true, 'resume')
         return
       }
-      if (player.state?.playing) return
-      await command('resume').catch(() => press('control-button-playpause'))
+      if (playbackState.current?.isPlaying) return
+      await commandOrButton(sendCommand('resume'), 'control-button-playpause')
       return
     }
-    pausedAt = null
-    release()
-    timePlay('play')
-    step('command')
-    // Liked Songs plays by its own address, which the page learns from Your Library.
-    if (context === LIKED && !likedUri) await library().catch(() => {})
-    const uri = inward(context)
-    await command(
+    clearPauseGuard()
+    beginTiming('play')
+    markStep('command')
+    // 「已按讚的歌曲」要用原址播放，原址由媒體庫查詢得知。
+    if (contextUri === LIKED_URI && !likedRealUri) await fetchLibrary().catch(() => {})
+    const realUri = toRealUri(contextUri)
+    await sendCommand(
       'play',
       {
-        context: { uri, url: `context://${uri}`, metadata: {} },
-        play_origin: { feature_identifier: uri.split(':')[1] ?? 'playlist' },
+        context: { uri: realUri, url: `context://${realUri}`, metadata: {} },
+        play_origin: { feature_identifier: realUri.split(':')[1] ?? 'playlist' },
         options: {
           license: 'on-demand',
-          skip_to: song ? { track_uri: song } : {},
+          skip_to: songUri ? { track_uri: songUri } : {},
           player_options_override: {},
         },
       },
       true,
-    ).catch(() => playOnPage(uri, song))
+    ).catch(() => playViaPage(realUri, songUri))
   }
 
-  const CONTROLS = {
-    play,
+  const CONTROL_HANDLERS = {
+    play: startPlayback,
     pause: () => {
-      if (here()) return toggleHere(false, 'pause')
-      return player.state && !player.state.playing
+      if (isPlayingHere()) return toggleLocal(false, 'pause')
+      return playbackState.current && !playbackState.current.isPlaying
         ? null
-        : command('pause').catch(() => press('control-button-playpause'))
+        : commandOrButton(sendCommand('pause'), 'control-button-playpause')
     },
     next: () => {
-      pausedAt = null
-      release()
-      timePlay('next')
-      return command('skip_next').catch(() => press('control-button-skip-forward'))
+      clearPauseGuard()
+      beginTiming('next')
+      return commandOrButton(sendCommand('skip_next'), 'control-button-skip-forward')
     },
     previous: () => {
-      pausedAt = null
-      release()
-      timePlay('previous')
-      return command('skip_prev').catch(() => press('control-button-skip-back'))
+      clearPauseGuard()
+      beginTiming('previous')
+      return commandOrButton(sendCommand('skip_prev'), 'control-button-skip-back')
     },
-    fade: fadeTo,
-    seek: ({ seconds }) => command('seek_to', { value: Math.max(0, Math.round(seconds * 1000)) }),
-    // Spotify Connect's volume runs to 65535. One request at a time, only the newest asked for sent once the last is
-    // answered (`sendVolume`).
-    volume: ({ percent }) => {
-      volumeWanted = Math.min(1, Math.max(0, percent / 100))
-      if (!volumeSending) return sendVolume()
+    fade: applyFade,
+    seek: ({ seconds: secondsValue }) =>
+      sendCommand('seek_to', { value: Math.max(0, Math.round(secondsValue * 1000)) }),
+    // Connect 音量上限 65535；一次一個請求，待回覆後只送最新要求（見 flushVolume）。
+    volume: ({ percent: percentValue }) => {
+      pendingVolume = clampShare(percentValue / 100, 1, 0)
+      if (!volumeInFlight) return flushVolume()
     },
-    shuffle: ({ on }) =>
-      command('set_shuffling_context', { value: Boolean(on) }).catch(() => press('control-button-shuffle')),
-    repeat: ({ mode }) =>
-      command('set_options', {
-        repeating_context: mode !== 'off',
-        repeating_track: mode === 'one',
+    shuffle: ({ on: shuffleOn }) =>
+      commandOrButton(sendCommand('set_shuffling_context', { value: Boolean(shuffleOn) }), 'control-button-shuffle'),
+    repeat: ({ mode: repeatMode }) =>
+      sendCommand('set_options', {
+        repeating_context: repeatMode !== 'off',
+        repeating_track: repeatMode === 'one',
       }),
-    save: async ({ uri, on }) => {
-      await query(on ? 'addToLibrary' : 'removeFromLibrary', {
-        libraryItemUris: [inward(uri)],
+    save: async ({ uri: itemUri, on: saveOn }) => {
+      await askPathfinder(saveOn ? 'addToLibrary' : 'removeFromLibrary', {
+        libraryItemUris: [toRealUri(itemUri)],
       })
-      const known = songs.get(uri)
-      if (known) songs.set(uri, { ...known, saved: Boolean(on) })
+      const cachedSong = songCache.get(itemUri)
+      if (cachedSong) songCache.set(itemUri, { ...cachedSong, saved: Boolean(saveOn) })
     },
   }
 
-  // --- What plays -------------------------------------------------------------------------------------------
+  // --- 正在播放甚麼 ---------------------------------------------------------------------------------
+  const playbackState = { current: null }
+  // 歌曲名稱與封面、播放上下文名稱：每項只問一次，本次工作階段內快取。
+  const songCache = new Map()
+  const contextCache = new Map()
 
-  const player = { state: null }
-  // Songs' names and covers, asked for once each (this session).
-  const songs = new Map()
-  const contexts = new Map()
-
-  const heardCluster = (payload) => {
-    const cluster = payload?.cluster ?? payload
-    const state = cluster?.player_state
-    if (!state) return
-    if (cluster.active_device_id) connect.active = cluster.active_device_id
-    // This page's device among the account's (its id, of which the observer gave the start).
-    const devices = Object.keys(cluster.devices ?? {})
-    if (!connect.device && connect.observer) {
-      connect.device = devices.find((id) => id.length === 40 && id.startsWith(connect.observer)) ?? null
+  const onCluster = (clusterPayload) => {
+    const clusterData = clusterPayload?.cluster ?? clusterPayload
+    const playerState = clusterData?.player_state
+    if (!playerState) return
+    if (clusterData.active_device_id) connectState.activeDevice = clusterData.active_device_id
+    // 在帳戶裝置清單裏認出本頁裝置（觀察者只給了識別碼開頭）。
+    const deviceIds = Object.keys(clusterData.devices ?? {})
+    if (!connectState.ownDevice && connectState.observerPrefix) {
+      connectState.ownDevice =
+        deviceIds.find((deviceId) => deviceId.length === 40 && deviceId.startsWith(connectState.observerPrefix)) ??
+        null
     }
-    // Connect leaves a volume of 0 out (it was read as none: no volume bar, and the volume kept was never given
-    // back, the song playing on unheard).
-    step(`cluster:${state.is_playing && !state.is_paused ? 'playing' : 'paused'}`)
-    const device = cluster.devices?.[cluster.active_device_id]
-    const volume = device && !device.capabilities?.disable_volume ? (device.volume ?? 0) : null
-    const serverNow = Number(cluster.server_timestamp_ms ?? 0)
-    player.state = {
-      track: state.track?.uri ?? null,
-      context: state.context_uri ?? null,
-      contextName: state.context_metadata?.context_description ?? null,
-      playing: Boolean(state.is_playing) && !state.is_paused,
-      position: Number(state.position_as_of_timestamp ?? 0),
-      // Where the position was, in this PC's time (the server's own clock may differ from it).
-      at: Number(state.timestamp ?? 0) + (serverNow ? Date.now() - serverNow : 0),
-      duration: Number(state.duration ?? 0),
-      shuffle: Boolean(state.options?.shuffling_context),
-      repeat: state.options?.repeating_track ? 'one' : state.options?.repeating_context ? 'all' : 'off',
-      next: (state.next_tracks ?? [])
-        .map((next) => next.uri)
-        .filter((uri) => uri?.startsWith('spotify:track:'))
+    // Connect 會省略音量 0（曾被讀成無音量：音量條消失、保留的音量永不還原，歌曲無聲續播）。
+    markStep(`cluster:${playerState.is_playing && !playerState.is_paused ? 'playing' : 'paused'}`)
+    const activeDeviceData = clusterData.devices?.[clusterData.active_device_id]
+    const rawVolume =
+      activeDeviceData && !activeDeviceData.capabilities?.disable_volume ? (activeDeviceData.volume ?? 0) : null
+    const serverNowMs = Number(clusterData.server_timestamp_ms ?? 0)
+    playbackState.current = {
+      trackUri: playerState.track?.uri ?? null,
+      contextUri: playerState.context_uri ?? null,
+      contextName: playerState.context_metadata?.context_description ?? null,
+      isPlaying: Boolean(playerState.is_playing) && !playerState.is_paused,
+      positionMs: Number(playerState.position_as_of_timestamp ?? 0),
+      // 位置時間換算到本機時鐘（伺服器時鐘可能與本機有差）。
+      positionAtMs: Number(playerState.timestamp ?? 0) + (serverNowMs ? Date.now() - serverNowMs : 0),
+      durationMs: Number(playerState.duration ?? 0),
+      shuffleOn: Boolean(playerState.options?.shuffling_context),
+      repeatMode: playerState.options?.repeating_track ? 'one' : playerState.options?.repeating_context ? 'all' : 'off',
+      nextUris: (playerState.next_tracks ?? [])
+        .map((nextEntry) => nextEntry.uri)
+        .filter((nextUri) => nextUri?.startsWith('spotify:track:'))
         .slice(0, 10),
-      // The playing device's volume, 0 to 1 (`null`: it has none Spotify can set).
-      volume: typeof volume === 'number' ? volume / 65535 : null,
+      // 播放裝置的音量，0 至 1（null 表示 Spotify 無法設定其音量）。
+      volumeShare: typeof rawVolume === 'number' ? rawVolume / 65535 : null,
     }
-    tellPlayback()
+    reportPlayback()
   }
 
-  const describe = async (uris) => {
-    const missing = uris.filter((uri) => !songs.has(uri))
-    if (missing.length === 0) return
-    // The song playing in full (its colour, whether it's liked); the ones to come in one go.
-    const [current, ...rest] = missing
-    if (current === player.state?.track) {
-      const found = (await query('getTrack', { uri: current }).catch(() => null))?.trackUnion
-      const song = found
-        ? track({
-            ...found,
-            artists: found.artists ?? {
-              items: [...(found.firstArtist?.items ?? []), ...(found.otherArtists?.items ?? [])],
+  const fillSongDetails = async (songUris) => {
+    const missingUris = songUris.filter((songUri) => !songCache.has(songUri))
+    if (missingUris.length === 0) return
+    // 正在播放的一首查完整資料（配色、是否已按讚）；之後的歌曲一次過查。
+    const [firstUri, ...remainingUris] = missingUris
+    if (firstUri === playbackState.current?.trackUri) {
+      const trackResponse = (await askPathfinder('getTrack', { uri: firstUri }).catch(() => null))?.trackUnion
+      const shaped = trackResponse
+        ? shapeTrack({
+            ...trackResponse,
+            artists: trackResponse.artists ?? {
+              items: [...(trackResponse.firstArtist?.items ?? []), ...(trackResponse.otherArtists?.items ?? [])],
             },
           })
         : null
-      if (song) songs.set(current, song)
-    } else rest.unshift(current)
-    if (rest.length) {
-      const found = (await query('decorateContextTracks', { uris: rest }).catch(() => null))?.tracks ?? []
-      for (const data of found) {
-        const song = track(data)
-        if (song) songs.set(song.uri, song)
+      if (shaped) songCache.set(firstUri, shaped)
+    } else remainingUris.unshift(firstUri)
+    if (remainingUris.length) {
+      const decorated = (await askPathfinder('decorateContextTracks', { uris: remainingUris }).catch(() => null))?.tracks ?? []
+      for (const entryData of decorated) {
+        const shaped = shapeTrack(entryData)
+        if (shaped) songCache.set(shaped.uri, shaped)
       }
     }
   }
 
-  const contextOf = async (uri, name) => {
-    if (!uri) return null
-    const out = outward(uri)
-    const kind = out === LIKED ? 'liked' : (uri.split(':')[1] ?? 'playlist')
-    if (!contexts.has(out)) {
-      let found = name ?? null
-      if (!found && out === LIKED) found = likedName
-      if (!found && kind === 'playlist')
-        found = (
-          await query('fetchPlaylistMetadata', {
-            uri,
-            offset: 0,
-            limit: 1,
-            enableWatchFeedEntrypoint: false,
-          }).catch(() => null)
-        )?.playlistV2?.name
-      if (!found && kind === 'album')
-        found = (
-          await query('getAlbum', {
-            uri,
-            locale: '',
-            offset: 0,
-            limit: 1,
-          }).catch(() => null)
-        )?.albumUnion?.name
-      if (!found && kind === 'artist')
-        found = (
-          await query('queryArtistOverview', {
-            uri,
-            locale: '',
-            preReleaseV2: false,
-          }).catch(() => null)
-        )?.artistUnion?.profile?.name
-      contexts.set(out, found ?? '')
+  const describeContext = async (contextUri, nameHint) => {
+    if (!contextUri) return null
+    const publicUri = toPublicUri(contextUri)
+    const contextKind = publicUri === LIKED_URI ? 'liked' : (contextUri.split(':')[1] ?? 'playlist')
+    if (!contextCache.has(publicUri)) {
+      let resolvedName = nameHint ?? null
+      if (!resolvedName && publicUri === LIKED_URI) resolvedName = likedTitle
+      if (!resolvedName) {
+        const nameLookups = {
+          'playlist': async () =>
+            (
+              await askPathfinder('fetchPlaylistMetadata', {
+                uri: contextUri,
+                offset: 0,
+                limit: 1,
+                enableWatchFeedEntrypoint: false,
+              }).catch(() => null)
+            )?.playlistV2?.name,
+          'album': async () =>
+            (
+              await askPathfinder('getAlbum', {
+                uri: contextUri,
+                locale: '',
+                offset: 0,
+                limit: 1,
+              }).catch(() => null)
+            )?.albumUnion?.name,
+          'artist': async () =>
+            (
+              await askPathfinder('queryArtistOverview', {
+                uri: contextUri,
+                locale: '',
+                preReleaseV2: false,
+              }).catch(() => null)
+            )?.artistUnion?.profile?.name,
+        }
+        const lookupName = nameLookups[contextKind]
+        if (lookupName) resolvedName = await lookupName()
+      }
+      contextCache.set(publicUri, resolvedName ?? '')
     }
     return {
-      uri: out,
-      name: contexts.get(out),
-      kind: ['playlist', 'album', 'artist', 'show', 'liked'].includes(kind) ? kind : 'playlist',
+      uri: publicUri,
+      name: contextCache.get(publicUri),
+      kind: ['playlist', 'album', 'artist', 'show', 'liked'].includes(contextKind) ? contextKind : 'playlist',
     }
   }
 
-  let telling = Promise.resolve()
-  const tellPlayback = () => {
-    telling = telling.then(async () => {
-      const state = player.state
-      if (!state) return
-      if (!state.track) {
-        post({ playback: null })
+  let reportChain = Promise.resolve()
+  const reportPlayback = () => {
+    reportChain = reportChain.then(async () => {
+      const snapshot = playbackState.current
+      if (!snapshot) return
+      if (!snapshot.trackUri) {
+        sendHost({ playback: null })
         return
       }
-      await describe([state.track, ...state.next]).catch(() => {})
-      const position = (state.position + (state.playing ? Math.max(0, Date.now() - state.at) : 0)) / 1000
-      post({
+      await fillSongDetails([snapshot.trackUri, ...snapshot.nextUris]).catch(() => {})
+      const positionSeconds =
+        (snapshot.positionMs + (snapshot.isPlaying ? Math.max(0, Date.now() - snapshot.positionAtMs) : 0)) / 1000
+      sendHost({
         playback: {
-          track: songs.get(state.track) ?? null,
-          context: await contextOf(state.context, state.contextName).catch(() => null),
-          playing: state.playing,
-          position,
-          duration: state.duration / 1000,
-          shuffle: state.shuffle,
-          repeat: state.repeat,
-          volume: state.volume,
-          // Playing on this page's device (WestPlay's), not another of the account's (a phone): only that
-          // pauses with the game.
-          here: here(),
-          next: state.next.map((uri) => songs.get(uri)).filter(Boolean),
+          track: songCache.get(snapshot.trackUri) ?? null,
+          context: await describeContext(snapshot.contextUri, snapshot.contextName).catch(() => null),
+          playing: snapshot.isPlaying,
+          position: positionSeconds,
+          duration: snapshot.durationMs / 1000,
+          shuffle: snapshot.shuffleOn,
+          repeat: snapshot.repeatMode,
+          volume: snapshot.volumeShare,
+          // 是否在本頁裝置播放（而非帳戶其他裝置）：只有本頁播放才隨遊戲暫停。
+          here: isPlayingHere(),
+          next: snapshot.nextUris.map((nextUri) => songCache.get(nextUri)).filter(Boolean),
         },
       })
     })
   }
 
-  // --- The app's commands, and the account --------------------------------------------------------------
-
-  // The truck's own speakers (cab_sound.js, loaded first): the element Spotify plays
-  // from, made by its own script and maybe never put in the page. Kept as Spotify gives it the keys to its
-  // protected music (it must, to play it), as it's told to play, or as one in the page starts; told the
-  // speakers, the head and the camera by the host.
-  let sounding = null
-  const known = new Set()
-  const MEDIA_EVENTS = ['waitingforkey', 'loadedmetadata', 'canplay', 'playing', 'pause', 'waiting', 'stalled']
-  const keep = (element) => {
-    if (!(element instanceof HTMLMediaElement)) return
-    sounding = element
-    if (known.has(element)) return
-    known.add(element)
-    for (const name of MEDIA_EVENTS) element.addEventListener(name, () => step(name))
-    // Playing or not said at once as it changes: the cab's fade in waits for it.
-    for (const name of ['play', 'pause', 'ended']) element.addEventListener(name, () => tellState())
-    element.addEventListener('playing', () => keepPaused())
+  // --- 駕駛室指令與帳戶狀態 ---------------------------------------------------------------------------
+  // 貨車喇叭（cab_sound.js，先載入）：Spotify 播放的元素由其程式建立，未必放進頁面。
+  // 在它取得受保護音樂的金鑰時、被要求播放時、或頁面內元素起播時記下該元素；
+  // 喇叭位置、頭部與鏡頭位置由主機告知。
+  let lastTouchedNode = null
+  const trackedNodes = new Set()
+  const MEDIA_STEP_EVENTS = ['waitingforkey', 'loadedmetadata', 'canplay', 'playing', 'pause', 'waiting', 'stalled']
+  const trackNode = (mediaNode) => {
+    if (!(mediaNode instanceof HTMLMediaElement)) return
+    lastTouchedNode = mediaNode
+    if (trackedNodes.has(mediaNode)) return
+    trackedNodes.add(mediaNode)
+    for (const eventName of MEDIA_STEP_EVENTS) mediaNode.addEventListener(eventName, () => markStep(eventName))
+    // 播放狀態一變即時回報：駕駛室淡入在等這個訊號。
+    for (const eventName of ['play', 'pause', 'ended']) mediaNode.addEventListener(eventName, () => reportAccountState())
+    mediaNode.addEventListener('playing', () => guardPause())
   }
-  // The one playing now: Spotify readies the next song in another element (given its keys ahead), and plays
-  // on in either after a pause. Never a muted one: a song's Canvas (its looping video, in the page) plays
-  // muted beside the song, and taken, the speakers played its silence. None playing, the last touched.
-  const playingNow = () =>
-    [...known].find((element) => !element.paused && !element.ended && !element.muted) ?? sounding
-  const mediaPlay = HTMLMediaElement.prototype.play
+  // 此刻播放的元素：Spotify 會在另一元素預備下一首（預先取得金鑰），暫停後任一元素都可能
+  // 續播。靜音元素永不取：歌曲的 Canvas 循環影片在頁面內靜音播放，曾被誤取，喇叭播了
+  // 它的寂靜。無元素在播時取最後觸及的一個。
+  const currentNode = () =>
+    [...trackedNodes].find((mediaNode) => !mediaNode.paused && !mediaNode.ended && !mediaNode.muted) ?? lastTouchedNode
+  const nativeMediaPlay = HTMLMediaElement.prototype.play
   HTMLMediaElement.prototype.play = function (...args) {
-    keep(this)
-    step('mediaplay')
-    return mediaPlay.apply(this, args)
+    trackNode(this)
+    markStep('mediaplay')
+    return nativeMediaPlay.apply(this, args)
   }
-  const setMediaKeys = HTMLMediaElement.prototype.setMediaKeys
+  const nativeSetMediaKeys = HTMLMediaElement.prototype.setMediaKeys
   HTMLMediaElement.prototype.setMediaKeys = function (...args) {
-    keep(this)
-    return setMediaKeys.apply(this, args)
+    trackNode(this)
+    return nativeSetMediaKeys.apply(this, args)
   }
-  addEventListener('playing', (event) => keep(event.target), true)
-  const cab = window.westplayCabSound?.(() => playingNow() ?? document.querySelector('audio, video'), post)
-  // What the speakers made of it, said once each way for the host's log: the element found and played
-  // through them, none found while Spotify plays, or Spotify playing while the speakers hear nothing for 4 s
-  // on end (with how many elements it has played from, and whether the one taken is playing).
-  let saidCab = ''
-  let quietSince = null
-  const tellCab = () => {
-    const playing = playingLocally()
-    const found = playingNow() ?? document.querySelector('audio, video')
-    const levels = cab?.level()
-    // Anything at all: Spotify quiet (its volume at 10%) is some 0.0001, its sound failed nothing.
-    const heard = Array.isArray(levels) && levels.slice(0, 2).some((ear) => ear > 0.00001)
-    quietSince = playing && levels && !heard ? (quietSince ?? Date.now()) : null
-    const now =
-      quietSince && Date.now() - quietSince > 4000
-        ? `silent while playing (${known.size} elements, taken one ${found?.paused ? 'paused' : 'playing'})`
-        : levels
-          ? `through the speakers (${found?.tagName.toLowerCase() ?? 'media'})`
-          : playing && !found
+  addEventListener('playing', (playingEvent) => trackNode(playingEvent.target), true)
+  const cabAudio = window.westplayCabSound?.(() => currentNode() ?? document.querySelector('audio, video'), sendHost)
+  // 喇叭處理結果每種情況只回報一次，供主機日誌：元素已找到並經喇叭播放、Spotify 在播卻
+  // 找不到元素、或 Spotify 在播而喇叭連續 4 秒聽不到聲音（連同元素數目與所取元素狀態）。
+  let lastCabMessage = ''
+  let quietSinceAt = null
+  const reportCab = () => {
+    const isPlaying = elementPlayingHere()
+    const foundNode = currentNode() ?? document.querySelector('audio, video')
+    const levelPair = cabAudio?.level()
+    // 只要有任何聲音：Spotify 音量 10% 時約 0.0001，聲音失效時是零。
+    const isHeard = Array.isArray(levelPair) && levelPair.slice(0, 2).some((earLevel) => earLevel > 0.00001)
+    quietSinceAt = isPlaying && levelPair && !isHeard ? (quietSinceAt ?? Date.now()) : null
+    const messageNow =
+      quietSinceAt && Date.now() - quietSinceAt > 4000
+        ? `silent while playing (${trackedNodes.size} elements, taken one ${foundNode?.paused ? 'paused' : 'playing'})`
+        : levelPair
+          ? `through the speakers (${foundNode?.tagName.toLowerCase() ?? 'media'})`
+          : isPlaying && !foundNode
             ? 'no media element found'
             : ''
-    if (now && now !== saidCab) post({ speakers: (saidCab = now) })
+    if (messageNow && messageNow !== lastCabMessage) sendHost({ speakers: (lastCabMessage = messageNow) })
   }
-  if (cab) {
+  if (cabAudio) {
     setInterval(() => {
-      cab.tick()
-      tellCab()
+      cabAudio.tick()
+      reportCab()
     }, 250)
   }
-  // How loud it is through the speakers, each ear (and the limiter's cut), for the live test (spotify.rs).
-  window.westplaySpeakerLevel = () => cab?.level() ?? null
-  const CAB = {
-    speakers: (data) => cab?.speakers(data.speakers),
-    head: (data) => cab?.head(data),
-    outside: (data) => cab?.outside(data.on, data.distance),
-    equalizer: (data) => cab?.equalizer(data),
-    spectrum: (data) => cab?.spectrum(data.on),
+  // 經喇叭的左右耳音量（連同限幅器削減量），供實機測試讀取。
+  window.westplaySpeakerLevel = () => cabAudio?.level() ?? null
+  const CAB_HANDLERS = {
+    speakers: (messageData) => cabAudio?.speakers(messageData.speakers),
+    head: (messageData) => cabAudio?.head(messageData),
+    outside: (messageData) => cabAudio?.outside(messageData.on, messageData.distance),
+    equalizer: (messageData) => cabAudio?.equalizer(messageData),
+    spectrum: (messageData) => cabAudio?.spectrum(messageData.on),
   }
 
-  window.chrome?.webview?.addEventListener('message', ({ data }) => {
-    if (CAB[data?.action]) CAB[data.action](data)
-    else if (data?.action === 'ask') answer(data.id, data.question)
-    else CONTROLS[data?.action]?.(data)?.catch?.(() => {})
+  window.chrome?.webview?.addEventListener('message', ({ data: messageData }) => {
+    if (CAB_HANDLERS[messageData?.action]) CAB_HANDLERS[messageData.action](messageData)
+    else if (messageData?.action === 'ask') answerQuestion(messageData.id, messageData.question)
+    else CONTROL_HANDLERS[messageData?.action]?.(messageData)?.catch?.(() => {})
   })
-  // A page loaded anew: the host tells it the cab again.
-  addEventListener('DOMContentLoaded', () => post({ ready: true }))
+  // 頁面重新載入：主機要再告知駕駛室狀態。
+  addEventListener('DOMContentLoaded', () => sendHost({ ready: true }))
 
-  // Spotify's own "Log in" (and "Sign up"), should the page ever show: its sign-in, on the desktop.
-  const SIGN_IN = 'a[href*="accounts.spotify.com"], [data-testid="login-button"], [data-testid="signup-button"]'
+  // 頁面若顯示 Spotify 自己的登入／註冊入口，改走桌面登入流程。
+  const SIGN_IN_SELECTOR = 'a[href*="accounts.spotify.com"], [data-testid="login-button"], [data-testid="signup-button"]'
   addEventListener(
     'click',
-    (event) => {
-      if (!event.isTrusted || !event.target?.closest?.(SIGN_IN)) return
-      event.preventDefault()
-      event.stopPropagation()
-      post({ signIn: true })
+    (clickEvent) => {
+      if (!clickEvent.isTrusted || !clickEvent.target?.closest?.(SIGN_IN_SELECTOR)) return
+      clickEvent.preventDefault()
+      clickEvent.stopPropagation()
+      sendHost({ signIn: true })
     },
     true,
   )
 
-  // Signed in (its account button on the page) or not ("Log in" there), and playing here (its element).
-  // Neither yet, the page is still loading: nothing's said until it knows.
-  const state = () => {
-    const signedIn = document.querySelector('[data-testid="user-widget-link"]')
+  // 是否已登入（頁面有帳戶按鈕，或有登入按鈕）與是否在本頁播放。兩者皆無表示頁面仍在
+  // 載入，未知之前不回報。
+  const readAccountState = () => {
+    const signedInFlag = document.querySelector('[data-testid="user-widget-link"]')
       ? true
       : document.querySelector('[data-testid="login-button"]')
         ? false
         : null
-    return signedIn === null
+    return signedInFlag === null
       ? null
       : {
-          signedIn,
-          playing: playingLocally(),
+          signedIn: signedInFlag,
+          playing: elementPlayingHere(),
         }
   }
-  let told = ''
-  const tellState = () => {
-    const known = state()
-    if (!known) return
-    const now = JSON.stringify(known)
-    if (now === told) return
-    told = now
-    post(JSON.parse(now))
+  let lastToldState = ''
+  const reportAccountState = () => {
+    const currentState = readAccountState()
+    if (!currentState) return
+    const serialised = JSON.stringify(currentState)
+    if (serialised === lastToldState) return
+    lastToldState = serialised
+    sendHost(JSON.parse(serialised))
   }
-  setInterval(tellState, 500)
-  // For the live test (spotify.rs): the element playing, its volume and time.
+  setInterval(reportAccountState, 500)
+  // 供實機測試讀取：播放元素、其音量與時間。
   window.westplayPlaying = () => {
-    const element = playingNow()
-    return element ? { paused: element.paused, volume: element.volume, time: element.currentTime, here: here() } : null
+    const mediaNode = currentNode()
+    return mediaNode
+      ? { paused: mediaNode.paused, volume: mediaNode.volume, time: mediaNode.currentTime, here: isPlayingHere() }
+      : null
   }
 })()
