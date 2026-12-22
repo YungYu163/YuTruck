@@ -1,35 +1,35 @@
-//! YouTube: the real youtube.com in a WebView of its own, hidden, as the engine that plays the video. The
-//! player never sees a YouTube page: the cabin page has the YouTube app (search, results, its own player
-//! controls); this WebView's picture shows under the cabin page where the video goes, with YouTube's
-//! interface hidden and no ads (`youtube.js`, run before youtube.com's own scripts), and it plays, pauses and
-//! seeks as the page asks, telling the page how it plays.
+//! YouTube 後端：把真正的 youtube.com 放在一個隱藏的專屬 WebView 裏當播放引擎，
+//! 駕駛室頁面只看到自家的搜尋、列表與播放控制，影片畫面則疊在頁面預留的位置之下。
+//! 頁面注入腳本（`youtube.js`，在 youtube.com 自家腳本之前執行）負責藏起 YouTube
+//! 介面並維持原有的無廣告播放行為；本模組只負責指令下達、狀態回收與資料過濾，
+//! 不新增登入方式，也不擴大原有行為。
 //!
-//! It opens on YouTube's home page, with no video: every video asked for is then YouTube's own player asking
-//! for it, and that request is written so YouTube neither plays an ad nor holds the video back for one not
-//! played (`youtube.js`). (A page opened on a video directly carries that video's data in the page, unasked.)
-//! It shares the cabin page's WebView2 profile, so a sign-in there will be its too.
+//! 啟動時先開 YouTube 首頁、不帶影片：之後每段影片都由 YouTube 自家播放器向它
+//! 索取，請求的寫法令 YouTube 不播廣告、也不為未播的廣告扣住影片（見
+//! `youtube.js`）。此 WebView 與駕駛室頁面共用同一份 WebView2 設定檔，因此在
+//! 駕駛室登入的帳戶在這裏同樣有效。
 //!
-//! It also asks YouTube, as its own site does, what the YouTube app shows: search results, search
-//! suggestions, a video's Up next, and for a player signed in their Home and Subscriptions. The answers are
-//! cut down there to a video's few fields, and here to only those, as plain text and images from YouTube's
-//! own image hosts ([`Answer`]).
+//! 搜尋結果、搜尋建議、影片的「接下來播放」，以及已登入玩家的首頁與訂閱動態，
+//! 都以 YouTube 網站自家的方式向它查詢；回覆先在頁面端裁剪，再在這裏只保留
+//! 允許的欄位、純文字與來自 YouTube 自家圖片主機的圖片（見 [`Answer`]）。
 //!
-//! Signing in happens in Google's own page, in a window on the desktop (signin.rs), on this WebView's
-//! profile. WestPlay learns nothing of the account: only whether YouTube's page is signed in, and the picture
-//! to show for it ([`Account`]), neither kept.
+//! 登入在桌面視窗裏的 Google 自家頁面完成（signin.rs），使用同一份設定檔。
+//! 本程式對帳戶一無所知：只知道 YouTube 頁面是否已登入、以及要顯示的頭像
+//! （見 [`Account`]），兩者都不保存。
 
 use std::cell::RefCell;
+use std::ops::RangeInclusive;
 use std::path::Path;
 
 use crate::signin::{self, Confirming, Progress, SignInWindow};
 use crate::speakers::{self, Equalizer, Head, Speaker};
 use crate::webview::{self, OffscreenWebView, PageSize, Stage};
 
-/// What the cabin page asks of YouTube's player, or of YouTube (`youtube` in ui/src/shared/host.ts).
+/// 駕駛室頁面向 YouTube 播放器或 YouTube 本身提出的要求
+/// （對應 ui/src/shared/host.ts 的 `youtube`）。
 #[derive(Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Command {
-    /// Play a video (its 11-character id), from `start` seconds in.
     Load {
         video: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -43,61 +43,43 @@ pub enum Command {
     Volume {
         percent: u8,
     },
-    /// Captions: this track (YouTube's id for it: `.en`, `a.en` automatic…) on the video playing, its language
-    /// on the videos after; `None`: none.
     Captions {
         track: Option<String>,
     },
-    /// The picture's quality on every video: YouTube's own choice (`auto`), or the best a video has at or under
-    /// this one (`hd720`…).
     Quality {
         quality: String,
     },
-    /// The playback speed, on the video playing and the videos after (YouTube's: 0.25 to 2).
     Rate {
         rate: f32,
     },
-    /// The video's audio track: a dubbed one, or its original (its id, as the player lists it).
     AudioTrack {
         id: String,
     },
-    /// YouTube's Stable volume, on or off (the player's own preference: it keeps it).
     StableVolume {
         on: bool,
     },
-    /// YouTube's Voice boost, on or off (likewise).
     VoiceBoost {
         on: bool,
     },
-    /// The truck's own speakers, for the sound to come from them (`None`: as it is, a truck whose speakers
-    /// aren't known). The host's own (speakers.rs).
     Speakers {
         speakers: Option<Vec<Speaker>>,
     },
-    /// The driver's head in the cab, the sound heard from there. The host's own (the telemetry).
     Head {
         #[serde(flatten)]
         head: Head,
     },
-    /// The camera is outside the cab (`on`): the sound comes muffled, through its walls, and from as far
-    /// off as the camera is from the cab (`distance`, metres; 0: not known). The host's own (camera.rs).
     Outside {
         on: bool,
         #[serde(default)]
         distance: f32,
     },
-    /// The player's tone (the cab's Settings › Sound): bass, mid and treble, dB each. The host's own (settings).
     Equalizer {
         #[serde(flatten)]
         equalizer: Equalizer,
     },
-    /// The music's spectrum wanted (the cab's Equalizer open) or not: the page says it as it plays. The host's
-    /// own.
     Spectrum {
         on: bool,
     },
-    /// Show the video at this rectangle of the frame (pixels), under the cabin page; `crop`: filling it,
-    /// cropped (otherwise all of it, with bars where its shape isn't the rectangle's).
     Show {
         x: f32,
         y: f32,
@@ -106,73 +88,58 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         crop: bool,
     },
-    /// The video fills its page, cropped, or shows all of it (`Show`'s `crop`, as YouTube's page hears it).
     Crop {
         on: bool,
     },
-    /// Show no video (it plays on, heard).
     Hide,
-    /// Done with YouTube: the WebView goes.
     Close,
-    /// The language YouTube answers in from now on (the cabin's, e.g. `tr`).
     Language {
         code: String,
     },
-    /// Videos for a search, or the next ones of a search (`more`: the token its last answer gave).
     Search {
         id: u32,
         query: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         more: Option<String>,
-        /// Channels only, or playlists only (YouTube's own filters).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filter: Option<SearchFilter>,
     },
-    /// A playlist's page (its id): what it is and its videos, or its next videos (`more`).
     Playlist {
         id: u32,
         playlist: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         more: Option<String>,
     },
-    /// A channel's page (its id, `UC…`): what it is and its videos, or its next videos (`more`).
     Channel {
         id: u32,
         channel: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         more: Option<String>,
     },
-    /// YouTube's suggestions for what's typed so far.
     Suggest {
         id: u32,
         query: String,
     },
-    /// A video's Up next.
     Related {
         id: u32,
         video: String,
     },
-    /// The signed-in player's Home or Subscriptions, or their next videos (`more`: the token the last
-    /// answer gave).
     Feed {
         id: u32,
         which: Feed,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         more: Option<String>,
     },
-    /// The signed-in player subscribes to a channel (`on`), or unsubscribes.
     Subscribe {
         id: u32,
         channel: String,
         on: bool,
     },
-    /// Google's sign-in for YouTube, in a window on the desktop (or that window to the front).
     SignIn,
-    /// Signs YouTube's page out.
     SignOut,
 }
 
-/// What a search finds, besides everything.
+/// 搜尋時除了全部結果之外，還可以只找甚麼。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SearchFilter {
@@ -180,7 +147,7 @@ pub enum SearchFilter {
     Playlists,
 }
 
-/// A signed-in player's feed.
+/// 已登入玩家的一種動態來源。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Feed {
@@ -188,94 +155,93 @@ pub enum Feed {
     Subscriptions,
 }
 
+/// 文字長度是否在可接受範圍（以字元計，不是以位元組計）。
+fn text_fits(text: &str) -> bool {
+    text.chars().count() <= 200
+}
+
+/// 續頁權杖可有可無；若有，必須是合法權杖形狀。
+fn continuation_ok(more: Option<&str>) -> bool {
+    more.is_none_or(is_token)
+}
+
 impl Command {
-    /// Whether it's a command YouTube's page can take: a video id that is one, text of a sensible length.
-    fn is_sound(&self) -> bool {
-        let text = |text: &str| text.chars().count() <= 200;
+    /// 這道指令是否可交給 YouTube 頁面：識別碼形狀正確、文字長度合理、
+    /// 數值落在允許範圍之內。不合格的指令會被靜默丟棄，不會送進頁面。
+    fn acceptable(&self) -> bool {
         match self {
             Command::Load { video, .. } | Command::Related { video, .. } => is_video_id(video),
             Command::Language { code } => crate::is_language_tag(code),
-            Command::Search { query, more, .. } => text(query) && more.as_deref().is_none_or(is_token),
-            Command::Feed { more, .. } => more.as_deref().is_none_or(is_token),
-            Command::Channel { channel, more, .. } => is_channel_id(channel) && more.as_deref().is_none_or(is_token),
-            Command::Subscribe { channel, .. } => is_channel_id(channel),
-            Command::Playlist { playlist, more, .. } => {
-                is_playlist_id(playlist) && more.as_deref().is_none_or(is_token)
+            Command::Search { query, more, .. } => text_fits(query) && continuation_ok(more.as_deref()),
+            Command::Feed { more, .. } => continuation_ok(more.as_deref()),
+            Command::Channel { channel, more, .. } => {
+                looks_like_channel_id(channel) && continuation_ok(more.as_deref())
             }
-            Command::Captions { track } => track.as_deref().is_none_or(is_track_id),
-            Command::Quality { quality } => quality == "auto" || QUALITIES.contains(&quality.as_str()),
+            Command::Subscribe { channel, .. } => looks_like_channel_id(channel),
+            Command::Playlist { playlist, more, .. } => {
+                looks_like_playlist_id(playlist) && continuation_ok(more.as_deref())
+            }
+            Command::Captions { track } => track.as_deref().is_none_or(looks_like_track_id),
+            Command::Quality { quality } => quality == "auto" || QUALITY_LADDER.contains(&quality.as_str()),
             Command::Speakers { speakers } => speakers.as_deref().is_none_or(speakers::are_sound),
             Command::Rate { rate } => rate.is_finite() && (0.25..=2.0).contains(rate),
-            Command::AudioTrack { id } => is_audio_track_id(id),
+            Command::AudioTrack { id } => looks_like_audio_track_id(id),
             Command::Head { head } => head.is_sound(),
             Command::Outside { distance, .. } => distance.is_finite() && (0.0..10_000.0).contains(distance),
             Command::Equalizer { equalizer } => equalizer.clamped() == *equalizer,
-            Command::Suggest { query, .. } => !query.trim().is_empty() && text(query),
+            Command::Suggest { query, .. } => !query.trim().is_empty() && text_fits(query),
             _ => true,
         }
     }
 }
 
-/// How the player plays, as the page hears it: only these fields, as read here (the YouTube page's message
-/// is youtube.com's page talking, so nothing else of it is passed on).
+/// 播放器目前如何播放，轉交駕駛室頁面時只保留這些欄位。訊息來自
+/// youtube.com 頁面本身，因此其餘內容一概不轉交。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct State {
     pub video: Option<String>,
     pub title: String,
     pub author: String,
     pub live: bool,
-    /// YouTube's player states: -1 unstarted, 0 ended, 1 playing, 2 paused, 3 buffering, 5 cued.
     pub state: i32,
     pub time: f64,
     pub duration: f64,
     pub volume: f64,
     pub ad: bool,
-    /// The video's captions, and the one shown (`None`: none).
     #[serde(default)]
     pub captions: Vec<CaptionTrack>,
     #[serde(default)]
     pub caption: Option<String>,
-    /// The qualities the video has, best first; the one chosen (`auto`: YouTube's own choice), and the one
-    /// playing ("720p60").
     #[serde(default)]
     pub qualities: Vec<QualityLevel>,
     #[serde(default)]
     pub quality: String,
     #[serde(default, rename = "qualityLabel")]
     pub quality_label: String,
-    /// The speeds the video can play at, and the one it plays at.
     #[serde(default)]
     pub rates: Vec<f32>,
     #[serde(default)]
     pub rate: f32,
-    /// Its audio tracks (none: only its own), and the one playing.
     #[serde(default, rename = "audioTracks")]
     pub audio_tracks: Vec<AudioTrack>,
     #[serde(default, rename = "audioTrack")]
     pub audio_track: Option<String>,
-    /// YouTube's Stable volume and Voice boost, on or off (`None`: the video doesn't offer it).
     #[serde(default, rename = "stableVolume")]
     pub stable_volume: Option<bool>,
     #[serde(default, rename = "voiceBoost")]
     pub voice_boost: Option<bool>,
-    /// How loud the truck's speakers play in each ear (left, right), 0 to 1, and how much the limiter takes
-    /// off (dB, 0 or less) (`None`: the sound plays as it is).
     #[serde(default, rename = "cabLevel", skip_serializing_if = "Option::is_none")]
     pub cab_level: Option<[f32; 3]>,
-    /// Before it plays, why it hasn't yet, for the log (`None` once it plays; never passed on to the cabin page).
     #[serde(default, skip_serializing)]
     pub diag: Option<Diagnosis>,
-    /// While it plays, the picture not over the whole page, as the page reads it (its video elements and their
-    /// boxes), for the log (`None`: it is; never passed on to the cabin page).
     #[serde(default, skip_serializing)]
     pub picture: Option<String>,
 }
 
-/// Why a video hasn't started, as the YouTube page reads it (2026-10-27: players' videos stayed loading and the log
-/// said nothing): YouTube's playability status (`OK`, `UNPLAYABLE`, `LOGIN_REQUIRED`...) and its reason, the
-/// player's last error code, the way its request was written (of how many) and how often YouTube held the video
-/// back, and the video element's ready and network states, its media error, the seconds buffered and the frames
-/// decoded.
+/// 影片尚未開始播放的原因，由 YouTube 頁面讀出後寫入日誌：YouTube 的
+/// 可播放狀態（`OK`、`UNPLAYABLE`、`LOGIN_REQUIRED` 等）與其原因、播放器
+/// 最後的錯誤碼、請求的寫法（第幾種、共幾種）與被扣住的次數，以及影片
+/// 元素的就緒／網絡狀態、媒體錯誤、已緩衝秒數與已解碼幀數。
 #[derive(Clone, Debug, Default, PartialEq, serde::Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Diagnosis {
@@ -292,17 +258,19 @@ pub struct Diagnosis {
     pub frames: u64,
 }
 
+/// 把可選文字壓成一行：去掉控制字元，再截到上限字元數。
+fn plain_optional(text: &mut Option<String>, limit: usize) {
+    if let Some(inner) = text {
+        inner.retain(|ch| !ch.is_control());
+        trim_chars(inner, limit);
+    }
+}
+
 impl Diagnosis {
-    /// Its texts kept to a line of letters and the like (they're youtube.com's page's).
-    fn sound(mut self) -> Self {
-        let plain = |text: &mut Option<String>, most: usize| {
-            if let Some(text) = text {
-                text.retain(|c| !c.is_control());
-                cut(text, most);
-            }
-        };
-        plain(&mut self.playability, 32);
-        plain(&mut self.reason, 80);
+    /// 文字欄位只留一行可讀內容（它們來自 youtube.com 頁面）。
+    fn cleaned(mut self) -> Self {
+        plain_optional(&mut self.playability, 32);
+        plain_optional(&mut self.reason, 80);
         if !self.buffered.is_finite() {
             self.buffered = 0.0;
         }
@@ -310,16 +278,24 @@ impl Diagnosis {
     }
 }
 
+/// 可選錯誤碼的日誌寫法：沒有就寫 `none`。
+fn code_or_none(code: Option<i32>) -> String {
+    code.map_or("none".to_owned(), |value| value.to_string())
+}
+
 impl std::fmt::Display for Diagnosis {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let or = |value: Option<i32>| value.map_or("none".to_owned(), |value| value.to_string());
-        let held = if self.holds == 1 { "once".to_owned() } else { format!("{} times", self.holds) };
+        let held = if self.holds == 1 {
+            "once".to_owned()
+        } else {
+            format!("{} times", self.holds)
+        };
         write!(
             f,
             "playability {} ({}), player error {}, way {} of {}, held back {held}; ",
             self.playability.as_deref().unwrap_or("?"),
             self.reason.as_deref().unwrap_or("no reason"),
-            or(self.error),
+            code_or_none(self.error),
             self.way,
             self.ways,
         )?;
@@ -328,22 +304,21 @@ impl std::fmt::Display for Diagnosis {
             "video element ready {} network {}, media error {}, {:.1} s buffered, {} frames decoded",
             self.ready,
             self.network,
-            or(self.media_error),
+            code_or_none(self.media_error),
             self.buffered,
             self.frames
         )
     }
 }
 
-/// A video's captions: YouTube's id for them and its name for them ("English (auto-generated)").
+/// 一條字幕軌：YouTube 給它的識別碼與名稱。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct CaptionTrack {
     pub track: String,
     pub name: String,
 }
 
-/// One of a video's audio tracks: the player's id for it, YouTube's name ("English (US) original",
-/// "Arabic"), and whether it's the original.
+/// 一條音軌：播放器的識別碼、YouTube 的名稱，以及是否為原聲。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct AudioTrack {
     pub id: String,
@@ -352,7 +327,7 @@ pub struct AudioTrack {
     pub original: bool,
 }
 
-/// A quality a video has: YouTube's name for it (`hd1080`) and its label ("1080p60").
+/// 一種畫質：YouTube 的名稱（例如 `hd1080`）與顯示標籤（例如「1080p60」）。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct QualityLevel {
     pub quality: String,
@@ -360,92 +335,109 @@ pub struct QualityLevel {
     pub label: String,
 }
 
-/// YouTube's qualities, from the least.
-const QUALITIES: [&str; 10] =
+/// YouTube 的畫質階梯，由最低到最高。
+const QUALITY_LADDER: [&str; 10] =
     ["tiny", "small", "medium", "large", "hd720", "hd1080", "hd1440", "hd2160", "hd2880", "highres"];
 
 impl State {
-    /// The state with only what can be shown: real track ids and qualities, texts cut.
-    fn sound(mut self) -> Self {
-        self.captions.retain(|track| is_track_id(&track.track));
+    /// 只保留可展示的內容：真實存在的軌道識別碼與畫質、截短的文字、
+    /// 落在合理範圍的數值。其餘一律丟棄或回復預設。
+    fn cleaned(mut self) -> Self {
+        self.clean_captions();
+        self.clean_qualities();
+        self.clean_rates();
+        self.clean_audio_tracks();
+        self.cab_level = self
+            .cab_level
+            .filter(|levels| levels.iter().all(|value| value.is_finite()))
+            .map(|[left, right, limited]| [left.clamp(0.0, 1.0), right.clamp(0.0, 1.0), limited.clamp(-60.0, 0.0)]);
+        self.diag = self.diag.map(Diagnosis::cleaned);
+        if let Some(picture) = &mut self.picture {
+            picture.retain(|ch| !ch.is_control());
+            trim_chars(picture, 300);
+        }
+        self
+    }
+
+    fn clean_captions(&mut self) {
+        self.captions.retain(|track| looks_like_track_id(&track.track));
         self.captions.truncate(100);
         for track in &mut self.captions {
-            cut(&mut track.name, 80);
+            trim_chars(&mut track.name, 80);
         }
-        if self.caption.as_deref().is_some_and(|track| !is_track_id(track)) {
+        if self.caption.as_deref().is_some_and(|track| !looks_like_track_id(track)) {
             self.caption = None;
         }
-        self.qualities.retain(|level| QUALITIES.contains(&level.quality.as_str()));
-        self.qualities.truncate(QUALITIES.len());
+    }
+
+    fn clean_qualities(&mut self) {
+        self.qualities.retain(|level| QUALITY_LADDER.contains(&level.quality.as_str()));
+        self.qualities.truncate(QUALITY_LADDER.len());
         for level in &mut self.qualities {
-            cut(&mut level.label, 20);
+            trim_chars(&mut level.label, 20);
         }
-        if !QUALITIES.contains(&self.quality.as_str()) {
+        if !QUALITY_LADDER.contains(&self.quality.as_str()) {
             self.quality = "auto".into();
         }
-        cut(&mut self.quality_label, 20);
+        trim_chars(&mut self.quality_label, 20);
+    }
+
+    fn clean_rates(&mut self) {
         self.rates.retain(|rate| rate.is_finite() && (0.0625..=16.0).contains(rate));
         self.rates.truncate(16);
         if !(self.rate.is_finite() && (0.0625..=16.0).contains(&self.rate)) {
             self.rate = 1.0;
         }
-        self.audio_tracks.retain(|track| is_audio_track_id(&track.id));
+    }
+
+    fn clean_audio_tracks(&mut self) {
+        self.audio_tracks.retain(|track| looks_like_audio_track_id(&track.id));
         self.audio_tracks.truncate(64);
         for track in &mut self.audio_tracks {
-            cut(&mut track.name, 80);
+            trim_chars(&mut track.name, 80);
         }
-        if self.audio_track.as_deref().is_some_and(|id| !is_audio_track_id(id)) {
+        if self.audio_track.as_deref().is_some_and(|id| !looks_like_audio_track_id(id)) {
             self.audio_track = None;
         }
-        self.cab_level = self
-            .cab_level
-            .filter(|told| told.iter().all(|v| v.is_finite()))
-            .map(|[left, right, limited]| [left.clamp(0.0, 1.0), right.clamp(0.0, 1.0), limited.clamp(-60.0, 0.0)]);
-        self.diag = self.diag.map(Diagnosis::sound);
-        if let Some(picture) = &mut self.picture {
-            picture.retain(|c| !c.is_control());
-            cut(picture, 300);
-        }
-        self
     }
 }
 
-/// `text` cut to `most` characters.
-/// YouTube's cookie consent ("Before you continue to YouTube", in the EU, the UK and Switzerland: its own page in
-/// YouTube's place, which a hidden player can't get past), answered before YouTube asks, as its Reject all answers
-/// (`SOCS` `CAE=`, as NewPipe answers it). A choice the profile holds already is kept; `CAA…` is YouTube's "not
-/// answered yet" (as yt-dlp reads it), not a choice. YouTube Music's is the same cookie.
+/// 把文字截到最多 `limit` 個字元（在字元邊界截斷，不切碎多位元組字元）。
+fn trim_chars(text: &mut String, limit: usize) {
+    if let Some((byte_at, _)) = text.char_indices().nth(limit) {
+        text.truncate(byte_at);
+    }
+}
+
+/// 預先回答 YouTube 的 cookie 同意頁（歐盟、英國與瑞士的「繼續使用
+/// YouTube 前」頁面會取代 YouTube 本身，隱藏的播放器無法自行通過）：
+/// 按它的「全部拒絕」作答（`SOCS` 為 `CAE=`，與 NewPipe 的做法相同）。
+/// 設定檔裏已有的選擇會保留；`CAA…` 是 YouTube 的「尚未作答」（yt-dlp
+/// 亦如此解讀），不算選擇。YouTube Music 用的是同一個 cookie。
 pub fn answer_consent(view: &OffscreenWebView) {
-    let kept = |socs: &str| !socs.starts_with("CAA");
-    if let Err(error) = view.set_cookie_unless("https://www.youtube.com/", ".youtube.com", "SOCS", "CAE=", kept) {
+    let choice_already_made = |socs: &str| !socs.starts_with("CAA");
+    if let Err(error) =
+        view.set_cookie_unless("https://www.youtube.com/", ".youtube.com", "SOCS", "CAE=", choice_already_made)
+    {
         log!("YouTube's cookie consent not answered: {error}");
     }
 }
 
-fn cut(text: &mut String, most: usize) {
-    if let Some((at, _)) = text.char_indices().nth(most) {
-        text.truncate(at);
-    }
-}
-
-/// What YouTube's page said (how the player plays, an answer, whether it's signed in), or whether the
-/// sign-in window is open.
+/// YouTube 頁面說了甚麼（播放狀態、查詢答案、是否已登入），或登入視窗
+/// 是否開啟。
 #[derive(Debug, PartialEq)]
 pub enum Report {
     State(Box<State>),
     Answer(Box<Answer>),
     Account(Account),
     SignInWindow(bool),
-    /// The sign-in window closed signed in, and YouTube's page is yet to say it's signed in (`true`), or it
-    /// has (or took too long: `false`).
     Confirming(bool),
-    /// The music's spectrum, while the cab's Equalizer asks for it ([`speakers::read_spectrum`]).
     Spectrum(Vec<u8>),
 }
 
-/// YouTube's answer to the page's question `answer` (its id): videos (and the token for more of them), or
-/// suggestions; `failed` when YouTube didn't answer. Only these fields pass (it's youtube.com's page
-/// talking): see [`Answer::sound`].
+/// YouTube 對駕駛室頁面第 `answer` 號問題的答案：影片（及續頁權杖）或
+/// 搜尋建議；YouTube 沒有回答時 `failed` 為真。只轉交這些欄位（訊息
+/// 來自 youtube.com 頁面），過濾見本型別的清理方法。
 #[derive(Debug, Default, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Answer {
     #[serde(rename(serialize = "id"))]
@@ -456,24 +448,20 @@ pub struct Answer {
     pub more: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggestions: Option<Vec<String>>,
-    /// Channels found by a search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channels: Option<Vec<Channel>>,
-    /// The channel a channel's page is (its first answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<Channel>,
-    /// Playlists found by a search.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlists: Option<Vec<Playlist>>,
-    /// The playlist a playlist's page is (its first answer).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist: Option<Playlist>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub failed: bool,
 }
 
-/// A channel as the YouTube app shows it: its id, name and pictures, and YouTube's own texts for it
-/// ("@LofiGirl", "15.8M subscribers", "468 videos").
+/// YouTube 應用裏的一個頻道：識別碼、名稱、圖片，以及 YouTube 自家的
+/// 文字（例如「@LofiGirl」、訂閱者數與影片數）。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Channel {
     pub channel: String,
@@ -488,13 +476,13 @@ pub struct Channel {
     pub subscribers: String,
     #[serde(default)]
     pub videos: String,
-    /// Whether the signed-in player is subscribed to it (`None`: not signed in, or not known).
     #[serde(default)]
     pub subscribed: Option<bool>,
 }
 
-/// A playlist as the YouTube app shows it: its id, title, channel and cover, and YouTube's own texts for it
-/// ("13 videos", "2M views"); in a search, how many of the search's videos come before it (`after`).
+
+/// YouTube 應用裏的一個播放清單：識別碼、標題、所屬頻道、封面與
+/// YouTube 自家的文字；在搜尋結果中，`after` 表示它之前有多少段影片。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Playlist {
     pub playlist: String,
@@ -513,8 +501,9 @@ pub struct Playlist {
     pub after: u32,
 }
 
-/// A video as the YouTube app lists it. Its texts are YouTube's, in the language asked for ("17K", "2 days
-/// ago"); `duration` is empty for a live video.
+
+/// YouTube 應用列出的一段影片。文字是 YouTube 以所要求語言給出的
+/// （例如觀看次數與上載時間）；直播影片的 `duration` 為空。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct Video {
     pub video: String,
@@ -532,85 +521,94 @@ pub struct Video {
     pub age: String,
     #[serde(default)]
     pub live: bool,
-    /// Its channel's id, to open the channel (`None`: not known).
     #[serde(default, rename = "channelId", skip_serializing_if = "Option::is_none")]
     pub channel_id: Option<String>,
 }
 
+/// 圖片若不是來自 YouTube 自家圖片主機，就丟掉。
+fn drop_foreign_image(image: &mut Option<String>) {
+    if image.as_deref().is_some_and(|url| !is_youtube_image(url)) {
+        *image = None;
+    }
+}
+
+/// 頻道識別碼若形狀不對，就丟掉。
+fn drop_bad_channel_id(channel_id: &mut Option<String>) {
+    if channel_id.as_deref().is_some_and(|id| !looks_like_channel_id(id)) {
+        *channel_id = None;
+    }
+}
+
+fn clean_video_entry(video: &mut Video) {
+    trim_chars(&mut video.title, 200);
+    trim_chars(&mut video.channel, 100);
+    for text in [&mut video.duration, &mut video.views, &mut video.age] {
+        trim_chars(text, 40);
+    }
+    for image in [&mut video.avatar, &mut video.thumbnail] {
+        drop_foreign_image(image);
+    }
+    drop_bad_channel_id(&mut video.channel_id);
+}
+
+fn clean_channel_entry(channel: &mut Channel) {
+    trim_chars(&mut channel.name, 100);
+    for text in [&mut channel.handle, &mut channel.subscribers, &mut channel.videos] {
+        trim_chars(text, 60);
+    }
+    for image in [&mut channel.avatar, &mut channel.banner] {
+        drop_foreign_image(image);
+    }
+}
+
+fn clean_playlist_entry(playlist: &mut Playlist) {
+    trim_chars(&mut playlist.title, 200);
+    trim_chars(&mut playlist.channel, 100);
+    for text in [&mut playlist.count, &mut playlist.views] {
+        trim_chars(text, 40);
+    }
+    drop_foreign_image(&mut playlist.thumbnail);
+    drop_bad_channel_id(&mut playlist.channel_id);
+}
+
 impl Answer {
-    /// The answer with only what can be shown: videos with a real id, texts cut to a sensible length,
-    /// images only from YouTube's image hosts, at most a page's worth.
-    fn sound(mut self) -> Self {
+    /// 只保留可展示的答案：識別碼真實的影片、截短的文字、只來自
+    /// YouTube 圖片主機的圖片、數量不超過一頁。
+    fn cleaned(mut self) -> Self {
         if let Some(videos) = &mut self.videos {
             videos.retain(|video| is_video_id(&video.video));
-            // A playlist's page lists a hundred.
+            // 播放清單頁一次列出一百段。
             videos.truncate(100);
             for video in videos {
-                cut(&mut video.title, 200);
-                cut(&mut video.channel, 100);
-                for text in [&mut video.duration, &mut video.views, &mut video.age] {
-                    cut(text, 40);
-                }
-                for image in [&mut video.avatar, &mut video.thumbnail] {
-                    if image.as_deref().is_some_and(|url| !is_youtube_image(url)) {
-                        *image = None;
-                    }
-                }
-                if video.channel_id.as_deref().is_some_and(|id| !is_channel_id(id)) {
-                    video.channel_id = None;
-                }
+                clean_video_entry(video);
             }
         }
-        let channel_sound = |channel: &mut Channel| {
-            cut(&mut channel.name, 100);
-            for text in [&mut channel.handle, &mut channel.subscribers, &mut channel.videos] {
-                cut(text, 60);
-            }
-            for image in [&mut channel.avatar, &mut channel.banner] {
-                if image.as_deref().is_some_and(|url| !is_youtube_image(url)) {
-                    *image = None;
-                }
-            }
-        };
         if let Some(channels) = &mut self.channels {
-            channels.retain(|channel| is_channel_id(&channel.channel));
+            channels.retain(|channel| looks_like_channel_id(&channel.channel));
             channels.truncate(20);
-            channels.iter_mut().for_each(channel_sound);
+            channels.iter_mut().for_each(clean_channel_entry);
         }
-        if self.channel.as_ref().is_some_and(|channel| !is_channel_id(&channel.channel)) {
+        if self.channel.as_ref().is_some_and(|channel| !looks_like_channel_id(&channel.channel)) {
             self.channel = None;
         }
         if let Some(channel) = &mut self.channel {
-            channel_sound(channel);
+            clean_channel_entry(channel);
         }
-        let playlist_sound = |playlist: &mut Playlist| {
-            cut(&mut playlist.title, 200);
-            cut(&mut playlist.channel, 100);
-            for text in [&mut playlist.count, &mut playlist.views] {
-                cut(text, 40);
-            }
-            if playlist.thumbnail.as_deref().is_some_and(|url| !is_youtube_image(url)) {
-                playlist.thumbnail = None;
-            }
-            if playlist.channel_id.as_deref().is_some_and(|id| !is_channel_id(id)) {
-                playlist.channel_id = None;
-            }
-        };
         if let Some(playlists) = &mut self.playlists {
-            playlists.retain(|playlist| is_playlist_id(&playlist.playlist));
+            playlists.retain(|playlist| looks_like_playlist_id(&playlist.playlist));
             playlists.truncate(20);
-            playlists.iter_mut().for_each(playlist_sound);
+            playlists.iter_mut().for_each(clean_playlist_entry);
         }
-        if self.playlist.as_ref().is_some_and(|playlist| !is_playlist_id(&playlist.playlist)) {
+        if self.playlist.as_ref().is_some_and(|playlist| !looks_like_playlist_id(&playlist.playlist)) {
             self.playlist = None;
         }
         if let Some(playlist) = &mut self.playlist {
-            playlist_sound(playlist);
+            clean_playlist_entry(playlist);
         }
         if let Some(suggestions) = &mut self.suggestions {
             suggestions.truncate(15);
             for suggestion in suggestions {
-                cut(suggestion, 200);
+                trim_chars(suggestion, 200);
             }
         }
         if self.more.as_deref().is_some_and(|more| !is_token(more)) {
@@ -620,46 +618,55 @@ impl Answer {
     }
 }
 
-/// An image on YouTube's own image hosts (thumbnails, channel avatars; Google's, for a player's picture).
+/// 圖片是否在 YouTube 自家的圖片主機上（縮圖、頻道頭像；玩家頭像則
+/// 在 Google 的主機上）。
 pub(crate) fn is_youtube_image(url: &str) -> bool {
-    [
+    const IMAGE_HOSTS: [&str; 5] = [
         "https://i.ytimg.com/",
         "https://i9.ytimg.com/",
         "https://yt3.ggpht.com/",
         "https://yt3.googleusercontent.com/",
         "https://lh3.googleusercontent.com/",
-    ]
-    .iter()
-    .any(|host| url.starts_with(host))
+    ];
+    IMAGE_HOSTS.iter().any(|host| url.starts_with(host))
 }
 
-/// A YouTube channel id: `UC` and 22 characters of letters, digits, `-` and `_`.
-fn is_channel_id(id: &str) -> bool {
-    id.len() == 24 && id.starts_with("UC") && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+/// 識別碼形狀檢查：長度落在範圍內，且每個位元組都是英文字母、數字，
+/// 或 `extra` 列出的符號之一。
+fn identifier_shape(id: &str, lengths: RangeInclusive<usize>, extra: &[u8]) -> bool {
+    lengths.contains(&id.len())
+        && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
 }
 
-/// A YouTube playlist id (`PL…`, `OLAK5uy_…`, `WL`…): letters, digits, `-` and `_`, of a sensible length.
-fn is_playlist_id(id: &str) -> bool {
-    (2..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+/// YouTube 頻道識別碼：`UC` 開頭，共 24 個字母、數字、`-` 或 `_`。
+fn looks_like_channel_id(id: &str) -> bool {
+    id.starts_with("UC") && identifier_shape(id, 24..=24, b"-_")
 }
 
-/// The player's id for an audio track (`251;Cg8KBWFjb250…`: a format number and some base64).
-fn is_audio_track_id(id: &str) -> bool {
-    (1..=200).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b";-_=+/.".contains(&b))
+/// YouTube 播放清單識別碼（`PL…`、`OLAK5uy_…`、`WL` 等）：字母、數字、
+/// `-` 與 `_`，長度合理。
+fn looks_like_playlist_id(id: &str) -> bool {
+    identifier_shape(id, 2..=64, b"-_")
 }
 
-/// YouTube's id for a video's captions (`.en`, `a.en`, `.en.nP7-2PuUl7o`): letters, digits and `.-_`.
-fn is_track_id(id: &str) -> bool {
-    (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+/// 播放器給音軌的識別碼（格式編號加一段 base64，以分號分隔）。
+fn looks_like_audio_track_id(id: &str) -> bool {
+    identifier_shape(id, 1..=200, b";-_=+/.")
 }
 
-/// YouTube's token for more of a list: letters, digits and a few signs, of a sensible length.
+/// YouTube 給字幕軌的識別碼（`.en`、`a.en`、`.en.nP7-2PuUl7o` 等）：
+/// 字母、數字與 `.-_`。
+fn looks_like_track_id(id: &str) -> bool {
+    identifier_shape(id, 1..=64, b".-_")
+}
+
+/// YouTube 的續頁權杖：字母、數字與少數符號，長度合理。
 pub(crate) fn is_token(token: &str) -> bool {
-    token.len() <= 4096 && token.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_=%".contains(&b))
+    identifier_shape(token, 0..=4096, b"-_=%")
 }
 
-/// Whether YouTube's page is signed in, and the picture to show for the player (from Google's image hosts).
-/// Nothing else of the account: WestPlay neither asks nor keeps.
+/// YouTube 頁面是否已登入，以及要顯示的玩家頭像（來自 Google 的圖片
+/// 主機）。帳戶的其餘資料一概不問、不留。
 #[derive(Clone, Debug, PartialEq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
@@ -669,106 +676,120 @@ pub struct Account {
 }
 
 impl Account {
-    fn sound(mut self) -> Self {
-        if !self.signed_in || self.avatar.as_deref().is_some_and(|url| !is_youtube_image(url)) {
+    fn cleaned(mut self) -> Self {
+        if !self.signed_in {
             self.avatar = None;
+        } else {
+            drop_foreign_image(&mut self.avatar);
         }
         self
     }
 }
 
-/// What the page was told last of the cab: the truck (whose speakers it has), the head, whether the camera is
-/// outside and how far, and the tone.
-type Told = (Option<Option<Vec<Speaker>>>, Option<Head>, Option<(bool, f32)>, Option<Equalizer>, Option<bool>);
+/// 上次告訴頁面的駕駛室狀態：貨車（它有哪些揚聲器）、駕駛員頭部位置、
+/// 鏡頭是否在駕駛室外及距離、音調，以及是否需要頻譜。
+type CabSnapshot =
+    (Option<Option<Vec<Speaker>>>, Option<Head>, Option<(bool, f32)>, Option<Equalizer>, Option<bool>);
 
 pub struct YouTube {
-    view: OffscreenWebView,
-    /// The page's size, the picture kept within it.
-    frame: PageSize,
-    outbox: RefCell<Outbox>,
-    /// The sign-in window while it's open.
-    sign_in: RefCell<Option<SignInWindow>>,
-    /// Once it closed signed in, until the page says it's signed in.
-    confirming: Confirming,
-    /// Reports of the host's own, for the next `take_reports`.
-    pending: RefCell<Vec<Report>>,
-    /// The speakers the page has, and the head and camera it was told last ([`YouTube::cab`]).
-    cab: RefCell<Told>,
+    page_view: OffscreenWebView,
+    /// 頁面大小，影片畫面保持在它之內。
+    frame_size: PageSize,
+    queue: RefCell<PageQueue>,
+    /// 登入視窗開啟期間放在這裏。
+    sign_in_window: RefCell<Option<SignInWindow>>,
+    /// 登入視窗以已登入狀態關閉後，直到頁面確認已登入為止。
+    awaiting_confirmation: Confirming,
+    /// 主機自家的報告，留待下一次 `take_reports`。
+    queued_reports: RefCell<Vec<Report>>,
+    /// 頁面已有的揚聲器，以及上次告訴它的頭部與鏡頭狀態。
+    last_cab: RefCell<CabSnapshot>,
 }
 
 impl YouTube {
-    /// Opens YouTube in a hidden WebView of `stage`'s frame (`width` x `height`), under the cabin page.
+    /// 在 `stage` 畫面之下開啟隱藏的 YouTube WebView（`width` × `height`）。
     pub fn start(stage: &Stage, width: u32, height: u32, user_data: &Path) -> Result<Self, webview::Error> {
-        let view = OffscreenWebView::new(stage, width, height, user_data)?;
-        view.log_as("youtube")?;
-        view.show(false)?;
-        stage.add(&view, false)?;
-        // The truck speakers' sound first: the page's script makes its own of it.
-        view.add_startup_script(concat!(
+        let page_view = OffscreenWebView::new(stage, width, height, user_data)?;
+        page_view.log_as("youtube")?;
+        page_view.show(false)?;
+        stage.add(&page_view, false)?;
+        // 貨車揚聲器的聲音處理先行：頁面腳本會以它為基礎建立自己的部分。
+        page_view.add_startup_script(concat!(
             include_str!("cab_sound.js"),
             "\n",
             include_str!("youtube.js"),
             "\n",
             include_str!("consent.js")
         ))?;
-        answer_consent(&view);
-        view.navigate("https://www.youtube.com/")?;
+        answer_consent(&page_view);
+        page_view.navigate("https://www.youtube.com/")?;
         Ok(Self {
-            view,
-            frame: stage.page_size(),
-            outbox: RefCell::new(Outbox::default()),
-            sign_in: RefCell::new(None),
-            confirming: Confirming::default(),
-            pending: RefCell::new(Vec::new()),
-            cab: RefCell::new((None, None, None, None, None)),
+            page_view,
+            frame_size: stage.page_size(),
+            queue: RefCell::new(PageQueue::default()),
+            sign_in_window: RefCell::new(None),
+            awaiting_confirmation: Confirming::default(),
+            queued_reports: RefCell::new(Vec::new()),
+            last_cab: RefCell::new((None, None, None, None, None)),
         })
     }
 
-    /// Carries out the page's command (`Close` is the caller's: [`YouTube::close`]).
+    /// 執行駕駛室頁面的指令（`Close` 由呼叫者處理，見 [`YouTube::close`]）。
     pub fn command(&self, command: &Command) -> windows::core::Result<()> {
         match command {
-            Command::Show { x, y, width, height, crop } => {
-                self.pass(&Command::Crop { on: *crop })?;
-                let page = self.frame.get();
-                let (x, y, width, height) = within(page, *x, *y, *width, *height);
-                // A small picture (Now playing's) is the whole page scaled down: YouTube keeps playing at the
-                // screen's quality, ready to be full screen again; a large one is the page at its size.
-                if width * 2 < page.0 {
-                    self.view.fit(page, x, y, width, height)?;
-                } else {
-                    self.view.place(x, y, width, height)?;
-                }
-                self.view.show(true)
-            }
-            Command::Hide => self.view.show(false),
+            Command::Show { x, y, width, height, crop } => self.show_picture(*x, *y, *width, *height, *crop),
+            Command::Hide => self.page_view.show(false),
             Command::Close => Ok(()),
             Command::SignIn => {
-                let mut sign_in = self.sign_in.borrow_mut();
-                if let Some(window) = sign_in.as_ref() {
-                    window.bring_forward();
-                } else {
-                    match SignInWindow::open(self.view.environment(), &signin::YOUTUBE) {
-                        Ok(window) => {
-                            *sign_in = Some(window);
-                            self.pending.borrow_mut().push(Report::SignInWindow(true));
-                        }
-                        Err(e) => crate::startup::mark(&format!("host: the YouTube sign-in window couldn't open: {e}")),
-                    }
-                }
+                self.open_or_raise_sign_in();
                 Ok(())
             }
             Command::SignOut => {
-                self.view.delete_cookies()?;
+                self.page_view.delete_cookies()?;
                 self.reload()
             }
-            command if !command.is_sound() => Ok(()),
-            _ => self.pass(command),
+            command if !command.acceptable() => Ok(()),
+            _ => self.forward(command),
         }
     }
 
-    /// The truck's speakers (none: its sound plays as it is), the driver's head and whether the camera is outside
-    /// the cab, and how far (metres; 0: not known): the page is told the speakers when they change, the head when it
-    /// moves, the camera when it goes in or out or a quarter metre further, the tone when it's set, the spectrum when it's wanted.
+    /// 把影片畫面放到畫面上的指定矩形（像素），在駕駛室頁面之下。
+    fn show_picture(&self, x: f32, y: f32, width: u32, height: u32, crop: bool) -> windows::core::Result<()> {
+        self.forward(&Command::Crop { on: crop })?;
+        let page = self.frame_size.get();
+        let (x, y, width, height) = within(page, x, y, width, height);
+        // 小畫面（例如「正在播放」的小圖）是整個頁面縮小顯示：YouTube
+        // 維持螢幕畫質播放，隨時可回到全螢幕；大畫面則是頁面本身的尺寸。
+        if width * 2 < page.0 {
+            self.page_view.fit(page, x, y, width, height)?;
+        } else {
+            self.page_view.place(x, y, width, height)?;
+        }
+        self.page_view.show(true)
+    }
+
+    /// 開啟 Google 登入視窗；若已開啟，就把它帶到最前，不重複開。
+    fn open_or_raise_sign_in(&self) {
+        let mut window_slot = self.sign_in_window.borrow_mut();
+        if let Some(window) = window_slot.as_ref() {
+            window.bring_forward();
+            return;
+        }
+        match SignInWindow::open(self.page_view.environment(), &signin::YOUTUBE) {
+            Ok(window) => {
+                *window_slot = Some(window);
+                self.queued_reports.borrow_mut().push(Report::SignInWindow(true));
+            }
+            Err(e) => {
+                crate::startup::mark(&format!("host: the YouTube sign-in window couldn't open: {e}"))
+            }
+        }
+    }
+
+    /// 貨車的揚聲器（沒有資料時聲音照原樣播放）、駕駛員頭部位置、鏡頭
+    /// 是否在駕駛室外及距離（米；0 表示未知）、音調與是否需要頻譜：
+    /// 揚聲器有變才告訴頁面，頭部移動才更新，鏡頭進出或再遠四分之一
+    /// 米才更新，音調與頻譜需求有變才更新。
     pub fn cab(
         &self,
         speakers: Option<&[Speaker]>,
@@ -778,69 +799,62 @@ impl YouTube {
         equalizer: Equalizer,
         spectrum: bool,
     ) -> windows::core::Result<()> {
-        let mut cab = self.cab.borrow_mut();
-        // The head first: the speakers' loudness is set from where it is as they're placed.
-        if cab.1 != Some(head) && head.is_sound() {
-            cab.1 = Some(head);
-            self.pass(&Command::Head { head })?;
+        let mut last = self.last_cab.borrow_mut();
+        // 頭部先行：揚聲器擺放時，音量是按頭部所在位置定的。
+        if last.1 != Some(head) && head.is_sound() {
+            last.1 = Some(head);
+            self.forward(&Command::Head { head })?;
         }
-        if cab.0.as_ref().map(Option::as_deref) != Some(speakers) {
+        if last.0.as_ref().map(Option::as_deref) != Some(speakers) {
             let speakers = speakers.map(<[_]>::to_vec);
-            cab.0 = Some(speakers.clone());
-            self.pass(&Command::Speakers { speakers })?;
+            last.0 = Some(speakers.clone());
+            self.forward(&Command::Speakers { speakers })?;
         }
         let camera = (outside, if outside { (distance * 4.0).round() / 4.0 } else { 0.0 });
-        if cab.2 != Some(camera) {
-            cab.2 = Some(camera);
-            self.pass(&Command::Outside { on: camera.0, distance: camera.1 })?;
+        if last.2 != Some(camera) {
+            last.2 = Some(camera);
+            self.forward(&Command::Outside { on: camera.0, distance: camera.1 })?;
         }
-        if cab.3 != Some(equalizer) {
-            cab.3 = Some(equalizer);
-            self.pass(&Command::Equalizer { equalizer })?;
+        if last.3 != Some(equalizer) {
+            last.3 = Some(equalizer);
+            self.forward(&Command::Equalizer { equalizer })?;
         }
-        if cab.4 != Some(spectrum) {
-            cab.4 = Some(spectrum);
-            self.pass(&Command::Spectrum { on: spectrum })?;
+        if last.4 != Some(spectrum) {
+            last.4 = Some(spectrum);
+            self.forward(&Command::Spectrum { on: spectrum })?;
         }
         Ok(())
     }
 
-    /// Passes a command on to YouTube's page (held until it's there).
-    fn pass(&self, command: &Command) -> windows::core::Result<()> {
-        match self.outbox.borrow_mut().send(command) {
-            Some(message) => self.view.post_json(&message),
+    /// 把指令轉交 YouTube 頁面（頁面未就緒時先扣住，見 [`PageQueue`]）。
+    fn forward(&self, command: &Command) -> windows::core::Result<()> {
+        match self.queue.borrow_mut().enqueue(command) {
+            Some(message) => self.page_view.post_json(&message),
             None => Ok(()),
         }
     }
 
-    /// YouTube's page again, from its home page (signed in or out since, here or in YouTube Music, which shares
-    /// the sign-in): it's owed the video and the rest again as it says it's there ([`Outbox::ready`]).
+    /// 重新載入 YouTube 頁面，回到首頁（登入狀態可能已在此處或共用
+    /// 登入的 YouTube Music 改變）：頁面就緒時會再收到欠它的影片等指令
+    /// （見 [`PageQueue::page_arrived`]）。
     pub fn reload(&self) -> windows::core::Result<()> {
-        self.view.navigate("https://www.youtube.com/")
+        self.page_view.navigate("https://www.youtube.com/")
     }
 
-    /// What YouTube's page said since the last call, oldest first, and whether the sign-in window closed.
-    /// (YouTube's page saying it's there gets what it's owed: [`Outbox::ready`]; signed in, it's loaded again.)
+    /// 自上次呼叫以來 YouTube 頁面說了甚麼，由舊至新，並包括登入視窗
+    /// 是否已關閉。頁面表示就緒時，會收到欠它的指令；登入成功後頁面
+    /// 會重新載入。
     pub fn take_reports(&self) -> Vec<Report> {
-        let mut reports = std::mem::take(&mut *self.pending.borrow_mut());
-        let progress = self.sign_in.borrow().as_ref().map(SignInWindow::progress);
-        if let Some(progress @ (Progress::SignedIn | Progress::Closed)) = progress {
-            self.sign_in.borrow_mut().take();
-            reports.push(Report::SignInWindow(false));
-            if progress == Progress::SignedIn {
-                let _ = self.reload();
-                self.confirming.start();
-                reports.push(Report::Confirming(true));
-            }
-        }
-        for message in self.view.take_page_messages() {
+        let mut reports = std::mem::take(&mut *self.queued_reports.borrow_mut());
+        self.note_sign_in_progress(&mut reports);
+        for message in self.page_view.take_page_messages() {
             if message == r#"{"ready":true}"# {
-                for owed in self.outbox.borrow_mut().ready() {
-                    let _ = self.view.post_json(&owed);
+                for owed in self.queue.borrow_mut().page_arrived() {
+                    let _ = self.page_view.post_json(&owed);
                 }
             } else if let Some(bars) = speakers::read_spectrum(&message) {
                 reports.push(Report::Spectrum(bars));
-            } else if let Some(report) = read_report(&message) {
+            } else if let Some(report) = decode_page_message(&message) {
                 reports.push(report);
             }
         }
@@ -848,114 +862,142 @@ impl YouTube {
             Report::Account(account) => Some(account.signed_in),
             _ => None,
         });
-        if self.confirming.ended(signed_in) {
+        if self.awaiting_confirmation.ended(signed_in) {
             reports.push(Report::Confirming(false));
         }
         reports
     }
 
-    /// Whether the WebView failed since the last call (it's then closed and started again when needed).
-    pub fn failed(&self) -> bool {
-        self.view.take_failure().is_some()
+    /// 登入視窗若已結束（登入成功或直接關閉），記下這件事；登入成功
+    /// 時重新載入頁面，並開始等它確認已登入。
+    fn note_sign_in_progress(&self, reports: &mut Vec<Report>) {
+        let progress = self.sign_in_window.borrow().as_ref().map(SignInWindow::progress);
+        if let Some(progress @ (Progress::SignedIn | Progress::Closed)) = progress {
+            self.sign_in_window.borrow_mut().take();
+            reports.push(Report::SignInWindow(false));
+            if progress == Progress::SignedIn {
+                let _ = self.reload();
+                self.awaiting_confirmation.start();
+                reports.push(Report::Confirming(true));
+            }
+        }
     }
 
-    /// Takes the WebView off the frame; it closes as it's dropped.
+    /// WebView 自上次呼叫以來是否失敗（失敗後會被關閉，需要時重新開啟）。
+    pub fn failed(&self) -> bool {
+        self.page_view.take_failure().is_some()
+    }
+
+    /// 把 WebView 移出畫面；它會在被丟棄時關閉。
     pub fn close(self, stage: &Stage) {
-        let _ = stage.remove(&self.view);
+        let _ = stage.remove(&self.page_view);
     }
 }
 
-/// A message of YouTube's page: an answer (it has `answer`), whether it's signed in (`account`), or how the
-/// player plays.
-fn read_report(message: &str) -> Option<Report> {
+/// 解讀 YouTube 頁面的一則訊息：查詢答案（帶 `answer`）、是否已登入
+/// （`account`），或播放狀態。三者都先過濾才轉交。
+fn decode_page_message(message: &str) -> Option<Report> {
     let mut value: serde_json::Value = serde_json::from_str(message).ok()?;
     if let Some(account) = value.get_mut("account") {
-        serde_json::from_value::<Account>(account.take()).ok().map(|account| Report::Account(account.sound()))
+        serde_json::from_value::<Account>(account.take())
+            .ok()
+            .map(|account| Report::Account(account.cleaned()))
     } else if value.get("answer").is_some() {
-        serde_json::from_value::<Answer>(value).ok().map(|answer| Report::Answer(Box::new(answer.sound())))
+        serde_json::from_value::<Answer>(value)
+            .ok()
+            .map(|answer| Report::Answer(Box::new(answer.cleaned())))
     } else {
-        serde_json::from_value::<State>(value).ok().map(|state| Report::State(Box::new(state.sound())))
+        serde_json::from_value::<State>(value)
+            .ok()
+            .map(|state| Report::State(Box::new(state.cleaned())))
     }
 }
 
-/// The commands for YouTube's page, as JSON. A message posted before the page is there goes nowhere, so
-/// they're held until it says it is; and a page that loads again gets the video and its volume again
-/// (YouTube's home page reloads itself once on a new profile, `?themeRefresh=1`, and the video asked of the
-/// page before goes with it).
+/// 給 YouTube 頁面的指令佇列（JSON 訊息）。頁面就緒前送出的訊息會
+/// 落空，所以先扣住，等它表示就緒才送；頁面重新載入後，會再收到
+/// 影片、音量等欠它的指令（新設定檔上 YouTube 首頁會自行重新載入
+/// 一次，帶 `?themeRefresh=1`，之前要求的影片會隨之消失）。
 #[derive(Default)]
-struct Outbox {
-    ready: bool,
-    held: Vec<String>,
-    video: Option<String>,
-    volume: Option<String>,
-    language: Option<String>,
-    crop: Option<String>,
-    captions: Option<String>,
-    quality: Option<String>,
-    rate: Option<String>,
-    speakers: Option<String>,
-    head: Option<String>,
-    outside: Option<String>,
-    equalizer: Option<String>,
-    spectrum: Option<String>,
+struct PageQueue {
+    page_ready: bool,
+    waiting: Vec<String>,
+    remembered_video: Option<String>,
+    remembered_volume: Option<String>,
+    remembered_language: Option<String>,
+    remembered_crop: Option<String>,
+    remembered_captions: Option<String>,
+    remembered_quality: Option<String>,
+    remembered_rate: Option<String>,
+    remembered_speakers: Option<String>,
+    remembered_head: Option<String>,
+    remembered_outside: Option<String>,
+    remembered_equalizer: Option<String>,
+    remembered_spectrum: Option<String>,
 }
 
-impl Outbox {
-    /// `command` as the message to post now, or `None`: held until the page is there.
-    fn send(&mut self, command: &Command) -> Option<String> {
+impl PageQueue {
+    /// 指令若可立即送出，回傳要送的訊息；否則扣住並回傳 `None`。
+    /// 需要在頁面重新載入後重送的指令，會記下最新一則。
+    fn enqueue(&mut self, command: &Command) -> Option<String> {
         let message = serde_json::to_string(command).expect("commands serialise");
-        match command {
-            Command::Load { .. } => self.video = Some(message.clone()),
-            Command::Volume { .. } => self.volume = Some(message.clone()),
-            Command::Language { .. } => self.language = Some(message.clone()),
-            Command::Crop { .. } => self.crop = Some(message.clone()),
-            Command::Captions { .. } => self.captions = Some(message.clone()),
-            Command::Quality { .. } => self.quality = Some(message.clone()),
-            Command::Rate { .. } => self.rate = Some(message.clone()),
-            Command::Speakers { .. } => self.speakers = Some(message.clone()),
-            Command::Head { .. } => self.head = Some(message.clone()),
-            Command::Outside { .. } => self.outside = Some(message.clone()),
-            Command::Equalizer { .. } => self.equalizer = Some(message.clone()),
-            Command::Spectrum { .. } => self.spectrum = Some(message.clone()),
-            _ => {}
-        }
-        if self.ready {
+        self.remember(command, &message);
+        if self.page_ready {
             Some(message)
         } else {
-            self.held.push(message);
+            self.waiting.push(message);
             None
         }
     }
 
-    /// The page says it's there: what to post to it, in order (the first time, what was held; after, the
-    /// language, the cropping, the volume, the captions and quality, and the video again).
-    fn ready(&mut self) -> Vec<String> {
-        if std::mem::replace(&mut self.ready, true) {
+    fn remember(&mut self, command: &Command, message: &str) {
+        let slot = match command {
+            Command::Load { .. } => &mut self.remembered_video,
+            Command::Volume { .. } => &mut self.remembered_volume,
+            Command::Language { .. } => &mut self.remembered_language,
+            Command::Crop { .. } => &mut self.remembered_crop,
+            Command::Captions { .. } => &mut self.remembered_captions,
+            Command::Quality { .. } => &mut self.remembered_quality,
+            Command::Rate { .. } => &mut self.remembered_rate,
+            Command::Speakers { .. } => &mut self.remembered_speakers,
+            Command::Head { .. } => &mut self.remembered_head,
+            Command::Outside { .. } => &mut self.remembered_outside,
+            Command::Equalizer { .. } => &mut self.remembered_equalizer,
+            Command::Spectrum { .. } => &mut self.remembered_spectrum,
+            _ => return,
+        };
+        *slot = Some(message.to_owned());
+    }
+
+    /// 頁面表示就緒：回傳要依序送給它的訊息。第一次是扣住的全部；
+    /// 之後重新載入時，依次是語言、裁切、音量、字幕、畫質、速度、
+    /// 揚聲器、頭部、鏡頭、音調、頻譜，最後是影片。
+    fn page_arrived(&mut self) -> Vec<String> {
+        if std::mem::replace(&mut self.page_ready, true) {
             [
-                &self.language,
-                &self.crop,
-                &self.volume,
-                &self.captions,
-                &self.quality,
-                &self.rate,
-                &self.speakers,
-                &self.head,
-                &self.outside,
-                &self.equalizer,
-                &self.spectrum,
-                &self.video,
+                &self.remembered_language,
+                &self.remembered_crop,
+                &self.remembered_volume,
+                &self.remembered_captions,
+                &self.remembered_quality,
+                &self.remembered_rate,
+                &self.remembered_speakers,
+                &self.remembered_head,
+                &self.remembered_outside,
+                &self.remembered_equalizer,
+                &self.remembered_spectrum,
+                &self.remembered_video,
             ]
             .into_iter()
             .flatten()
             .cloned()
             .collect()
         } else {
-            std::mem::take(&mut self.held)
+            std::mem::take(&mut self.waiting)
         }
     }
 }
 
-/// A rectangle kept within the frame, at least a pixel each way.
+/// 把矩形收進畫面範圍之內，寬高至少各一像素。
 pub(crate) fn within(
     (frame_width, frame_height): (u32, u32),
     x: f32,
@@ -963,36 +1005,39 @@ pub(crate) fn within(
     width: u32,
     height: u32,
 ) -> (f32, f32, u32, u32) {
-    let x = x.clamp(0.0, frame_width as f32 - 1.0);
-    let y = y.clamp(0.0, frame_height as f32 - 1.0);
-    let width = width.clamp(1, frame_width - x as u32);
-    let height = height.clamp(1, frame_height - y as u32);
-    (x, y, width, height)
+    let kept_x = x.clamp(0.0, frame_width as f32 - 1.0);
+    let kept_y = y.clamp(0.0, frame_height as f32 - 1.0);
+    let kept_width = width.clamp(1, frame_width - kept_x as u32);
+    let kept_height = height.clamp(1, frame_height - kept_y as u32);
+    (kept_x, kept_y, kept_width, kept_height)
 }
 
-/// A YouTube video id: 11 characters of letters, digits, `-` and `_`.
+/// YouTube 影片識別碼：11 個字母、數字、`-` 或 `_`。
 pub(crate) fn is_video_id(id: &str) -> bool {
-    id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    identifier_shape(id, 11..=11, b"-_")
 }
 
-/// `{"type":"youtube","state":{...}}`: how YouTube's player plays (`null`: no YouTube running).
+/// `{"type":"youtube","state":{...}}`：YouTube 播放器的播放狀態
+/// （`null` 表示沒有 YouTube 在運行）。
 pub fn state_message(state: Option<&State>) -> String {
     serde_json::json!({ "type": "youtube", "state": state }).to_string()
 }
 
-/// `{"type":"youtubeAccount","signedIn":…,"avatar":…}`: whether YouTube's page is signed in.
+/// `{"type":"youtubeAccount","signedIn":…,"avatar":…}`：YouTube 頁面
+/// 是否已登入。
 pub fn account_message(account: &Account) -> String {
     let mut message = serde_json::to_value(account).expect("accounts serialise");
     message["type"] = "youtubeAccount".into();
     message.to_string()
 }
 
-/// `{"type":"youtubeSignIn","open":…}`: whether the sign-in window is open.
+/// `{"type":"youtubeSignIn","open":…}`：登入視窗是否開啟。
 pub fn sign_in_message(open: bool) -> String {
     serde_json::json!({ "type": "youtubeSignIn", "open": open }).to_string()
 }
 
-/// `{"type":"youtubeAnswer","id":…,"videos":[…],…}`: YouTube's answer to the page's question.
+/// `{"type":"youtubeAnswer","id":…,"videos":[…],…}`：YouTube 對駕駛室
+/// 頁面問題的答案。
 pub fn answer_message(answer: &Answer) -> String {
     let mut message = serde_json::to_value(answer).expect("answers serialise");
     message["type"] = "youtubeAnswer".into();
@@ -1004,6 +1049,7 @@ mod tests {
     use super::*;
 
     #[test]
+    /// 頁面指令的讀法與轉交寫法。
     fn reads_the_pages_commands() {
         let read = |text: &str| serde_json::from_str::<Command>(text).ok();
         assert_eq!(
@@ -1021,7 +1067,6 @@ mod tests {
         );
         assert_eq!(read(r#"{"action":"close"}"#), Some(Command::Close));
         assert_eq!(read(r#"{"action":"explode"}"#), None);
-        // As passed on to the YouTube page.
         assert_eq!(
             serde_json::to_string(&Command::Volume { percent: 40 }).unwrap(),
             r#"{"action":"volume","percent":40}"#
@@ -1029,44 +1074,43 @@ mod tests {
     }
 
     #[test]
+    /// 只播放形狀像影片識別碼的東西。
     fn plays_only_what_looks_like_a_video() {
         assert!(is_video_id("dQw4w9WgXcQ") && is_video_id("1-LpQekNa9g"));
         assert!(!is_video_id("dQw4w9WgXc") && !is_video_id("dQw4w9WgXcQ'") && !is_video_id("');alert(1)//"));
     }
 
     #[test]
+    /// 頁面就緒前扣住指令；重新載入後再給音量與最新影片。
     fn holds_commands_for_the_page_and_gives_a_reloaded_page_the_video_again() {
-        let mut outbox = Outbox::default();
+        let mut queue = PageQueue::default();
         let volume = Command::Volume { percent: 40 };
         let load = |video: &str| Command::Load { video: video.into(), start: None };
-        // Before the page is there: held, in order.
-        assert_eq!(outbox.send(&volume), None);
-        assert_eq!(outbox.send(&load("dQw4w9WgXcQ")), None);
-        assert_eq!(outbox.send(&Command::Pause), None);
+        assert_eq!(queue.enqueue(&volume), None);
+        assert_eq!(queue.enqueue(&load("dQw4w9WgXcQ")), None);
+        assert_eq!(queue.enqueue(&Command::Pause), None);
         assert_eq!(
-            outbox.ready(),
+            queue.page_arrived(),
             [
                 r#"{"action":"volume","percent":40}"#,
                 r#"{"action":"load","video":"dQw4w9WgXcQ"}"#,
                 r#"{"action":"pause"}"#
             ]
         );
-        // There: posted at once.
-        assert_eq!(outbox.send(&load("kJQP7kiw5Fk")).as_deref(), Some(r#"{"action":"load","video":"kJQP7kiw5Fk"}"#));
-        assert_eq!(outbox.send(&Command::Play).as_deref(), Some(r#"{"action":"play"}"#));
-        // The page loaded again: the volume and the latest video again, nothing else.
+        assert_eq!(queue.enqueue(&load("kJQP7kiw5Fk")).as_deref(), Some(r#"{"action":"load","video":"kJQP7kiw5Fk"}"#));
+        assert_eq!(queue.enqueue(&Command::Play).as_deref(), Some(r#"{"action":"play"}"#));
         assert_eq!(
-            outbox.ready(),
+            queue.page_arrived(),
             [r#"{"action":"volume","percent":40}"#, r#"{"action":"load","video":"kJQP7kiw5Fk"}"#]
         );
-        // And the language, once there is one.
-        assert!(outbox.send(&Command::Language { code: "tr".into() }).is_some());
-        assert_eq!(outbox.ready()[0], r#"{"action":"language","code":"tr"}"#);
+        assert!(queue.enqueue(&Command::Language { code: "tr".into() }).is_some());
+        assert_eq!(queue.page_arrived()[0], r#"{"action":"language","code":"tr"}"#);
     }
 
     #[test]
+    /// 只接受形狀合理的查詢。
     fn takes_only_sound_questions() {
-        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().is_sound();
+        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().acceptable();
         assert!(sound(r#"{"action":"search","id":1,"query":"ets2 scania"}"#));
         assert!(sound(r#"{"action":"search","id":2,"query":"","more":"EvgCEgtldHMy-_%3D"}"#));
         assert!(!sound(r#"{"action":"search","id":2,"query":"","more":"<script>"}"#));
@@ -1080,13 +1124,14 @@ mod tests {
     }
 
     #[test]
+    /// 只轉交影片的欄位與 YouTube 的圖片。
     fn passes_on_only_a_videos_fields_and_youtubes_images() {
         let message = r#"{"answer":7,"videos":[
             {"video":"s8YcZxzPxLs","title":"ETS 2 1.60 SCANIA","channel":"BALPORSUGU","avatar":"https://yt3.ggpht.com/a","thumbnail":"https://i.ytimg.com/vi/s8YcZxzPxLs/hq720.jpg","duration":"13:34","views":"17K","age":"2mo ago","live":false,"extra":"<img src=x>"},
             {"video":"rFZHOHl-L8A","title":"lofi hip hop radio","channel":"Lofi Girl","avatar":"https://evil.example/a.png","thumbnail":"javascript:alert(1)","duration":"","views":"14M","age":"","live":true},
             {"video":"bad","title":"Not a video","channel":"x"}
         ],"more":"EvgC"}"#;
-        let Some(Report::Answer(answer)) = read_report(message) else { panic!("an answer") };
+        let Some(Report::Answer(answer)) = decode_page_message(message) else { panic!("an answer") };
         let videos = answer.videos.as_ref().unwrap();
         assert_eq!(videos.len(), 2);
         assert_eq!(videos[0].avatar.as_deref(), Some("https://yt3.ggpht.com/a"));
@@ -1095,28 +1140,28 @@ mod tests {
             answer_message(&answer),
             r#"{"id":7,"more":"EvgC","type":"youtubeAnswer","videos":[{"age":"2mo ago","avatar":"https://yt3.ggpht.com/a","channel":"BALPORSUGU","duration":"13:34","live":false,"thumbnail":"https://i.ytimg.com/vi/s8YcZxzPxLs/hq720.jpg","title":"ETS 2 1.60 SCANIA","video":"s8YcZxzPxLs","views":"17K"},{"age":"","avatar":null,"channel":"Lofi Girl","duration":"","live":true,"thumbnail":null,"title":"lofi hip hop radio","video":"rFZHOHl-L8A","views":"14M"}]}"#
         );
-        let Some(Report::Answer(answer)) = read_report(r#"{"answer":8,"failed":true}"#) else { panic!() };
+        let Some(Report::Answer(answer)) = decode_page_message(r#"{"answer":8,"failed":true}"#) else { panic!() };
         assert_eq!(answer_message(&answer), r#"{"failed":true,"id":8,"type":"youtubeAnswer"}"#);
-        // How the player plays is not an answer.
         let state = r#"{"video":"dQw4w9WgXcQ","title":"t","author":"a","live":false,"state":1,"time":1,"duration":2,"volume":3,"ad":false}"#;
-        assert!(matches!(read_report(state), Some(Report::State(_))));
+        assert!(matches!(decode_page_message(state), Some(Report::State(_))));
     }
 
     #[test]
+    /// 只轉交真實頻道與其 YouTube 圖片。
     fn passes_on_only_real_channels_and_their_youtube_pictures() {
         let message = r#"{"answer":9,"channels":[
             {"channel":"UCSJ4gkVC6NrvII8umztf0Ow","name":"Lofi Girl","avatar":"https://yt3.googleusercontent.com/a","banner":"https://evil.example/b.png","handle":"@LofiGirl","subscribers":"15.8M subscribers","videos":"468 videos","extra":"x"},
             {"channel":"not-a-channel","name":"Nope"}
         ],"channel":{"channel":"UCSJ4gkVC6NrvII8umztf0Ow","name":"Lofi Girl"},
         "videos":[{"video":"dQw4w9WgXcQ","title":"t","channel":"c","channelId":"javascript:x"}]}"#;
-        let Some(Report::Answer(answer)) = read_report(message) else { panic!("an answer") };
+        let Some(Report::Answer(answer)) = decode_page_message(message) else { panic!("an answer") };
         let channels = answer.channels.as_ref().unwrap();
         assert_eq!(channels.len(), 1);
         assert_eq!(channels[0].avatar.as_deref(), Some("https://yt3.googleusercontent.com/a"));
         assert_eq!(channels[0].banner, None);
         assert_eq!(answer.channel.as_ref().map(|c| c.name.as_str()), Some("Lofi Girl"));
         assert_eq!(answer.videos.as_ref().unwrap()[0].channel_id, None);
-        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().is_sound();
+        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().acceptable();
         assert!(sound(r#"{"action":"channel","id":1,"channel":"UCSJ4gkVC6NrvII8umztf0Ow"}"#));
         assert!(!sound(r#"{"action":"channel","id":1,"channel":"@LofiGirl"}"#));
         assert!(sound(r#"{"action":"search","id":2,"query":"ets2","filter":"channels"}"#));
@@ -1125,12 +1170,13 @@ mod tests {
         );
         assert!(sound(r#"{"action":"subscribe","id":3,"channel":"UCSJ4gkVC6NrvII8umztf0Ow","on":true}"#));
         assert!(!sound(r#"{"action":"subscribe","id":3,"channel":"UC","on":true}"#));
-        assert!(is_channel_id("UC0h3_FaL9Vdj1t4Bz3AGblA") && !is_channel_id("UC0h3_FaL9Vdj1t4Bz3AGbl"));
+        assert!(looks_like_channel_id("UC0h3_FaL9Vdj1t4Bz3AGblA") && !looks_like_channel_id("UC0h3_FaL9Vdj1t4Bz3AGbl"));
     }
 
     #[test]
+    /// 只轉交是否已登入與 Google 的頭像。
     fn passes_on_only_whether_signed_in_and_a_googles_picture() {
-        let read = |text: &str| match read_report(text) {
+        let read = |text: &str| match decode_page_message(text) {
             Some(Report::Account(account)) => account_message(&account),
             other => panic!("{other:?}"),
         };
@@ -1149,13 +1195,14 @@ mod tests {
             r#"{"avatar":null,"signedIn":false,"type":"youtubeAccount"}"#
         );
         assert_eq!(sign_in_message(true), r#"{"open":true,"type":"youtubeSignIn"}"#);
-        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().is_sound();
+        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().acceptable();
         assert!(sound(r#"{"action":"feed","id":1,"which":"subscriptions"}"#));
         assert!(!sound(r#"{"action":"feed","id":1,"which":"home","more":"no spaces"}"#));
         assert!(serde_json::from_str::<Command>(r#"{"action":"feed","id":1,"which":"history"}"#).is_err());
     }
 
     #[test]
+    /// 影片畫面保持在畫面範圍內。
     fn keeps_the_video_on_the_frame() {
         assert_eq!(within((1280, 720), 0.0, 0.0, 1280, 720), (0.0, 0.0, 1280, 720));
         assert_eq!(within((1280, 720), 900.0, 600.0, 1280, 720), (900.0, 600.0, 380, 120));
@@ -1163,6 +1210,7 @@ mod tests {
     }
 
     #[test]
+    /// 只轉交播放器自家的欄位。
     fn passes_on_only_the_players_own_fields() {
         let report = r#"{"video":"dQw4w9WgXcQ","title":"Never Gonna Give You Up","author":"Rick Astley","live":false,
             "state":1,"time":12.3,"duration":213,"volume":100,"ad":false,"extra":"<img src=x>"}"#;
@@ -1175,35 +1223,34 @@ mod tests {
     }
 
     #[test]
+    /// 只轉交真實存在的字幕與畫質。
     fn passes_on_only_real_captions_and_qualities() {
         let report = r#"{"video":"dQw4w9WgXcQ","title":"t","author":"a","live":false,"state":1,"time":1,"duration":2,
             "volume":3,"ad":false,"captions":[{"track":".en","name":"English"},{"track":"a.en","name":"English (auto-generated)"},
             {"track":"<b>","name":"x"}],"caption":"a.en","qualities":[{"quality":"hd1080","label":"1080p60"},
             {"quality":"evil","label":"x"}],"quality":"hd9999","qualityLabel":"720p"}"#;
-        let Some(Report::State(state)) = read_report(report) else { panic!("a state") };
+        let Some(Report::State(state)) = decode_page_message(report) else { panic!("a state") };
         assert_eq!(state.captions.iter().map(|t| t.track.as_str()).collect::<Vec<_>>(), [".en", "a.en"]);
         assert_eq!(state.caption.as_deref(), Some("a.en"));
         assert_eq!(state.qualities, [QualityLevel { quality: "hd1080".into(), label: "1080p60".into() }]);
         assert_eq!((state.quality.as_str(), state.quality_label.as_str()), ("auto", "720p"));
-        // An older page's report, without them.
         let older = r#"{"video":null,"title":"","author":"","live":false,"state":-1,"time":0,"duration":0,"volume":100,"ad":false}"#;
-        let Some(Report::State(state)) = read_report(older) else { panic!("a state") };
+        let Some(Report::State(state)) = decode_page_message(older) else { panic!("a state") };
         assert!(state.captions.is_empty() && state.caption.is_none() && state.quality == "auto");
-        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().is_sound();
+        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().acceptable();
         assert!(sound(r#"{"action":"captions","track":"a.en"}"#) && sound(r#"{"action":"captions","track":null}"#));
         assert!(!sound(r#"{"action":"captions","track":"en'); alert(1)"}"#));
         assert!(
             sound(r#"{"action":"quality","quality":"hd720"}"#) && sound(r#"{"action":"quality","quality":"auto"}"#)
         );
         assert!(!sound(r#"{"action":"quality","quality":"8k"}"#));
-        // A reloaded page gets them again, before the video.
-        let mut outbox = Outbox::default();
-        outbox.ready();
-        outbox.send(&Command::Quality { quality: "hd720".into() });
-        outbox.send(&Command::Captions { track: Some(".en".into()) });
-        outbox.send(&Command::Load { video: "dQw4w9WgXcQ".into(), start: None });
+        let mut queue = PageQueue::default();
+        queue.page_arrived();
+        queue.enqueue(&Command::Quality { quality: "hd720".into() });
+        queue.enqueue(&Command::Captions { track: Some(".en".into()) });
+        queue.enqueue(&Command::Load { video: "dQw4w9WgXcQ".into(), start: None });
         assert_eq!(
-            outbox.ready(),
+            queue.page_arrived(),
             [
                 r#"{"action":"captions","track":".en"}"#,
                 r#"{"action":"quality","quality":"hd720"}"#,
@@ -1213,6 +1260,7 @@ mod tests {
     }
 
     #[test]
+    /// 貨車揚聲器只告訴頁面一次，頭部隨移動更新。
     fn tells_the_page_the_trucks_speakers_once_and_the_head_as_it_moves() {
         let head = Head { x: 0.0, y: 0.3, z: 0.1, heading: 0.0, pitch: 0.0 };
         let speakers = Command::Speakers { speakers: speakers::in_truck("scania.s_2016").map(<[_]>::to_vec) };
@@ -1227,39 +1275,38 @@ mod tests {
             serde_json::to_string(&Command::Head { head }).unwrap(),
             r#"{"action":"head","x":0.0,"y":0.3,"z":0.1,"heading":0.0,"pitch":0.0}"#
         );
-        // A truck whose speakers aren't known: the sound as it is.
         assert_eq!(
             serde_json::to_string(&Command::Speakers { speakers: None }).unwrap(),
             r#"{"action":"speakers","speakers":null}"#
         );
-        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().is_sound();
+        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().acceptable();
         assert!(!sound(r#"{"action":"head","x":1e30,"y":0,"z":0,"heading":0,"pitch":0}"#));
-        // A reloaded page gets them again, before the video.
-        let mut outbox = Outbox::default();
-        outbox.ready();
-        outbox.send(&speakers);
-        outbox.send(&Command::Head { head });
-        outbox.send(&Command::Head { head: Head { x: 0.1, ..head } });
-        outbox.send(&Command::Load { video: "dQw4w9WgXcQ".into(), start: None });
-        let again = outbox.ready();
+        let mut queue = PageQueue::default();
+        queue.page_arrived();
+        queue.enqueue(&speakers);
+        queue.enqueue(&Command::Head { head });
+        queue.enqueue(&Command::Head { head: Head { x: 0.1, ..head } });
+        queue.enqueue(&Command::Load { video: "dQw4w9WgXcQ".into(), start: None });
+        let again = queue.page_arrived();
         assert_eq!(again.len(), 3);
         assert!(again[0].contains("speakers") && again[1].contains(r#""x":0.1"#) && again[2].contains("load"));
     }
 
     #[test]
+    /// 只轉交真實存在的速度與音軌。
     fn passes_on_only_real_speeds_and_audio_tracks() {
         let report = r#"{"video":"0e3GPea1Tyg","title":"t","author":"a","live":false,"state":1,"time":1,"duration":2,
             "volume":3,"ad":false,"rates":[0.25,1,2,1e9],"rate":1.5,
             "audioTracks":[{"id":"251;Cg8KBWFjb250EgZkdWJiZWQKCgoEbGFuZxICYXI","name":"Arabic","original":false},
                 {"id":"<script>","name":"x"}],"audioTrack":"251;Cg8KBWFjb250EgZkdWJiZWQKCgoEbGFuZxICYXI",
             "stableVolume":true,"voiceBoost":null}"#;
-        let Some(Report::State(state)) = read_report(report) else { panic!("a state") };
+        let Some(Report::State(state)) = decode_page_message(report) else { panic!("a state") };
         assert_eq!(state.rates, [0.25, 1.0, 2.0]);
         assert_eq!(
             (state.rate, state.audio_tracks.len(), state.stable_volume, state.voice_boost),
             (1.5, 1, Some(true), None)
         );
-        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().is_sound();
+        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().acceptable();
         assert!(sound(r#"{"action":"rate","rate":1.75}"#) && !sound(r#"{"action":"rate","rate":8}"#));
         assert!(sound(r#"{"action":"audioTrack","id":"251;Cg8KBWFjb250EgZkdWJiZWQKCgoEbGFuZxICYXI"}"#));
         assert!(!sound(r#"{"action":"audioTrack","id":"'); alert(1)"}"#));
@@ -1267,34 +1314,34 @@ mod tests {
     }
 
     #[test]
+    /// 只轉交真實存在的播放清單。
     fn passes_on_only_real_playlists() {
         let message = r#"{"answer":11,"playlists":[
             {"playlist":"PLrhhD0hhguUTrI2KtNh2pctWsQis_ZsNn","title":"ETS2 - Music","channel":"ProMods","channelId":"UCAcwxWm5d4gTton-uSs3ExA","thumbnail":"https://i.ytimg.com/vi/CKpymgMrwfA/hq720.jpg","count":"13 videos","after":2},
             {"playlist":"PL x","title":"Nope"},
             {"playlist":"PLOzDu-MXXLliO9fBNZOQTBDddoA3FzZUo","title":"lofi","thumbnail":"https://evil.example/a.png","channelId":"@x"}
         ],"playlist":{"playlist":"../VL","title":"x"}}"#;
-        let Some(Report::Answer(answer)) = read_report(message) else { panic!("an answer") };
+        let Some(Report::Answer(answer)) = decode_page_message(message) else { panic!("an answer") };
         let playlists = answer.playlists.as_ref().unwrap();
         assert_eq!(playlists.len(), 2);
         assert_eq!((playlists[0].after, playlists[0].count.as_str()), (2, "13 videos"));
         assert_eq!((playlists[1].thumbnail.as_deref(), playlists[1].channel_id.as_deref()), (None, None));
         assert_eq!(answer.playlist, None);
-        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().is_sound();
+        let sound = |text: &str| serde_json::from_str::<Command>(text).unwrap().acceptable();
         assert!(sound(r#"{"action":"playlist","id":1,"playlist":"PLrhhD0hhguUTrI2KtNh2pctWsQis_ZsNn"}"#));
         assert!(sound(r#"{"action":"playlist","id":1,"playlist":"WL","more":"4qmFsgI"}"#));
         assert!(!sound(r#"{"action":"playlist","id":1,"playlist":"PL/../x"}"#));
         assert!(sound(r#"{"action":"search","id":2,"query":"ets2 music","filter":"playlists"}"#));
     }
 
-    /// The sign-in window's life beside YouTube's page, on its profile: it opens on Google's sign-in, and
-    /// closing it is told. Needs WebView2 and the network: `cargo test -p westplay-host -- --ignored sign_in`.
     #[test]
     #[ignore = "opens a window on the desktop"]
+    /// 登入視窗在 YouTube 頁面旁的生命週期：開啟 Google 登入，關閉時有通知。需要 WebView2 與網絡，以 --ignored 執行。
     fn opens_and_closes_the_sign_in_window() {
         use windows::Win32::Foundation::{LPARAM, WPARAM};
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
         use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_CLOSE};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data = std::env::temp_dir().join(format!("westplay-sign-in-test-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
@@ -1310,31 +1357,29 @@ mod tests {
         let mut reports = Vec::new();
         pump(3, &mut reports);
         youtube.command(&Command::SignIn).unwrap();
-        // Asked again while open: brought to the front, not opened twice.
         youtube.command(&Command::SignIn).unwrap();
         pump(8, &mut reports);
-        // SAFETY: static strings; the window found (or none) is only posted to below.
+        // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         let window = unsafe { FindWindowW(windows::core::w!("WestPlaySignIn"), None) }.expect("the sign-in window");
         assert_eq!(reports.iter().filter(|r| **r == Report::SignInWindow(true)).count(), 1);
-        assert_eq!(youtube.sign_in.borrow().as_ref().map(SignInWindow::progress), Some(Progress::Signing));
-        // SAFETY: posting to a window of this test's, which may have closed already (then it's an error).
+        assert_eq!(youtube.sign_in_window.borrow().as_ref().map(SignInWindow::progress), Some(Progress::Signing));
+        // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { PostMessageW(Some(window), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap() };
         pump(2, &mut reports);
         assert!(reports.contains(&Report::SignInWindow(false)), "{reports:?}");
-        assert!(youtube.sign_in.borrow().is_none());
+        assert!(youtube.sign_in_window.borrow().is_none());
         youtube.close(&stage);
         crate::pump_messages();
         std::thread::sleep(std::time::Duration::from_secs(2));
         let _ = std::fs::remove_dir_all(&user_data);
     }
 
-    /// The real thing: YouTube answers the app's questions, in the language asked. Needs the network and
-    /// WebView2: `cargo test -p westplay-host -- --ignored answers`.
     #[test]
     #[ignore = "asks youtube.com"]
+    /// 真實查詢：YouTube 以所要求語言回答搜尋、建議與接下來播放。需要網絡與 WebView2，以 --ignored 執行。
     fn answers_searches_suggestions_and_up_next() {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data = std::env::temp_dir().join("westplay-youtube-answers");
         let stage = Stage::new(1280, 720).unwrap();
@@ -1363,7 +1408,6 @@ mod tests {
                 filter: Some(SearchFilter::Playlists),
             })
             .unwrap();
-        // YouTube's own "Popular Music Videos": over a hundred videos.
         youtube
             .command(&Command::Playlist { id: 9, playlist: "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI".into(), more: None })
             .unwrap();
@@ -1396,7 +1440,6 @@ mod tests {
                     _ => {}
                 }
             }
-            // The search's next videos, once the search answered.
             if let (false, Some(more)) = (asked_more, answers.get(&1).and_then(|a| a.more.clone())) {
                 youtube
                     .command(&Command::Search { id: 4, query: String::new(), more: Some(more), filter: None })
@@ -1421,7 +1464,6 @@ mod tests {
         }
         let suggestions = answers.get(&2).and_then(|a| a.suggestions.clone()).unwrap_or_default();
         assert!(suggestions.iter().any(|s| s.starts_with("ets2 sca")), "{suggestions:?}");
-        // Channels: found by name, and a channel's page with its videos; videos know their channel.
         let found = answers.get(&5).and_then(|a| a.channels.clone()).unwrap_or_default();
         assert!(found.iter().any(|c| c.channel == "UCSJ4gkVC6NrvII8umztf0Ow"), "{found:?}");
         let page = answers.get(&6).expect("the channel's page");
@@ -1429,12 +1471,9 @@ mod tests {
         println!("channel: {channel:?}");
         assert_eq!(channel.name, "Lofi Girl");
         assert!(channel.handle.starts_with('@') && !channel.subscribers.is_empty() && channel.banner.is_some());
-        // Signed out: nothing said about subscribing (no Subscribe button).
         assert_eq!(channel.subscribed, None);
         assert!(page.videos.as_ref().is_some_and(|v| v.len() >= 10) && page.more.is_some());
         assert!(videos(1).iter().chain(&videos(3)).filter(|v| v.channel_id.is_some()).count() >= 5);
-        // Playlists: among a plain search's videos, on their own with YouTube's filter, and a playlist's page with
-        // its videos a page at a time.
         let found = |id| answers.get(&id).and_then(|a: &Answer| a.playlists.clone()).unwrap_or_default();
         println!(
             "playlists in a search: {:?}",
@@ -1457,33 +1496,27 @@ mod tests {
             "{:?}",
             videos(9)
         );
-        // A new profile isn't signed in, and says so (with no picture).
         assert_eq!(account, Some(Account { signed_in: false, avatar: None }));
         youtube.close(&stage);
     }
 
-    /// The real thing: captions in the language chosen before a video, then none, and the quality held to
-    /// what's chosen, then YouTube's own again, as YouTube's player reports them. Needs the network and
-    /// WebView2: `cargo test -p westplay-host -- --ignored keeps_captions`.
     #[test]
     #[ignore = "plays a video from youtube.com"]
+    /// 真實播放：字幕語言與畫質維持所選，之後回復 YouTube 自家選擇。需要網絡與 WebView2，以 --ignored 執行。
     fn keeps_captions_and_quality_to_whats_chosen() {
-        // Rick Astley's video: its own captions in five languages, and 144p to 2160p.
         const VIDEO: &str = "dQw4w9WgXcQ";
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data = std::env::temp_dir().join(format!("westplay-youtube-captions-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
         youtube.command(&Command::Volume { percent: 0 }).unwrap();
-        // Chosen on an earlier video (Japanese, automatic): this video's own Japanese captions, by language.
         youtube.command(&Command::Captions { track: Some("a.ja".into()) }).unwrap();
         youtube.command(&Command::Quality { quality: "medium".into() }).unwrap();
         youtube.command(&Command::Load { video: VIDEO.into(), start: None }).unwrap();
         let started = std::time::Instant::now();
         let mut last: Option<State> = None;
-        // Pumps until `done` holds of the player's state (or panics after `seconds`).
         let mut until = |video: &str, what: &str, seconds: u64, done: &dyn Fn(&State) -> bool| {
             let from = std::time::Instant::now();
             loop {
@@ -1523,7 +1556,6 @@ mod tests {
         until(VIDEO, "no captions, at 720p", 20, &|s| s.caption.is_none() && s.quality_label.starts_with("720p"));
         youtube.command(&Command::Quality { quality: "auto".into() }).unwrap();
         until(VIDEO, "YouTube's own quality", 10, &|s| s.quality == "auto");
-        // A video with only YouTube's automatic captions (a Turkish ETS2 video): those, picked in Turkish.
         const AUTOMATIC: &str = "s8YcZxzPxLs";
         youtube.command(&Command::Captions { track: Some(".tr".into()) }).unwrap();
         youtube.command(&Command::Load { video: AUTOMATIC.into(), start: Some(30.0) }).unwrap();
@@ -1535,21 +1567,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&user_data);
     }
 
-    /// The real thing: the gear's settings on a video with dubbed audio (MrBeast's): its speeds and audio
-    /// tracks told, a speed and another track taken, and the speed kept on the next video. Muted. Needs the
-    /// network and WebView2: `cargo test -p westplay-host -- --ignored keeps_speed_and_audio_track`.
     #[test]
     #[ignore = "plays videos from youtube.com"]
+    /// 真實播放：有配音音軌的影片，速度與音軌維持所選並帶到下一段。需要網絡與 WebView2，以 --ignored 執行。
     fn keeps_speed_and_audio_track() {
         const DUBBED: &str = "0e3GPea1Tyg";
         const NEXT: &str = "dQw4w9WgXcQ";
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data = std::env::temp_dir().join(format!("westplay-youtube-gear-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
-        youtube.view.set_muted(true).unwrap();
+        youtube.page_view.set_muted(true).unwrap();
         let mut last: Option<State> = None;
         let mut until = |video: &str, what: &str, seconds: u64, done: &dyn Fn(&State) -> bool| {
             let from = std::time::Instant::now();
@@ -1583,7 +1613,6 @@ mod tests {
             s.rate == 1.5 && s.audio_track.as_deref() == Some(other.id.as_str())
         });
         println!("now {} at {}", other.name, state.rate);
-        // The next video: still 1.5x.
         youtube.command(&Command::Load { video: NEXT.into(), start: None }).unwrap();
         until(NEXT, "the next video at 1.5x", 45, &|s| s.state == 1 && s.rate == 1.5);
         youtube.close(&stage);
@@ -1592,30 +1621,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&user_data);
     }
 
-    /// The real thing: a music video's sound through the Scania S's speakers, heard from the driver's head:
-    /// it plays through them, without the limiter at work from the seat (a loud master: Daft Punk's "Get
-    /// Lucky"), louder in the ear on the side the head leans to, at the player's volume; muffled outside; and
-    /// as it is in a truck whose speakers aren't known. Muted (what's measured is the page's own sound). Needs
-    /// the network and WebView2: `cargo test -p westplay-host -- --ignored through_the_trucks_speakers`.
     #[test]
     #[ignore = "plays a video from youtube.com"]
+    /// 真實播放：聲音經貨車揚聲器、按駕駛員頭部位置聽到。需要網絡與 WebView2，以 --ignored 執行。
     fn plays_through_the_trucks_speakers() {
         const VIDEO: &str = "5NV6Rdv1a3I";
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data = std::env::temp_dir().join(format!("westplay-youtube-speakers-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
-        youtube.view.set_muted(true).unwrap();
-        // The S's driver, as the game has it.
+        youtube.page_view.set_muted(true).unwrap();
         let head = Head { x: -0.683, y: 1.41, z: 0.384, heading: 0.0, pitch: 0.0 };
         youtube
             .cab(speakers::in_truck("vehicle.scania.s_2016"), head, false, 0.0, Equalizer::default(), false)
             .unwrap();
         youtube.command(&Command::Volume { percent: 100 }).unwrap();
         youtube.command(&Command::Load { video: VIDEO.into(), start: Some(40.0) }).unwrap();
-        // The ears' loudness over `seconds` of playing, averaged (`None`: no speakers' sound told).
         let listen = |seconds: u64| {
             let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
             let mut heard = Vec::new();
@@ -1641,13 +1664,11 @@ mod tests {
             println!("  ears {ears:?}, the limiter at most {most:.1} dB ({} reports, {none} without)", heard.len());
             ears
         };
-        // Started, then heard from the driver's seat.
         let started = std::time::Instant::now();
         while started.elapsed() < std::time::Duration::from_secs(45) && listen(1).is_none() {}
         let seat = listen(4).expect("the speakers' sound");
         assert!(seat[0] > 0.01 && seat[1] > 0.01, "silent: {seat:?}");
         assert!(seat[2] > -1.0, "the limiter at work from the seat: {seat:?}");
-        // Leaning far right, by the right door: the right ear hears more; far left, the left one.
         youtube
             .cab(
                 speakers::in_truck("vehicle.scania.s_2016"),
@@ -1674,7 +1695,6 @@ mod tests {
         listen(1);
         let left = listen(4).unwrap();
         assert!(left[0] > left[1] * 1.3, "leaning left: {left:?}");
-        // The camera outside the cab: muffled, quieter; back in, as before.
         youtube
             .cab(
                 speakers::in_truck("vehicle.scania.s_2016"),
@@ -1688,7 +1708,6 @@ mod tests {
         listen(1);
         let outside = listen(4).unwrap();
         assert!(outside[0] + outside[1] < (left[0] + left[1]) * 0.6, "outside: {outside:?} after {left:?}");
-        // Further off: quieter still.
         youtube
             .cab(
                 speakers::in_truck("vehicle.scania.s_2016"),
@@ -1713,12 +1732,10 @@ mod tests {
             )
             .unwrap();
         listen(1);
-        // The player's volume still holds.
         youtube.command(&Command::Volume { percent: 10 }).unwrap();
         listen(1);
         let quiet = listen(4).unwrap();
         assert!(quiet[0] + quiet[1] < (left[0] + left[1]) * 0.4, "at 10 %: {quiet:?} after {left:?}");
-        // A truck whose speakers aren't known: the sound as it is (no speakers' meter).
         youtube.cab(speakers::in_truck("vehicle.man.tgx_2020"), head, false, 0.0, Equalizer::default(), false).unwrap();
         listen(1);
         assert_eq!(listen(3), None);
@@ -1728,18 +1745,14 @@ mod tests {
         let _ = std::fs::remove_dir_all(&user_data);
     }
 
-    /// The real thing: YouTube in a hidden WebView plays a music video muted, with no ad, and without the
-    /// wait YouTube puts before it for the ad it carries (15 s: the video held back some 12 s). Needs the
-    /// network and WebView2: `cargo test -p westplay-host -- --ignored plays_a_video`.
     #[test]
     #[ignore = "plays a video from youtube.com"]
+    /// 真實播放：隱藏 WebView 靜音播放音樂影片，無廣告、無扣留等待。需要網絡與 WebView2，以 --ignored 執行。
     fn plays_a_video_with_no_ad_in_a_hidden_webview() {
-        // Ed Sheeran's "Perfect", with an unskippable 15 s ad.
         const VIDEO: &str = "2Vv-BfVoq4g";
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
-        // A new profile, as a player's first YouTube is (its home page reloads itself once).
         let user_data = std::env::temp_dir().join(format!("westplay-youtube-test-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
         let youtube = YouTube::start(&stage, 1280, 720, &user_data).unwrap();
@@ -1749,9 +1762,7 @@ mod tests {
         let mut playing = None;
         let mut ads = false;
         let mut last = None;
-        // Why it hadn't started yet, as the page tells it while it loads (for the log).
         let mut diagnosed = None;
-        // When the player first had the video: the wait is counted from there.
         let mut loaded = None;
         while started.elapsed() < std::time::Duration::from_secs(45) && playing.is_none() {
             crate::pump_messages();
@@ -1793,27 +1804,23 @@ mod tests {
             state.title
         );
         assert!(!ads, "an ad showed");
-        // Told while it loaded, as the log would have it.
         println!("while loading: {}", diagnosed.as_deref().unwrap_or("nothing"));
         assert!(diagnosed.is_some_and(|diag| diag.starts_with("playability OK")), "no diagnosis while loading");
         assert!(state.diag.is_none(), "a diagnosis while playing");
         assert!(waited < std::time::Duration::from_secs(10), "held back for the ad: {waited:?}");
         assert_eq!(state.volume, 0.0);
         youtube.close(&stage);
-        // WebView2's processes let go of the profile shortly after.
         crate::pump_messages();
         std::thread::sleep(std::time::Duration::from_secs(2));
         let _ = std::fs::remove_dir_all(&user_data);
     }
 
-    /// YouTube's cookie consent answered before its first page, as Reject all answers it, and kept: a new
-    /// profile has `SOCS` `CAE=` once YouTube's page has loaded (in the EU, its consent page would stand in for
-    /// it otherwise; from elsewhere YouTube never asks, so this sees the answer kept, not the page skipped).
     #[test]
     #[ignore = "asks youtube.com"]
+    /// cookie 同意在首頁之前已按全部拒絕作答並保留。以 --ignored 執行。
     fn answers_youtubes_cookie_consent_before_it_asks() {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data = std::env::temp_dir().join(format!("westplay-youtube-consent-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
@@ -1842,15 +1849,12 @@ mod tests {
         assert!(cookie.contains("SOCS=CAE="), "the consent's answer: {cookie}");
     }
 
-    /// A video YouTube warns about before it plays ("this video may contain disturbing images", I understand
-    /// and want to continue): plays all the same, as the player's own continue asks for it. A song's video a
-    /// player couldn't play (owner 2026-10-27): Sagopa Kajmer's "Merhametine Dön (2021 Tek Edit)", or
-    /// WESTPLAY_YOUTUBE_WARNED.
     #[test]
     #[ignore = "plays a video from youtube.com"]
+    /// YouTube 播放前警告的影片，照樣播放。以 --ignored 執行。
     fn plays_a_video_youtube_warns_about() {
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let video = std::env::var("WESTPLAY_YOUTUBE_WARNED").unwrap_or_else(|_| "kzOXY8Kj_xc".to_owned());
         let user_data = std::env::temp_dir().join(format!("westplay-youtube-warned-{}", std::process::id()));
@@ -1881,11 +1885,9 @@ mod tests {
         assert!(playing, "not playing within 45 s");
     }
 
-    /// The real thing: the picture over the whole page on the first video and on the next one (players, 2026-10-27:
-    /// the next video shrank to the page's top left), each video element's box, styles and the player's said.
-    /// Muted. Needs the network and WebView2: `cargo test -p westplay-host -- --ignored fills_the_page_on_the_next`.
     #[test]
     #[ignore = "plays videos from youtube.com"]
+    /// 真實播放：第一段與下一段影片的畫面都填滿頁面。需要網絡與 WebView2，以 --ignored 執行。
     fn fills_the_page_on_the_next_video() {
         const FIRST: &str = "dQw4w9WgXcQ";
         const NEXT: &str = "5NV6Rdv1a3I";
@@ -1908,7 +1910,7 @@ mod tests {
                     e = e.parentElement; } return out; })(),
         })"#;
         use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
-        // SAFETY: COM on this test's own thread, once, before anything uses it.
+        // 安全前提：只在本測試自己的執行緒／視窗上操作，見下行。
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
         let user_data = std::env::temp_dir().join(format!("westplay-youtube-next-{}", std::process::id()));
         let stage = Stage::new(1280, 720).unwrap();
@@ -1936,13 +1938,12 @@ mod tests {
         let look = |what: &str| {
             let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
             let into = seen.clone();
-            youtube.view.run_script(LOOK, move |json| *into.borrow_mut() = Some(json)).unwrap();
+            youtube.page_view.run_script(LOOK, move |json| *into.borrow_mut() = Some(json)).unwrap();
             while seen.borrow().is_none() {
                 crate::pump_messages();
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
             let json = seen.borrow_mut().take().unwrap();
-            // run_script's answer is the script's value as JSON: here a string of JSON.
             let said: String = serde_json::from_str(&json).unwrap();
             println!("{what}: {said}");
             serde_json::from_str::<serde_json::Value>(&said).unwrap()
@@ -1963,7 +1964,6 @@ mod tests {
         let show = |width: u32, height: u32| {
             youtube.command(&Command::Show { x: 0.0, y: 0.0, width, height, crop: false }).unwrap();
         };
-        // The full-screen player's: the page at the stage's size.
         show(1280, 720);
         youtube.command(&Command::Load { video: FIRST.into(), start: None }).unwrap();
         until(FIRST, 45);
@@ -1971,14 +1971,12 @@ mod tests {
         youtube.command(&Command::Load { video: NEXT.into(), start: None }).unwrap();
         until(NEXT, 45);
         let next = look("the next video");
-        // To the Dashboard's Now Playing (the page scaled into a small box) and back, then the next.
         show(400, 225);
         wait(2);
         show(1280, 720);
         youtube.command(&Command::Load { video: FIRST.into(), start: None }).unwrap();
         until(FIRST, 45);
         let back = look("after Now Playing, the next video");
-        // Skipped on before each starts, then one played.
         for video in ["kJQP7kiw5Fk", "9bZkp7q19f0"] {
             youtube.command(&Command::Load { video: video.into(), start: None }).unwrap();
             wait(1);
@@ -1986,17 +1984,15 @@ mod tests {
         youtube.command(&Command::Load { video: NEXT.into(), start: None }).unwrap();
         until(NEXT, 45);
         let skipped = look("skipped through, the next video");
-        // One played to its end, YouTube's own end screen and all, then the next.
         youtube.command(&Command::Seek { seconds: 10_000.0 }).unwrap();
         wait(6);
         look("at the end of a video");
         youtube.command(&Command::Load { video: FIRST.into(), start: None }).unwrap();
         until(FIRST, 45);
         let ended = look("after one ended, the next video");
-        // The picture made small in the top left as the players saw it: the page says so.
         let small = "document.head.appendChild(Object.assign(document.createElement('style'), { textContent: \
             '#movie_player video { width: 640px !important; height: 360px !important; }' })); true";
-        youtube.view.run_script(small, |_| {}).unwrap();
+        youtube.page_view.run_script(small, |_| {}).unwrap();
         let from = std::time::Instant::now();
         let said = loop {
             crate::pump_messages();
@@ -2022,4 +2018,20 @@ mod tests {
             assert!(fills(seen), "{what}: the video doesn't fill the page");
         }
     }
+
+    /// 補充邊界：權杖與圖片主機的形狀、矩形收進單像素畫面、速度上下限。
+    #[test]
+    fn extra_boundary_checks() {
+        assert!(is_token("") && is_token("EvgCEgtldHMy-_%3D") && !is_token("no spaces"));
+        assert!(!is_token(&"a".repeat(4097)) && is_token(&"a".repeat(4096)));
+        assert!(is_youtube_image("https://i9.ytimg.com/vi/x/hq.jpg"));
+        assert!(!is_youtube_image("http://i.ytimg.com/vi/x/hq.jpg"));
+        assert!(!is_youtube_image("https://i.ytimg.com.evil.example/x.jpg"));
+        assert_eq!(within((1, 1), 5.0, 5.0, 0, 0), (0.0, 0.0, 1, 1));
+        assert!(Command::Rate { rate: 0.25 }.acceptable() && Command::Rate { rate: 2.0 }.acceptable());
+        assert!(!Command::Rate { rate: f32::NAN }.acceptable());
+        assert!(!looks_like_playlist_id("P") && looks_like_playlist_id("WL"));
+        assert!(!looks_like_track_id("") && looks_like_track_id("a.en"));
+    }
 }
+
