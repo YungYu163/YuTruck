@@ -1,11 +1,10 @@
-//! What WestPlay takes from the player's game files, watched while it runs: from the newest save of the
-//! profile the game has selected (or the save it last wrote: `westplay_mapdata::save`), the garages they own; from that save's profile, the mods they play
-//! with (a map WestPlay doesn't allow) and its time zones option (the profile's `config.cfg`); from the
-//! game's config, its language. The game saves often (autosaves as the player drives), so a garage bought
-//! shows as theirs on the map soon after. Read off the host's own thread (decrypting and reading a save
-//! takes a moment), and only when a newer save appears or the profile's options are saved. For a truck whose
-//! speakers come with its parts, the speakers of the parts the save has on it (fitted.rs), found again when the
-//! truck or its parts change.
+//! 從玩家的遊戲檔案取資料，並在運行期間持續監察：由遊戲已選玩家檔案的
+//! 最新存檔（或遊戲最後寫入的存檔）取其擁有的車庫；由該存檔的玩家檔案取
+//! 所用模組（不允許的地圖）與時區選項（玩家檔案的 `config.cfg`）；
+//! 由遊戲設定取語言。遊戲經常存檔（行駛中自動存檔），新買的車庫很快便會
+//! 在地圖上顯示為已擁有。讀取在主機自己的執行緒以外進行（解密與讀存檔需時），
+//! 且只在有較新存檔或玩家檔案選項被儲存時才讀。喇叭隨部件而來的貨車，
+//! 其部件喇叭亦在此找，貨車或部件改變時重新找。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,27 +22,25 @@ use westplay_shared::{BridgeMapping, TruckInfo};
 use crate::fitted::{self, SavedTruck};
 use crate::speakers::{self, Speaker};
 
-/// How often to look for a newer save.
-const CHECK_EVERY: Duration = Duration::from_secs(10);
+/// 每隔多久查看有否較新的存檔。
+const POLL_INTERVAL: Duration = Duration::from_secs(10);
 
-/// What each newer save says.
 #[derive(Clone, Debug, Default, PartialEq)]
+/// 每個較新存檔所說的資料。
 pub struct Player {
     pub garages: Garages,
-    /// The player's profile plays on a map by HVT (Heavy Vehicles Turkey), which WestPlay doesn't allow.
+    /// 玩家檔案在玩 HVT（Heavy Vehicles Turkey）的地圖，本程式不允許。
     pub hvt_map: bool,
-    /// The game's language (`tr_tr`…), from its config.
+    /// 遊戲語言（`tr_tr` 等），來自遊戲設定。
     pub language: Option<String>,
-    /// The profile has the game's time zones on (Options › Gameplay › Time zones: "Only time" or "Full
-    /// info"): the game's clock shows the time of the country the truck is in.
+    /// 玩家檔案開啟了遊戲時區：遊戲時鐘顯示貨車所在國家的時間。
     pub time_zones: bool,
-    /// The profile's units (Options › Regional settings): miles and mph (`true`), or kilometres and km/h;
-    /// `None` when its options don't say.
+    /// 玩家檔案的單位：英里與 mph（`true`）或公里與 km/h；選項未寫明時為 `None`。
     pub mph: Option<bool>,
 }
 
-/// The speakers of the parts of the truck the SDK names (`None`: not found in the save, or no part with any).
 #[derive(Clone, Debug, PartialEq)]
+/// SDK 所指貨車的部件喇叭（`None`：存檔找不到，或沒有部件帶喇叭）。
 pub struct PartSpeakers {
     pub truck: TruckInfo,
     pub speakers: Option<Vec<Speaker>>,
@@ -56,26 +53,21 @@ pub struct PlayerWatch {
 }
 
 impl PlayerWatch {
-    /// The truck the player is in now (the SDK's), for its parts' speakers.
+    /// 玩家現在所駕貨車（SDK 的），供找其部件喇叭。
     pub fn truck(&self, truck: TruckInfo) {
         let _ = self.trucks.send(truck);
     }
 
-    /// Watches the files of the game the plugin says it's in (`bridge`); before any game runs, ETS2's, and after
-    /// one closes, the last one's.
+    /// 監察插件所指遊戲的檔案；未有遊戲運行前看 ETS2 的，遊戲關閉後看最後那款的。
     pub fn start(bridge: Arc<BridgeMapping>) -> Self {
         let (sender, updates) = mpsc::channel();
         let (speakers_sender, speakers) = mpsc::channel();
         let (trucks, truck_updates) = mpsc::channel::<TruckInfo>();
         let _ = std::thread::Builder::new().name("westplay-player".into()).spawn(move || {
-            // The game's Documents folder, and for the mods a profile plays its Workshop folder and version (if
-            // it's found): looked for again as the game played changes.
             let mut kind = Kind::Ets2;
             let mut documents = places::game_documents(kind);
             let mut game = game::find(kind).into_iter().next();
             let mut last: Option<(PathBuf, SystemTime, Option<SystemTime>)> = None;
-            // The truck the player is in, the save's trucks and the profile's mods' files (in load order), and
-            // what the parts' speakers were last found from.
             let mut truck: Option<TruckInfo> = None;
             let mut saved: Vec<SavedTruck> = Vec::new();
             let mut mod_files: Vec<PathBuf> = Vec::new();
@@ -87,12 +79,9 @@ impl PlayerWatch {
                     kind = played;
                     documents = places::game_documents(kind);
                     game = game::find(kind).into_iter().next();
-                    // Its saves, its trucks and its mods, from the start.
                     (last, saved, mod_files, found_from) = (None, Vec::new(), Vec::new(), None);
                     log!("player: {} ({:?})", kind.name(), documents.as_deref().map(Path::display));
                 }
-                // The newest save of the profile the game has selected (its log), else the newest of all: of the
-                // Documents folder's profiles and the Steam account's signed in now (its Steam Cloud's).
                 let userdata = places::steam_user();
                 let latest = documents.as_deref().and_then(|dir| {
                     let selected = profiles::selected(dir);
@@ -103,23 +92,21 @@ impl PlayerWatch {
                     });
                     of_selected.or_else(|| save::latest(dir, userdata.as_deref(), kind.steam_app()))
                 });
-                let stamped = latest.and_then(|path| Some((std::fs::metadata(&path).ok()?.modified().ok()?, path)));
-                // The profile's options (its time zones) are saved apart from its saves.
-                let options = stamped.as_ref().and_then(|(_, path)| profile_config(path));
-                let options_written = options.as_deref().and_then(|file| std::fs::metadata(file).ok()?.modified().ok());
+                let stamped = latest.and_then(|path| Some((modified_at(&path)?, path)));
+                let options = stamped.as_ref().and_then(|(_, path)| options_path_for(path));
+                let options_written = options.as_deref().and_then(modified_at);
                 if let Some((modified, path)) = stamped
                     && last.as_ref() != Some(&(path.clone(), modified, options_written))
                 {
-                    match read_units(&path) {
+                    match load_units(&path) {
                         Ok(units) => {
                             let mods = save::profile_of(&path)
-                                .and_then(|profile| read_units(&profile).ok())
+                                .and_then(|profile| load_units(&profile).ok())
                                 .map(|units| save::active_mods(&units))
                                 .unwrap_or_default();
                             let mod_dir = documents.as_deref().map(|dir| dir.join("mod")).unwrap_or_default();
                             let found: Vec<_> =
                                 mods.iter().map(|listed| find_mod(kind, listed, game.as_ref(), &mod_dir)).collect();
-                            // HVT's maps by their name, or (any name) by what's in them and who made them.
                             let hvt_map =
                                 mods.iter().zip(&found).any(|(listed, m)| is_hvt_map(listed) || m.is_hvt_map());
                             saved = fitted::saved_trucks(&units);
@@ -128,9 +115,9 @@ impl PlayerWatch {
                             let player = Player {
                                 garages: save::garages(&units),
                                 hvt_map,
-                                language: documents.as_deref().and_then(game_language),
-                                time_zones: config.as_deref().is_some_and(time_zones),
-                                mph: config.as_deref().and_then(mph),
+                                language: documents.as_deref().and_then(read_game_language),
+                                time_zones: config.as_deref().is_some_and(time_zones_enabled),
+                                mph: config.as_deref().and_then(uses_mph),
                             };
                             if sender.send(player).is_err() {
                                 return;
@@ -140,22 +127,20 @@ impl PlayerWatch {
                     }
                     last = Some((path, modified, options_written));
                 }
-                // The speakers of the truck's parts, found again when the truck, its parts or the mods change.
                 if let (Some(truck), Some(game)) = (truck, game.as_ref())
                     && speakers::by_parts(truck.id.as_str())
                 {
                     let saved_truck = fitted::find(&saved, &truck).cloned();
                     let from = (truck, saved_truck, mod_files.clone());
                     if found_from.as_ref() != Some(&from) {
-                        let speakers = part_speakers(&truck, from.1.as_ref(), &game.dir, &mod_files);
+                        let speakers = resolve_part_speakers(&truck, from.1.as_ref(), &game.dir, &mod_files);
                         found_from = Some(from);
                         if speakers_sender.send(PartSpeakers { truck, speakers }).is_err() {
                             return;
                         }
                     }
                 }
-                // Then the next truck, or a while.
-                match truck_updates.recv_timeout(CHECK_EVERY) {
+                match truck_updates.recv_timeout(POLL_INTERVAL) {
                     Ok(first) => truck = Some(truck_updates.try_iter().last().unwrap_or(first)),
                     Err(RecvTimeoutError::Timeout) => {}
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -166,9 +151,9 @@ impl PlayerWatch {
     }
 }
 
-/// The speakers of `truck`'s parts as `saved` (the save's of it) has them, read from the game in `game_dir` and the
-/// mods' `mod_files`; `None` (said in the log) if it isn't in the save or none of its parts has speakers.
-fn part_speakers(
+/// `truck` 的部件喇叭，按存檔中該車的部件，由遊戲與模組檔案讀取；
+/// 不在存檔或沒有部件帶喇叭時為 `None`（並寫入日誌）。
+fn resolve_part_speakers(
     truck: &TruckInfo,
     saved: Option<&SavedTruck>,
     game_dir: &Path,
@@ -203,41 +188,46 @@ fn part_speakers(
     }
 }
 
-fn read_units(path: &Path) -> Result<Vec<westplay_mapdata::sii::Unit>, String> {
+
+/// 檔案的最後修改時間；讀不到時為 `None`。
+fn modified_at(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).ok()?.modified().ok()
+}
+
+/// 讀取一個 SII 檔案的全部單位。
+fn load_units(path: &Path) -> Result<Vec<westplay_mapdata::sii::Unit>, String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     save::read(&data).map_err(|e| e.to_string())
 }
 
-/// The game's language, from its config (`uset g_lang_init "tr_tr"`).
-fn game_language(game_documents: &Path) -> Option<String> {
+/// 遊戲語言，來自其設定（`uset g_lang_init "tr_tr"`）。
+fn read_game_language(game_documents: &Path) -> Option<String> {
     locale::game_language(&std::fs::read_to_string(game_documents.join("config.cfg")).ok()?)
 }
 
-/// The options file of a save's profile (`profiles/<profile>/config.cfg`).
-fn profile_config(save: &Path) -> Option<PathBuf> {
+/// 一個存檔所屬玩家檔案的選項檔（`profiles/<profile>/config.cfg`）。
+fn options_path_for(save: &Path) -> Option<PathBuf> {
     Some(save::profile_of(save)?.parent()?.join("config.cfg"))
 }
 
-/// Whether a profile's options (its `config.cfg`) are in miles: `uset g_mph "1"` (the game's UK and USA regional
-/// profiles: def/regional_settings), `"0"` kilometres (Europe's); `None` when not written.
-fn mph(config: &str) -> Option<bool> {
-    config.lines().find_map(|line| {
+/// 玩家檔案選項是否使用英里：`uset g_mph "1"` 為英里與 mph，`"0"` 為公里；
+/// 未有寫明時為 `None`。
+fn uses_mph(config: &str) -> Option<bool> {
+    setting_values(config, "g_mph").next().map(|value| value.trim_matches('"') == "1")
+}
+
+/// 設定檔中 `uset <key> "<值>"` 各行的值，依出現次序；沒有值的行不算。
+fn setting_values<'a>(config: &'a str, key: &'a str) -> impl Iterator<Item = &'a str> {
+    config.lines().filter_map(move |line| {
         let mut words = line.split_whitespace();
-        (words.next() == Some("uset") && words.next() == Some("g_mph"))
-            .then(|| words.next().map(|value| value.trim_matches('"') == "1"))
-            .flatten()
+        (words.next() == Some("uset") && words.next() == Some(key)).then(|| words.next()).flatten()
     })
 }
 
-/// Whether a profile's options (its `config.cfg`) have the game's time zones on: `uset g_time_zones "1"`
-/// ("Only time") or `"2"` ("Full info"); `"0"`, or none written, is off.
-fn time_zones(config: &str) -> bool {
-    config.lines().any(|line| {
-        let mut words = line.split_whitespace();
-        words.next() == Some("uset")
-            && words.next() == Some("g_time_zones")
-            && words.next().is_some_and(|value| !matches!(value.trim_matches('"'), "" | "0"))
-    })
+/// 玩家檔案選項是否開啟遊戲時區：`uset g_time_zones "1"`（只顯示時間）
+/// 或 `"2"`（完整資訊）；`"0"` 或未寫明即關閉。
+fn time_zones_enabled(config: &str) -> bool {
+    setting_values(config, "g_time_zones").any(|value| !matches!(value.trim_matches('"'), "" | "0"))
 }
 
 #[cfg(test)]
@@ -246,29 +236,37 @@ mod tests {
 
     #[test]
     fn reads_whether_the_profile_is_in_miles() {
-        assert_eq!(super::mph("uset g_hud_speed_limit \"1\"
+        assert_eq!(super::uses_mph("uset g_hud_speed_limit \"1\"
 uset g_mph \"1\"
 "), Some(true));
-        assert_eq!(super::mph("uset g_mph \"0\"
+        assert_eq!(super::uses_mph("uset g_mph \"0\"
 "), Some(false));
-        assert_eq!(super::mph("uset g_mpg \"2\"
+        assert_eq!(super::uses_mph("uset g_mpg \"2\"
 uset g_lang_init \"tr_tr\"
 "), None);
     }
 
     #[test]
     fn reads_whether_the_profile_has_time_zones_on() {
-        assert!(!super::time_zones("uset g_hud_speed_limit \"1\"\nuset g_time_zones \"0\"\n"));
-        assert!(super::time_zones("uset g_time_zones \"1\"\r\n"));
-        assert!(super::time_zones("uset g_heavy_cargo_popup \"1\"\nuset g_time_zones \"2\"\n"));
-        assert!(!super::time_zones("uset g_lang_init \"tr_tr\"\n"));
+        assert!(!super::time_zones_enabled("uset g_hud_speed_limit \"1\"\nuset g_time_zones \"0\"\n"));
+        assert!(super::time_zones_enabled("uset g_time_zones \"1\"\r\n"));
+        assert!(super::time_zones_enabled("uset g_heavy_cargo_popup \"1\"\nuset g_time_zones \"2\"\n"));
+        assert!(!super::time_zones_enabled("uset g_lang_init \"tr_tr\"\n"));
     }
 
     #[test]
     fn finds_the_options_of_a_saves_profile() {
         assert_eq!(
-            super::profile_config(Path::new("profiles/57/save/autosave/game.sii")),
+            super::options_path_for(Path::new("profiles/57/save/autosave/game.sii")),
             Some(PathBuf::from("profiles/57/config.cfg"))
         );
     }
+
+    #[test]
+    fn setting_values_skip_lines_without_a_value() {
+        assert_eq!(super::uses_mph("uset g_mph\nuset g_mph \"1\"\n"), Some(true));
+        assert!(!super::time_zones_enabled("uset g_time_zones \"\"\n"));
+        assert!(super::time_zones_enabled("uset g_time_zones \"0\"\nuset g_time_zones \"2\"\n"));
+    }
+
 }

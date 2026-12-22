@@ -1,19 +1,14 @@
-//! The player's own wallpapers and icon sets (the companion's Customize), kept in WestPlay's `customize`
-//! folder beside its maps:
+//! 玩家自訂桌布與圖示集：存於資料夾內的 `customize` 目錄。
 //!
-//! - `wallpapers/`: any image, a wallpaper of its own for both Light and Dark mode, or with its dark look beside
-//!   it (`silk.jpg` and `silk.dark.jpg`, as icons have theirs) one that changes with them.
-//!   Picking either file brings both; a folder brings all of its wallpapers.
-//! - `icons/<set>/`: an icon set: a file for each app, named by its role (`maps.png`, `youtube-music.webp`,
-//!   [`ICON_ROLES`]), or two that follow Light and Dark (`maps.light.png`, `maps.dark.png`). A role it leaves out
-//!   keeps WestPlay's own icon.
+//! - `wallpapers/`：任意圖片；同主名的 `.dark`／`.light` 檔案組成深淺一對，
+//!   挑選其中一個會連同另一邊一起帶入，挑選資料夾則帶入其中全部桌布。
+//! - `icons/<set>/`：以角色命名的圖示（見 [`ICON_ROLES`]），可再分深淺兩邊；
+//!   未提供的角色保留程式內建圖示。
 //!
-//! Served to the cabin page at `https://westplay.customize/` (the host) and to the companion at
-//! `westplay-customize://` (the app). What's added is checked first: images only (each one decoded, an SVG
-//! looked at), each within a size, icons only by their exact names. Nothing is guessed: what's left out is
-//! reported, by name, with why. A file is read only once its name, type and place in the set are known to be wanted,
-//! and never past its size limit: a pack or folder with other big files in it (a video, a zip that unpacks huge)
-//! can't make WestPlay hold them all in memory (reported by kocaemre on GitHub, 2026-11-04).
+//! 加入前逐檔檢查：只收圖片（實際解碼，SVG 檢查標記）、大小有上限、
+//! 圖示名稱必須完全符合角色。未加入者逐一回報檔名與原因；檔案只在確認
+//! 名稱、類型與位置都合用後才讀取，且永遠不讀超過上限，避免封包內其他
+//! 大檔案佔滿記憶體。
 
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -21,12 +16,12 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-/// The folder's name, in WestPlay's data folder.
+/// 自訂內容在資料夾內的目錄名。
 pub const FOLDER: &str = "customize";
-const WALLPAPERS: &str = "wallpapers";
-const ICONS: &str = "icons";
+const WALLPAPER_DIR: &str = "wallpapers";
+const ICON_DIR: &str = "icons";
 
-/// An icon's file name (without its extension), and the role the cabin page knows it by.
+/// 圖示檔名主名與駕駛室頁面所用角色的對照。
 pub const ICON_ROLES: [(&str, &str); 8] = [
     ("maps", "maps"),
     ("music", "music"),
@@ -38,21 +33,15 @@ pub const ICON_ROLES: [(&str, &str); 8] = [
     ("youtube-music", "youtubeMusic"),
 ];
 
-/// The kinds of image a wallpaper can be.
-const WALLPAPER_TYPES: [&str; 7] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "svg"];
-/// The kinds of image an icon can be.
-const ICON_TYPES: [&str; 5] = ["png", "webp", "jpg", "jpeg", "svg"];
-/// The largest wallpaper taken: a photo straight from a camera fits.
-const WALLPAPER_MAX: u64 = 50 * 1024 * 1024;
-/// The largest icon taken.
-const ICON_MAX: u64 = 5 * 1024 * 1024;
-/// The most files a .zip is looked through for an icon set.
-const ZIP_ENTRIES_MAX: usize = 500;
+const WALLPAPER_EXTS: [&str; 7] = ["jpg", "jpeg", "png", "webp", "gif", "bmp", "svg"];
+const ICON_EXTS: [&str; 5] = ["png", "webp", "jpg", "jpeg", "svg"];
+const WALLPAPER_LIMIT: u64 = 50 * 1024 * 1024;
+const ICON_LIMIT: u64 = 5 * 1024 * 1024;
+const ZIP_SCAN_LIMIT: usize = 500;
 
-/// Everything the player added, as the companion and the cabin page show it. Paths are relative to the
-/// `customize` folder, with `/`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+/// 玩家加入的全部自訂內容；路徑相對 `customize` 目錄，以 `/` 分隔。
 pub struct Customizations {
     pub wallpapers: Vec<Wallpaper>,
     pub icon_sets: Vec<IconSet>,
@@ -60,8 +49,8 @@ pub struct Customizations {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+/// 一張桌布：識別碼、顯示名與深淺兩邊的相對路徑。
 pub struct Wallpaper {
-    /// `custom:` and its file's name (a pair's: the name before `.dark`/`.light`).
     pub id: String,
     pub name: String,
     pub dark: Option<String>,
@@ -70,138 +59,154 @@ pub struct Wallpaper {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+/// 一組圖示：名稱與各角色的圖示。
 pub struct IconSet {
     pub name: String,
-    /// Each icon it has, by the cabin page's role.
     pub icons: BTreeMap<&'static str, Icon>,
 }
 
-/// An icon, for a light screen and a dark one (the same file for both when it's one icon).
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
+/// 單一角色的圖示，深淺兩邊可為同一檔。
 pub struct Icon {
     pub light: Option<String>,
     pub dark: Option<String>,
 }
 
-/// Which look an icon's file is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Look {
-    Both,
-    Light,
-    Dark,
+/// 檔案對應的明暗邊：共用、淺色或深色。
+enum Appearance {
+    Shared,
+    LightSide,
+    DarkSide,
 }
 
-/// A file that wasn't added, and why: `notAnImage`, `tooLarge`, `unknownName` (an icon not named by a role),
-/// `twice` (a second icon for the same role), `unreadable`.
+impl Appearance {
+    /// 在三格檔案陣列中的位置：共用、淺色、深色。
+    fn slot(self) -> usize {
+        match self {
+            Self::Shared => 0,
+            Self::LightSide => 1,
+            Self::DarkSide => 2,
+        }
+    }
+
+    /// 落盤檔名在副檔名前的後綴。
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Shared => "",
+            Self::LightSide => ".light",
+            Self::DarkSide => ".dark",
+        }
+    }
+
+    fn covers_light(self) -> bool {
+        self != Self::DarkSide
+    }
+
+    fn covers_dark(self) -> bool {
+        self != Self::LightSide
+    }
+}
+
+/// 未能加入的檔案回報。
+fn rejected(file: String, reason: &'static str) -> Problem {
+    Problem { file, reason }
+}
+
+/// 副檔名是否在允許清單內（副檔名已轉小寫）。
+fn extension_allowed(allowed: &[&str], extension: &str) -> bool {
+    allowed.contains(&extension)
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
+/// 未能加入的檔案與原因代碼（`notAnImage`、`tooLarge`、`unknownName`、`twice`、`unreadable`）。
 pub struct Problem {
     pub file: String,
     pub reason: &'static str,
 }
 
-/// What adding did.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+/// 加入操作的結果：成功名稱與逐檔問題清單。
 pub struct Added {
-    /// The wallpapers' or icon set's names, as they were kept.
     pub added: Vec<String>,
     pub problems: Vec<Problem>,
 }
 
-/// Lists what's in the `customize` folder `dir` (none of it if it isn't there).
+/// 列出目錄內的桌布與圖示集；目錄不存在時回傳空清單。
 pub fn list(dir: &Path) -> Customizations {
-    Customizations { wallpapers: wallpapers(&dir.join(WALLPAPERS)), icon_sets: icon_sets(&dir.join(ICONS)) }
+    Customizations { wallpapers: scan_wallpapers(&dir.join(WALLPAPER_DIR)), icon_sets: scan_icon_sets(&dir.join(ICON_DIR)) }
 }
 
-/// A wallpaper file's name: its wallpaper's name (`silk` of `silk.dark.jpg`) and which look the file is for:
-/// `silk.jpg` both (or, beside a dark one, the light one), `silk.dark.jpg` the dark one (`silk.light.jpg` the
-/// light one, as icons take it too).
-fn wallpaper_of(stem: &str) -> (&str, Look) {
-    match variant(stem) {
-        Some((base, true)) => (base, Look::Dark),
-        Some((base, false)) => (base, Look::Light),
-        None => (stem, Look::Both),
+/// 由桌布主名判斷其名稱與明暗邊。
+fn classify_wallpaper_stem(stem: &str) -> (&str, Appearance) {
+    match appearance_suffix(stem) {
+        Some((base, true)) => (base, Appearance::DarkSide),
+        Some((base, false)) => (base, Appearance::LightSide),
+        None => (stem, Appearance::Shared),
     }
 }
 
-/// A wallpaper's files, each look's (both, light, dark), as (file, its name).
-type Looks = [Option<(PathBuf, String)>; 3];
+/// 同一桌布的三格檔案：共用、淺色、深色。
+type AppearanceFiles = [Option<(PathBuf, String)>; 3];
 
-fn wallpapers(dir: &Path) -> Vec<Wallpaper> {
-    let mut found: BTreeMap<String, (String, Looks)> = BTreeMap::new();
-    for (file, name) in files(dir) {
-        let Some((stem, extension)) = split_name(&name) else { continue };
-        if !WALLPAPER_TYPES.contains(&extension.as_str()) {
+/// 掃描桌布目錄並配對深淺版本。
+fn scan_wallpapers(dir: &Path) -> Vec<Wallpaper> {
+    let mut found: BTreeMap<String, (String, AppearanceFiles)> = BTreeMap::new();
+    for (file, name) in direct_files(dir) {
+        let Some((stem, extension)) = split_extension(&name) else { continue };
+        if !extension_allowed(&WALLPAPER_EXTS, &extension) {
             continue;
         }
-        let (base, look) = wallpaper_of(stem);
-        let slot = match look {
-            Look::Both => 0,
-            Look::Light => 1,
-            Look::Dark => 2,
-        };
-        // Two pictures of one name for the same look (`silk.jpg`, `silk.png`): the second its own wallpaper.
+        let (base, appearance) = classify_wallpaper_stem(stem);
+        let slot = appearance.slot();
         let mut key = base.to_lowercase();
-        if found.get(&key).is_some_and(|(_, looks)| looks[slot].is_some()) {
+        if found.get(&key).is_some_and(|(_, appearance_files)| appearance_files[slot].is_some()) {
             key = name.to_lowercase();
         }
         let entry = found.entry(key).or_insert_with(|| (base.to_owned(), Default::default()));
         entry.1[slot] = Some((file, name));
     }
-    let mut all: Vec<Wallpaper> = found
-        .into_values()
-        .filter_map(|(base, [both, light, dark])| {
-            let path = |file: &(PathBuf, String)| format!("{WALLPAPERS}/{}", file.1);
-            if light.is_none() && dark.is_none() {
-                // One picture: the same in Light and Dark mode (the screen's look follows the player's choice).
-                let (_, name) = both?;
-                let path = format!("{WALLPAPERS}/{name}");
-                return Some(Wallpaper {
-                    id: format!("custom:{name}"),
-                    name: base,
-                    dark: Some(path.clone()),
-                    light: Some(path),
-                });
-            }
-            Some(Wallpaper {
-                id: format!("custom:{base}"),
-                light: light.as_ref().or(both.as_ref()).map(path),
-                dark: dark.as_ref().or(both.as_ref()).map(path),
-                name: base,
-            })
-        })
-        .collect();
+    let mut all: Vec<Wallpaper> =
+        found.into_values().filter_map(|(base, files)| build_wallpaper(base, files)).collect();
     all.sort_by_key(|wallpaper| wallpaper.name.to_lowercase());
     all
 }
 
-fn icon_sets(dir: &Path) -> Vec<IconSet> {
+/// 把同一桌布的三格檔案組成對外形狀；只有共用圖時深淺兩邊用同一檔。
+fn build_wallpaper(base: String, files: AppearanceFiles) -> Option<Wallpaper> {
+    let [both, light, dark] = files;
+    let relative = |file: &(PathBuf, String)| format!("{WALLPAPER_DIR}/{}", file.1);
+    if light.is_none() && dark.is_none() {
+        let (_, name) = both?;
+        let path = format!("{WALLPAPER_DIR}/{name}");
+        return Some(Wallpaper { id: format!("custom:{name}"), name: base, dark: Some(path.clone()), light: Some(path) });
+    }
+    Some(Wallpaper {
+        id: format!("custom:{base}"),
+        light: light.as_ref().or(both.as_ref()).map(relative),
+        dark: dark.as_ref().or(both.as_ref()).map(relative),
+        name: base,
+    })
+}
+
+/// 掃描圖示集目錄，只收以角色命名的圖示。
+fn scan_icon_sets(dir: &Path) -> Vec<IconSet> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut sets: Vec<IconSet> = entries
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .filter_map(|entry| {
             let name = entry.file_name().to_str()?.to_owned();
-            let mut found: Vec<(&'static str, Look, String)> = files(&entry.path())
+            let found: Vec<(&'static str, Appearance, String)> = direct_files(&entry.path())
                 .into_iter()
                 .filter_map(|(_, file)| {
-                    let (stem, extension) = split_name(&file)?;
-                    let (role, look) = icon_of(stem)?;
-                    ICON_TYPES.contains(&extension.as_str()).then(|| (role, look, format!("{ICONS}/{name}/{file}")))
+                    let (stem, extension) = split_extension(&file)?;
+                    let (role, appearance) = classify_icon_stem(stem)?;
+                    extension_allowed(&ICON_EXTS, &extension).then(|| (role, appearance, format!("{ICON_DIR}/{name}/{file}")))
                 })
                 .collect();
-            // One icon for both first, so a light or dark one of the same app takes its side over it.
-            found.sort_by_key(|(_, look, path)| (*look != Look::Both, path.to_lowercase()));
-            let mut icons: BTreeMap<&'static str, Icon> = BTreeMap::new();
-            for (role, look, path) in found {
-                let icon = icons.entry(role).or_default();
-                if look != Look::Dark {
-                    icon.light = Some(path.clone());
-                }
-                if look != Look::Light {
-                    icon.dark = Some(path);
-                }
-            }
+            let icons = merge_icon_files(found);
             (!icons.is_empty()).then_some(IconSet { name, icons })
         })
         .collect();
@@ -209,102 +214,131 @@ fn icon_sets(dir: &Path) -> Vec<IconSet> {
     sets
 }
 
-/// Adds wallpapers: each image picked, with its other look beside it (`silk.jpg` and `silk.dark.jpg`: picking
-/// either brings both), copied into the folder under its own name (a number added if it's taken).
+/// 合併同一圖示集的檔案：共用圖先放，明／暗專用圖再覆蓋自己那一邊；
+/// 同邊多檔時以路徑小寫排序後的後者為準（與原排序一致）。
+fn merge_icon_files(mut found: Vec<(&'static str, Appearance, String)>) -> BTreeMap<&'static str, Icon> {
+    found.sort_by_key(|(_, appearance, path)| (*appearance != Appearance::Shared, path.to_lowercase()));
+    let mut icons: BTreeMap<&'static str, Icon> = BTreeMap::new();
+    for (role, appearance, path) in found {
+        let icon = icons.entry(role).or_default();
+        if appearance.covers_light() {
+            icon.light = Some(path.clone());
+        }
+        if appearance.covers_dark() {
+            icon.dark = Some(path);
+        }
+    }
+    icons
+}
+
+/// 加入挑選的桌布圖片，連同同組的另一明暗版本一起複製進來。
 pub fn add_wallpapers(dir: &Path, picked: &[PathBuf]) -> std::io::Result<Added> {
-    let folder = dir.join(WALLPAPERS);
+    let folder = dir.join(WALLPAPER_DIR);
     std::fs::create_dir_all(&folder)?;
     let mut report = Added::default();
-    // Each wallpaper once, by its source folder and name, with all its files.
-    let mut wallpapers: BTreeMap<(PathBuf, String), Vec<PathBuf>> = BTreeMap::new();
-    for file in picked {
-        let name = shown_name(file);
-        let Some((stem, extension)) = split_name(&name) else {
-            report.problems.push(Problem { file: name, reason: "notAnImage" });
-            continue;
-        };
-        if !WALLPAPER_TYPES.contains(&extension.as_str()) {
-            report.problems.push(Problem { file: name, reason: "notAnImage" });
-            continue;
-        }
-        let base = wallpaper_of(stem).0.to_lowercase();
-        let source = file.parent().map(Path::to_path_buf).unwrap_or_default();
-        if wallpapers.contains_key(&(source.clone(), base.clone())) {
-            continue;
-        }
-        let mut members = vec![file.clone()];
-        for (sibling, sibling_name) in files(&source) {
-            let Some((sibling_stem, sibling_extension)) = split_name(&sibling_name) else { continue };
-            let same = sibling != *file && wallpaper_of(sibling_stem).0.eq_ignore_ascii_case(&base);
-            if same && WALLPAPER_TYPES.contains(&sibling_extension.as_str()) {
-                members.push(sibling);
-            }
-        }
-        wallpapers.insert((source, base), members);
-    }
-    for members in wallpapers.into_values() {
-        // Its name as the player wrote it (the first file's).
-        let first = members.first().map(|file| shown_name(file)).unwrap_or_default();
-        let base = split_name(&first).map(|(stem, _)| wallpaper_of(stem).0.to_owned()).unwrap_or_default();
-        let mut checked: Vec<(Look, String, Vec<u8>)> = Vec::new();
-        for member in members {
-            let name = shown_name(&member);
-            let Some((stem, extension)) = split_name(&name) else { continue };
-            let look = wallpaper_of(stem).1;
-            if checked.iter().any(|(taken, ..)| *taken == look) {
-                report.problems.push(Problem { file: name, reason: "twice" });
-                continue;
-            }
-            let read = read_limited(&member, WALLPAPER_MAX);
-            match read.and_then(|bytes| check_image(&name, bytes, &WALLPAPER_TYPES, WALLPAPER_MAX)) {
-                Ok(bytes) => checked.push((look, extension, bytes)),
-                Err(reason) => report.problems.push(Problem { file: name, reason }),
-            }
-        }
+    let groups = group_picked_wallpapers(picked, &mut report);
+    for members in groups.into_values() {
+        // 名稱以玩家寫法為準，取第一個檔案的主名。
+        let first = members.first().map(|file| display_name(file)).unwrap_or_default();
+        let base = split_extension(&first).map(|(stem, _)| classify_wallpaper_stem(stem).0.to_owned()).unwrap_or_default();
+        let checked = validate_wallpaper_members(members, &mut report);
         if checked.is_empty() {
             continue;
         }
-        // One name for the whole wallpaper, so its looks stay together.
-        let name = free_wallpaper_name(&folder, &plain_name(&base));
-        for (look, extension, bytes) in &checked {
-            let suffix = match look {
-                Look::Both => "",
-                Look::Light => ".light",
-                Look::Dark => ".dark",
-            };
-            write_new(&folder.join(format!("{name}{suffix}.{extension}")), bytes)?;
+        // 整組共用一個名稱，深淺兩邊才不會散開。
+        let name = available_wallpaper_name(&folder, &sanitize_name(&base));
+        for (appearance, extension, bytes) in &checked {
+            let suffix = appearance.suffix();
+            write_via_partial(&folder.join(format!("{name}{suffix}.{extension}")), bytes)?;
         }
         report.added.push(name);
     }
     Ok(report)
 }
 
-/// Adds every wallpaper in a folder (its pictures, each with its other look).
+/// 把挑選的檔案按來源資料夾與桌布主名分組，並帶入同組的另一明暗版本；
+/// 非桌布圖片在此即回報，不進入分組。
+fn group_picked_wallpapers(
+    picked: &[PathBuf],
+    report: &mut Added,
+) -> BTreeMap<(PathBuf, String), Vec<PathBuf>> {
+    let mut groups: BTreeMap<(PathBuf, String), Vec<PathBuf>> = BTreeMap::new();
+    for file in picked {
+        let name = display_name(file);
+        let Some((stem, extension)) = split_extension(&name) else {
+            report.problems.push(rejected(name, "notAnImage"));
+            continue;
+        };
+        if !extension_allowed(&WALLPAPER_EXTS, &extension) {
+            report.problems.push(rejected(name, "notAnImage"));
+            continue;
+        }
+        let base = classify_wallpaper_stem(stem).0.to_lowercase();
+        let source = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        if groups.contains_key(&(source.clone(), base.clone())) {
+            continue;
+        }
+        let mut members = vec![file.clone()];
+        for (sibling, sibling_name) in direct_files(&source) {
+            let Some((sibling_stem, sibling_extension)) = split_extension(&sibling_name) else { continue };
+            let same = sibling != *file && classify_wallpaper_stem(sibling_stem).0.eq_ignore_ascii_case(&base);
+            if same && extension_allowed(&WALLPAPER_EXTS, &sibling_extension) {
+                members.push(sibling);
+            }
+        }
+        groups.insert((source, base), members);
+    }
+    groups
+}
+
+/// 逐一驗證一組桌布檔案：同一明暗邊只收第一個，其餘回報重複；
+/// 通過者回傳其明暗邊、副檔名與內容。
+fn validate_wallpaper_members(
+    members: Vec<PathBuf>,
+    report: &mut Added,
+) -> Vec<(Appearance, String, Vec<u8>)> {
+    let mut checked: Vec<(Appearance, String, Vec<u8>)> = Vec::new();
+    for member in members {
+        let name = display_name(&member);
+        let Some((stem, extension)) = split_extension(&name) else { continue };
+        let appearance = classify_wallpaper_stem(stem).1;
+        if checked.iter().any(|(taken, ..)| *taken == appearance) {
+            report.problems.push(rejected(name, "twice"));
+            continue;
+        }
+        let read = read_capped(&member, WALLPAPER_LIMIT);
+        match read.and_then(|bytes| validate_image_bytes(&name, bytes, &WALLPAPER_EXTS, WALLPAPER_LIMIT)) {
+            Ok(bytes) => checked.push((appearance, extension, bytes)),
+            Err(reason) => report.problems.push(rejected(name, reason)),
+        }
+    }
+    checked
+}
+
+/// 加入資料夾內的全部桌布。
 pub fn add_wallpapers_from_folder(dir: &Path, source: &Path) -> std::io::Result<Added> {
-    let pictures: Vec<PathBuf> = files(source)
+    let pictures: Vec<PathBuf> = direct_files(source)
         .into_iter()
         .filter(|(_, name)| {
-            split_name(name).is_some_and(|(_, extension)| WALLPAPER_TYPES.contains(&extension.as_str()))
+            split_extension(name).is_some_and(|(_, extension)| extension_allowed(&WALLPAPER_EXTS, &extension))
         })
         .map(|(path, _)| path)
         .collect();
     add_wallpapers(dir, &pictures)
 }
 
-/// Adds an icon set from a folder of icons named by role, called by the folder's name.
+/// 由資料夾加入圖示集，以資料夾名命名。
 pub fn add_icon_set_from_folder(dir: &Path, source: &Path) -> std::io::Result<Added> {
-    let files = files(source);
+    let files = direct_files(source);
     let names = files.iter().enumerate().map(|(at, (_, name))| (name.clone(), at)).collect();
-    add_icon_set(dir, &shown_name(source), names, &mut |at| read_limited(&files[at].0, ICON_MAX))
+    import_icon_set(dir, &display_name(source), names, &mut |at| read_capped(&files[at].0, ICON_LIMIT))
 }
 
-/// Adds an icon set from a .zip of icons named by role (at its top, or in a folder in it), called by the
-/// zip's name. Only the files' own names count: where they sit in the zip never decides where they go.
+/// 由 zip 加入圖示集，以壓縮檔主名命名；只看檔名，不看其在包內的位置。
 pub fn add_icon_set_from_zip(dir: &Path, source: &Path) -> std::io::Result<Added> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(source)?).map_err(std::io::Error::other)?;
     let mut candidates = Vec::new();
-    for index in 0..zip.len().min(ZIP_ENTRIES_MAX) {
-        // Its name only: what's in it is read once it's wanted.
+    for index in 0..zip.len().min(ZIP_SCAN_LIMIT) {
         let Ok(entry) = zip.by_index_raw(index) else { continue };
         let path = entry.name().replace('\\', "/");
         let name = path.rsplit('/').next().unwrap_or_default().to_owned();
@@ -314,74 +348,69 @@ pub fn add_icon_set_from_zip(dir: &Path, source: &Path) -> std::io::Result<Added
         candidates.push((name, index));
     }
     let stem = source.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Icons").to_owned();
-    add_icon_set(dir, &stem, candidates, &mut |index| {
+    import_icon_set(dir, &stem, candidates, &mut |index| {
         let mut entry = zip.by_index(index).map_err(|_| "unreadable")?;
-        // Read up to just past the limit: a file claiming to be small but unpacking larger is still caught.
-        let mut bytes = Vec::new();
-        (&mut entry).take(ICON_MAX + 1).read_to_end(&mut bytes).map_err(|_| "unreadable")?;
-        if bytes.len() as u64 > ICON_MAX { Err("tooLarge") } else { Ok(bytes) }
+        read_at_most(&mut entry, ICON_LIMIT)
     })
 }
 
-/// Adds the icon set `name` of `candidates` (each file's name, and what `read` reads it by): each read only once it's
-/// known to be wanted, an icon by its name, of an image type, not one the set has already.
-fn add_icon_set(
+/// 匯入圖示集核心：候選檔案只在確認合用後才透過 `read` 讀取。
+fn import_icon_set(
     dir: &Path,
     name: &str,
     mut candidates: Vec<(String, usize)>,
     read: &mut dyn FnMut(usize) -> Result<Vec<u8>, &'static str>,
 ) -> std::io::Result<Added> {
     let mut report = Added::default();
-    let mut icons: Vec<(&str, Look, String, Vec<u8>)> = Vec::new();
+    let mut icons: Vec<(&str, Appearance, String, Vec<u8>)> = Vec::new();
     candidates.sort_by_key(|candidate| candidate.0.to_lowercase());
     for (file, at) in candidates {
-        let Some((role, look)) = split_name(&file).and_then(|(stem, _)| icon_of(stem)) else {
-            report.problems.push(Problem { file, reason: "unknownName" });
+        let Some((role, appearance)) = split_extension(&file).and_then(|(stem, _)| classify_icon_stem(stem)) else {
+            report.problems.push(rejected(file, "unknownName"));
             continue;
         };
-        if icons.iter().any(|(taken, taken_look, ..)| *taken == role && *taken_look == look) {
-            report.problems.push(Problem { file, reason: "twice" });
+        if icons.iter().any(|(taken, taken_look, ..)| *taken == role && *taken_look == appearance) {
+            report.problems.push(rejected(file, "twice"));
             continue;
         }
-        if !split_name(&file).is_some_and(|(_, extension)| ICON_TYPES.contains(&extension.as_str())) {
-            report.problems.push(Problem { file, reason: "notAnImage" });
+        if !split_extension(&file).is_some_and(|(_, extension)| extension_allowed(&ICON_EXTS, &extension)) {
+            report.problems.push(rejected(file, "notAnImage"));
             continue;
         }
-        match read(at).and_then(|bytes| check_image(&file, bytes, &ICON_TYPES, ICON_MAX)) {
+        match read(at).and_then(|bytes| validate_image_bytes(&file, bytes, &ICON_EXTS, ICON_LIMIT)) {
             Ok(bytes) => {
-                let extension = split_name(&file).map(|(_, extension)| extension).unwrap_or_default();
-                let suffix = match look {
-                    Look::Both => "",
-                    Look::Light => ".light",
-                    Look::Dark => ".dark",
-                };
-                icons.push((role, look, format!("{}{suffix}.{extension}", file_stem_of(role)), bytes));
+                let extension = split_extension(&file).map(|(_, extension)| extension).unwrap_or_default();
+                icons.push((role, appearance, stored_icon_name(role, appearance, &extension), bytes));
             }
-            Err(reason) => report.problems.push(Problem { file, reason }),
+            Err(reason) => report.problems.push(rejected(file, reason)),
         }
     }
     if icons.is_empty() {
         return Ok(report);
     }
-    let sets = dir.join(ICONS);
+    let sets = dir.join(ICON_DIR);
     std::fs::create_dir_all(&sets)?;
-    let kept = free_name(&sets, &plain_name(name));
+    let kept = available_name(&sets, &sanitize_name(name));
     let folder = sets.join(&kept);
     std::fs::create_dir(&folder)?;
     for (_, _, file, bytes) in icons {
-        write_new(&folder.join(file), &bytes)?;
+        write_via_partial(&folder.join(file), &bytes)?;
     }
     report.added.push(kept);
     Ok(report)
 }
 
-/// Removes a wallpaper (both of a pair's images). `false`: there's no such wallpaper.
+/// 圖示落盤檔名：角色對應的主名、明暗後綴與副檔名。
+fn stored_icon_name(role: &str, appearance: Appearance, extension: &str) -> String {
+    format!("{}{}.{extension}", stem_for_role(role), appearance.suffix())
+}
+
+/// 移除桌布（深淺兩檔一併）；不存在時回傳 `false`。
 pub fn remove_wallpaper(dir: &Path, id: &str) -> std::io::Result<bool> {
-    let Some(wallpaper) = wallpapers(&dir.join(WALLPAPERS)).into_iter().find(|wallpaper| wallpaper.id == id) else {
+    let Some(wallpaper) = scan_wallpapers(&dir.join(WALLPAPER_DIR)).into_iter().find(|wallpaper| wallpaper.id == id) else {
         return Ok(false);
     };
     let mut paths: Vec<String> = [wallpaper.dark, wallpaper.light].into_iter().flatten().collect();
-    // One picture for both looks: one file.
     paths.dedup();
     for path in paths {
         std::fs::remove_file(dir.join(path))?;
@@ -389,17 +418,17 @@ pub fn remove_wallpaper(dir: &Path, id: &str) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// Removes an icon set. `false`: there's no such set.
+/// 移除圖示集；不存在時回傳 `false`。
 pub fn remove_icon_set(dir: &Path, name: &str) -> std::io::Result<bool> {
-    if !icon_sets(&dir.join(ICONS)).iter().any(|set| set.name == name) {
+    if !scan_icon_sets(&dir.join(ICON_DIR)).iter().any(|set| set.name == name) {
         return Ok(false);
     }
-    std::fs::remove_dir_all(dir.join(ICONS).join(name))?;
+    std::fs::remove_dir_all(dir.join(ICON_DIR).join(name))?;
     Ok(true)
 }
 
-/// The files directly in `dir` (not its folders), with their names.
-fn files(dir: &Path) -> Vec<(PathBuf, String)> {
+/// 目錄第一層的檔案與其檔名，不深入子資料夾。
+fn direct_files(dir: &Path) -> Vec<(PathBuf, String)> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     entries
         .flatten()
@@ -408,26 +437,31 @@ fn files(dir: &Path) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// The file at `path`, if it's no bigger than `max`: never read past it (`tooLarge`, its size as the file says it
-/// and as it's read).
-fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, &'static str> {
+/// 讀取檔案且不超過上限；超限回報 `tooLarge`，讀不到回報 `unreadable`。
+fn read_capped(path: &Path, max: u64) -> Result<Vec<u8>, &'static str> {
     let file = std::fs::File::open(path).map_err(|_| "unreadable")?;
     if file.metadata().map_err(|_| "unreadable")?.len() > max {
         return Err("tooLarge");
     }
+    read_at_most(file, max)
+}
+
+/// 最多讀到上限後一位元組：宣稱很小但實際解壓更大的內容也會被抓到，
+/// 且永遠不會把超限內容整份讀進記憶體。
+fn read_at_most<R: Read>(reader: R, max: u64) -> Result<Vec<u8>, &'static str> {
     let mut bytes = Vec::new();
-    file.take(max + 1).read_to_end(&mut bytes).map_err(|_| "unreadable")?;
+    reader.take(max + 1).read_to_end(&mut bytes).map_err(|_| "unreadable")?;
     if bytes.len() as u64 > max { Err("tooLarge") } else { Ok(bytes) }
 }
 
-/// A file's name before its last dot, and its extension in lower case.
-fn split_name(name: &str) -> Option<(&str, String)> {
+/// 拆出主名與小寫副檔名；主名為空時不成立。
+fn split_extension(name: &str) -> Option<(&str, String)> {
     let (stem, extension) = name.rsplit_once('.')?;
     (!stem.is_empty()).then(|| (stem, extension.to_lowercase()))
 }
 
-/// `name.dark` or `name.light`: the pair's name, and whether it's the dark one.
-fn variant(stem: &str) -> Option<(&str, bool)> {
+/// 辨識 `.dark`／`.light` 後綴，回傳主名與是否為深色邊。
+fn appearance_suffix(stem: &str) -> Option<(&str, bool)> {
     let (base, which) = stem.rsplit_once('.')?;
     if base.is_empty() {
         return None;
@@ -439,58 +473,61 @@ fn variant(stem: &str) -> Option<(&str, bool)> {
     }
 }
 
-/// The role and look of an icon file named `stem`: `maps` (both looks), `maps.light`, `maps.dark` (any case).
-fn icon_of(stem: &str) -> Option<(&'static str, Look)> {
-    if let Some(role) = icon_role(stem) {
-        return Some((role, Look::Both));
+/// 由圖示主名判斷角色與明暗邊。
+fn classify_icon_stem(stem: &str) -> Option<(&'static str, Appearance)> {
+    if let Some(role) = role_for_stem(stem) {
+        return Some((role, Appearance::Shared));
     }
-    let (base, dark) = variant(stem)?;
-    Some((icon_role(base)?, if dark { Look::Dark } else { Look::Light }))
+    let (base, dark) = appearance_suffix(stem)?;
+    let appearance = if dark { Appearance::DarkSide } else { Appearance::LightSide };
+    role_for_stem(base).map(|role| (role, appearance))
 }
 
-/// The cabin page's role for an icon named `stem`, exactly (any case).
-fn icon_role(stem: &str) -> Option<&'static str> {
+/// 圖示主名對應的角色，不分大小寫但須完全符合。
+fn role_for_stem(stem: &str) -> Option<&'static str> {
     ICON_ROLES.iter().find(|(file, _)| file.eq_ignore_ascii_case(stem)).map(|(_, role)| *role)
 }
 
-fn file_stem_of(role: &str) -> &'static str {
+/// 角色對應的落盤檔名主名。
+fn stem_for_role(role: &str) -> &'static str {
     ICON_ROLES.iter().find(|(_, known)| *known == role).map(|(file, _)| *file).unwrap_or("icon")
 }
 
-/// Checks that `bytes` are an image of a kind in `types`, within `max`: decoded, or for an SVG, an `<svg>`.
-fn check_image(name: &str, bytes: Vec<u8>, types: &[&str], max: u64) -> Result<Vec<u8>, &'static str> {
-    let extension = split_name(name).map(|(_, extension)| extension).ok_or("notAnImage")?;
-    if !types.contains(&extension.as_str()) {
+/// 驗證內容確為允許類型且不超限的圖片。
+fn validate_image_bytes(name: &str, bytes: Vec<u8>, types: &[&str], max: u64) -> Result<Vec<u8>, &'static str> {
+    let extension = split_extension(name).map(|(_, extension)| extension).ok_or("notAnImage")?;
+    if !extension_allowed(types, &extension) {
         return Err("notAnImage");
     }
     if bytes.len() as u64 > max {
         return Err("tooLarge");
     }
-    let image = if extension == "svg" {
-        std::str::from_utf8(&bytes).is_ok_and(|text| text.contains("<svg"))
-    } else {
-        image::load_from_memory(&bytes).is_ok()
+    let decodable = match extension.as_str() {
+        "svg" => std::str::from_utf8(&bytes).is_ok_and(|text| text.contains("<svg")),
+        _ => image::load_from_memory(&bytes).is_ok(),
     };
-    if image { Ok(bytes) } else { Err("notAnImage") }
+    if decodable { Ok(bytes) } else { Err("notAnImage") }
 }
 
-/// A file's name as the player knows it.
-fn shown_name(path: &Path) -> String {
+/// 玩家所見的檔名。
+fn display_name(path: &Path) -> String {
     path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
-/// A name that's safe as one file or folder name: no separators or characters Windows refuses.
-fn plain_name(name: &str) -> String {
-    let plain: String =
-        name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
-    let plain = plain.trim().trim_end_matches('.').trim();
-    if plain.is_empty() { "Icons".into() } else { plain.into() }
+/// 把名稱整理成可安全用作單一檔案或資料夾名的形狀。
+fn sanitize_name(name: &str) -> String {
+    let mut cleaned = String::with_capacity(name.len());
+    for c in name.chars() {
+        let refused = c.is_control() || r#"<>:"/\|?*"#.contains(c);
+        cleaned.push(if refused { '_' } else { c });
+    }
+    let trimmed = cleaned.trim().trim_end_matches('.').trim();
+    if trimmed.is_empty() { "Icons".into() } else { trimmed.into() }
 }
 
-/// `name` in `folder`, or with a number added before its extension (and before `.dark`/`.light`) if it's
-/// taken: `Dusk (2).dark.jpg`.
-fn free_name(folder: &Path, name: &str) -> String {
-    let name = plain_name(name);
+/// 在資料夾內找未被佔用的名稱，必要時加編號。
+fn available_name(folder: &Path, name: &str) -> String {
+    let name = sanitize_name(name);
     if !folder.join(&name).exists() {
         return name;
     }
@@ -498,24 +535,35 @@ fn free_name(folder: &Path, name: &str) -> String {
         Some((base, rest)) if !base.is_empty() => (base.to_owned(), format!(".{rest}")),
         _ => (name.clone(), String::new()),
     };
-    (2..).map(|n| format!("{base} ({n}){rest}")).find(|candidate| !folder.join(candidate).exists()).unwrap_or(name)
+    for n in 2.. {
+        let candidate = format!("{base} ({n}){rest}");
+        if !folder.join(&candidate).exists() {
+            return candidate;
+        }
+    }
+    name
 }
 
-/// A wallpaper's name in `folder`, or with a number added if a wallpaper there has it (`Silk (2)`): any of its
-/// files (`Silk.jpg`, `silk.dark.png`) takes the name.
-fn free_wallpaper_name(folder: &Path, name: &str) -> String {
-    let taken: Vec<String> = files(folder)
+/// 找未被現有桌布佔用的名稱，必要時加編號。
+fn available_wallpaper_name(folder: &Path, name: &str) -> String {
+    let taken: Vec<String> = direct_files(folder)
         .iter()
-        .filter_map(|(_, file)| split_name(file).map(|(stem, _)| wallpaper_of(stem).0.to_lowercase()))
+        .filter_map(|(_, file)| split_extension(file).map(|(stem, _)| classify_wallpaper_stem(stem).0.to_lowercase()))
         .collect();
-    std::iter::once(name.to_owned())
-        .chain((2..).map(|n| format!("{name} ({n})")))
-        .find(|candidate| !taken.contains(&candidate.to_lowercase()))
-        .unwrap_or_else(|| name.to_owned())
+    if !taken.contains(&name.to_lowercase()) {
+        return name.to_owned();
+    }
+    for n in 2.. {
+        let candidate = format!("{name} ({n})");
+        if !taken.contains(&candidate.to_lowercase()) {
+            return candidate;
+        }
+    }
+    name.to_owned()
 }
 
-/// Writes a new file: beside its place first, then moved there, so nothing reads half of it.
-fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+/// 先寫暫存檔再改名就位，避免讀到寫一半的內容。
+fn write_via_partial(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let partial = path.with_extension("partial");
     std::fs::write(&partial, bytes)?;
     std::fs::rename(&partial, path)
@@ -525,15 +573,14 @@ fn write_new(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    fn folder(test: &str) -> PathBuf {
+    fn scratch_dir(test: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("westplay-customize-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
-    /// A PNG of one grey level.
-    fn png(level: u8) -> Vec<u8> {
+    fn grey_png(level: u8) -> Vec<u8> {
         let image = image::GrayImage::from_pixel(8, 8, image::Luma([level]));
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
@@ -542,15 +589,14 @@ mod tests {
 
     #[test]
     fn wallpapers_pair_by_name_and_single_ones_serve_both_looks() {
-        let source = folder("wallpapers-source");
+        let source = scratch_dir("wallpapers-source");
         for (name, level) in [("Dusk.png", 230), ("Dusk.dark.png", 20), ("Night.png", 15), ("Snow.png", 240)] {
-            std::fs::write(source.join(name), png(level)).unwrap();
+            std::fs::write(source.join(name), grey_png(level)).unwrap();
         }
         std::fs::write(source.join("notes.txt"), "hello").unwrap();
         std::fs::write(source.join("fake.jpg"), "not a jpeg").unwrap();
-        let dir = folder("wallpapers");
+        let dir = scratch_dir("wallpapers");
 
-        // Picking only Dusk.png brings its dark look, Dusk.dark.png, along.
         let picked: Vec<PathBuf> = ["Dusk.png", "Night.png", "Snow.png", "notes.txt", "fake.jpg"]
             .iter()
             .map(|name| source.join(name))
@@ -571,7 +617,6 @@ mod tests {
         assert_eq!(dusk.id, "custom:Dusk");
         assert_eq!(dusk.light.as_deref(), Some("wallpapers/Dusk.png"));
         assert_eq!(dusk.dark.as_deref(), Some("wallpapers/Dusk.dark.png"));
-        // A dark picture and a light one alike: the same file in both looks.
         for (name, file) in [("Night", "wallpapers/Night.png"), ("Snow", "wallpapers/Snow.png")] {
             assert_eq!(by_name(name).dark.as_deref(), Some(file));
             assert_eq!(by_name(name).light.as_deref(), Some(file));
@@ -579,7 +624,6 @@ mod tests {
         assert!(remove_wallpaper(&dir, "custom:Night.png").unwrap());
         assert!(!dir.join("wallpapers/Night.png").exists());
 
-        // Picking its dark look again brings both, under a name of their own; removing takes both files.
         let again = add_wallpapers(&dir, &[source.join("Dusk.dark.png")]).unwrap();
         assert_eq!(again.added, vec!["Dusk (2)".to_owned()]);
         assert!(dir.join("wallpapers/Dusk (2).png").exists() && dir.join("wallpapers/Dusk (2).dark.png").exists());
@@ -592,7 +636,7 @@ mod tests {
 
     #[test]
     fn a_folder_gives_all_its_wallpapers_each_with_its_looks() {
-        let source = folder("wallpaper-folder").join("Silk");
+        let source = scratch_dir("wallpaper-folder").join("Silk");
         std::fs::create_dir_all(&source).unwrap();
         for (name, level) in [("silk.jpg", 220), ("silk.dark.jpg", 25), ("Waves.png", 200), ("old.light.png", 240)] {
             let bytes = if name.ends_with(".jpg") {
@@ -602,12 +646,12 @@ mod tests {
                     .unwrap();
                 out.into_inner()
             } else {
-                png(level)
+                grey_png(level)
             };
             std::fs::write(source.join(name), bytes).unwrap();
         }
         std::fs::write(source.join("Thumbs.db"), "x").unwrap();
-        let dir = folder("wallpaper-folder-out");
+        let dir = scratch_dir("wallpaper-folder-out");
 
         let report = add_wallpapers_from_folder(&dir, &source).unwrap();
         assert!(report.problems.is_empty(), "{:?}", report.problems);
@@ -619,7 +663,6 @@ mod tests {
             (silk.light.as_deref(), silk.dark.as_deref()),
             (Some("wallpapers/silk.jpg"), Some("wallpapers/silk.dark.jpg"))
         );
-        // An older light-only name still works.
         assert_eq!((listed[0].light.as_deref(), listed[0].dark.as_deref()), (Some("wallpapers/old.light.png"), None));
         let _ = std::fs::remove_dir_all(source.parent().unwrap());
         let _ = std::fs::remove_dir_all(&dir);
@@ -627,12 +670,12 @@ mod tests {
 
     #[test]
     fn icon_sets_take_only_icons_named_by_role() {
-        let source = folder("icons-source").join("Retro Icons");
+        let source = scratch_dir("icons-source").join("Retro Icons");
         std::fs::create_dir_all(&source).unwrap();
         for name in ["Maps.png", "youtube-music.png", "Spotify Logo.png", "youtubemusic.png", "music.gif"] {
-            std::fs::write(source.join(name), png(100)).unwrap();
+            std::fs::write(source.join(name), grey_png(100)).unwrap();
         }
-        let dir = folder("icons");
+        let dir = scratch_dir("icons");
 
         let report = add_icon_set_from_folder(&dir, &source).unwrap();
         assert_eq!(report.added, vec!["Retro Icons".to_owned()]);
@@ -662,14 +705,14 @@ mod tests {
 
     #[test]
     fn icons_follow_light_and_dark_by_their_names() {
-        let source = folder("looks-source").join("Night");
+        let source = scratch_dir("looks-source").join("Night");
         std::fs::create_dir_all(&source).unwrap();
         for name in
             ["phone.png", "phone.DARK.png", "music.light.png", "music.dark.png", "maps.dark.png", "maps.dark.webp"]
         {
-            std::fs::write(source.join(name), png(80)).unwrap();
+            std::fs::write(source.join(name), grey_png(80)).unwrap();
         }
-        let dir = folder("looks");
+        let dir = scratch_dir("looks");
 
         let report = add_icon_set_from_folder(&dir, &source).unwrap();
         let reasons: Vec<_> = report.problems.iter().map(|p| (p.file.as_str(), p.reason)).collect();
@@ -677,7 +720,6 @@ mod tests {
         let icons = &list(&dir).icon_sets[0].icons;
         let icon = |role: &str| icons.get(role).cloned().unwrap_or_default();
         let path = |file: &str| Some(format!("icons/Night/{file}"));
-        // One for both, and a dark one taking its side; a pair; a dark one alone.
         assert_eq!(icon("phone"), Icon { light: path("phone.png"), dark: path("phone.dark.png") });
         assert_eq!(icon("music"), Icon { light: path("music.light.png"), dark: path("music.dark.png") });
         assert_eq!(icon("maps"), Icon { light: None, dark: path("maps.dark.png") });
@@ -687,22 +729,22 @@ mod tests {
 
     #[test]
     fn a_zip_gives_its_icons_by_their_names_never_by_where_they_sit() {
-        let source = folder("zip-source");
+        let source = scratch_dir("zip-source");
         let zip_path = source.join("Neon.zip");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
         let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
         for (name, bytes) in [
-            ("Neon/maps.png", png(50)),
-            ("../../escape/settings.png", png(60)),
+            ("Neon/maps.png", grey_png(50)),
+            ("../../escape/settings.png", grey_png(60)),
             ("__MACOSX/Neon/._maps.png", b"junk".to_vec()),
             ("Neon/readme.txt", b"hi".to_vec()),
-            ("Neon/other/maps.png", png(70)),
+            ("Neon/other/maps.png", grey_png(70)),
         ] {
             zip.start_file(name, options).unwrap();
             std::io::Write::write_all(&mut zip, &bytes).unwrap();
         }
         zip.finish().unwrap();
-        let dir = folder("zip");
+        let dir = scratch_dir("zip");
 
         let report = add_icon_set_from_zip(&dir, &zip_path).unwrap();
         assert_eq!(report.added, vec!["Neon".to_owned()]);
@@ -710,7 +752,6 @@ mod tests {
         assert_eq!(reasons, vec![("maps.png", "twice"), ("readme.txt", "unknownName")]);
         let icons: Vec<_> = list(&dir).icon_sets[0].icons.keys().copied().collect();
         assert_eq!(icons, vec!["maps", "settings"]);
-        // Nothing outside the set's own folder.
         assert!(!dir.join("escape").exists() && !source.join("escape").exists());
         let _ = std::fs::remove_dir_all(&source);
         let _ = std::fs::remove_dir_all(&dir);
@@ -718,10 +759,10 @@ mod tests {
 
     #[test]
     fn an_icon_set_with_no_icons_adds_nothing() {
-        let source = folder("empty-source").join("Nothing");
+        let source = scratch_dir("empty-source").join("Nothing");
         std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(source.join("logo.png"), png(10)).unwrap();
-        let dir = folder("empty");
+        std::fs::write(source.join("logo.png"), grey_png(10)).unwrap();
+        let dir = scratch_dir("empty");
         let report = add_icon_set_from_folder(&dir, &source).unwrap();
         assert!(report.added.is_empty());
         assert!(list(&dir).icon_sets.is_empty());
@@ -729,57 +770,69 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Only the files the set wants are read: not one by another name, of another type, or a second of a role and look.
     #[test]
     fn an_icon_set_reads_only_the_files_it_takes() {
-        let dir = folder("reads");
+        let dir = scratch_dir("reads");
         let names = ["movie.mp4", "phone.png", "phone.PNG", "Phone Logo.png", "maps.gif", "maps.webp"];
         let candidates = names.iter().enumerate().map(|(at, name)| (name.to_string(), at)).collect();
         let mut read = Vec::new();
-        let report = add_icon_set(&dir, "Reads", candidates, &mut |at| {
+        let report = import_icon_set(&dir, "Reads", candidates, &mut |at| {
             read.push(names[at]);
-            Ok(png(40))
+            Ok(grey_png(40))
         })
         .unwrap();
         assert_eq!(report.added, vec!["Reads".to_owned()]);
         read.sort_unstable();
-        // The first of the two phones (by name, as both sort the same), the other one twice and never read.
         assert_eq!(read, vec!["maps.webp", "phone.png"], "only the two icons kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A file past its limit isn't read whole: too large, the file's own size or what it unpacks to.
     #[test]
     fn a_file_past_its_limit_is_too_large() {
-        let source = folder("limits").join("Big");
+        let source = scratch_dir("limits").join("Big");
         std::fs::create_dir_all(&source).unwrap();
-        std::fs::write(source.join("maps.png"), vec![0u8; ICON_MAX as usize + 1]).unwrap();
-        std::fs::write(source.join("phone.png"), png(30)).unwrap();
-        assert_eq!(read_limited(&source.join("maps.png"), ICON_MAX), Err("tooLarge"));
-        let dir = folder("limits-dir");
+        std::fs::write(source.join("maps.png"), vec![0u8; ICON_LIMIT as usize + 1]).unwrap();
+        std::fs::write(source.join("phone.png"), grey_png(30)).unwrap();
+        assert_eq!(read_capped(&source.join("maps.png"), ICON_LIMIT), Err("tooLarge"));
+        let dir = scratch_dir("limits-dir");
         let report = add_icon_set_from_folder(&dir, &source).unwrap();
         let reasons: Vec<_> = report.problems.iter().map(|p| (p.file.as_str(), p.reason)).collect();
         assert_eq!(reasons, vec![("maps.png", "tooLarge")]);
-        // A zip whose icon unpacks past the limit.
         let zip_path = source.parent().unwrap().join("Bomb.zip");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&zip_path).unwrap());
         let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         zip.start_file("maps.png", options).unwrap();
-        std::io::Write::write_all(&mut zip, &vec![0u8; ICON_MAX as usize * 2]).unwrap();
+        std::io::Write::write_all(&mut zip, &vec![0u8; ICON_LIMIT as usize * 2]).unwrap();
         zip.finish().unwrap();
-        assert!(std::fs::metadata(&zip_path).unwrap().len() < ICON_MAX, "small packed");
-        let report = add_icon_set_from_zip(&folder("limits-zip"), &zip_path).unwrap();
+        assert!(std::fs::metadata(&zip_path).unwrap().len() < ICON_LIMIT, "small packed");
+        let report = add_icon_set_from_zip(&scratch_dir("limits-zip"), &zip_path).unwrap();
         let reasons: Vec<_> = report.problems.iter().map(|p| (p.file.as_str(), p.reason)).collect();
         assert_eq!(reasons, vec![("maps.png", "tooLarge")]);
         let _ = std::fs::remove_dir_all(source.parent().unwrap());
         let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(folder("limits-zip"));
+        let _ = std::fs::remove_dir_all(scratch_dir("limits-zip"));
     }
 
     #[test]
     fn names_are_kept_plain() {
-        assert_eq!(plain_name("My: Set?"), "My_ Set_");
-        assert_eq!(plain_name("  .. "), "Icons");
-        assert_eq!(plain_name("..\\up"), ".._up");
+        assert_eq!(sanitize_name("My: Set?"), "My_ Set_");
+        assert_eq!(sanitize_name("  .. "), "Icons");
+        assert_eq!(sanitize_name("..\\up"), ".._up");
+    }
+
+    #[test]
+    fn name_classification_boundaries() {
+        assert_eq!(split_extension("a.PNG"), Some(("a", "png".to_owned())));
+        assert_eq!(split_extension(".png"), None);
+        assert_eq!(split_extension("noext"), None);
+        assert_eq!(classify_wallpaper_stem("silk.dark"), ("silk", Appearance::DarkSide));
+        assert_eq!(classify_wallpaper_stem("silk.LIGHT"), ("silk", Appearance::LightSide));
+        assert_eq!(classify_wallpaper_stem("silk"), ("silk", Appearance::Shared));
+        assert_eq!(classify_icon_stem("youtube-music.dark"), Some(("youtubeMusic", Appearance::DarkSide)));
+        assert_eq!(classify_icon_stem("unknown"), None);
+        assert_eq!(Appearance::Shared.suffix(), "");
+        assert_eq!(Appearance::LightSide.slot(), 1);
+        assert!(extension_allowed(&ICON_EXTS, "png"));
+        assert!(!extension_allowed(&ICON_EXTS, "gif"));
     }
 }

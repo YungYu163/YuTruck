@@ -1,53 +1,58 @@
-//! WestPlay's settings: one store the app keeps on disk, read and changed by the companion window (and, later,
-//! the in-cabin Settings app), applied live by the host.
+//! 設定儲存層：駕駛室與伴隨視窗共用同一份設定，host 即時套用。
 //!
-//! Saved as JSON with a version number (`settings.json` in the app's config folder). Loading is forgiving, so
-//! the app always starts: unknown fields are ignored, a missing or invalid value takes its default, and an
-//! unreadable file is set aside as `settings.json.bad`. Files from older versions are migrated in [`migrate`].
+//! 設定以帶版本號的 JSON 存於設定資料夾的 `settings.json`。讀取採寬容策略，
+//! 未知欄位忽略、單一欄位不合格式時退回該欄位預設，整檔無法解析時改名
+//! `settings.json.bad` 隔離，確保程式永遠能啟動；舊版本檔案先經遷移再讀取。
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 use westplay_shared::{KEYBIND_COUNT, Keybind, keybind_value};
 
-/// Version of the settings file format. Bump it, and teach [`migrate`] the step, when a setting's meaning
-/// or shape changes (adding a setting needs neither: it takes its default).
+/// 可用處理器執行緒數；查詢失敗時保守地當作單執行緒。
+fn processor_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |count| count.get())
+}
+
+/// 八執行緒或以下視為低配，影響地圖與畫面幀率的起始預設。
+fn few_threads() -> bool {
+    processor_threads() <= 8
+}
+
+/// 設定檔格式版本；欄位意義或形狀改變時遞增並補遷移步驟，新增欄位不需遞增。
 pub const SETTINGS_VERSION: u32 = 2;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+/// 全部設定的根結構；欄位順序即序列化順序。
 pub struct Settings {
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub interaction: InteractionSettings,
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub keybinds: Keybinds,
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub screen: ScreenSettings,
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub look: LookSettings,
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub graphics: GraphicsSettings,
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub sound: SoundSettings,
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub map: MapSettings,
-    /// The language WestPlay speaks, in the cab and the companion (the companion's Setup page): one of the
-    /// game's, by its code (`tr_tr`), or `None`: the game's own (owner 2026-11-03).
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub language: Option<LanguageCode>,
-    /// Which overlapping music/video apps show on Home (companion Customize); all by default.
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub apps: AppShowSettings,
 }
 
-/// Home app show toggles: Music, Spotify, YouTube and YouTube Music overlap, so the player
-/// shows only the ones they use. Maps, Reefer and Settings always show.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+/// 主畫面重疊音樂／影片應用的顯示開關；地圖、冷藏與設定永遠顯示。
 pub struct AppShowSettings {
     pub music: bool,
     pub spotify: bool,
@@ -61,17 +66,19 @@ impl Default for AppShowSettings {
     }
 }
 
-/// One of the game's language codes, as its `config.cfg` writes them (`tr_tr`, `pt_br`): two letters, `_`, two.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
+/// 遊戲語言代碼，形如 `tr_tr`：兩小寫字母、底線、兩小寫字母。
 pub struct LanguageCode(String);
 
 impl LanguageCode {
     pub fn new(code: &str) -> Option<Self> {
         let bytes = code.as_bytes();
-        let letters = |part: &[u8]| part.iter().all(u8::is_ascii_lowercase);
-        (bytes.len() == 5 && bytes[2] == b'_' && letters(&bytes[..2]) && letters(&bytes[3..]))
-            .then(|| Self(code.to_owned()))
+        if bytes.len() != 5 || bytes[2] != b'_' {
+            return None;
+        }
+        let pair_is_lower = |part: &[u8]| part.iter().all(u8::is_ascii_lowercase);
+        (pair_is_lower(&bytes[..2]) && pair_is_lower(&bytes[3..])).then(|| Self(code.to_owned()))
     }
 
     pub fn as_str(&self) -> &str {
@@ -86,36 +93,28 @@ impl<'de> Deserialize<'de> for LanguageCode {
     }
 }
 
-/// The cab's map (the companion's Map page): whether its buildings rise from it, and its bridges and ramps; and
-/// how the maps are prepared.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+/// 駕駛室地圖設定：建築、道路、地圖準備速度與效能檔位。
 pub struct MapSettings {
     pub buildings: bool,
     pub roads: bool,
-    /// Prepare Maps Faster: a build on all but one processor thread, drawing more at once while it has taken less than
-    /// four fifths of the PC's memory (`westplay_mapdata::threads::FULL_SHARE`), for PCs with plenty of both
-    /// (owner 2026-11-06). Off: half the processor, the memory kept low.
     pub fast: bool,
-    /// Performance tier chosen by the player: low / balanced / high. Applies presets for
-    /// buildings, fast preparation and frame rate; each can still be changed afterwards.
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub perf_mode: PerfMode,
 }
 
 impl Default for MapSettings {
     fn default() -> Self {
-        // Low-spec PCs (eight threads or fewer) start without 3D buildings and without
-        // fast preparation; both can be turned back on on the Map page.
-        let low_spec = std::thread::available_parallelism().map_or(1, |n| n.get()) <= 8;
-        Self { buildings: !low_spec, roads: true, fast: false, perf_mode: if low_spec { PerfMode::Low } else { PerfMode::Balanced } }
+        let low_spec = few_threads();
+        let perf_mode = if low_spec { PerfMode::Low } else { PerfMode::Balanced };
+        Self { buildings: !low_spec, roads: true, fast: false, perf_mode }
     }
 }
 
-/// Performance tier (companion Map page): Low keeps the game responsive on weak PCs,
-/// Balanced is the default, High uses more threads and full detail.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+/// 地圖效能檔位：低配、平衡、高配。
 pub enum PerfMode {
     Low,
     #[default]
@@ -123,28 +122,21 @@ pub enum PerfMode {
     High,
 }
 
-/// The sound the players play: its tone (the cab's Settings › Equalizer), the same in every truck. As iOS's
-/// AirPods have it (owner 2026-10-22): Recommended, the speakers as tuned, or Custom, the player's own curve
-/// (kept while Recommended plays).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+/// 播放音色與揚聲器選擇；自訂曲線在未啟用時仍保留。
 pub struct SoundSettings {
-    /// The player's own curve.
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub equalizer: crate::speakers::Equalizer,
-    /// Custom chosen: the curve plays (otherwise flat).
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub custom: bool,
-    /// Which of a coach's speakers play (the companion's Truck Screen page).
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub coach: CoachSpeakers,
 }
 
-/// Which of a coach's speakers play (owner 2026-11-13: a setting of the companion's, not the cab's, as real coaches
-/// have a cockpit system and a passengers' one): the driver's, round the seat, or the passengers', every overhead unit
-/// along the aisle heard from the seat (up to 28 at once: a weak processor feels it, the companion says so).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+/// 客車揚聲器選擇：駕駛座周邊或乘客區上方單元。
 pub enum CoachSpeakers {
     #[default]
     Driver,
@@ -152,42 +144,37 @@ pub enum CoachSpeakers {
 }
 
 impl SoundSettings {
-    /// The tone the players play: the curve if Custom is chosen, flat if Recommended.
     pub fn playing(&self) -> crate::speakers::Equalizer {
-        if self.custom { self.equalizer.clamped() } else { crate::speakers::Equalizer::default() }
+        match self.custom {
+            true => self.equalizer.clamped(),
+            false => crate::speakers::Equalizer::default(),
+        }
     }
 }
 
-/// Which GPU the cab is drawn on (the companion's Truck Screen): one the player chose, by its id
-/// (`graphics::Adapter::id`), or (`None`) the one WestPlay picks. A chosen GPU that's gone (an external one
-/// unplugged) leaves WestPlay picking.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+/// 繪製駕駛室畫面的 GPU 選擇；未指定時由程式自行挑選。
 pub struct GraphicsSettings {
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub gpu: Option<String>,
 }
 
-/// How the screen looks: its wallpaper (chosen in the cab's Settings or the companion's Customize) and its
-/// icons (the companion's Customize).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+/// 畫面外觀：桌布、圖示集與圖示明暗風格。
 pub struct LookSettings {
-    /// A wallpaper's id: one of WestPlay's (`plain`) or the player's (`custom:…`, `customize`). None:
-    /// the cabin page's own default.
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub wallpaper: Option<String>,
-    /// One of the player's icon sets, by name. None: WestPlay's own icons.
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub icon_set: Option<String>,
-    /// Light or dark icons, or (`auto`) as the screen is.
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub icon_style: IconStyle,
 }
 
-/// Which of an icon's looks the screen shows: as the screen is (light or dark), or always one.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+/// 圖示明暗風格：跟隨畫面、固定淺色或固定深色。
 pub enum IconStyle {
     #[default]
     Auto,
@@ -195,73 +182,60 @@ pub enum IconStyle {
     Dark,
 }
 
-/// Using the truck screen: hold the interaction key (or press it, toggled), and the mouse moves a cursor on
-/// the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+/// 與車機畫面互動的方式：互動鍵、按壓模式與游標靈敏度。
 pub struct InteractionSettings {
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub key: KeyCode,
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub mode: InteractionMode,
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub sensitivity: Sensitivity,
 }
 
-/// How the interaction key is used: held while using the screen, or pressed once to start and again to stop
-/// (owner 2026-10-21: a player's suggestion, a switch in the companion).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+/// 互動鍵用法：按住使用，或按一次開始、再按一次結束。
 pub enum InteractionMode {
     #[default]
     Hold,
     Toggle,
 }
 
-/// A key of the keyboard or a button of the mouse, as Windows numbers it (its virtual-key code: 0x05 the
-/// mouse's back button, 0x31 the 1 key, 0xA4 Left Alt). Every keybind is any of them (owner 2026-10-21); the
-/// first versions offered four, by name, which still read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(into = "u32")]
+/// 鍵盤鍵或滑鼠按鈕，以 Windows 虛擬鍵碼表示。
 pub struct KeyCode(u32);
 
 impl KeyCode {
-    /// Left Alt: free in the game's default controls and comfortable to hold while driving. (Not Right Alt:
-    /// on many layouts, Turkish among them, it is AltGr, which also sends a Ctrl press, a gearbox key for
-    /// many players.)
     pub const LEFT_ALT: Self = Self(0xa4);
 
-    /// A virtual-key code, if it's one (1 to 254).
     pub fn new(code: u32) -> Option<Self> {
         (1..=0xfe).contains(&code).then_some(Self(code))
     }
 
-    /// The Windows virtual-key code the plugin checks.
     pub fn virtual_key(self) -> u32 {
         self.0
     }
 
-    /// A keyboard key's name as Windows gives it for the player's keyboard ("Right Ctrl", "Num 4", "Q"):
-    /// the companion's keybinds. `None` for a mouse button, or a key Windows has no name for.
     pub fn name(code: u32) -> Option<String> {
         use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyNameTextW, MAPVK_VK_TO_VSC_EX, MapVirtualKeyW};
-        // SAFETY: plain queries; the buffer is a local the call writes within its length.
         unsafe {
-            // The scan code, 0xE0xx for an extended key (right Ctrl and Alt, the arrows, Insert...).
-            let scancode = MapVirtualKeyW(code, MAPVK_VK_TO_VSC_EX);
-            if scancode == 0 {
+            let scan_code = MapVirtualKeyW(code, MAPVK_VK_TO_VSC_EX);
+            if scan_code == 0 {
                 return None;
             }
-            let extended = i32::from(scancode & 0xff00 == 0xe000);
-            let lparam = ((scancode & 0xff) as i32) << 16 | extended << 24;
-            let mut name = [0u16; 64];
-            let length = usize::try_from(GetKeyNameTextW(lparam, &mut name)).ok().filter(|&n| n > 0)?;
-            Some(String::from_utf16_lossy(&name[..length]))
+            let extended_flag = i32::from(scan_code & 0xff00 == 0xe000);
+            let name_query = ((scan_code & 0xff) as i32) << 16 | extended_flag << 24;
+            let mut utf16_name = [0u16; 64];
+            let name_len =
+                usize::try_from(GetKeyNameTextW(name_query, &mut utf16_name)).ok().filter(|&n| n > 0)?;
+            Some(String::from_utf16_lossy(&utf16_name[..name_len]))
         }
     }
 
-    /// The four keys the first versions offered, by the names they saved.
-    fn named(name: &str) -> Option<Self> {
+    fn legacy_named(name: &str) -> Option<Self> {
         Some(Self(match name {
             "leftAlt" => 0xa4,
             "rightCtrl" => 0xa3,
@@ -289,17 +263,16 @@ impl<'de> Deserialize<'de> for KeyCode {
         let value = serde_json::Value::deserialize(deserializer)?;
         let key = match &value {
             serde_json::Value::Number(code) => code.as_u64().and_then(|code| Self::new(u32::try_from(code).ok()?)),
-            serde_json::Value::String(name) => Self::named(name),
+            serde_json::Value::String(name) => Self::legacy_named(name),
             _ => None,
         };
         key.ok_or_else(|| serde::de::Error::custom(format!("not a key: {value}")))
     }
 }
 
-/// The keys for what WestPlay does from the game (owner 2026-10-21: every keybind customizable in the
-/// companion): the playing app's volume up and down a step, and play or pause it.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
+/// 遊戲中可用的快捷鍵綁定。
 pub struct Keybinds {
     pub volume_up: Binding,
     pub volume_down: Binding,
@@ -309,28 +282,25 @@ pub struct Keybinds {
 }
 
 impl<'de> Deserialize<'de> for Keybinds {
-    /// Each binding read on its own, one that doesn't fit falling back to its own default (as `lenient`, but
-    /// a binding has no default of its own: each keybind's is another key).
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let file = serde_json::Value::deserialize(deserializer)?;
         let defaults = Self::default();
-        let binding = |name: &str, default: Binding| {
-            file.get(name).and_then(|value| Binding::deserialize(value).ok()).unwrap_or(default)
-        };
         Ok(Self {
-            volume_up: binding("volumeUp", defaults.volume_up),
-            volume_down: binding("volumeDown", defaults.volume_down),
-            play_pause: binding("playPause", defaults.play_pause),
-            brightness_down: binding("brightnessDown", defaults.brightness_down),
-            brightness_up: binding("brightnessUp", defaults.brightness_up),
+            volume_up: binding_or_default(&file, "volumeUp", defaults.volume_up),
+            volume_down: binding_or_default(&file, "volumeDown", defaults.volume_down),
+            play_pause: binding_or_default(&file, "playPause", defaults.play_pause),
+            brightness_down: binding_or_default(&file, "brightnessDown", defaults.brightness_down),
+            brightness_up: binding_or_default(&file, "brightnessUp", defaults.brightness_up),
         })
     }
 }
 
+/// 單一綁定獨立讀取：缺失或格式不合時，只退回該綁定自己的預設。
+fn binding_or_default(file: &serde_json::Value, key: &str, fallback: Binding) -> Binding {
+    file.get(key).and_then(|value| Binding::deserialize(value).ok()).unwrap_or(fallback)
+}
+
 impl Default for Keybinds {
-    /// The interaction key with 1, 2 and 3 (as promised to the players who asked: Alt+1, Alt+2, Alt+3), in a
-    /// row as on a stereo (owner 2026-10-21): volume down, play/pause between, volume up; then the screen's
-    /// brightness down and up with 4 and 5 (owner 2026-11-13).
     fn default() -> Self {
         let with_key = |code| Binding { key: KeyCode(code), with_interaction_key: true };
         Self {
@@ -344,59 +314,60 @@ impl Default for Keybinds {
 }
 
 impl Keybinds {
-    /// Each keybind as the bridge carries it ([`westplay_shared::keybind_value`]), in [`Keybind::ALL`]'s order. One
-    /// pressed as one before it is (a player's own Alt+4 for a volume key, from before the brightness keys took 4
-    /// and 5 by default) is left unbound (0): the player's own keeps the key, and one press never does two things.
     pub fn bridge_values(&self) -> [u32; KEYBIND_COUNT] {
-        let values = Keybind::ALL.map(|keybind| {
-            let binding = match keybind {
-                Keybind::VolumeUp => self.volume_up,
-                Keybind::VolumeDown => self.volume_down,
-                Keybind::PlayPause => self.play_pause,
-                Keybind::BrightnessDown => self.brightness_down,
-                Keybind::BrightnessUp => self.brightness_up,
-            };
+        let ordered = Keybind::ALL.map(|keybind| {
+            let binding = self.binding_for(keybind);
             keybind_value(binding.key.virtual_key(), binding.with_interaction_key)
         });
-        std::array::from_fn(|i| if values[..i].contains(&values[i]) { 0 } else { values[i] })
+        // 後出現的重複值清零，先出現者保留，避免一次按鍵觸發兩件事。
+        let mut result = [0; KEYBIND_COUNT];
+        for (index, value) in ordered.into_iter().enumerate() {
+            if !ordered[..index].contains(&value) {
+                result[index] = value;
+            }
+        }
+        result
+    }
+
+    fn binding_for(&self, keybind: Keybind) -> Binding {
+        match keybind {
+            Keybind::VolumeUp => self.volume_up,
+            Keybind::VolumeDown => self.volume_down,
+            Keybind::PlayPause => self.play_pause,
+            Keybind::BrightnessDown => self.brightness_down,
+            Keybind::BrightnessUp => self.brightness_up,
+        }
     }
 }
 
-/// A key for one of WestPlay's actions, pressed alone or while holding the interaction key (while using the
-/// screen, toggled).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+/// 單一快捷鍵：按鍵本身，以及是否需同時按住互動鍵。
 pub struct Binding {
     pub key: KeyCode,
     pub with_interaction_key: bool,
 }
 
-/// How WestPlay sits on the truck's screen.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
+/// 車機畫面呈現：原廠資訊條與畫面幀率。
 pub struct ScreenSettings {
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub truck_strip: TruckStrip,
-    /// How often the cab page's frames are published to the game (the companion's Truck Screen page).
-    #[serde(deserialize_with = "lenient")]
+    #[serde(deserialize_with = "tolerant_field")]
     pub frame_rate: FrameRate,
 }
 
 impl Default for ScreenSettings {
     fn default() -> Self {
-        // Low-spec PCs (eight threads or fewer) start at 30 fps: half the frame publishing work.
-        // The player can still choose 60 on the Truck Screen page; a saved choice always wins.
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
-        let frame_rate = if threads <= 8 { FrameRate::Fps30 } else { FrameRate::Fps60 };
+        let frame_rate = if few_threads() { FrameRate::Fps30 } else { FrameRate::Fps60 };
         Self { truck_strip: TruckStrip::default(), frame_rate }
     }
 }
 
-/// The cab screen's frame rate. Sixty is the established default; thirty halves the frame publishing and
-/// cursor redraw work for weaker PCs, at the cost of less smooth animation. A display-refresh option would
-/// also need the capture and map pacing redesigned, so this fork deliberately offers only these two.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+/// 駕駛室畫面發布幀率，只提供 30 與 60 兩檔。
 pub enum FrameRate {
     Fps30,
     #[default]
@@ -412,30 +383,29 @@ impl FrameRate {
     }
 }
 
-/// The truck's own strip beside WestPlay (the Scania Smart Dash's, the DAF's status bar): kept where the
-/// truck has one, or WestPlay takes the whole screen. The cabin page applies it (`oemMode` there), and its
-/// Settings can change it (Appearance › Vehicle Bar), as the companion's Controls can.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+/// 貨車原廠資訊條：保留或由車機佔滿畫面。
 pub enum TruckStrip {
     #[default]
     Auto,
     Off,
 }
 
-/// How fast the cursor moves: a multiplier on its whole speed curve. Always within [`Self::MIN`] and
-/// [`Self::MAX`]: values from a file or the companion window are corrected on the way in.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(from = "f32", into = "f32")]
+/// 游標速度倍率，永遠夾在 `MIN` 與 `MAX` 之間。
 pub struct Sensitivity(f32);
 
 impl Sensitivity {
     pub const MIN: f32 = 0.5;
     pub const MAX: f32 = 3.0;
 
-    /// Out-of-range values are clamped; anything that isn't a number is the default.
     pub fn new(value: f32) -> Self {
-        if value.is_finite() { Self(value.clamp(Self::MIN, Self::MAX)) } else { Self::default() }
+        match value.is_finite() {
+            true => Self(value.clamp(Self::MIN, Self::MAX)),
+            false => Self::default(),
+        }
     }
 
     pub fn get(self) -> f32 {
@@ -461,109 +431,129 @@ impl Default for Sensitivity {
     }
 }
 
-/// Deserializes a field, falling back to its default when the stored value doesn't fit (a typo, or a value
-/// a newer version of WestPlay wrote), instead of failing the whole file.
-fn lenient<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(deserializer: D) -> Result<T, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(T::deserialize(value).unwrap_or_default())
+/// 寬容讀取單一欄位：格式不合時退回預設，不拖垮整份檔案。
+fn tolerant_field<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(deserializer: D) -> Result<T, D::Error> {
+    let stored = serde_json::Value::deserialize(deserializer)?;
+    Ok(T::deserialize(stored).unwrap_or_default())
 }
 
-/// The file's content: the version, then the settings.
 #[derive(Serialize)]
-struct FileContent<'a> {
+/// 落盤形狀：版本號加上攤平的設定欄位。
+struct StoredEnvelope<'a> {
     version: u32,
     #[serde(flatten)]
     settings: &'a Settings,
 }
 
-/// Brings settings written by an older version up to [`SETTINGS_VERSION`].
-fn migrate(mut file: serde_json::Value, version: u32) -> serde_json::Value {
-    // 2: the interaction key a virtual-key code (any key), not one of four names.
-    if version < 2
-        && let Some(key) = file.pointer_mut("/interaction/key")
-        && let Some(named) = key.as_str().and_then(KeyCode::named)
+/// 把舊版本設定檔內容升級到目前格式。
+fn upgrade_stored(mut file: serde_json::Value, version: u32) -> serde_json::Value {
+    if version >= 2 {
+        return file;
+    }
+    // 版本 2 起互動鍵改存虛擬鍵碼；舊檔的四個名稱在此換算。
+    if let Some(key) = file.pointer_mut("/interaction/key")
+        && let Some(legacy) = key.as_str().and_then(KeyCode::legacy_named)
     {
-        *key = serde_json::Value::from(named.virtual_key());
+        *key = serde_json::Value::from(legacy.virtual_key());
     }
     file
 }
 
-/// Reads settings from the JSON of a settings file.
+/// 解析設定檔 JSON 文字。
 pub fn parse(json: &str) -> Result<Settings, serde_json::Error> {
     let file: serde_json::Value = serde_json::from_str(json)?;
-    let version = file.get("version").and_then(serde_json::Value::as_u64).unwrap_or(0) as u32;
-    serde_json::from_value(migrate(file, version))
+    let version = stored_version(&file);
+    serde_json::from_value(upgrade_stored(file, version))
 }
 
+/// 檔案宣告的格式版本；缺失或非數字時當作最舊版本處理。
+fn stored_version(file: &serde_json::Value) -> u32 {
+    file.get("version").and_then(serde_json::Value::as_u64).unwrap_or(0) as u32
+}
+
+/// 把設定序列化為落盤 JSON 文字。
 pub fn to_json(settings: &Settings) -> String {
-    let content = FileContent { version: SETTINGS_VERSION, settings };
+    let content = StoredEnvelope { version: SETTINGS_VERSION, settings };
     serde_json::to_string_pretty(&content).expect("settings always serialize")
 }
 
-/// The settings file on disk.
+/// 磁碟上的設定檔位置。
 pub struct SettingsFile {
-    path: PathBuf,
+    location: PathBuf,
 }
 
 impl SettingsFile {
     pub fn in_dir(dir: &Path) -> Self {
-        Self { path: dir.join("settings.json") }
+        Self { location: dir.join("settings.json") }
     }
 
-    /// The saved settings, or the defaults when there are none. A file that can't be read is set aside.
     pub fn load(&self) -> Settings {
-        let json = match std::fs::read_to_string(&self.path) {
+        let json = match std::fs::read_to_string(&self.location) {
             Ok(json) => json,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Settings::default(),
             Err(e) => {
-                log!("cannot read {}: {e}", self.path.display());
+                log!("cannot read {}: {e}", self.location.display());
                 return Settings::default();
             }
         };
         parse(&json).unwrap_or_else(|e| {
-            let aside = self.path.with_extension("json.bad");
-            log!("{} is not valid ({e}); moved to {}", self.path.display(), aside.display());
-            let _ = std::fs::rename(&self.path, aside);
+            let aside = self.quarantine_path();
+            log!("{} is not valid ({e}); moved to {}", self.location.display(), aside.display());
+            let _ = std::fs::rename(&self.location, aside);
             Settings::default()
         })
     }
 
-    /// Writes the settings; a crash midway leaves the previous file intact.
+    fn quarantine_path(&self) -> PathBuf {
+        self.location.with_extension("json.bad")
+    }
+
+    fn partial_path(&self) -> PathBuf {
+        self.location.with_extension("json.partial")
+    }
+
     pub fn save(&self, settings: &Settings) -> io::Result<()> {
-        if let Some(dir) = self.path.parent() {
+        if let Some(dir) = self.location.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let partial = self.path.with_extension("json.partial");
+        let partial = self.partial_path();
         std::fs::write(&partial, to_json(settings))?;
-        std::fs::rename(partial, &self.path)
+        std::fs::rename(partial, &self.location)
     }
 }
 
-/// The current settings, shared between the app (which changes them) and the host thread (which applies
-/// them). The generation tells the host something changed.
 #[derive(Default)]
+/// 跨執行緒共享的目前設定，附變更計數供 host 偵測。
 pub struct SharedSettings {
-    current: RwLock<Settings>,
-    generation: AtomicU64,
+    snapshot: RwLock<Settings>,
+    revision: AtomicU64,
 }
 
 impl SharedSettings {
     pub fn new(settings: Settings) -> Self {
-        Self { current: RwLock::new(settings), generation: AtomicU64::new(1) }
+        Self { snapshot: RwLock::new(settings), revision: AtomicU64::new(1) }
     }
 
     pub fn get(&self) -> Settings {
-        self.current.read().unwrap_or_else(|e| e.into_inner()).clone()
+        self.read_guard().clone()
     }
 
     pub fn set(&self, settings: Settings) {
-        *self.current.write().unwrap_or_else(|e| e.into_inner()) = settings;
-        self.generation.fetch_add(1, Ordering::AcqRel);
+        *self.write_guard() = settings;
+        self.revision.fetch_add(1, Ordering::AcqRel);
     }
 
-    /// Changes whenever the settings do.
+    // 鎖中毒只代表先前有執行緒在持鎖時 panic；設定本身仍可安全讀寫。
+    fn read_guard(&self) -> RwLockReadGuard<'_, Settings> {
+        self.snapshot.read().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn write_guard(&self) -> RwLockWriteGuard<'_, Settings> {
+        self.snapshot.write().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     pub fn generation(&self) -> u64 {
-        self.generation.load(Ordering::Acquire)
+        self.revision.load(Ordering::Acquire)
     }
 }
 
@@ -573,7 +563,6 @@ mod tests {
 
     #[test]
     fn keys_have_windows_names_and_mouse_buttons_none() {
-        // The names are the keyboard layout's, so only that there's one.
         assert!(KeyCode::name(0x31).is_some_and(|name| !name.is_empty()));
         assert!(KeyCode::name(0xa3).is_some());
         assert_eq!(KeyCode::name(0x05), None);
@@ -624,28 +613,21 @@ mod tests {
         assert_eq!(partial.interaction.key, KeyCode::LEFT_ALT);
         assert_eq!(partial.interaction.mode, InteractionMode::Hold);
         assert_eq!(partial.interaction.sensitivity.get(), 2.0);
-        // From before the keybinds: the interaction key with 1 (down), 2 (play/pause) and 3 (up).
         assert_eq!(partial.keybinds, Keybinds::default());
         let with_key = |code| Binding { key: KeyCode::new(code).unwrap(), with_interaction_key: true };
         assert_eq!(
             [partial.keybinds.volume_down, partial.keybinds.play_pause, partial.keybinds.volume_up],
             [with_key(0x31), with_key(0x32), with_key(0x33)]
         );
-        // And from before the brightness keys: the interaction key with 4 (down) and 5 (up).
         assert_eq!(
             [partial.keybinds.brightness_down, partial.keybinds.brightness_up],
             [with_key(0x34), with_key(0x35)]
         );
-        // Files from before the truck strip was a setting keep it on Auto.
         assert_eq!(partial.screen.truck_strip, TruckStrip::Auto);
-        // And from before the frame rate could be chosen: the established sixty.
         assert_eq!(partial.screen.frame_rate, ScreenSettings::default().frame_rate);
         assert_eq!(FrameRate::Fps30.fps(), 30);
-        // And from before the GPU was: WestPlay picks it.
         assert_eq!(partial.graphics.gpu, None);
-        // And from before the map's buildings and roads could be switched: they stay on.
         assert!(partial.map.buildings && partial.map.roads);
-        // And from before the language could be chosen: the game's.
         assert_eq!(partial.language, None);
     }
 
@@ -673,12 +655,10 @@ mod tests {
         assert_eq!(settings.screen.truck_strip, TruckStrip::Auto);
         assert_eq!(settings.screen.frame_rate, ScreenSettings::default().frame_rate);
         assert_eq!(settings.interaction.key.virtual_key(), 0xa3);
-        // A key no keyboard has, and a binding missing its key: their defaults.
         let settings =
             parse(r#"{"version": 2, "interaction": {"key": 999}, "keybinds": {"volumeUp": {"key": 300}}}"#).unwrap();
         assert_eq!(settings.interaction.key, KeyCode::LEFT_ALT);
         assert_eq!(settings.keybinds.volume_up, Keybinds::default().volume_up);
-        // Each broken binding its own default, never another keybind's key.
         let settings = parse(
             r#"{"version": 2, "keybinds": {"volumeDown": {"key": 300}, "playPause": "f9", "volumeUp": {"key": 107, "withInteractionKey": false}}}"#,
         )
@@ -690,7 +670,6 @@ mod tests {
             settings.keybinds.volume_up,
             Binding { key: KeyCode::new(107).unwrap(), with_interaction_key: false }
         );
-        // Not an object at all: every default.
         assert_eq!(parse(r#"{"version": 2, "keybinds": 4}"#).unwrap().keybinds, defaults);
     }
 
@@ -698,16 +677,13 @@ mod tests {
     fn a_keybind_pressed_as_one_before_it_is_left_unbound() {
         let with_key = |code| keybind_value(code, true);
         let defaults = Keybinds::default();
-        // Volume up, Volume down, Play/Pause, Brightness down, Brightness up, as the bridge orders them.
         assert_eq!(
             defaults.bridge_values(),
             [with_key(0x33), with_key(0x31), with_key(0x32), with_key(0x34), with_key(0x35)]
         );
-        // A player's own Alt+4 for Volume up (from before the brightness keys): theirs keeps it.
         let own = Binding { key: KeyCode::new(0x34).unwrap(), with_interaction_key: true };
         let keybinds = Keybinds { volume_up: own, ..defaults };
         assert_eq!(keybinds.bridge_values(), [with_key(0x34), with_key(0x31), with_key(0x32), 0, with_key(0x35)]);
-        // 4 alone is another keybind than Alt+4.
         let alone = Binding { key: KeyCode::new(0x34).unwrap(), with_interaction_key: false };
         let keybinds = Keybinds { volume_up: alone, ..defaults };
         assert_eq!(keybinds.bridge_values()[3], with_key(0x34));
@@ -719,7 +695,6 @@ mod tests {
             let json = format!(r#"{{"version": 1, "interaction": {{"key": "{name}"}}}}"#);
             assert_eq!(parse(&json).unwrap().interaction.key.virtual_key(), code, "{name}");
         }
-        // Any key now, by its code.
         let settings = parse(r#"{"version": 2, "interaction": {"key": 192, "mode": "toggle"}}"#).unwrap();
         assert_eq!(settings.interaction.key.virtual_key(), 192);
         assert_eq!(settings.interaction.mode, InteractionMode::Toggle);
@@ -770,5 +745,30 @@ mod tests {
         shared.set(changed.clone());
         assert_ne!(shared.generation(), before);
         assert_eq!(shared.get(), changed);
+    }
+
+    #[test]
+    fn boundary_values_are_checked_exactly() {
+        assert!(LanguageCode::new("en_us").is_some());
+        assert!(LanguageCode::new("en_US").is_none());
+        assert!(LanguageCode::new("enu_s").is_none());
+        assert!(KeyCode::new(0).is_none());
+        assert!(KeyCode::new(1).is_some());
+        assert!(KeyCode::new(0xfe).is_some());
+        assert!(KeyCode::new(0xff).is_none());
+        assert_eq!(Sensitivity::new(f32::INFINITY), Sensitivity::default());
+        assert_eq!(Sensitivity::new(f32::NEG_INFINITY), Sensitivity::default());
+        assert_eq!(Sensitivity::new(Sensitivity::MIN).get(), Sensitivity::MIN);
+        assert_eq!(Sensitivity::new(Sensitivity::MAX).get(), Sensitivity::MAX);
+    }
+
+    #[test]
+    fn shared_revision_starts_at_one_and_counts_each_set() {
+        let shared = SharedSettings::new(Settings::default());
+        assert_eq!(shared.generation(), 1);
+        shared.set(Settings::default());
+        assert_eq!(shared.generation(), 2);
+        let shown = AppShowSettings::default();
+        assert!(shown.music && shown.spotify && shown.youtube && shown.youtube_music);
     }
 }

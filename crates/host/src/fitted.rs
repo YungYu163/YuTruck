@@ -1,17 +1,13 @@
-//! The parts fitted to the player's truck and the speakers they carry, for the trucks whose speakers come with
-//! their parts (a mod truck's door panels, A-pillars, top console and rear wall, each chosen in the truck shop;
-//! the Renault T's interior, older ones without door speakers: speakers.rs's [`speakers::by_parts`]).
+//! 玩家貨車上實際安裝的部件及其喇叭，適用於喇叭隨部件而來的貨車
+//!（改裝貨車的門板、A 柱、頂部控制台、後牆，各在貨車商店選配；
+//! Renault T 的內裝，舊款沒有門喇叭）。
 //!
-//! The parts are the save's: the game writes each of the player's vehicles with its parts' definitions (its
-//! `accessories`, each a unit with a `data_path`), so a part changed in the truck shop counts once the game
-//! saves (it autosaves as the player drives). The truck is found among the vehicles by its model (its
-//! `data.sii`'s folder: `scania.5s`), then by its plate (the SDK's against the save's `license_plate`), then as
-//! the one the player drives (`assigned_truck`, which the owner's save had empty). Its definitions are read
-//! from the game and the profile's mods: the interior's model, whose locators place the parts (one named after
-//! each part's slot, the last word of its unit's name: `int_rearwall`), and each part's model, whose speakers
-//! speakers.rs knows. The interior model's origin is where the SDK puts the driver's head by default (as in
-//! every truck measured), so a speaker is, in cab space, the head plus its locator plus where it is in its part,
-//! turned as the locator turns it.
+//! 部件資料來自存檔：遊戲把玩家每輛車連同部件定義一併寫入，商店改裝後
+//! 待遊戲存檔（行駛中會自動存檔）才生效。先按型號、再按車牌、最後按
+//! 「正在駕駛的那輛」在存檔車輛中找出目標貨車；部件定義由遊戲本體與
+//! 玩家檔案的模組讀取。內裝模型的原點即 SDK 預設的司機頭部位置，
+//! 故喇叭在駕駛室座標中等於頭部加定位點，再加其在部件中的位置，
+//! 並按定位點的旋轉轉向。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -24,22 +20,22 @@ use westplay_shared::TruckInfo;
 
 use crate::speakers::{self, Placed, Speaker};
 
-/// One of the player's trucks as the save has it.
 #[derive(Clone, Debug, PartialEq)]
+/// 存檔中一輛玩家貨車的資料。
 pub struct SavedTruck {
-    /// Its model, as its definitions' folder names it (`scania.5s`).
+    /// 型號，即其定義資料夾名（`scania.5s`）。
     pub model: String,
-    /// Its plate as the save writes it, less the country (`CA 324KD`).
+    /// 存檔所寫的車牌，不含國家（`CA 324KD`）。
     pub plate: String,
-    /// The plate's country (`italy`).
+    /// 車牌所屬國家（`italy`）。
     pub country: String,
-    /// The one the player drives, as the save says (`assigned_truck`).
+    /// 是否玩家正在駕駛的那輛（存檔的 `assigned_truck`）。
     pub assigned: bool,
-    /// Its parts' definitions (`/def/vehicle/truck/scania.5s/interior/topline_6gp.sii`…).
+    /// 部件定義路徑（`/def/vehicle/truck/scania.5s/interior/topline_6gp.sii` 等）。
     pub parts: Vec<String>,
 }
 
-/// Every truck of the player's in a save's units (their vehicles with a truck's `data.sii`).
+/// 存檔單位中玩家的每一輛貨車（帶有貨車 `data.sii` 的車輛）。
 pub fn saved_trucks(units: &[Unit]) -> Vec<SavedTruck> {
     let paths: HashMap<&str, &str> =
         units.iter().filter_map(|unit| Some((unit.name.as_str(), unit.get("data_path")?))).collect();
@@ -51,11 +47,8 @@ pub fn saved_trucks(units: &[Unit]) -> Vec<SavedTruck> {
         .filter_map(|vehicle| {
             let parts: Vec<String> =
                 vehicle.all("accessories").filter_map(|part| paths.get(part)).map(|path| (*path).to_owned()).collect();
-            let model = parts.iter().find_map(|path| {
-                path.strip_prefix("/def/vehicle/truck/")?.strip_suffix("/data.sii").filter(|model| !model.contains('/'))
-            })?;
-            let (plate, country) =
-                vehicle.get("license_plate").unwrap_or_default().rsplit_once('|').unwrap_or_default();
+            let model = parts.iter().find_map(|path| truck_model_of(path))?;
+            let (plate, country) = split_plate(vehicle.get("license_plate").unwrap_or_default());
             Some(SavedTruck {
                 model: model.to_owned(),
                 plate: plate.trim().to_owned(),
@@ -67,10 +60,9 @@ pub fn saved_trucks(units: &[Unit]) -> Vec<SavedTruck> {
         .collect()
 }
 
-/// The saved truck the SDK says the player is in: the one of its model with its plate (the one the player drives,
-/// if two have it). A truck the save doesn't have yet (bought or changed since the game last saved, or a quick
-/// job's) is none of them, not another of its model, whose parts it hasn't got (2026-10-26: a 2013 Renault T took
-/// the save's only T's 2024 interior). Without a plate from the SDK: the only one of its model, else the one driven.
+/// SDK 所指玩家正在駕駛的那輛存檔貨車：同型號中車牌相符者（多輛相符時取正在駕駛的）。
+/// 存檔尚未有的貨車（剛買或改裝後未存檔、快速任務的車）一律視為找不到，
+/// 絕不拿同型號另一輛的部件充數。SDK 沒有車牌時：同型號只有一輛便取它，否則取正在駕駛的。
 pub fn find<'a>(trucks: &'a [SavedTruck], truck: &TruckInfo) -> Option<&'a SavedTruck> {
     let model = truck.id.as_str().strip_prefix("vehicle.").unwrap_or(truck.id.as_str());
     let of_model: Vec<&SavedTruck> = trucks.iter().filter(|saved| saved.model == model).collect();
@@ -85,15 +77,15 @@ pub fn find<'a>(trucks: &'a [SavedTruck], truck: &TruckInfo) -> Option<&'a Saved
         of_model
             .into_iter()
             .filter(|saved| {
-                same_plate(&saved.plate, truck.plate.as_str()) && saved.country == truck.plate_country.as_str()
+                plates_match(&saved.plate, truck.plate.as_str()) && saved.country == truck.plate_country.as_str()
             })
             .collect(),
     )
 }
 
-/// Whether two plates read the same: the game's markup (`<offset …>`, `<img …>`) and spacing aside.
-fn same_plate(a: &str, b: &str) -> bool {
-    fn plain(plate: &str) -> String {
+/// 兩塊車牌是否讀作相同：忽略遊戲的標記（`<offset …>`、`<img …>`）與空白。
+fn plates_match(a: &str, b: &str) -> bool {
+    fn strip_markup(plate: &str) -> String {
         let mut text = String::new();
         let mut in_tag = false;
         for c in plate.chars() {
@@ -106,12 +98,12 @@ fn same_plate(a: &str, b: &str) -> bool {
         }
         text
     }
-    let a = plain(a);
-    !a.is_empty() && a == plain(b)
+    let a = strip_markup(a);
+    !a.is_empty() && a == strip_markup(b)
 }
 
-/// The game with the mods among `mods` (their files, in the profile's load order: each over those before) that
-/// have definitions for the truck `model`, where its parts are found.
+/// 遊戲本體加上 `mods` 中對該型號有定義的模組（按玩家檔案的載入次序，後者覆蓋前者），
+/// 部件定義在此找。
 pub fn mount(game_dir: &Path, mods: &[PathBuf], model: &str) -> Result<GameFiles, String> {
     let mut files = GameFiles::install(game_dir).map_err(|e| e.to_string())?;
     let defs = format!("def/vehicle/truck/{model}");
@@ -123,7 +115,6 @@ pub fn mount(game_dir: &Path, mods: &[PathBuf], model: &str) -> Result<GameFiles
             continue;
         }
         let Ok(archive) = Archive::open(path) else { continue };
-        // Its folder listed, or (an archive whose folders are hidden) the truck's own definition in it.
         let listed = archive.list(&defs).ok().flatten().is_some();
         if listed || archive.contains(&format!("{defs}/data.sii")) {
             files.mount(Mount::Archive(archive));
@@ -132,16 +123,17 @@ pub fn mount(game_dir: &Path, mods: &[PathBuf], model: &str) -> Result<GameFiles
     Ok(files)
 }
 
-/// What a saved truck's parts carry: its speakers in the cab, and for the log, each part with speakers (its
-/// slot and its model's file name, how many).
 #[derive(Clone, Debug, PartialEq)]
+/// 一輛存檔貨車的部件所帶的東西：駕駛室內的喇叭，以及供日誌用的部件清單
+///（插槽、模型檔名、喇叭數目）。
 pub struct Fitted {
     pub speakers: Vec<Speaker>,
+    /// 部件定義路徑（`/def/vehicle/truck/scania.5s/interior/topline_6gp.sii` 等）。
     pub parts: Vec<String>,
 }
 
-/// The speakers of `truck`'s parts, placed from `head` (the SDK's default head: the interior model's origin),
-/// read from `files`; `None` if none of its parts has speakers known.
+/// `truck` 部件的喇叭，按 `head`（SDK 預設頭部，即內裝模型原點）定位，
+/// 由 `files` 讀取；沒有任何部件帶已知喇叭時為 `None`。
 pub fn speakers(files: &GameFiles, truck: &SavedTruck, head: [f32; 3]) -> Result<Option<Fitted>, String> {
     let interior = truck
         .parts
@@ -149,7 +141,7 @@ pub fn speakers(files: &GameFiles, truck: &SavedTruck, head: [f32; 3]) -> Result
         .find(|path| path.starts_with(&format!("/def/vehicle/truck/{}/interior/", truck.model)))
         .ok_or("no interior among its parts")?;
     let interior_model =
-        definition(files, interior)?.get("model").map(str::to_owned).ok_or("the interior has no model")?;
+        read_definition(files, interior)?.get("model").map(str::to_owned).ok_or("the interior has no model")?;
     let pmg = files
         .read(&interior_model.replace(".pmd", ".pmg"))
         .map_err(|e| e.to_string())?
@@ -157,8 +149,7 @@ pub fn speakers(files: &GameFiles, truck: &SavedTruck, head: [f32; 3]) -> Result
     let locators = buildings::model_locators(&pmg).ok_or_else(|| format!("{interior_model}'s locators don't read"))?;
     let mut placed: Vec<Placed> = Vec::new();
     let mut parts = Vec::new();
-    // The interior's own speakers, at its origin.
-    let origin = Locator { name: String::new(), position: [0.0; 3], rotation: [1.0, 0.0, 0.0, 0.0] };
+    let identity_locator = Locator { name: String::new(), position: [0.0; 3], rotation: [1.0, 0.0, 0.0, 0.0] };
     let mut fit = |slot: &str, model: &str, locator: &Locator| {
         let Some(units) = speakers::of_model(model) else { return };
         let part = parts.len();
@@ -166,17 +157,15 @@ pub fn speakers(files: &GameFiles, truck: &SavedTruck, head: [f32; 3]) -> Result
             role: unit.role,
             size: unit.size,
             part,
-            at: add(head, place(locator, unit.at)),
+            at: sum3(head, locate_point(locator, unit.at)),
         }));
         let file = model.rsplit('/').next().unwrap_or(model);
         parts.push(format!("{slot} {file} ({})", units.len()));
     };
-    // The interior's speakers by its definition where its model has more than one layout (the DAF XF 105's: its
-    // cabs' interiors share one model), else by its model.
     let interior_key = if speakers::of_model(interior).is_some() { interior.as_str() } else { interior_model.as_str() };
-    fit("interior", interior_key, &origin);
+    fit("interior", interior_key, &identity_locator);
     for path in truck.parts.iter().filter(|path| path.contains("/accessory/")) {
-        let Ok(part) = definition(files, path) else { continue };
+        let Ok(part) = read_definition(files, path) else { continue };
         let Some(model) = part.get("interior_model") else { continue };
         let slot = part.name.rsplit('.').next().unwrap_or_default();
         let Some(locator) = locators.iter().find(|locator| locator.name == slot) else { continue };
@@ -188,8 +177,8 @@ pub fn speakers(files: &GameFiles, truck: &SavedTruck, head: [f32; 3]) -> Result
     Ok(Some(Fitted { speakers: speakers::assemble(&placed), parts }))
 }
 
-/// A definition file's unit.
-fn definition(files: &GameFiles, path: &str) -> Result<Unit, String> {
+/// 一個定義檔的單位。
+fn read_definition(files: &GameFiles, path: &str) -> Result<Unit, String> {
     sii::read_units(files, path)
         .map_err(|e| e.to_string())?
         .into_iter()
@@ -197,20 +186,29 @@ fn definition(files: &GameFiles, path: &str) -> Result<Unit, String> {
         .ok_or_else(|| format!("{path} has no definition"))
 }
 
-/// `at`, a point of what's fitted at `locator`, in the model the locator is in: turned by its rotation, then moved
-/// to it.
-fn place(locator: &Locator, at: [f32; 3]) -> [f32; 3] {
+/// 把部件內的一點換算到定位點所在的模型座標：先按定位點旋轉，再平移到定位點。
+fn locate_point(locator: &Locator, at: [f32; 3]) -> [f32; 3] {
     let [w, x, y, z] = locator.rotation;
     let u = [x, y, z];
-    // v + 2w(u × v) + 2u × (u × v)
     let cross =
         |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     let t = cross(u, at).map(|v| 2.0 * v);
-    let turned = add(add(at, t.map(|v| w * v)), cross(u, t));
-    add(turned, locator.position)
+    let turned = sum3(sum3(at, t.map(|v| w * v)), cross(u, t));
+    sum3(turned, locator.position)
 }
 
-fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+/// 由貨車 `data.sii` 的路徑取出型號（資料夾名）；不是貨車定義路徑時為 `None`。
+fn truck_model_of(path: &str) -> Option<&str> {
+    path.strip_prefix("/def/vehicle/truck/")?.strip_suffix("/data.sii").filter(|model| !model.contains('/'))
+}
+
+/// 把存檔的車牌欄位拆成車牌與國家（以最後一個 `|` 分隔；沒有分隔符時兩者皆空）。
+fn split_plate(field: &str) -> (&str, &str) {
+    field.rsplit_once('|').unwrap_or_default()
+}
+
+/// 三維向量相加。
+fn sum3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
@@ -228,7 +226,6 @@ mod tests {
         }
     }
 
-    /// A save with two PGRs (plates `CA 324KD` and `AB 111CD`, the second the one driven) and an S.
     fn save() -> Vec<Unit> {
         let vehicle = |name: &str, plate: &str, parts: &[&str]| {
             let mut attributes: Vec<(&str, &str)> = parts.iter().map(|part| ("accessories", *part)).collect();
@@ -273,17 +270,13 @@ mod tests {
     #[test]
     fn finds_the_truck_by_its_model_and_plate() {
         let trucks = saved_trucks(&save());
-        // By the plate, the game's spacing and markup aside.
         let by_plate = find(&trucks, &sdk_truck("vehicle.scania.5s", "CA 324KD", "italy"));
         assert_eq!(by_plate.map(|t| t.plate.as_str()), Some("CA 324KD"));
         let marked = find(&trucks, &sdk_truck("vehicle.scania.s_2016", "W 123", "germany"));
         assert_eq!(marked.map(|t| t.model.as_str()), Some("scania.s_2016"));
-        // A plate the save hasn't got (or another country's): a truck it doesn't have yet, not another of its
-        // model, even the only one.
         assert_eq!(find(&trucks, &sdk_truck("vehicle.scania.5s", "CA 324KD", "france")), None);
         assert_eq!(find(&trucks, &sdk_truck("vehicle.scania.s_2016", "DB 798XK", "italy")), None);
         assert_eq!(find(&trucks, &sdk_truck("vehicle.daf.2021", "CA 324KD", "italy")), None);
-        // No plate from the SDK: the only one of its model, else the one the player drives.
         assert_eq!(
             find(&trucks, &sdk_truck("vehicle.scania.s_2016", "", "")).map(|t| t.model.as_str()),
             Some("scania.s_2016")
@@ -293,22 +286,31 @@ mod tests {
 
     #[test]
     fn reads_plates_the_same_whatever_the_markup_and_spacing() {
-        assert!(same_plate("CA 324KD   ", "CA 324KD"));
-        assert!(same_plate("<offset hshift=-4>W 123<offset hshift=4>", "W123"));
-        assert!(!same_plate("CA 324KD", "CA 324KE"));
-        assert!(!same_plate("", ""));
+        assert!(plates_match("CA 324KD   ", "CA 324KD"));
+        assert!(plates_match("<offset hshift=-4>W 123<offset hshift=4>", "W123"));
+        assert!(!plates_match("CA 324KD", "CA 324KE"));
+        assert!(!plates_match("", ""));
     }
 
     #[test]
     fn places_a_part_at_its_locator_turned_as_it_turns() {
         let straight =
             Locator { name: "int_rearwall".into(), position: [0.681, -0.025, 1.115], rotation: [1.0, 0.0, 0.0, 0.0] };
-        let at = place(&straight, [-0.857, 0.124, -0.060]);
+        let at = locate_point(&straight, [-0.857, 0.124, -0.060]);
         assert!(at.iter().zip([-0.176, 0.099, 1.055]).all(|(a, b)| (a - b).abs() < 1e-5), "{at:?}");
-        // A quarter turn about y (counterclockwise seen from above): what pointed right points forward.
         let s = std::f32::consts::FRAC_1_SQRT_2;
         let turned = Locator { rotation: [s, 0.0, s, 0.0], position: [0.0; 3], ..straight };
-        let at = place(&turned, [1.0, 0.0, 0.0]);
+        let at = locate_point(&turned, [1.0, 0.0, 0.0]);
         assert!(at.iter().zip([0.0, 0.0, -1.0]).all(|(a, b)| (a - b).abs() < 1e-5), "{at:?}");
     }
+
+    #[test]
+    fn plate_and_model_helpers_handle_missing_pieces() {
+        assert_eq!(split_plate("AB 111CD|italy"), ("AB 111CD", "italy"));
+        assert_eq!(split_plate("no separator"), ("", ""));
+        assert_eq!(truck_model_of("/def/vehicle/truck/scania.5s/data.sii"), Some("scania.5s"));
+        assert_eq!(truck_model_of("/def/vehicle/truck/scania.5s/interior/x.sii"), None);
+        assert!(!plates_match("<offset hshift=-4>", ""));
+    }
+
 }

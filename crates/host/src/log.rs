@@ -1,11 +1,10 @@
-//! The app's log: each line printed (the console, in development) and kept in `Documents\WestPlay\logs\app.log`
-//! beside the plugin's `plugin.log`, written anew each time WestPlay starts. Release builds have no console,
-//! so without the file what the host says (a service that failed, the game's memory not found) would be lost.
-//! Where Documents refuses it, it's kept in WestPlay's own data folder instead, saying why ([`init`]). The run
-//! before's is kept beside it as `app.old.log`: a player who starts WestPlay again after it closed would otherwise
-//! send the new run's log, the crash's gone (2026-11-06). Its first line is WestPlay's version, and a native crash
-//! is its last ([`catch_crashes`]).
-//! Never anything of the player's accounts or what they play: errors, and how long things took.
+//! 應用程式日誌：每一行同時印出（開發時的主控台）並寫入
+//! `Documents\WestPlay\logs\app.log`，與插件的 `plugin.log` 並列，每次啟動重新建立。
+//! 正式版沒有主控台，沒有這個檔案的話，主機的訊息（服務失敗、找不到遊戲記憶體等）
+//! 便會遺失。Documents 拒絕寫入時改存自家資料夾，並在日誌中說明原因。
+//! 上一次執行的日誌保留為 `app.old.log`，避免玩家在程式關閉後重新開啟，
+//! 送來的是新一輪日誌而非出事那一輪。第一行是版本號，原生崩潰會是最後一行。
+//! 日誌絕不記錄玩家的帳戶或遊玩內容，只記錯誤與耗時。
 
 use std::fmt::Write as _;
 use std::fs::{self, File};
@@ -22,64 +21,56 @@ use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, SetStdHand
 use windows::Win32::System::Diagnostics::Debug::{EXCEPTION_POINTERS, SetUnhandledExceptionFilter};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
-static FILE: Mutex<Option<File>> = Mutex::new(None);
+static LOG_FILE: Mutex<Option<File>> = Mutex::new(None);
 
-/// Where this run's `app.log` is, once [`init`] made it.
-static PLACE: OnceLock<PathBuf> = OnceLock::new();
+static LOG_PLACE: OnceLock<PathBuf> = OnceLock::new();
 
-/// The log file's handle, for [`on_crash`] to write with no lock (0: none).
-static CRASH_FILE: AtomicIsize = AtomicIsize::new(0);
+static CRASH_HANDLE: AtomicIsize = AtomicIsize::new(0);
 
-/// The run before's log, kept beside this run's.
-const OLD_LOG: &str = "app.old.log";
+const PREVIOUS_LOG: &str = "app.old.log";
 
-/// Where the log is kept: `Documents\WestPlay\logs`, none if Documents can't be found.
+/// 日誌存放位置：`Documents\WestPlay\logs`；找不到 Documents 時為 `None`。
 pub fn dir() -> Option<PathBuf> {
     Some(westplay_setup::places::documents()?.join("WestPlay").join("logs"))
 }
 
-/// Where the log is kept when Documents refuses it: WestPlay's own data folder (`%LOCALAPPDATA%\app.westplay`,
-/// where the screens' browsers and the maps are, so WestPlay can write there whenever it runs at all). A
-/// player's ransomware protection (Windows Security's Controlled folder access, 2026-10-24) let the game write
-/// its `plugin.log` in Documents but not WestPlay: there was no `app.log`, and nothing said why.
-fn fallback_dir() -> Option<PathBuf> {
+/// Documents 拒絕寫入時的後備位置：自家資料夾（`%LOCALAPPDATA%\app.westplay`），
+/// 瀏覽器與地圖都在那裡，程式能運行便能寫入。勒索軟件防護曾令遊戲能寫
+/// Documents 而本程式不能，結果沒有日誌也沒有原因，故設此後備。
+fn reserve_dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("app.westplay").join("logs"))
 }
 
-/// Where this run's `app.log` is (the companion's About shows it); `None` if it couldn't be made anywhere.
+/// 本輪 `app.log` 的位置（供「關於」頁顯示）；到處都建不了時為 `None`。
 pub fn place() -> Option<&'static Path> {
-    PLACE.get().map(PathBuf::as_path)
+    LOG_PLACE.get().map(PathBuf::as_path)
 }
 
-/// Starts the log file, empty (lines before it are only printed), in Documents; if that's refused, in
-/// WestPlay's own folder, saying what Documents answered. Its first line is WestPlay's version. Where neither can
-/// be written, lines are only printed. A panic in any thread is kept in it too (`log_panics`), and a native
-/// crash ([`catch_crashes`]).
+/// 啟動日誌檔（清空重建）：先試 Documents，被拒則改用自家資料夾並說明原因。
+/// 第一行寫版本號；兩處都寫不了便只印出。任何執行緒的 panic 與原生崩潰都會記下。
 pub fn init() {
-    log_panics();
-    let (made, refused) = open(dir(), fallback_dir());
+    install_panic_hook();
+    let (made, refused) = open_log(dir(), reserve_dir());
     let Some((file, path)) = made else { return };
     let handle = file.as_raw_handle() as isize;
-    *FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
-    let _ = PLACE.set(path);
+    *lock_log() = Some(file);
+    let _ = LOG_PLACE.set(path);
     write(&format!("WestPlay {}", env!("CARGO_PKG_VERSION")));
     if let Some(refused) = refused {
         write(&format!("the log is kept here, as {refused}"));
     }
-    catch_crashes(handle);
+    arm_crash_capture(handle);
 }
 
-/// Keeps a native crash in the log, the file's `handle`: one that isn't a Rust panic ends WestPlay at once and
-/// said nothing (players: "it closes as I press Install", 2026-11-06). Windows' last chance for an exception
-/// nothing caught writes what it was and whose code it was in ([`on_crash`]); and Rust's own last words, a stack
-/// that overflowed or memory that couldn't be had (each ending the process without a panic), go to the standard
-/// error, which a release build (no console) points at the log.
-fn catch_crashes(handle: isize) {
-    CRASH_FILE.store(handle, Ordering::Release);
-    // SAFETY: `on_crash` stays valid for the process's life (this executable's own code); the standard error is
-    // set only where there's none, to the log file's handle, which lives as long (`FILE` is never let go).
+/// 把原生崩潰記進日誌：非 Rust panic 的崩潰會即時結束程式且不留訊息，
+/// 故安裝 Windows 的未處理例外篩選器；堆疊溢出與記憶體不足的最後訊息
+/// 寫往標準錯誤，正式版（無主控台）把標準錯誤指向日誌檔。
+fn arm_crash_capture(handle: isize) {
+    CRASH_HANDLE.store(handle, Ordering::Release);
+    // SAFETY: 篩選器函數在進程存續期間一直有效；只在沒有標準錯誤時才把
+    // 標準錯誤改指向日誌檔句柄，該檔案永不釋放。
     unsafe {
-        SetUnhandledExceptionFilter(Some(on_crash));
+        SetUnhandledExceptionFilter(Some(crash_filter));
         let console = GetStdHandle(STD_ERROR_HANDLE).is_ok_and(|current| !current.is_invalid() && !current.0.is_null());
         if !console {
             let _ = SetStdHandle(STD_ERROR_HANDLE, HANDLE(handle as *mut core::ffi::c_void));
@@ -87,16 +78,15 @@ fn catch_crashes(handle: isize) {
     }
 }
 
-/// Windows' last chance for an exception nothing caught: its line in the log, then on to Windows' own handling
-/// (the process ends). No locks and no memory taken: the process is failing.
+/// Windows 對未捕捉例外的最後處理：把崩潰一行寫入日誌，再交回 Windows 處理。
+/// 進程正在失敗，故不取鎖、不配置記憶體。
 ///
 /// # Safety
-/// Called by Windows with the exception's pointers.
-unsafe extern "system" fn on_crash(info: *const EXCEPTION_POINTERS) -> i32 {
-    /// Windows' `EXCEPTION_CONTINUE_SEARCH`: its own handling goes on.
+/// 由 Windows 以例外指標呼叫。
+unsafe extern "system" fn crash_filter(info: *const EXCEPTION_POINTERS) -> i32 {
     const CONTINUE_SEARCH: i32 = 0;
-    let handle = CRASH_FILE.load(Ordering::Acquire);
-    // SAFETY: Windows' pointers to the exception, only read; the handle is the log file's, written once.
+    let handle = CRASH_HANDLE.load(Ordering::Acquire);
+    // SAFETY: 例外指標由 Windows 提供，只作讀取；句柄是日誌檔的，只寫過一次。
     unsafe {
         if handle == 0 || info.is_null() || (*info).ExceptionRecord.is_null() {
             return CONTINUE_SEARCH;
@@ -117,32 +107,30 @@ unsafe extern "system" fn on_crash(info: *const EXCEPTION_POINTERS) -> i32 {
     CONTINUE_SEARCH
 }
 
-/// `app.log` made anew in `dir`, or in `fallback` if `dir` refuses it; and, when it's not in `dir`, why.
-fn open(dir: Option<PathBuf>, fallback: Option<PathBuf>) -> (Option<(File, PathBuf)>, Option<String>) {
+/// 在 `dir` 新建 `app.log`，被拒則改用 `fallback`，並回報被拒的原因。
+fn open_log(dir: Option<PathBuf>, fallback: Option<PathBuf>) -> (Option<(File, PathBuf)>, Option<String>) {
     let refused = match &dir {
-        Some(dir) => match create(dir) {
+        Some(dir) => match create_log_file(dir) {
             Ok(made) => return (Some(made), None),
             Err(e) => format!("{} couldn't be written: {e}", dir.display()),
         },
         None => "the Documents folder wasn't found".to_string(),
     };
-    (fallback.and_then(|fallback| create(&fallback).ok()), Some(refused))
+    (fallback.and_then(|fallback| create_log_file(&fallback).ok()), Some(refused))
 }
 
-/// `dir\app.log`, made anew (and `dir` with it), the run before's kept as [`OLD_LOG`].
-fn create(dir: &Path) -> std::io::Result<(File, PathBuf)> {
+/// 新建 `dir\app.log`（連同資料夾），上一輪的改名保留。
+fn create_log_file(dir: &Path) -> std::io::Result<(File, PathBuf)> {
     fs::create_dir_all(dir)?;
     let path = dir.join("app.log");
     if path.is_file() {
-        let _ = fs::rename(&path, dir.join(OLD_LOG));
+        let _ = fs::rename(&path, dir.join(PREVIOUS_LOG));
     }
     Ok((File::create(&path)?, path))
 }
 
-/// Keeps every panic in the log: which thread, what and where, and the calls that led to it. A release build
-/// has no console, so a thread that panicked (the maps' watch, 2.0.2: its first state never came, the
-/// Companion's Prepare Maps Again hidden) had stopped without a word. Printed as before too.
-fn log_panics() {
+/// 把每個 panic 記進日誌：哪個執行緒、內容與位置、呼叫堆疊；同時照舊印出。
+fn install_panic_hook() {
     let printed = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let thread = std::thread::current();
@@ -152,20 +140,30 @@ fn log_panics() {
     }));
 }
 
-/// Prints `line`, and keeps it in the log with the time.
+
+/// 取得日誌檔的鎖；若先前有執行緒在持鎖時 panic，照樣取回檔案繼續寫。
+fn lock_log() -> std::sync::MutexGuard<'static, Option<File>> {
+    LOG_FILE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// 目前本地時間的時分秒字串，格式與日誌每一行開頭相同。
+fn clock_text() -> String {
+    // SAFETY: 只是查詢目前時間，不涉及任何指標。
+    let now = unsafe { GetLocalTime() };
+    format!("{:02}:{:02}:{:02}.{:03}", now.wHour, now.wMinute, now.wSecond, now.wMilliseconds)
+}
+
+/// 印出一行，並連同時間寫入日誌。
 pub fn write(line: &str) {
     println!("{line}");
-    let mut file = FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut file = lock_log();
     if let Some(file) = file.as_mut() {
-        // SAFETY: a plain query of the time.
-        let now = unsafe { GetLocalTime() };
-        let _ =
-            writeln!(file, "{:02}:{:02}:{:02}.{:03}  {line}", now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
+        let _ = writeln!(file, "{}  {line}", clock_text());
     }
 }
 
-/// Logs a line, formatted as `format!` does.
 #[macro_export]
+/// 以 `format!` 的寫法記錄一行日誌。
 macro_rules! log {
     ($($arg:tt)*) => { $crate::log::write(&format!($($arg)*)) };
 }
@@ -174,18 +172,14 @@ macro_rules! log {
 mod tests {
     use super::*;
 
-    /// The tests here each put a file of their own in as the log: one at a time.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    static SERIAL_TESTS: Mutex<()> = Mutex::new(());
 
-    /// This test's name, for running it again as a process that crashes.
-    const CRASH_TEST: &str = "log::tests::keeps_a_native_crash_and_rusts_last_words_in_the_file";
+    const CRASH_CASE: &str = "log::tests::keeps_a_native_crash_and_rusts_last_words_in_the_file";
 
-    /// Each way WestPlay can end without a panic, in a process of its own (this test run again, told how by
-    /// `WESTPLAY_CRASH_TEST`), as a release build has it (no standard error): its log says what ended it.
     #[test]
     fn keeps_a_native_crash_and_rusts_last_words_in_the_file() {
         if let (Ok(how), Ok(path)) = (std::env::var("WESTPLAY_CRASH_TEST"), std::env::var("WESTPLAY_CRASH_LOG")) {
-            crash_here(&how, Path::new(&path));
+            end_process_here(&how, Path::new(&path));
         }
         let dir = std::env::temp_dir().join(format!("westplay-log-crash-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -197,7 +191,7 @@ mod tests {
         for (how, said) in ways {
             let path = dir.join(format!("{how}.log"));
             let status = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", CRASH_TEST, "--nocapture", "--test-threads=1"])
+                .args(["--exact", CRASH_CASE, "--nocapture", "--test-threads=1"])
                 .env("WESTPLAY_CRASH_TEST", how)
                 .env("WESTPLAY_CRASH_LOG", &path)
                 .stdout(std::process::Stdio::null())
@@ -208,24 +202,22 @@ mod tests {
             let text = fs::read_to_string(&path).unwrap();
             assert!(text.contains(said), "{how}: not in the log: {text}");
         }
-        // The bad access, said with where it was: this test's executable.
         let access = fs::read_to_string(dir.join("access.log")).unwrap();
         assert!(access.contains(".exe+0x") && access.contains(", writing 0x0000000000000010"), "{access}");
         fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Ends this process `how`, its log at `path` as a release build's (no standard error of its own).
-    fn crash_here(how: &str, path: &Path) -> ! {
+    fn end_process_here(how: &str, path: &Path) -> ! {
         let file = File::create(path).unwrap();
         let handle = file.as_raw_handle() as isize;
-        *FILE.lock().unwrap() = Some(file);
-        // SAFETY: setting this process's standard error to none, as a release build (no console) has it.
+        *LOG_FILE.lock().unwrap() = Some(file);
+        // SAFETY: 把本進程的標準錯誤設為無，模擬正式版（無主控台）的狀態。
         unsafe {
             let _ = SetStdHandle(STD_ERROR_HANDLE, HANDLE::default());
         }
-        catch_crashes(handle);
+        arm_crash_capture(handle);
         match how {
-            // SAFETY: none: a write to an address nothing is at, on purpose.
+            // SAFETY: 並不安全——刻意寫入不存在的位址，模擬崩潰。
             "access" => unsafe { std::ptr::without_provenance_mut::<u8>(0x10).write_volatile(1) },
             "overflow" => {
                 #[allow(unconditional_recursion)]
@@ -245,17 +237,16 @@ mod tests {
 
     #[test]
     fn keeps_a_panic_in_the_file_with_its_thread_and_place() {
-        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = SERIAL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("westplay-log-panic-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("app.log");
-        *FILE.lock().unwrap() = Some(File::create(&path).unwrap());
-        log_panics();
+        *LOG_FILE.lock().unwrap() = Some(File::create(&path).unwrap());
+        install_panic_hook();
         let thread = std::thread::Builder::new().name("westplay-test".into()).spawn(|| panic!("a test's panic"));
         assert!(thread.unwrap().join().is_err());
-        // Back to the default hook, for the tests after.
         drop(std::panic::take_hook());
-        *FILE.lock().unwrap() = None;
+        *LOG_FILE.lock().unwrap() = None;
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.contains("panic in thread westplay-test: "), "not logged: {text}");
         assert!(text.contains("a test's panic"), "no message: {text}");
@@ -267,7 +258,7 @@ mod tests {
     fn keeps_the_log_in_documents_when_it_can() {
         let root = std::env::temp_dir().join(format!("westplay-log-documents-test-{}", std::process::id()));
         let (documents, fallback) = (root.join("Documents").join("logs"), root.join("fallback"));
-        let (made, refused) = open(Some(documents.clone()), Some(fallback.clone()));
+        let (made, refused) = open_log(Some(documents.clone()), Some(fallback.clone()));
         assert_eq!(made.map(|(_, path)| path), Some(documents.join("app.log")));
         assert_eq!(refused, None);
         assert!(!fallback.exists());
@@ -278,10 +269,9 @@ mod tests {
     fn keeps_the_log_in_its_own_folder_saying_why_when_documents_refuses() {
         let root = std::env::temp_dir().join(format!("westplay-log-refused-test-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
-        // A file where the folder would be: Documents refuses, as a ransomware protection's would.
         fs::write(root.join("Documents"), "").unwrap();
         let (documents, fallback) = (root.join("Documents").join("logs"), root.join("fallback"));
-        let (made, refused) = open(Some(documents.clone()), Some(fallback.clone()));
+        let (made, refused) = open_log(Some(documents.clone()), Some(fallback.clone()));
         let (mut file, path) = made.expect("no log in the fallback");
         assert_eq!(path, fallback.join("app.log"));
         writeln!(file, "a line").unwrap();
@@ -289,12 +279,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "a line\n");
         let refused = refused.unwrap();
         assert!(refused.starts_with(&format!("{} couldn't be written: ", documents.display())), "{refused}");
-        // No Documents at all: said too.
-        let (made, refused) = open(None, Some(fallback));
+        let (made, refused) = open_log(None, Some(fallback));
         assert!(made.is_some());
         assert_eq!(refused.as_deref(), Some("the Documents folder wasn't found"));
-        // Neither writable: no log, only printing.
-        assert!(open(Some(documents.clone()), Some(documents)).0.is_none());
+        assert!(open_log(Some(documents.clone()), Some(documents)).0.is_none());
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -304,30 +292,37 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("app.log"), "the run before").unwrap();
-        fs::write(dir.join(OLD_LOG), "the run before that").unwrap();
-        let (mut file, path) = create(&dir).unwrap();
+        fs::write(dir.join(PREVIOUS_LOG), "the run before that").unwrap();
+        let (mut file, path) = create_log_file(&dir).unwrap();
         writeln!(file, "this run").unwrap();
         drop(file);
         assert_eq!(fs::read_to_string(&path).unwrap(), "this run\n");
-        assert_eq!(fs::read_to_string(dir.join(OLD_LOG)).unwrap(), "the run before");
+        assert_eq!(fs::read_to_string(dir.join(PREVIOUS_LOG)).unwrap(), "the run before");
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn keeps_each_line_in_the_file_with_the_time() {
-        let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        let _turn = SERIAL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("westplay-log-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("app.log");
-        *FILE.lock().unwrap() = Some(File::create(&path).unwrap());
+        *LOG_FILE.lock().unwrap() = Some(File::create(&path).unwrap());
         log!("route: the navigator wasn't found ({})", "a new game version?");
-        *FILE.lock().unwrap() = None;
+        *LOG_FILE.lock().unwrap() = None;
         let text = fs::read_to_string(&path).unwrap();
-        // Other tests may log meanwhile (they run in parallel): this test's line is among them.
         let line =
             text.lines().find(|line| line.ends_with("  route: the navigator wasn't found (a new game version?)"));
         let line = line.unwrap_or_else(|| panic!("not logged: {text}"));
         assert_eq!(line.as_bytes()[2], b':');
         fs::remove_dir_all(dir).unwrap();
     }
+
+    #[test]
+    fn clock_text_has_the_log_timestamp_shape() {
+        let text = clock_text();
+        assert_eq!(text.len(), 12, "{text}");
+        assert_eq!((text.as_bytes()[2], text.as_bytes()[5], text.as_bytes()[8]), (b':', b':', b'.'));
+    }
+
 }

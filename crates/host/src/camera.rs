@@ -1,159 +1,160 @@
-//! Whether the game's camera is outside the cab, for YouTube's sound to come muffled through it.
+//! 判斷遊戲鏡頭是否已離開駕駛室，供車外時把音樂做成隔牆傳入的效果。
 //!
-//! The SDK doesn't say which camera is on. But with the camera in the cab, the game draws its screen's
-//! picture every frame, wherever the player looks (even back to the bed): the plugin sees WestPlay's screen
-//! texture used ([`westplay_shared::PluginBlock::screen_frame`] moving on with the game's frames). From
-//! outside, it isn't drawn: a few frames without it, and the camera is out (as quick as the game's cut from
-//! one camera to another). Probed in the game 2026-10-14.
+//! SDK 不會直接告知目前使用哪個鏡頭；但鏡頭在駕駛室內時，無論玩家望向何處，
+//! 遊戲每一幀都會繪製中控畫面（插件可由畫面紋理的幀號推進得知）。鏡頭在車外
+//! 則不會繪製，連續數幀未見繪製即可判定在車外。平板本身不算：玩家望開時
+//! 遊戲會略過平板，但鏡頭仍在室內；因此儀表板上另有標記一併繪製，兩者任一
+//! 被繪製都算駕駛室仍在畫面中。
 //!
-//! WestPlay's tablet isn't such a screen: the game draws it with the cab's models, and leaves it out as the
-//! player looks away from it, the camera still in the cab (owner 2026-10-25: the music muffled as the head turned
-//! in the interior). So the cab's dashboard is drawn with a mark of WestPlay's in it too
-//! (`westplay_shared::CAB_MARK_WIDTH`), drawn as the GPS screens are: the cab is drawn when either was, last.
-//!
-//! How far out it is: the plugin reads the camera's world position from the game; its distance from the
-//! driver's head, where the SDK puts it in the truck (where the cab turns, plus the head in the cab), the
-//! truck turned and moved as it is now. (Not learnt from the camera while it's in the cab: the screen is
-//! drawn now and then with the camera outside too, from some angles through the windows.)
+//! 車外距離由插件讀到的鏡頭世界座標，與司機頭部位置（駕駛室轉軸加頭部偏移，
+//! 再按貨車當下的位置與姿態換算到世界座標）之間的距離得出。
 
-/// How many game frames in a row the cab's screen goes undrawn before the camera counts as outside (a frame
-/// or two may pass without it in the cab as well).
+/// 駕駛室畫面連續多少幀未被繪製，才判定鏡頭在車外（室內偶爾也會漏一兩幀）。
 pub const OUTSIDE_AFTER_FRAMES: u64 = 4;
 
+/// 鏡頭位置的追蹤狀態：記住目前貨車、畫面最後繪製的幀，以及上次判定。
 #[derive(Default)]
 pub struct Camera {
-    truck: String,
-    frame: u64,
-    /// Whether the screen has been seen drawn in this truck.
-    seen: bool,
-    /// The answer last given: kept while the game is paused.
-    outside: bool,
+    truck_id: String,
+    last_drawn_frame: u64,
+    screen_seen: bool,
+    was_outside: bool,
 }
 
 impl Camera {
-    /// Whether the camera is outside the cab now: in this truck (its SDK id) the cab was drawn before but not in
-    /// the last frames (`screen_frame`: the game frame its screen or its mark was last drawn in, [`drawn_frame`];
-    /// `game_frame`: the game's frame now), while it would be (the electrics on). A truck with neither never
-    /// counts as outside. While the game is paused, what it draws says nothing of the camera: its menu hides the
-    /// cab, and switching between its menus can draw the cab with the camera outside (a player's video,
-    /// 2026-10-28: the music came clear for a moment, as if in the cab). So the camera stays where it was as the
-    /// game paused (owner 2026-10-26: outside, the music came clear as it paused) until the game runs again.
+    /// 目前鏡頭是否在車外：同一輛貨車的畫面曾被繪製、最近數幀卻沒有，且電器已開啟。
+    /// 從未繪製過的貨車永遠不算車外；遊戲暫停期間維持暫停前的判定，因為選單會遮住
+    /// 駕駛室，切換選單時甚至可能在車外繪製出駕駛室，都不能作準。
     pub fn outside(&mut self, truck: &str, screen_frame: u64, game_frame: u64, electrics: bool, paused: bool) -> bool {
-        if self.truck != truck {
-            self.truck = truck.to_owned();
-            self.seen = false;
-            self.frame = screen_frame;
-            self.outside = false;
+        if self.truck_id != truck {
+            self.truck_id = truck.to_owned();
+            self.screen_seen = false;
+            self.last_drawn_frame = screen_frame;
+            self.was_outside = false;
         }
-        if screen_frame != self.frame {
-            self.frame = screen_frame;
-            self.seen = true;
+        if screen_frame != self.last_drawn_frame {
+            self.last_drawn_frame = screen_frame;
+            self.screen_seen = true;
         }
-        let undrawn = game_frame.saturating_sub(screen_frame) > OUTSIDE_AFTER_FRAMES;
+        let undrawn = frame_gap(game_frame, screen_frame) > OUTSIDE_AFTER_FRAMES;
         if !paused {
-            self.outside = self.seen && electrics && undrawn;
+            self.was_outside = self.screen_seen && electrics && undrawn;
         }
-        self.outside
+        self.was_outside
     }
 
-    /// With the camera outside, how far it is from the driver's head (metres); `None` with it inside, or the
-    /// camera not known (the plugin couldn't find it in the game).
+    /// 鏡頭在車外時與司機頭部的距離（米）；在室內或鏡頭位置未知時為 `None`。
     pub fn distance(telemetry: &westplay_shared::Telemetry, outside: bool) -> Option<f64> {
         if !outside || !telemetry.camera_known {
             return None;
         }
-        let truck = Pose::of(telemetry);
+        let truck = CabFrame::from_telemetry(telemetry);
         let camera = [telemetry.camera_x as f64, telemetry.camera_y as f64, telemetry.camera_z as f64];
         let head = [
             telemetry.cabin_x as f64 + telemetry.head_x as f64,
             telemetry.cabin_y as f64 + telemetry.head_y as f64,
             telemetry.cabin_z as f64 + telemetry.head_z as f64,
         ];
-        let seat = truck.to_world(head);
+        let seat = truck.point_in_world(head);
         Some(camera.iter().zip(seat).map(|(c, s)| (c - s).powi(2)).sum::<f64>().sqrt())
     }
 }
 
-/// While the game is paused: whether its menu has gone, the still picture shown before the truck moves on.
-/// The game says it runs again only some 1.5 s after its menu goes (measured 2026-10-21: Esc, the cab drawn
-/// again half a second later, the game running 1.5 s after that); the music should be back as the picture is
-/// (owner 2026-10-21). With the camera in the cab, the menu hides the cab (its screen not drawn for a few
-/// frames) and its going shows it again; drawn again after being hidden in this pause, the menu has gone.
-/// Opened again, it hasn't. With the camera outside, never: the music then waits for the game to run again
-/// (the cab can be drawn with it outside, switching between the game's menus: a player's video, 2026-10-28).
+/// 遊戲暫停期間，判斷選單是否已經消失、靜止畫面已回到貨車。
+/// 遊戲在選單消失後約 1.5 秒才回報恢復運行，音樂應隨畫面回來即恢復；
+/// 室內鏡頭下，選單會遮住駕駛室、消失時重新繪製，據此判定。車外則永不判定，
+/// 因為切換選單也可能繪製駕駛室。
 #[derive(Default)]
 pub struct MenuGone {
-    hidden: bool,
-    gone: bool,
+    was_hidden: bool,
+    has_gone: bool,
 }
 
 impl MenuGone {
-    /// Whether the menu has gone now (`paused`: the game's; `drawn`: the cab's screen drawn in the last frames;
-    /// `outside`: the camera, as [`Camera::outside`] holds it through the pause).
+    /// 選單現在是否已消失（`paused` 為遊戲暫停狀態，`drawn` 為駕駛室最近有否繪製，
+    /// `outside` 為暫停期間保持的鏡頭判定）。
     pub fn update(&mut self, paused: bool, drawn: bool, outside: bool) -> bool {
         if !paused {
             *self = Self::default();
         } else if outside {
-            self.gone = false;
+            self.has_gone = false;
         } else if !drawn {
-            (self.hidden, self.gone) = (true, false);
-        } else if self.hidden {
-            self.gone = true;
+            (self.was_hidden, self.has_gone) = (true, false);
+        } else if self.was_hidden {
+            self.has_gone = true;
         }
-        self.gone
+        self.has_gone
     }
 }
 
-/// The game frame the cab was last drawn in: WestPlay's screen's (`screen_frame`) or its mark's (`cab_frame`),
-/// whichever was later.
+/// 駕駛室最後被繪製的遊戲幀：中控畫面與儀表板標記兩者較遲的一個。
 pub fn drawn_frame(screen_frame: u64, cab_frame: u64) -> u64 {
     screen_frame.max(cab_frame)
 }
 
-/// Whether the cab's screen was drawn in the last frames (see [`OUTSIDE_AFTER_FRAMES`]).
+/// 駕駛室畫面在最近數幀內有否被繪製。
 pub fn drawn(screen_frame: u64, game_frame: u64) -> bool {
-    game_frame.saturating_sub(screen_frame) <= OUTSIDE_AFTER_FRAMES
+    frame_gap(game_frame, screen_frame) <= OUTSIDE_AFTER_FRAMES
 }
 
-/// The truck's place and turn in the world (the SDK's: heading round the up axis, counterclockwise seen from
-/// above, 0 forward, which is -z; pitch up; roll counterclockwise looking forward; all in turns).
-struct Pose {
-    at: [f64; 3],
+/// 貨車在世界中的位置與姿態（SDK 定義：航向繞上軸、由上看逆時針、0 為前方即 -z；
+/// 俯仰向上為正；橫滾向前看逆時針為正；角度以圈為單位換算成弧度）。
+struct CabFrame {
+    origin: [f64; 3],
     heading: f64,
     pitch: f64,
     roll: f64,
 }
 
-impl Pose {
-    fn of(telemetry: &westplay_shared::Telemetry) -> Self {
+impl CabFrame {
+    fn from_telemetry(telemetry: &westplay_shared::Telemetry) -> Self {
         let turn = |t: f32| t as f64 * std::f64::consts::TAU;
         Self {
-            at: [telemetry.x, telemetry.y, telemetry.z],
+            origin: [telemetry.x, telemetry.y, telemetry.z],
             heading: turn(telemetry.heading),
             pitch: turn(telemetry.pitch),
             roll: turn(telemetry.roll),
         }
     }
 
-    /// A point of the truck (its own space: x right, y up, z back) in the world: rolled, pitched, headed,
-    /// moved to it.
-    fn to_world(&self, [x, y, z]: [f64; 3]) -> [f64; 3] {
-        let (x, y) = (x * self.roll.cos() - y * self.roll.sin(), x * self.roll.sin() + y * self.roll.cos());
-        let (y, z) = (y * self.pitch.cos() - z * self.pitch.sin(), y * self.pitch.sin() + z * self.pitch.cos());
-        let (x, z) =
-            (x * self.heading.cos() + z * self.heading.sin(), -x * self.heading.sin() + z * self.heading.cos());
-        [x + self.at[0], y + self.at[1], z + self.at[2]]
+    fn point_in_world(&self, point: [f64; 3]) -> [f64; 3] {
+        let [x, y, z] = point;
+        let (x, y) = spin(x, y, self.roll);
+        let (y, z) = spin(y, z, self.pitch);
+        let (x, z) = spin_reversed(x, z, self.heading);
+        [x + self.origin[0], y + self.origin[1], z + self.origin[2]]
     }
 
-    /// A point in the world in the truck's own space: [`Pose::to_world`] undone.
+    
     #[cfg(test)]
-    fn to_truck(&self, point: [f64; 3]) -> [f64; 3] {
-        let [x, y, z] = [point[0] - self.at[0], point[1] - self.at[1], point[2] - self.at[2]];
-        let (x, z) = (x * self.heading.cos() - z * self.heading.sin(), x * self.heading.sin() + z * self.heading.cos());
-        let (y, z) = (y * self.pitch.cos() + z * self.pitch.sin(), -y * self.pitch.sin() + z * self.pitch.cos());
-        let (x, y) = (x * self.roll.cos() + y * self.roll.sin(), -x * self.roll.sin() + y * self.roll.cos());
+    fn point_in_truck(&self, point: [f64; 3]) -> [f64; 3] {
+        let [x, y, z] = [point[0] - self.origin[0], point[1] - self.origin[1], point[2] - self.origin[2]];
+        let (x, z) = spin(x, z, -self.heading);
+        let (y, z) = spin(y, z, -self.pitch);
+        let (x, y) = spin(x, y, -self.roll);
         [x, y, z]
     }
+}
+
+/// 平面內旋轉一對座標：第一軸乘餘弦減第二軸乘正弦，第二軸反之。運算次序與原式逐項相同。
+fn spin(first: f64, second: f64, angle: f64) -> (f64, f64) {
+    (
+        first * angle.cos() - second * angle.sin(),
+        first * angle.sin() + second * angle.cos(),
+    )
+}
+
+/// 航向軸的旋轉：正弦項符號與 [`spin`] 相反，對應 SDK 航向的定義方向。
+fn spin_reversed(first: f64, second: f64, angle: f64) -> (f64, f64) {
+    (
+        first * angle.cos() + second * angle.sin(),
+        -first * angle.sin() + second * angle.cos(),
+    )
+}
+
+/// 兩幀之間相隔多少幀（不倒退計）。
+fn frame_gap(later: u64, earlier: u64) -> u64 {
+    later.saturating_sub(earlier)
 }
 
 #[cfg(test)]
@@ -163,47 +164,36 @@ mod tests {
     #[test]
     fn the_menu_has_gone_once_the_cab_shows_again_in_its_pause() {
         let mut menu = MenuGone::default();
-        // Paused: the cab still drawn a moment, then hidden by the menu.
         assert!(!menu.update(true, true, false));
         assert!(!menu.update(true, false, false));
-        // The menu goes: the cab drawn again, the game still paused.
         assert!(menu.update(true, true, false));
-        // Opened again before the game ran: not gone.
         assert!(!menu.update(true, false, false));
         assert!(menu.update(true, true, false));
-        // The game runs: over.
         assert!(!menu.update(false, true, false));
-        // Paused with the camera outside: the cab undrawn, and drawn again as the game switches between its
-        // menus (a player's video, 2026-10-28): never gone.
         assert!(!menu.update(true, false, true));
         assert!(!menu.update(true, true, true));
         assert!(!menu.update(true, false, true));
         assert!(!menu.update(true, true, true));
     }
 
-    fn close(a: [f64; 3], b: [f64; 3]) -> bool {
+    fn nearly_same(a: [f64; 3], b: [f64; 3]) -> bool {
         a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6)
     }
 
     #[test]
     fn turns_a_trucks_point_into_the_world_as_the_sdk_turns_it_and_back() {
-        // Heading a quarter turn: forward (-z) is to the left (-x), as the SDK says.
-        let left = Pose { at: [0.0; 3], heading: std::f64::consts::FRAC_PI_2, pitch: 0.0, roll: 0.0 };
-        assert!(close(left.to_world([0.0, 0.0, -1.0]), [-1.0, 0.0, 0.0]));
-        // Pitched up: forward rises.
-        let up = Pose { at: [0.0; 3], heading: 0.0, pitch: 0.3, roll: 0.0 };
-        let forward = up.to_world([0.0, 0.0, -1.0]);
+        let left = CabFrame { origin: [0.0; 3], heading: std::f64::consts::FRAC_PI_2, pitch: 0.0, roll: 0.0 };
+        assert!(nearly_same(left.point_in_world([0.0, 0.0, -1.0]), [-1.0, 0.0, 0.0]));
+        let up = CabFrame { origin: [0.0; 3], heading: 0.0, pitch: 0.3, roll: 0.0 };
+        let forward = up.point_in_world([0.0, 0.0, -1.0]);
         assert!(forward[1] > 0.29 && forward[2] < -0.9);
-        // Any pose: there and back is where it started.
-        let pose = Pose { at: [25825.7, 19.5, 57950.0], heading: 2.1, pitch: -0.05, roll: 0.02 };
+        let pose = CabFrame { origin: [25825.7, 19.5, 57950.0], heading: 2.1, pitch: -0.05, roll: 0.02 };
         let point = [-0.7, 2.6, -1.9];
-        assert!(close(pose.to_truck(pose.to_world(point)), point));
+        assert!(nearly_same(pose.point_in_truck(pose.point_in_world(point)), point));
     }
 
     #[test]
     fn measures_the_cameras_distance_from_the_drivers_head_as_the_truck_turns() {
-        // The DAF, as the game had it: the cab turning at (0, 1.02, -2.59), the head at (-0.72, 1.66, 0.78)
-        // in the cab: in the truck, 0.72 m left, 2.68 m up, 1.81 m forward (where the camera was, in the cab).
         let mut telemetry = westplay_shared::Telemetry {
             x: 1000.0,
             z: 2000.0,
@@ -216,41 +206,35 @@ mod tests {
             head_z: 0.78,
             ..Default::default()
         };
-        // The chase camera 15 m behind and up, as probed: about 15 m from the head.
         let at = |telemetry: &westplay_shared::Telemetry, point: [f64; 3]| {
-            Pose::of(telemetry).to_world(point).map(|v| v as f32)
+            CabFrame::from_telemetry(telemetry).point_in_world(point).map(|v| v as f32)
         };
         [telemetry.camera_x, telemetry.camera_y, telemetry.camera_z] = at(&telemetry, [0.0, 6.13, 12.77]);
         let far = Camera::distance(&telemetry, true).unwrap();
         assert!((far - 15.0).abs() < 0.1, "{far}");
-        // Zoomed in: nearer.
         [telemetry.camera_x, telemetry.camera_y, telemetry.camera_z] = at(&telemetry, [0.0, 3.66, 5.16]);
         let near = Camera::distance(&telemetry, true).unwrap();
         assert!(near < far && (near - 7.1).abs() < 0.1, "{near}");
-        // The truck turned a quarter and moved on, the camera in front of the cab, as near: as near.
         telemetry.heading += 0.25;
         telemetry.x += 30.0;
         [telemetry.camera_x, telemetry.camera_y, telemetry.camera_z] = at(&telemetry, [-0.72, 2.68, -8.91]);
         let front = Camera::distance(&telemetry, true).unwrap();
         assert!((front - 7.1).abs() < 0.1, "{front}");
-        // The camera in the cab, or not known: no distance.
         assert_eq!(Camera::distance(&telemetry, false), None);
         telemetry.camera_known = false;
         assert_eq!(Camera::distance(&telemetry, true), None);
     }
 
-    const S: &str = "vehicle.scania.s_2016";
+    const TRUCK_ID: &str = "vehicle.scania.s_2016";
 
-    /// The camera seen every game frame for `frames` frames, the screen drawn in each (or not); whether it
-    /// ended outside.
-    fn watch(camera: &mut Camera, game: &mut u64, screen: &mut u64, frames: u64, drawn: bool) -> bool {
+    fn observe_frames(camera: &mut Camera, game: &mut u64, screen: &mut u64, frames: u64, drawn: bool) -> bool {
         let mut outside = false;
         for _ in 0..frames {
             *game += 1;
             if drawn {
                 *screen = *game;
             }
-            outside = camera.outside(S, *screen, *game, true, false);
+            outside = camera.outside(TRUCK_ID, *screen, *game, true, false);
         }
         outside
     }
@@ -258,82 +242,77 @@ mod tests {
     #[test]
     fn is_outside_a_few_frames_after_the_cabs_screen_goes_undrawn_and_inside_as_soon_as_its_drawn() {
         let (mut camera, mut game, mut screen) = (Camera::default(), 100, 0);
-        assert!(!watch(&mut camera, &mut game, &mut screen, 120, true));
-        // Out: not on the first frames, then for as long as it lasts.
-        assert!(!watch(&mut camera, &mut game, &mut screen, OUTSIDE_AFTER_FRAMES, false));
-        assert!(watch(&mut camera, &mut game, &mut screen, 1, false));
-        assert!(watch(&mut camera, &mut game, &mut screen, 300, false));
-        // Back in: the first frame drawn.
-        assert!(!watch(&mut camera, &mut game, &mut screen, 1, true));
-        // A frame or two without it, in the cab: still in.
-        assert!(!watch(&mut camera, &mut game, &mut screen, 2, false));
+        assert!(!observe_frames(&mut camera, &mut game, &mut screen, 120, true));
+        assert!(!observe_frames(&mut camera, &mut game, &mut screen, OUTSIDE_AFTER_FRAMES, false));
+        assert!(observe_frames(&mut camera, &mut game, &mut screen, 1, false));
+        assert!(observe_frames(&mut camera, &mut game, &mut screen, 300, false));
+        assert!(!observe_frames(&mut camera, &mut game, &mut screen, 1, true));
+        assert!(!observe_frames(&mut camera, &mut game, &mut screen, 2, false));
     }
 
     #[test]
     fn is_in_the_cab_while_its_mark_is_drawn_with_the_tablet_looked_away_from() {
         let (mut camera, mut game, mut screen, mut mark) = (Camera::default(), 100, 0, 0);
-        // The tablet and the dashboard drawn: in.
         for _ in 0..60 {
             game += 1;
             (screen, mark) = (game, game);
-            assert!(!camera.outside(S, drawn_frame(screen, mark), game, true, false));
+            assert!(!camera.outside(TRUCK_ID, drawn_frame(screen, mark), game, true, false));
         }
-        // The head turned away from the tablet: the dashboard still drawn every frame, in.
         for _ in 0..300 {
             game += 1;
             mark = game;
-            assert!(!camera.outside(S, drawn_frame(screen, mark), game, true, false));
+            assert!(!camera.outside(TRUCK_ID, drawn_frame(screen, mark), game, true, false));
         }
-        // An outside camera: neither drawn, out after a few frames.
         game += OUTSIDE_AFTER_FRAMES + 1;
-        assert!(camera.outside(S, drawn_frame(screen, mark), game, true, false));
+        assert!(camera.outside(TRUCK_ID, drawn_frame(screen, mark), game, true, false));
     }
 
     #[test]
     fn stays_where_it_was_while_the_game_is_paused() {
         let (mut camera, mut game, mut screen) = (Camera::default(), 100, 0);
-        // Outside, then paused: the menu up (the cab undrawn either way), still outside, however long.
-        watch(&mut camera, &mut game, &mut screen, 60, true);
-        assert!(watch(&mut camera, &mut game, &mut screen, 10, false));
+        observe_frames(&mut camera, &mut game, &mut screen, 60, true);
+        assert!(observe_frames(&mut camera, &mut game, &mut screen, 10, false));
         for _ in 0..300 {
             game += 1;
-            assert!(camera.outside(S, screen, game, true, true));
+            assert!(camera.outside(TRUCK_ID, screen, game, true, true));
         }
-        // Run again: still outside.
-        assert!(watch(&mut camera, &mut game, &mut screen, 1, false));
-        // In the cab, then paused: the menu hides the cab, still in.
-        assert!(!watch(&mut camera, &mut game, &mut screen, 60, true));
+        assert!(observe_frames(&mut camera, &mut game, &mut screen, 1, false));
+        assert!(!observe_frames(&mut camera, &mut game, &mut screen, 60, true));
         for _ in 0..300 {
             game += 1;
-            assert!(!camera.outside(S, screen, game, true, true));
+            assert!(!camera.outside(TRUCK_ID, screen, game, true, true));
         }
-        // Paused outside, the cab drawn as the game switches between its menus (a player's video, 2026-10-28):
-        // still outside, the whole pause.
-        assert!(watch(&mut camera, &mut game, &mut screen, 10, false));
+        assert!(observe_frames(&mut camera, &mut game, &mut screen, 10, false));
         for drawn in [true, true, false, true, false, false, true] {
             game += 1;
             if drawn {
                 screen = game;
             }
-            assert!(camera.outside(S, screen, game, true, true));
+            assert!(camera.outside(TRUCK_ID, screen, game, true, true));
         }
-        // Run again, the cab drawn: in, at once.
-        assert!(!watch(&mut camera, &mut game, &mut screen, 1, true));
+        assert!(!observe_frames(&mut camera, &mut game, &mut screen, 1, true));
     }
 
     #[test]
     fn never_outside_without_the_screen_to_go_by() {
         let mut camera = Camera::default();
-        // A truck with no WestPlay screen: never drawn, never outside.
         camera.outside("vehicle.man.tgx", 0, 10, true, false);
         assert!(!camera.outside("vehicle.man.tgx", 0, 500, true, false));
-        // The electrics off or the game paused: the screen isn't drawn for those.
-        camera.outside(S, 1, 1, true, false);
-        camera.outside(S, 2, 2, true, false);
-        assert!(!camera.outside(S, 2, 500, false, false));
-        assert!(!camera.outside(S, 2, 500, true, true));
-        assert!(camera.outside(S, 2, 500, true, false));
-        // Another truck starts over: inside until its screen has been seen.
+        camera.outside(TRUCK_ID, 1, 1, true, false);
+        camera.outside(TRUCK_ID, 2, 2, true, false);
+        assert!(!camera.outside(TRUCK_ID, 2, 500, false, false));
+        assert!(!camera.outside(TRUCK_ID, 2, 500, true, true));
+        assert!(camera.outside(TRUCK_ID, 2, 500, true, false));
         assert!(!camera.outside("vehicle.daf.2021", 2, 900, true, false));
     }
+
+    #[test]
+    fn drawn_boundary_is_exactly_the_frame_allowance() {
+        assert!(drawn(100, 100 + OUTSIDE_AFTER_FRAMES));
+        assert!(!drawn(100, 100 + OUTSIDE_AFTER_FRAMES + 1));
+        assert_eq!(drawn_frame(7, 9), 9);
+        assert_eq!(drawn_frame(9, 7), 9);
+        assert!(drawn(500, 100));
+    }
+
 }

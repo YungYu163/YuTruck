@@ -1,142 +1,140 @@
-// WestPlay: the truck's own speakers, for a page's sound (youtube.js's video, apple_music.js's music): loaded
-// before the page's own script, which makes one with `window.westplayCabSound(media, say)` (`media`: the
-// element its sound comes from now, or none; `say`: its way to the host, for the spectrum it measures) and
-// tells it the speakers, the driver's head and the camera as the host says them. Until there are speakers to
-// play it (and a head to hear them), or a cab's walls to come through, the sound is the page's own.
+// 駕駛室喇叭音效：供頁面聲音（YouTube 影片、Apple Music 音樂）經貨車自身的
+// 喇叭播放。在頁面自身腳本之前載入；頁面以 `window.westplayCabSound(media, say)`
+// 建立一個（`media` 為目前聲音來源元素或無，`say` 為向主機回報頻譜的通道），
+// 再把主機告知的喇叭、司機頭部與鏡頭位置告訴它。在有喇叭可播（且有頭部可聽）、
+// 或有駕駛室牆壁要穿過之前，聲音維持頁面原樣。
 window.westplayCabSound = (media, say) => {
-  // The truck's own speakers: the video's sound split as a car's system splits it (each side's tweeter the
-  // highs, its door woofer the rest above the bass, the bass units the bass of both sides), each played from
-  // where it sits in the cab, heard from the driver's head (the browser's 3D sound, HRTF). The cab's space
-  // is the game's, x right, y up, z back: Web Audio's own. No speakers (a truck they aren't known for): the
-  // sound as it is. Each split is two filters in a row (Linkwitz-Riley), so the parts add up to the whole.
-  // A speaker's band: from `band[0]` Hz up to `band[1]` (0: no limit that way); its level, in dB; and how much
-  // later it plays (ms: a rear fill's, so the front, heard first, places the music).
-  // A speaker's sound falls with its distance from the head past this, as in a cab (metres): leaning to a
-  // door, its speaker is much louder. The whole is made up so that from where the head is as the speakers
-  // are placed (the driver's seat: the host tells the head first) it's as loud as the sound was.
-  const NEAR = 0.3
-  const fall = (at, from) => NEAR / Math.max(NEAR, Math.hypot(at[0] - from.x, at[1] - from.y, at[2] - from.z))
-  let speakers = null
-  let head = null
-  // The camera outside the cab: the sound through its closed walls, only its bass, at once; quieter and
-  // duller the further away, and from 16 m it fades out, silent at 20 m (`distance`: from the driver's head,
-  // metres; 0: not known). Each row: distance (m), level (dB), and the lowpass (Hz, 250 × √(4 / distance));
-  // between rows both change smoothly with the distance (as heard: by its doublings).
-  let outside = false
-  let distance = 0
-  const MUFFLE = [
+  // 貨車自身的喇叭：把聲音按車載音響方式分頻（每側高音喇叭負責高頻、
+  // 門低音負責低音以上的其餘部分、低音單元負責兩側的低音），各自從其在
+  // 駕駛室的位置播放，由司機頭部聆聽（瀏覽器的 HRTF 三維音效）。駕駛室座標
+  // 與遊戲相同：x 右、y 上、z 後，與 Web Audio 一致。沒有喇叭資料的貨車
+  // 則原樣播放。每個分頻用兩個濾波器串聯（Linkwitz-Riley），各部分加起來等於整體。
+  // 喇叭的頻段：由 `band[0]` Hz 至 `band[1]`（0 表示該方向不限）；電平以 dB 計；
+  // 延遲以毫秒計（後排補聲用，讓先聽到的前方定位音樂）。
+  // 喇叭聲音隨與頭部距離衰減的起點（米）：靠向車門時該側喇叭會明顯更響。
+  // 整體增益會補償到頭部在喇叭定位時的位置（司機座位，主機先告知頭部）與原聲同響。
+  const NEAR_METRES = 0.3
+  const distanceGain = (at, from) => NEAR_METRES / Math.max(NEAR_METRES, Math.hypot(at[0] - from.x, at[1] - from.y, at[2] - from.z))
+  // 分貝換算成線性增益。
+  const gainFromDb = (db) => 10 ** (db / 20)
+  // 把參數即時或平滑地（0.05 秒時間常數，避免爆音）設到目標值。
+  const glideTo = (param, value, atOnce, currentTime) =>
+    atOnce ? param.setValueAtTime(value, currentTime) : param.setTargetAtTime(value, currentTime, 0.05)
+  let speakerList = null
+  let headPose = null
+  // 鏡頭在駕駛室外：聲音穿過緊閉的牆壁，只剩低音，即時切換；越遠越靜、越悶，
+  // 16 米起淡出，20 米無聲（距離由司機頭部計，米；0 表示未知）。
+  // 每行：距離（米）、電平（dB）、低通截止（Hz）；行與行之間按距離倍增平滑過渡。
+  let cameraOutside = false
+  let cameraDistance = 0
+  const MUFFLE_CURVE = [
     [4, -6, 250],
     [5, -9, 224],
     [6, -12, 204],
     [8, -16, 177],
     [16, -24, 125],
   ]
-  const SILENT = 20
-  const muffled = () => {
-    const last = MUFFLE.at(-1)
-    const d = Math.min(Math.max(MUFFLE[0][0], distance), last[0])
-    const after = Math.max(1, MUFFLE.findIndex(([at]) => at >= d))
-    const [from, to] = [MUFFLE[after - 1], MUFFLE[after]]
+  const SILENT_AT_METRES = 20
+  const muffleAtDistance = () => {
+    const last = MUFFLE_CURVE.at(-1)
+    const d = Math.min(Math.max(MUFFLE_CURVE[0][0], cameraDistance), last[0])
+    const after = Math.max(1, MUFFLE_CURVE.findIndex(([at]) => at >= d))
+    const [from, to] = [MUFFLE_CURVE[after - 1], MUFFLE_CURVE[after]]
     const t = Math.log2(d / from[0]) / Math.log2(to[0] / from[0])
     const level = from[1] + (to[1] - from[1]) * t
     const frequency = from[2] * (to[2] / from[2]) ** t
-    const fade = Math.min(1, Math.max(0, (SILENT - distance) / (SILENT - last[0])))
-    return { frequency, gain: 10 ** (level / 20) * fade }
+    const fade = Math.min(1, Math.max(0, (SILENT_AT_METRES - cameraDistance) / (SILENT_AT_METRES - last[0])))
+    return { frequency, gain: gainFromDb(level) * fade }
   }
-  const muffle = (cut) => {
-    if (!audio?.muffle) return
-    const { currentTime } = audio.context
-    const { frequency, gain } = outside ? muffled() : { frequency: 20000, gain: 1 }
-    // In or out at once, as the game cuts from one camera to the other; further or nearer as the camera moves.
-    for (const [param, value] of [[audio.muffle.filter.frequency, frequency], [audio.muffle.gain.gain, gain]]) {
-      if (cut) param.setValueAtTime(value, currentTime)
-      else param.setTargetAtTime(value, currentTime, 0.05)
+  const applyMuffle = (cut) => {
+    if (!graph?.wall) return
+    const { currentTime } = graph.context
+    const { frequency, gain } = cameraOutside ? muffleAtDistance() : { frequency: 20000, gain: 1 }
+    for (const [param, value] of [[graph.wall.filter.frequency, frequency], [graph.wall.gain.gain, gain]]) {
+      glideTo(param, value, cut, currentTime)
     }
   }
-  // The player's tone (the cab's Settings › Sound), as a car stereo's: bass, mid and treble, dB each, on all
-  // the sound before it's split to the speakers. Each band a filter (the bass a shelf under 100 Hz, the mids a
-  // broad bell round 1 kHz, the treble a shelf over 8 kHz); the whole turned down by the most any band lifts, so
-  // a boost shapes the sound without pushing it past full. Set as it's changed, gliding (no click).
-  let equalizer = { bass: 0, mid: 0, treble: 0 }
-  const TONE = [
+  // 玩家的音調（設定 › 聲音）：如車載音響的低音、中音、高音，各以 dB 計，
+  // 在分頻到喇叭之前作用於全部聲音。每段一個濾波器（低音為 100 Hz 以下擱架、
+  // 中音為 1 kHz 附近寬峰、高音為 8 kHz 以上擱架）；整體按最大提升量調低，
+  // 使提升只改變音色而不超過滿幅。改變時平滑過渡，避免爆音。
+  let toneSettings = { bass: 0, mid: 0, treble: 0 }
+  const TONE_BANDS = [
     ['bass', { type: 'lowshelf', frequency: 100 }],
     ['mid', { type: 'peaking', frequency: 1000, Q: 0.7 }],
     ['treble', { type: 'highshelf', frequency: 8000 }],
   ]
-  const flat = () => TONE.every(([band]) => !equalizer[band])
-  const setTone = (atOnce) => {
-    if (!audio?.tone) return
-    const { currentTime } = audio.context
-    const set = (param, value) => (atOnce ? param.setValueAtTime(value, currentTime) : param.setTargetAtTime(value, currentTime, 0.05))
-    TONE.forEach(([band], i) => set(audio.tone.bands[i].gain, equalizer[band]))
-    const lift = Math.max(0, ...TONE.map(([band]) => equalizer[band]))
-    set(audio.tone.trim.gain, 10 ** (-lift / 20))
+  const toneIsFlat = () => TONE_BANDS.every(([band]) => !toneSettings[band])
+  const applyTone = (atOnce) => {
+    if (!graph?.toneChain) return
+    const { currentTime } = graph.context
+    const set = (param, value) => glideTo(param, value, atOnce, currentTime)
+    TONE_BANDS.forEach(([band], i) => set(graph.toneChain.bands[i].gain, toneSettings[band]))
+    const lift = Math.max(0, ...TONE_BANDS.map(([band]) => toneSettings[band]))
+    set(graph.toneChain.trim.gain, gainFromDb(-lift))
   }
-  // The music's spectrum, while the cab's Equalizer asks for it (`spectrum(true)`): BARS bars from LOWEST to
-  // HIGHEST Hz, spaced by octaves (as the ear hears them), each its loudest bin's loudness (0 to 255), measured
-  // after the tone (so the curve shapes it) and said to the host (`say`) every SPECTRUM_EVERY ms while the music
-  // plays; stopped or paused, said once silent (the cab's bars settle into dots).
-  const BARS = 48
-  const LOWEST = 40
-  const HIGHEST = 16000
-  const SPECTRUM_EVERY = 50
-  let spectrumWanted = false
-  let spectrumTimer = null
-  let saidSilent = false
-  const sayQuiet = () => {
-    if (!saidSilent) say?.({ spectrum: new Array(BARS).fill(0) })
-    saidSilent = true
+  // 音樂頻譜，在駕駛室等化器要求時（`spectrum(true)`）量度：由最低至最高 Hz
+  // 按八度均分（合乎聽覺），每條取其頻段內最響一格的響度（0 至 255），
+  // 在音調之後量度（曲線會塑造頻譜），音樂播放期間每隔一段時間向主機回報；
+  // 停止或暫停時回報一次全靜（條柱落回圓點）。
+  const BAR_COUNT = 48
+  const LOWEST_HZ = 40
+  const HIGHEST_HZ = 16000
+  const SPECTRUM_INTERVAL_MS = 50
+  let spectrumRequested = false
+  let spectrumInterval = null
+  let silenceReported = false
+  const reportSilence = () => {
+    if (!silenceReported) say?.({ spectrum: new Array(BAR_COUNT).fill(0) })
+    silenceReported = true
   }
-  const saySpectrum = () => {
-    const analyser = audio?.analyser
-    const video = audio?.video
-    if (!analyser || !video || video.paused || video.ended) return sayQuiet()
+  const reportSpectrum = () => {
+    const analyser = graph?.spectrumEar
+    const video = graph?.element
+    if (!analyser || !video || video.paused || video.ended) return reportSilence()
     const data = new Uint8Array(analyser.frequencyBinCount)
     analyser.getByteFrequencyData(data)
-    const perBin = audio.context.sampleRate / 2 / data.length
-    const bars = Array.from({ length: BARS }, (_, i) => {
-      const from = LOWEST * (HIGHEST / LOWEST) ** (i / BARS)
-      const to = LOWEST * (HIGHEST / LOWEST) ** ((i + 1) / BARS)
+    const perBin = graph.context.sampleRate / 2 / data.length
+    const bars = Array.from({ length: BAR_COUNT }, (_, i) => {
+      const from = LOWEST_HZ * (HIGHEST_HZ / LOWEST_HZ) ** (i / BAR_COUNT)
+      const to = LOWEST_HZ * (HIGHEST_HZ / LOWEST_HZ) ** ((i + 1) / BAR_COUNT)
       const first = Math.floor(from / perBin)
       const last = Math.max(first + 1, Math.ceil(to / perBin))
       let loudest = 0
       for (let bin = first; bin < last; bin++) loudest = Math.max(loudest, data[bin] ?? 0)
-      // Music is quieter the higher it goes: lifted a little up there, so the highs show.
-      return loudest === 0 ? 0 : Math.min(255, Math.round(loudest + (i / BARS) * 40))
+      return loudest === 0 ? 0 : Math.min(255, Math.round(loudest + (i / BAR_COUNT) * 40))
     })
     say?.({ spectrum: bars })
-    saidSilent = bars.every((bar) => bar === 0)
+    silenceReported = bars.every((bar) => bar === 0)
   }
-  // The sound's way through: its context, the video it comes from, and the nodes of the speakers' way (kept
-  // to be undone as the speakers change).
-  let audio = null
-  // Each element's way into the context, kept: an element can be taken in once only.
-  const sources = new WeakMap()
-  // The head as last placed. A head tracker never holds still: its noise (a few tenths of a degree, many times
-  // a second) kept the 3D sound swapping its filters, a faint crackle all the time (-51 dB under a tone,
-  // measured; none with the head still). So the head moves the sound only once it has turned a degree or moved
-  // 2 cm since; while it really turns, the faint swapping stays (the browser's own, about -50 dB).
-  const STILL_TURN = 1 / 360
-  const STILL_MOVE = 0.02
-  let placed = null
-  const placeHead = () => {
-    if (!audio || !head) return
+  // 聲音的通路：音訊內容、來源元素，以及喇叭通路的節點（保留以便喇叭改變時拆除）。
+  let graph = null
+  // 每個元素接入內容的通路，保留下來：一個元素只能接入一次。
+  const elementSources = new WeakMap()
+  // 上次放置的頭部。頭部追蹤永不靜止：其噪聲（零點幾度、每秒多次）曾令三維音效
+  // 不停更換濾波器，持續有微弱爆裂聲。故頭部轉動達一度或移動達 2 厘米才更新音效；
+  // 真正轉動時微弱的更換聲仍在（瀏覽器本身的，約 -50 dB）。
+  const STILL_TURN_TURNS = 1 / 360
+  const STILL_MOVE_METRES = 0.02
+  let placedHead = null
+  const applyHeadPose = () => {
+    if (!graph || !headPose) return
     const turn = (a, b) => Math.abs(((a - b + 1.5) % 1) - 0.5)
     if (
-      placed &&
-      turn(head.heading, placed.heading) < STILL_TURN &&
-      Math.abs(head.pitch - placed.pitch) < STILL_TURN &&
-      Math.hypot(head.x - placed.x, head.y - placed.y, head.z - placed.z) < STILL_MOVE
+      placedHead &&
+      turn(headPose.heading, placedHead.heading) < STILL_TURN_TURNS &&
+      Math.abs(headPose.pitch - placedHead.pitch) < STILL_TURN_TURNS &&
+      Math.hypot(headPose.x - placedHead.x, headPose.y - placedHead.y, headPose.z - placedHead.z) < STILL_MOVE_METRES
     )
       return
-    placed = { ...head }
-    const { listener, currentTime } = audio.context
-    const across = head.heading * 2 * Math.PI
-    const up = head.pitch * 2 * Math.PI
+    placedHead = { ...headPose }
+    const { listener, currentTime } = graph.context
+    const across = headPose.heading * 2 * Math.PI
+    const up = headPose.pitch * 2 * Math.PI
     const values = {
-      positionX: head.x,
-      positionY: head.y,
-      positionZ: head.z,
+      positionX: headPose.x,
+      positionY: headPose.y,
+      positionZ: headPose.z,
       forwardX: -Math.sin(across) * Math.cos(up),
       forwardY: Math.sin(up),
       forwardZ: -Math.cos(across) * Math.cos(up),
@@ -146,56 +144,49 @@ window.westplayCabSound = (media, say) => {
     }
     for (const [name, value] of Object.entries(values)) listener[name].setTargetAtTime(value, currentTime, 0.03)
   }
-  const wire = () => {
+  // 重建聲音通路：未有喇叭可播（且有頭部）、牆壁要穿、音調要加、或頻譜要量之前，
+  // 聲音維持頁面原樣。
+  const rebuildGraph = () => {
     const video = media()
-    // The sound is the page's own until there are speakers to play it (and a head to hear them), a cab's walls
-    // to come through, a tone to give it, or its spectrum to measure.
-    if (!video || (!audio && !(speakers && head) && !outside && flat() && !spectrumWanted)) return
-    if (!audio) {
-      audio = { context: new AudioContext(), video: null, source: null, nodes: [], meters: null, muffle: null, wired: undefined }
+    if (!video || (!graph && !(speakerList && headPose) && !cameraOutside && toneIsFlat() && !spectrumRequested)) return
+    if (!graph) {
+      graph = { context: new AudioContext(), element: null, elementSource: null, ownedNodes: [], earMeters: null, wall: null, wiredFor: undefined }
     }
-    const { context } = audio
-    if (audio.video !== video) {
-      // An element is taken into the context only once, ever (a second time throws, and its sound would stay
-      // in the first way, unheard): one the page plays again (a player switching between its elements, as
-      // around a pause) gets its own way back.
-      let source = sources.get(video)
+    const { context } = graph
+    if (graph.element !== video) {
+      let source = elementSources.get(video)
       if (!source) {
         source = context.createMediaElementSource(video)
-        sources.set(video, source)
+        elementSources.set(video, source)
       }
-      audio.video = video
-      audio.source = source
-      audio.wired = undefined
+      graph.element = video
+      graph.elementSource = source
+      graph.wiredFor = undefined
     }
-    if (audio.wired === speakers || (speakers && !head)) return
-    audio.source.disconnect()
-    for (const node of audio.nodes) node.disconnect()
-    audio.nodes = []
-    audio.meters = null
-    audio.wired = speakers
-    const keep = (node) => (audio.nodes.push(node), node)
-    // First of all, the tone.
-    const bands = TONE.map(([, options]) => keep(new BiquadFilterNode(context, options)))
+    if (graph.wiredFor === speakerList || (speakerList && !headPose)) return
+    graph.elementSource.disconnect()
+    for (const node of graph.ownedNodes) node.disconnect()
+    graph.ownedNodes = []
+    graph.earMeters = null
+    graph.wiredFor = speakerList
+    const keep = (node) => (graph.ownedNodes.push(node), node)
+    const bands = TONE_BANDS.map(([, options]) => keep(new BiquadFilterNode(context, options)))
     const trim = keep(new GainNode(context))
     bands.reduce((from, to) => (from.connect(to), to)).connect(trim)
-    audio.source.connect(bands[0])
-    audio.tone = { bands, trim }
-    setTone(true)
-    // Beside it, the spectrum's ear (measuring, playing nothing).
-    audio.analyser = keep(new AnalyserNode(context, { fftSize: 4096, smoothingTimeConstant: 0.5, minDecibels: -80, maxDecibels: -22 }))
-    trim.connect(audio.analyser)
-    // Last of all, the cab's walls (open while the camera is in it).
-    const walls = keep(new BiquadFilterNode(context, { type: 'lowpass', frequency: outside ? muffled().frequency : 20000, Q: Math.SQRT1_2 }))
-    const through = keep(new GainNode(context, { gain: outside ? muffled().gain : 1 }))
+    graph.elementSource.connect(bands[0])
+    graph.toneChain = { bands, trim }
+    applyTone(true)
+    graph.spectrumEar = keep(new AnalyserNode(context, { fftSize: 4096, smoothingTimeConstant: 0.5, minDecibels: -80, maxDecibels: -22 }))
+    trim.connect(graph.spectrumEar)
+    const walls = keep(new BiquadFilterNode(context, { type: 'lowpass', frequency: cameraOutside ? muffleAtDistance().frequency : 20000, Q: Math.SQRT1_2 }))
+    const through = keep(new GainNode(context, { gain: cameraOutside ? muffleAtDistance().gain : 1 }))
     walls.connect(through)
-    audio.muffle = { filter: walls, gain: through }
-    if (!speakers) {
+    graph.wall = { filter: walls, gain: through }
+    if (!speakerList) {
       trim.connect(walls)
       through.connect(context.destination)
       return
     }
-    // Stereo always (a mono video plays on both sides), then each side, and both mixed.
     const stereo = keep(new GainNode(context, { channelCount: 2, channelCountMode: 'explicit', channelInterpretation: 'speakers' }))
     const split = keep(context.createChannelSplitter(2))
     trim.connect(stereo)
@@ -205,31 +196,24 @@ window.westplayCabSound = (media, say) => {
     split.connect(channels.right, 1)
     split.connect(channels.both, 0)
     split.connect(channels.both, 1)
-    // Made up for the distance as the speakers' power adds up at the seat (each plays its own part of the
-    // sound): their loudnesses there, squared, summed. (Their average made it up far too much: a loud song
-    // went past full, and the limiter squashed it all the time.)
     const seat = Math.sqrt(
-      speakers.reduce((sum, speaker) => sum + (fall(speaker.at, head) * 10 ** ((speaker.level ?? 0) / 20)) ** 2, 0),
+      speakerList.reduce((sum, speaker) => sum + (distanceGain(speaker.at, headPose) * gainFromDb(speaker.level ?? 0)) ** 2, 0),
     )
-    // With 2 dB to spare (a loud song's peaks from the seat stay under the limiter).
-    const HEADROOM = 10 ** (-2 / 20)
+    const HEADROOM = gainFromDb(-2)
     const out = keep(new GainNode(context, { gain: Math.min(6, Math.max(1, HEADROOM / seat)) }))
-    // Never past full: a head right by a speaker is loud, and a limiter keeps it clean (only then).
     const limiter = keep(new DynamicsCompressorNode(context, { threshold: -3, knee: 0, ratio: 20, attack: 0.003, release: 0.1 }))
-    audio.limiter = limiter
-    // The walls after the limiter: it would make up what they take.
+    graph.limiter = limiter
     out.connect(limiter)
     limiter.connect(walls)
     through.connect(context.destination)
-    // A meter on each ear.
     const ears = keep(context.createChannelSplitter(2))
     through.connect(ears)
-    audio.meters = [0, 1].map((ear) => {
+    graph.earMeters = [0, 1].map((ear) => {
       const meter = keep(new AnalyserNode(context, { fftSize: 2048 }))
       ears.connect(meter, ear)
       return meter
     })
-    for (const speaker of speakers) {
+    for (const speaker of speakerList) {
       let node = channels[speaker.channel]
       const [from, to] = speaker.band
       const filters = [...(from > 0 ? [['highpass', from]] : []), ...(to > 0 ? [['lowpass', to]] : [])]
@@ -240,7 +224,7 @@ window.westplayCabSound = (media, say) => {
           node = filter
         }
       }
-      const level = keep(new GainNode(context, { gain: 10 ** ((speaker.level ?? 0) / 20) }))
+      const level = keep(new GainNode(context, { gain: gainFromDb(speaker.level ?? 0) }))
       node.connect(level)
       node = level
       if (speaker.delay > 0) {
@@ -253,7 +237,7 @@ window.westplayCabSound = (media, say) => {
         new PannerNode(context, {
           panningModel: 'HRTF',
           distanceModel: 'inverse',
-          refDistance: NEAR,
+          refDistance: NEAR_METRES,
           rolloffFactor: 1,
           positionX: x,
           positionY: y,
@@ -263,70 +247,67 @@ window.westplayCabSound = (media, say) => {
       node.connect(panner)
       panner.connect(out)
     }
-    // A way made anew (its context's listener perhaps new too): the head placed whatever it last was.
-    placed = null
-    placeHead()
+    placedHead = null
+    applyHeadPose()
   }
-  // How loud the speakers play now in each ear, 0 to 1 (the loudness of the last moment of sound), and how
-  // much the limiter is taking off (dB, 0 or less); or none.
-  const cabLevel = () =>
-    audio?.meters && [...audio.meters.map((meter) => {
+  // 喇叭現在在每隻耳朵的響度（0 至 1，最近一刻聲音的響度），以及限幅器
+  // 壓下多少（dB，0 或負數）；沒有量度時為無。
+  const readCabLevel = () =>
+    graph?.earMeters && [...graph.earMeters.map((meter) => {
       const samples = new Float32Array(meter.fftSize)
       meter.getFloatTimeDomainData(samples)
       let sum = 0
       for (const sample of samples) sum += sample * sample
       return Math.round(Math.sqrt(sum / samples.length) * 10000) / 10000
-    }), Math.round((audio.limiter?.reduction ?? 0) * 100) / 100]
+    }), Math.round((graph.limiter?.reduction ?? 0) * 100) / 100]
 
   return {
     speakers(list) {
-      speakers = list ?? null
+      speakerList = list ?? null
       try {
-        wire()
+        rebuildGraph()
       } catch {}
     },
     head(told) {
-      head = told
-      placeHead()
+      headPose = told
+      applyHeadPose()
       try {
-        wire()
+        rebuildGraph()
       } catch {}
     },
     spectrum(on) {
-      spectrumWanted = Boolean(on)
-      clearInterval(spectrumTimer)
-      spectrumTimer = null
-      saidSilent = false
-      if (spectrumWanted) spectrumTimer = setInterval(saySpectrum, SPECTRUM_EVERY)
-      else sayQuiet()
+      spectrumRequested = Boolean(on)
+      clearInterval(spectrumInterval)
+      spectrumInterval = null
+      silenceReported = false
+      if (spectrumRequested) spectrumInterval = setInterval(reportSpectrum, SPECTRUM_INTERVAL_MS)
+      else reportSilence()
       try {
-        wire()
+        rebuildGraph()
       } catch {}
     },
     equalizer(told) {
-      equalizer = Object.fromEntries(TONE.map(([band]) => [band, Number(told?.[band]) || 0]))
-      setTone(false)
+      toneSettings = Object.fromEntries(TONE_BANDS.map(([band]) => [band, Number(told?.[band]) || 0]))
+      applyTone(false)
       try {
-        wire()
+        rebuildGraph()
       } catch {}
     },
     outside(on, far) {
-      const cut = outside !== on
-      outside = on
-      distance = far ?? 0
+      const cut = cameraOutside !== on
+      cameraOutside = on
+      cameraDistance = far ?? 0
       try {
-        wire()
-        muffle(cut)
+        rebuildGraph()
+        applyMuffle(cut)
       } catch {}
     },
-    // Each pass: the speakers' way on the element there is now (the page may make a new one); the sound's
-    // context woken if it sleeps.
     tick() {
       try {
-        wire()
-        if (audio?.context.state === 'suspended') audio.context.resume()
+        rebuildGraph()
+        if (graph?.context.state === 'suspended') graph.context.resume()
       } catch {}
     },
-    level: cabLevel,
+    level: readCabLevel,
   }
 }

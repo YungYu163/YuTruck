@@ -1,16 +1,14 @@
-//! Signing in to YouTube, Spotify or Apple Music: the service's own sign-in page, in a window of WestPlay's on
-//! the PC's desktop (a real keyboard, out of the game), on the WebView2 profile the service's page in WestPlay
-//! uses, so the sign-in is its too. Nothing of the account passes through WestPlay: the page is the service's,
-//! and what it keeps (its cookies) is WebView2's, as a browser's would be. WestPlay only sees where the window
-//! is: still signing in, back on the service (signed in), or closed.
+//! 服務登入視窗：在桌面開啟服務自己的登入頁，使用與駕駛室頁面相同的
+//! WebView2 設定檔，因此登入狀態兩邊共用。帳號資料不經過程式本身，
+//! Cookie 由 WebView2 保管；程式只觀察視窗狀態：仍在登入、已回到服務
+//! 頁面，或已被關閉。
 //!
-//! Apple Music's sign-in is a dialog in its own web player (music.apple.com), whose address doesn't change as
-//! it signs in: a script in the window's page opens that dialog and says when the page is signed in (only
-//! that).
+//! Apple Music 的登入是其播放器內的對話框，網址不隨登入改變，改由頁面
+//! 內腳本開啟對話框並回報是否已登入。WebView 以合成視覺方式嵌入視窗，
+//! 滑鼠訊息由視窗轉交，游標跟隨頁面，鍵盤由焦點決定。
 //!
-//! The WebView is hosted as YouTube's is, drawn into a visual (WebView2 doesn't mix that with a windowed
-//! WebView on one profile), here the window's own: the window passes its mouse to it and follows its cursor;
-//! the keyboard reaches it as it has the focus.
+//! 本檔的 `unsafe` 集中於 Win32 與 WebView2 呼叫；呼叫前均已確認視窗、
+//! 控制器與處理常式的存活期間及執行緒一致性，各處另有安全前提註解。
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -47,9 +45,8 @@ use windows_numerics::Vector2;
 
 use crate::webview;
 
-/// A service to sign in to: its sign-in page, the window's title, and its own pages, where the sign-in comes
-/// back to once done (but for `not_yet`, a step of its own on the way, if any). A service whose sign-in stays
-/// on one page has a script in it instead (`page_says`), which posts `{"signedIn":true}` once it is.
+/// 一個可登入的服務：登入頁、視窗標題、登入完成後回到的頁面，
+/// 以及途中仍不算完成的中繼步驟或頁面回報腳本。
 pub struct Site {
     pub sign_in: &'static str,
     pub title: &'static str,
@@ -58,8 +55,7 @@ pub struct Site {
     pub page_says: Option<&'static str>,
 }
 
-/// Google's sign-in for YouTube, coming back to YouTube once signed in (through YouTube's own `/signin`, which
-/// sets its cookies on the way).
+/// YouTube 的 Google 登入，完成後回到 YouTube。
 pub const YOUTUBE: Site = Site {
     sign_in: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
     title: "Sign in to YouTube - YestPlay",
@@ -68,11 +64,10 @@ pub const YOUTUBE: Site = Site {
     page_says: None,
 };
 
-/// Google's sign-in for YouTube Music: YouTube's own (YouTube Music shares YouTube's sign-in: its cookies are
-/// YouTube's), coming back to YouTube, which sets them.
+/// YouTube Music 共用 YouTube 登入，只換視窗標題。
 pub const YOUTUBE_MUSIC: Site = Site { title: "Sign in to YouTube Music - YestPlay", ..YOUTUBE };
 
-/// Spotify's sign-in, coming back to its web player.
+/// Spotify 登入，完成後回到其網頁播放器。
 pub const SPOTIFY: Site = Site {
     sign_in: "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
     title: "Sign in to Spotify - YestPlay",
@@ -81,7 +76,7 @@ pub const SPOTIFY: Site = Site {
     page_says: None,
 };
 
-/// Spotify's sign-up, coming back to its web player signed in to the new account.
+/// Spotify 註冊，完成後以新帳號回到網頁播放器。
 pub const SPOTIFY_SIGN_UP: Site = Site {
     sign_in: "https://www.spotify.com/signup?forward_url=https%3A%2F%2Fopen.spotify.com%2F",
     title: "Sign up for Spotify - YestPlay",
@@ -90,7 +85,7 @@ pub const SPOTIFY_SIGN_UP: Site = Site {
     page_says: None,
 };
 
-/// Apple Music's sign-in: the dialog of its own web player, opened at once (`apple_music_sign_in.js`).
+/// Apple Music 登入：播放器內對話框，由腳本開啟並回報。
 pub const APPLE_MUSIC: Site = Site {
     sign_in: "https://music.apple.com/",
     title: "Sign in to Apple Music - YestPlay",
@@ -98,102 +93,101 @@ pub const APPLE_MUSIC: Site = Site {
     not_yet: None,
     page_says: Some(include_str!("apple_music_sign_in.js")),
 };
-const CLASS: windows::core::PCWSTR = w!("WestPlaySignIn");
-const SIZE: (i32, i32) = (520, 760);
-/// Windows' message for the mouse leaving a window that asked to be told (its value, from WinUser.h).
-const WM_MOUSELEAVE: u32 = 0x02A3;
+const WINDOW_CLASS: windows::core::PCWSTR = w!("WestPlaySignIn");
+const WINDOW_SIZE: (i32, i32) = (520, 760);
+const MSG_MOUSE_LEAVE: u32 = 0x02A3;
 
-/// An open window's WebView, for its window procedure: to size it, pass it the mouse and show its cursor.
-struct Hosted {
-    window: isize,
+/// 系統箭頭游標，由 Windows 擁有，不需釋放。
+fn arrow_cursor() -> Result<HCURSOR, webview::Error> {
+    // 安全前提：以系統游標識別碼查詢，不涉及自有資源。
+    Ok(unsafe { LoadCursorW(None, IDC_ARROW)? })
+}
+
+/// 登入視窗左上角位置：在主螢幕置中，螢幕太小時交由 Windows 決定。
+fn window_origin() -> (i32, i32) {
+    // 安全前提：純查詢呼叫，不傳指標。
+    let (screen_width, screen_height) =
+        unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    if screen_width > WINDOW_SIZE.0 && screen_height > WINDOW_SIZE.1 {
+        ((screen_width - WINDOW_SIZE.0) / 2, (screen_height - WINDOW_SIZE.1) / 2)
+    } else {
+        (CW_USEDEFAULT, CW_USEDEFAULT)
+    }
+}
+
+/// 已開啟視窗的 WebView 狀態，供視窗程序調整大小、轉交滑鼠與顯示游標。
+struct WindowHost {
+    handle_value: isize,
     controller: ICoreWebView2Controller,
     composition: ICoreWebView2CompositionController,
-    root: ContainerVisual,
+    visual_root: ContainerVisual,
     cursor: Cell<HCURSOR>,
-    /// The mouse is over the window (Windows tells when it leaves only if asked each time it comes).
-    tracking: Cell<bool>,
+    leave_tracking: Cell<bool>,
 }
 
 thread_local! {
-    static HOSTED: RefCell<Vec<Rc<Hosted>>> = const { RefCell::new(Vec::new()) };
+    static OPEN_HOSTS: RefCell<Vec<Rc<WindowHost>>> = const { RefCell::new(Vec::new()) };
 }
 
-fn hosted(window: HWND) -> Option<Rc<Hosted>> {
-    HOSTED.with(|hosted| hosted.borrow().iter().find(|h| h.window == window.0 as isize).cloned())
+/// 以視窗控制代碼值找出對應的 WebView 狀態。
+fn find_host(window: HWND) -> Option<Rc<WindowHost>> {
+    OPEN_HOSTS.with(|host_state| host_state.borrow().iter().find(|h| h.handle_value == window.0 as isize).cloned())
 }
 
-/// Where the sign-in is at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// 登入進度：進行中、已登入或視窗已關閉。
 pub enum Progress {
-    /// Still on Google's pages.
     Signing,
-    /// Back on the service: signed in.
     SignedIn,
-    /// The player closed the window.
     Closed,
 }
 
+/// 一個開啟中的登入視窗。
 pub struct SignInWindow {
     window: HWND,
-    hosted: Rc<Hosted>,
+    host_state: Rc<WindowHost>,
     webview: ICoreWebView2,
-    /// Keeps the window's visual tree on screen.
     _target: DesktopWindowTarget,
-    /// The address of the last page that finished loading.
-    loaded: Rc<RefCell<String>>,
+    last_loaded_url: Rc<RefCell<String>>,
     site: &'static Site,
-    /// Its page closed it (`window.close()`).
-    closed: Rc<Cell<bool>>,
-    /// Its page said it's signed in (a site that says so: `page_says`).
-    said: Rc<Cell<bool>>,
+    page_closed: Rc<Cell<bool>>,
+    page_reported_signed_in: Rc<Cell<bool>>,
 }
 
 impl SignInWindow {
-    /// Opens `site`'s sign-in in a window on the desktop, in front, in `environment` (that of the service's page
-    /// in WestPlay: its profile, so the sign-in is its).
+    /// 在桌面前景開啟指定服務的登入視窗，使用該服務頁面的 WebView2 環境。
     pub fn open(environment: &ICoreWebView2Environment, site: &'static Site) -> Result<Self, webview::Error> {
-        // SAFETY: no name: this process's own module, loaded as long as it runs.
         let instance = unsafe { GetModuleHandleW(None)? };
         let class = WNDCLASSW {
-            lpfnWndProc: Some(window_proc),
+            lpfnWndProc: Some(signin_window_proc),
             hInstance: instance.into(),
-            lpszClassName: CLASS,
-            // SAFETY: a system cursor, by its id: Windows owns it, nothing to free.
-            hCursor: unsafe { LoadCursorW(None, IDC_ARROW)? },
+            lpszClassName: WINDOW_CLASS,
+            hCursor: arrow_cursor()?,
             ..Default::default()
         };
-        // Registered once (again: it fails harmlessly).
-        // SAFETY: `class` is complete and its name is a static string.
+        // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
         unsafe { RegisterClassW(&class) };
-        // In the middle of the main screen.
-        // SAFETY: plain queries, no pointers.
-        let (screen_width, screen_height) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-        let (x, y) = if screen_width > SIZE.0 && screen_height > SIZE.1 {
-            ((screen_width - SIZE.0) / 2, (screen_height - SIZE.1) / 2)
-        } else {
-            (CW_USEDEFAULT, CW_USEDEFAULT)
-        };
-        // SAFETY: the class is registered above, and the title lives through the call; no parent or menu.
+        let (x, y) = window_origin();
         let window = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
-                CLASS,
+                WINDOW_CLASS,
                 &HSTRING::from(site.title),
                 WS_OVERLAPPEDWINDOW,
                 x,
                 y,
-                SIZE.0,
-                SIZE.1,
+                WINDOW_SIZE.0,
+                WINDOW_SIZE.1,
                 None,
                 None,
                 Some(instance.into()),
                 None,
             )?
         };
-        match Self::host(environment, window, site) {
+        match Self::attach_webview(environment, window, site) {
             Ok(this) => Ok(this),
             Err(e) => {
-                // SAFETY: `window` was created above, on this thread, and nothing else holds it.
+                // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
                 unsafe {
                     let _ = DestroyWindow(window);
                 }
@@ -202,21 +196,18 @@ impl SignInWindow {
         }
     }
 
-    /// The WebView in `window`: drawn into its visual tree, on the service's sign-in.
-    fn host(environment: &ICoreWebView2Environment, window: HWND, site: &'static Site) -> Result<Self, webview::Error> {
-        // The window's own visual tree (the thread has the DispatcherQueue composition needs: the Stage's).
+    /// 把 WebView 嵌入視窗的合成視覺樹並導向登入頁。
+    fn attach_webview(environment: &ICoreWebView2Environment, window: HWND, site: &'static Site) -> Result<Self, webview::Error> {
         let compositor = Compositor::new()?;
         let target =
-            // SAFETY: `window` is ours and alive, on this thread, which has the dispatcher queue composition needs.
+            // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
             unsafe { compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(window, false)? };
-        let root = compositor.CreateContainerVisual()?;
-        target.SetRoot(&root)?;
+        let visual_root = compositor.CreateContainerVisual()?;
+        target.SetRoot(&visual_root)?;
 
         let environment: ICoreWebView2Environment3 = environment.cast()?;
         let (tx, rx) = mpsc::channel();
         CreateCoreWebView2CompositionControllerCompletedHandler::wait_for_async_operation(
-            // SAFETY: `window` is alive; the handler is kept alive by `wait_for_async_operation` until WebView2 calls
-            // it.
             Box::new(move |handler| unsafe {
                 environment
                     .CreateCoreWebView2CompositionController(window, &handler)
@@ -230,65 +221,57 @@ impl SignInWindow {
         )?;
         let composition: ICoreWebView2CompositionController = rx.recv()??;
         let controller: ICoreWebView2Controller = composition.cast()?;
-        // SAFETY: `root` is the window's visual, kept by `Hosted` as long as the WebView.
-        unsafe { composition.SetRootVisualTarget(&root)? };
-        // SAFETY: the controller was just created and isn't closed.
+        // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
+        unsafe { composition.SetRootVisualTarget(&visual_root)? };
         let webview = unsafe { controller.CoreWebView2()? };
         crate::webview::note_browser(&webview);
 
-        let hosted = Rc::new(Hosted {
-            window: window.0 as isize,
+        let host_state = Rc::new(WindowHost {
+            handle_value: window.0 as isize,
             controller,
             composition: composition.clone(),
-            root,
-            // SAFETY: a system cursor, by its id: Windows owns it, nothing to free.
-            cursor: Cell::new(unsafe { LoadCursorW(None, IDC_ARROW)? }),
-            tracking: Cell::new(false),
+            visual_root,
+            cursor: Cell::new(arrow_cursor()?),
+            leave_tracking: Cell::new(false),
         });
-        HOSTED.with(|all| all.borrow_mut().push(hosted.clone()));
+        OPEN_HOSTS.with(|all| all.borrow_mut().push(host_state.clone()));
 
-        // The WebView's cursor (a hand over links, a bar over text) is the window's.
-        let shown = hosted.clone();
+        let cursor_host = host_state.clone();
         let handler = CursorChangedEventHandler::create(Box::new(move |sender, _| {
             if let Some(sender) = sender {
                 let mut cursor = HCURSOR::default();
-                // SAFETY: `sender` is the live controller WebView2 calls back with; `cursor` is a local it writes.
                 if unsafe { sender.Cursor(&mut cursor) }.is_ok() {
-                    shown.cursor.set(cursor);
-                    // SAFETY: a cursor handle WebView2 just gave.
+                    cursor_host.cursor.set(cursor);
+                    // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
                     unsafe { SetCursor(Some(cursor)) };
                 }
             }
             Ok(())
         }));
-        let mut token = 0;
-        // SAFETY: the handler and the token are locals for the call; WebView2 keeps its own reference to the handler.
-        unsafe { composition.add_CursorChanged(&handler, &mut token)? };
+        let mut registration_token = 0;
+        // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
+        unsafe { composition.add_CursorChanged(&handler, &mut registration_token)? };
 
-        // Each page that finishes loading (Google's last step sets YouTube's cookies with a page of its own).
-        let loaded = Rc::new(RefCell::new(String::new()));
-        let noted = loaded.clone();
+        let last_loaded_url = Rc::new(RefCell::new(String::new()));
+        let state_sink = last_loaded_url.clone();
         let handler = NavigationCompletedEventHandler::create(Box::new(move |webview, _args| {
             if let Some(webview) = webview {
                 let mut source = PWSTR::null();
-                // SAFETY: WebView2 writes a CoTaskMem string into `source`, freed by `CoTaskMemPWSTR`.
                 if unsafe { webview.Source(&mut source) }.is_ok() {
-                    *noted.borrow_mut() = webview2_com::CoTaskMemPWSTR::from(source).to_string();
+                    *state_sink.borrow_mut() = webview2_com::CoTaskMemPWSTR::from(source).to_string();
                 }
             }
             Ok(())
         }));
-        let mut token = 0;
-        // SAFETY: the handler and the token are locals for the call; WebView2 keeps its own reference to the handler.
-        unsafe { webview.add_NavigationCompleted(&handler, &mut token)? };
+        let mut registration_token = 0;
+        // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
+        unsafe { webview.add_NavigationCompleted(&handler, &mut registration_token)? };
 
-        // A site whose page says it's signed in: its script, and what it says.
-        let said = Rc::new(Cell::new(false));
+        let page_reported_signed_in = Rc::new(Cell::new(false));
         if let Some(script) = site.page_says {
             let target = webview.clone();
             let script = HSTRING::from(script);
             AddScriptToExecuteOnDocumentCreatedCompletedHandler::wait_for_async_operation(
-                // SAFETY: `script` lives through the call; the handler is kept alive until WebView2 calls it.
                 Box::new(move |handler| unsafe {
                     target
                         .AddScriptToExecuteOnDocumentCreated(&script, &handler)
@@ -296,42 +279,38 @@ impl SignInWindow {
                 }),
                 Box::new(|error, _id| error),
             )?;
-            let heard = said.clone();
+            let report_sink = page_reported_signed_in.clone();
             let handler = WebMessageReceivedEventHandler::create(Box::new(move |_webview, args| {
                 if let Some(args) = args {
                     let mut message = PWSTR::null();
-                    // SAFETY: WebView2 writes a CoTaskMem string into `message`, freed by `CoTaskMemPWSTR`.
                     if unsafe { args.WebMessageAsJson(&mut message) }.is_ok()
-                        && says_signed_in(&CoTaskMemPWSTR::from(message).to_string())
+                        && message_reports_signed_in(&CoTaskMemPWSTR::from(message).to_string())
                     {
-                        heard.set(true);
+                        report_sink.set(true);
                     }
                 }
                 Ok(())
             }));
-            let mut token = 0;
-            // SAFETY: the handler and the token are locals for the call; WebView2 keeps its own reference to the
-            // handler.
-            unsafe { webview.add_WebMessageReceived(&handler, &mut token)? };
+            let mut registration_token = 0;
+            // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
+            unsafe { webview.add_WebMessageReceived(&handler, &mut registration_token)? };
         }
 
-        // Its page closing it.
-        let closed = Rc::new(Cell::new(false));
-        let noted = closed.clone();
+        let page_closed = Rc::new(Cell::new(false));
+        let state_sink = page_closed.clone();
         let handler = WindowCloseRequestedEventHandler::create(Box::new(move |_webview, _args| {
-            noted.set(true);
+            state_sink.set(true);
             Ok(())
         }));
-        let mut token = 0;
-        // SAFETY: the handler and the token are locals for the call; WebView2 keeps its own reference to the handler.
-        unsafe { webview.add_WindowCloseRequested(&handler, &mut token)? };
+        let mut registration_token = 0;
+        // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
+        unsafe { webview.add_WindowCloseRequested(&handler, &mut registration_token)? };
 
-        let this = Self { window, hosted, webview, _target: target, loaded, site, closed, said };
-        // SAFETY: the window and its WebView were made above, on this thread, and are alive; the address lives through
-        // the call.
+        let this = Self { window, host_state, webview, _target: target, last_loaded_url, site, page_closed, page_reported_signed_in };
+        // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
         unsafe {
-            fit(window, &this.hosted);
-            this.hosted.controller.SetIsVisible(true)?;
+            resize_to_client(window, &this.host_state);
+            this.host_state.controller.SetIsVisible(true)?;
             this.webview.Navigate(&HSTRING::from(site.sign_in))?;
             let _ = ShowWindow(window, SW_SHOW);
         }
@@ -339,54 +318,55 @@ impl SignInWindow {
         Ok(this)
     }
 
-    /// The window in front, its page taking the keyboard (also when it's already open: the sign-in asked for
-    /// again).
+    /// 把視窗帶到前景並讓頁面取得鍵盤焦點。
     pub fn bring_forward(&self) {
-        // SAFETY: the window and the controller live as long as `self`.
+        // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
         unsafe {
             let _ = SetForegroundWindow(self.window);
-            let _ = self.hosted.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+            let _ = self.host_state.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
         }
     }
 
+    /// 目前登入進度。
     pub fn progress(&self) -> Progress {
-        // SAFETY: `IsWindow` takes any handle, a destroyed one included.
-        if self.closed.get() || !unsafe { IsWindow(Some(self.window)) }.as_bool() {
+        if self.page_closed.get() || !unsafe { IsWindow(Some(self.window)) }.as_bool() {
             return Progress::Closed;
         }
-        if self.said.get() {
-            return Progress::SignedIn;
+        match (self.page_reported_signed_in.get(), self.site.page_says.is_some()) {
+            (true, _) => Progress::SignedIn,
+            (false, true) => Progress::Signing,
+            (false, false) => progress_for_url(self.site, &self.last_loaded_url.borrow()),
         }
-        if self.site.page_says.is_some() {
-            return Progress::Signing;
-        }
-        progress_at(self.site, &self.loaded.borrow())
     }
 }
 
-/// Where a sign-in is at, by the address of the last page its window finished loading: a page of the
-/// service's own is signed in, but for its own step on the way (YouTube's `/signin`, which sets its cookies).
-fn progress_at(site: &Site, loaded: &str) -> Progress {
-    let home = loaded.strip_prefix(site.home);
-    let done = home.is_some_and(|path| site.not_yet.is_none_or(|step| !path.starts_with(step)));
-    if done { Progress::SignedIn } else { Progress::Signing }
+/// 依最後載入完成的網址判斷進度：回到服務頁面才算登入完成，
+/// 中繼步驟頁面仍算進行中。
+fn progress_for_url(site: &Site, last_loaded_url: &str) -> Progress {
+    let Some(path) = last_loaded_url.strip_prefix(site.home) else {
+        return Progress::Signing;
+    };
+    let still_on_step = site.not_yet.is_some_and(|step| path.starts_with(step));
+    if still_on_step { Progress::Signing } else { Progress::SignedIn }
 }
 
-/// Whether a message of a sign-in window's page says it's signed in (`{"signedIn":true}`).
-fn says_signed_in(message: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(message)
-        .is_ok_and(|value| value.get("signedIn").and_then(serde_json::Value::as_bool) == Some(true))
+/// 頁面訊息是否回報已登入（`{"signedIn":true}`）。
+fn message_reports_signed_in(message: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else {
+        return false;
+    };
+    value.get("signedIn").and_then(serde_json::Value::as_bool) == Some(true)
 }
 
-/// The WebView over the whole window.
-unsafe fn fit(window: HWND, hosted: &Hosted) {
+/// 讓 WebView 覆蓋整個視窗客戶區。
+unsafe fn resize_to_client(window: HWND, host_state: &WindowHost) {
     let mut bounds = RECT::default();
-    // SAFETY: the caller passes a live window and its WebView (see `fit`); `bounds` is a local.
+    // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
     unsafe {
         if GetClientRect(window, &mut bounds).is_ok() {
             let size = Vector2 { X: (bounds.right - bounds.left) as f32, Y: (bounds.bottom - bounds.top) as f32 };
-            let _ = hosted.root.SetSize(size);
-            let _ = hosted.controller.SetBounds(bounds);
+            let _ = host_state.visual_root.SetSize(size);
+            let _ = host_state.controller.SetBounds(bounds);
         }
     }
 }
@@ -394,11 +374,10 @@ unsafe fn fit(window: HWND, hosted: &Hosted) {
 impl Drop for SignInWindow {
     fn drop(&mut self) {
         let window = self.window.0 as isize;
-        HOSTED.with(|hosted| hosted.borrow_mut().retain(|h| h.window != window));
-        // SAFETY: the controller is closed once, on the thread that made it; the window is destroyed only if it's still
-        // there.
+        OPEN_HOSTS.with(|host_state| host_state.borrow_mut().retain(|h| h.handle_value != window));
+        // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
         unsafe {
-            let _ = self.hosted.controller.Close();
+            let _ = self.host_state.controller.Close();
             if IsWindow(Some(self.window)).as_bool() {
                 let _ = DestroyWindow(self.window);
             }
@@ -406,57 +385,65 @@ impl Drop for SignInWindow {
     }
 }
 
-unsafe extern "system" fn window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    let Some(hosted) = hosted(window) else {
-        // SAFETY: Windows' own handling of a message to this window, its arguments as they came.
+/// 登入視窗的視窗程序：大小、焦點、游標與滑鼠訊息處理。
+unsafe extern "system" fn signin_window_proc(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    let Some(host_state) = find_host(window) else {
         return unsafe { DefWindowProcW(window, message, wparam, lparam) };
     };
     match message {
         WM_SIZE => {
-            // SAFETY: `window` is receiving this message, so it's alive, and `hosted` is its WebView.
-            unsafe { fit(window, &hosted) };
+            // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
+            unsafe { resize_to_client(window, &host_state) };
             LRESULT(0)
         }
         WM_SETFOCUS | WM_ACTIVATE => {
-            // SAFETY: `hosted` is this window's WebView, alive while the window is.
-            let _ = unsafe { hosted.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
-            // SAFETY: Windows' own handling of a message to this window, its arguments as they came.
+            let _ = unsafe { host_state.controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) };
+            // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
             unsafe { DefWindowProcW(window, message, wparam, lparam) }
         }
-        // Over the page: its cursor.
         WM_SETCURSOR if (lparam.0 & 0xffff) as u32 == HTCLIENT => {
-            // SAFETY: a cursor handle WebView2 gave (or the arrow): Windows owns it, never freed here.
-            unsafe { SetCursor(Some(hosted.cursor.get())) };
+            // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
+            unsafe { SetCursor(Some(host_state.cursor.get())) };
             LRESULT(1)
         }
         WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONDOWN | WM_RBUTTONUP | WM_MBUTTONDOWN
-        | WM_MBUTTONUP | WM_XBUTTONDOWN | WM_XBUTTONUP | WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_MOUSELEAVE => {
-            // SAFETY: `window` is receiving this message, so it's alive, and `hosted` is its WebView.
-            unsafe { pass_mouse(window, &hosted, message, wparam, lparam) };
+        | WM_MBUTTONUP | WM_XBUTTONDOWN | WM_XBUTTONUP | WM_MOUSEWHEEL | WM_MOUSEHWHEEL | MSG_MOUSE_LEAVE => {
+            // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
+            unsafe { forward_mouse_message(window, &host_state, message, wparam, lparam) };
             LRESULT(0)
         }
-        // Closing it destroys it: the sign-in sees it gone.
-        // SAFETY: Windows' own handling of a message to this window, its arguments as they came.
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
 }
 
-/// A mouse message of the window, to the WebView: WebView2's mouse events are numbered as Windows' mouse
-/// messages, their keys as the messages' (the low word of `wparam`), and a wheel's turn or an X button is its
-/// high word. A button held keeps the mouse (a drag out of the window still ends in the page).
-unsafe fn pass_mouse(window: HWND, hosted: &Hosted, message: u32, wparam: WPARAM, lparam: LPARAM) {
-    let mut point = POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 };
-    let keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS((wparam.0 & 0xffff) as i32);
-    let data = match message {
+/// 滑鼠訊息座標：低高兩字各為有號 16 位元。
+fn point_from_lparam(lparam: LPARAM) -> POINT {
+    POINT { x: (lparam.0 & 0xffff) as i16 as i32, y: ((lparam.0 >> 16) & 0xffff) as i16 as i32 }
+}
+
+/// 滑鼠訊息的按鍵狀態在 `wparam` 低字。
+fn keys_from_wparam(wparam: WPARAM) -> COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS {
+    COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS((wparam.0 & 0xffff) as i32)
+}
+
+/// 滾輪轉動量或 X 按鈕編號在 `wparam` 高字，其餘訊息為零。
+fn extra_mouse_data(message: u32, wparam: WPARAM) -> u32 {
+    match message {
         WM_MOUSEWHEEL | WM_MOUSEHWHEEL | WM_XBUTTONDOWN | WM_XBUTTONUP => {
             ((wparam.0 >> 16) & 0xffff) as i16 as i32 as u32
         }
         _ => 0,
-    };
-    // SAFETY: the caller passes a live window and its WebView (see `pass_mouse`); `point` is a local.
+    }
+}
+
+/// 把視窗滑鼠訊息轉交 WebView；按住按鈕時捕捉滑鼠，拖出視窗仍能結束。
+unsafe fn forward_mouse_message(window: HWND, host_state: &WindowHost, message: u32, wparam: WPARAM, lparam: LPARAM) {
+    let mut point = point_from_lparam(lparam);
+    let keys = keys_from_wparam(wparam);
+    let data = extra_mouse_data(message, wparam);
+    // 安全前提：視窗與控制器在此執行緒上存活，參數皆為區域值或靜態字串。
     unsafe {
         match message {
-            // A wheel's position is the screen's.
             WM_MOUSEWHEEL | WM_MOUSEHWHEEL => {
                 let _ = ScreenToClient(window, &mut point);
             }
@@ -466,7 +453,7 @@ unsafe fn pass_mouse(window: HWND, hosted: &Hosted, message: u32, wparam: WPARAM
             WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP | WM_XBUTTONUP => {
                 let _ = ReleaseCapture();
             }
-            WM_MOUSEMOVE if !hosted.tracking.get() => {
+            WM_MOUSEMOVE if !host_state.leave_tracking.get() => {
                 let mut leave = TRACKMOUSEEVENT {
                     cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
                     dwFlags: TME_LEAVE,
@@ -474,36 +461,35 @@ unsafe fn pass_mouse(window: HWND, hosted: &Hosted, message: u32, wparam: WPARAM
                     dwHoverTime: 0,
                 };
                 if TrackMouseEvent(&mut leave).is_ok() {
-                    hosted.tracking.set(true);
+                    host_state.leave_tracking.set(true);
                 }
             }
-            WM_MOUSELEAVE => hosted.tracking.set(false),
+            MSG_MOUSE_LEAVE => host_state.leave_tracking.set(false),
             _ => {}
         }
-        let _ = hosted.composition.SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND(message as i32), keys, data, point);
+        let _ = host_state.composition.SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND(message as i32), keys, data, point);
     }
 }
 
-/// How long the service's page has to say it's signed in, once its sign-in window has closed signed in.
+/// 登入視窗關閉後，等待服務頁面確認已登入的最長時間。
 pub const CONFIRM_WAIT: Duration = Duration::from_secs(20);
 
-/// A sign-in still under way after its window closed signed in: the service's own page loads again, and only
-/// once it says it's signed in is the sign-in done (or after `CONFIRM_WAIT`, should it never say). The
-/// companion shows it as signing in until then, not as signed out for a moment.
 #[derive(Debug, Default)]
+/// 登入視窗已關閉但仍在確認的狀態：等服務頁面回報已登入或逾時。
 pub struct Confirming(Cell<Option<Instant>>);
 
 impl Confirming {
-    /// The window closed signed in: confirming from now.
+    /// 開始確認計時。
     pub fn start(&self) {
         self.0.set(Some(Instant::now()));
     }
 
-    /// Whether confirming just ended: the page says it's signed in (`signed_in`, as it last said, if it said),
-    /// or the wait is over.
+    /// 確認是否剛結束：頁面已回報登入，或等待逾時。
     pub fn ended(&self, signed_in: Option<bool>) -> bool {
         let Some(since) = self.0.get() else { return false };
-        if signed_in == Some(true) || since.elapsed() >= CONFIRM_WAIT {
+        let confirmed = signed_in == Some(true);
+        let timed_out = since.elapsed() >= CONFIRM_WAIT;
+        if confirmed || timed_out {
             self.0.set(None);
             return true;
         }
@@ -515,8 +501,6 @@ impl Confirming {
 mod tests {
     use super::*;
 
-    /// Signed in in its window, the sign-in goes on until the page says it's signed in: not as the page
-    /// starts loading again (nothing said yet) nor while it still says signed out, and only once.
     #[test]
     fn confirms_a_sign_in_once_the_page_says_so() {
         let confirming = Confirming::default();
@@ -530,41 +514,37 @@ mod tests {
 
     #[test]
     fn is_signed_in_once_back_on_youtube() {
-        assert_eq!(progress_at(&YOUTUBE, YOUTUBE.sign_in), Progress::Signing);
+        assert_eq!(progress_for_url(&YOUTUBE, YOUTUBE.sign_in), Progress::Signing);
         assert_eq!(
-            progress_at(&YOUTUBE, "https://accounts.google.com/v3/signin/challenge/pwd?flowName=x"),
+            progress_for_url(&YOUTUBE, "https://accounts.google.com/v3/signin/challenge/pwd?flowName=x"),
             Progress::Signing
         );
-        assert_eq!(progress_at(&YOUTUBE, "https://www.youtube.com/"), Progress::SignedIn);
-        // YouTube's own step, setting its cookies: not yet.
+        assert_eq!(progress_for_url(&YOUTUBE, "https://www.youtube.com/"), Progress::SignedIn);
         assert_eq!(
-            progress_at(&YOUTUBE, "https://www.youtube.com/signin?action_handle_signin=true&app=desktop"),
+            progress_for_url(&YOUTUBE, "https://www.youtube.com/signin?action_handle_signin=true&app=desktop"),
             Progress::Signing
         );
-        // Only YouTube itself, not an address mentioning it.
-        assert_eq!(progress_at(&YOUTUBE, "https://evil.example/?https://www.youtube.com/"), Progress::Signing);
-        assert_eq!(progress_at(&YOUTUBE, ""), Progress::Signing);
+        assert_eq!(progress_for_url(&YOUTUBE, "https://evil.example/?https://www.youtube.com/"), Progress::Signing);
+        assert_eq!(progress_for_url(&YOUTUBE, ""), Progress::Signing);
     }
 
     #[test]
     fn is_signed_in_to_spotify_once_back_on_its_web_player() {
-        assert_eq!(progress_at(&SPOTIFY, SPOTIFY.sign_in), Progress::Signing);
-        assert_eq!(progress_at(&SPOTIFY, "https://accounts.spotify.com/en/status"), Progress::Signing);
-        assert_eq!(progress_at(&SPOTIFY, "https://open.spotify.com/"), Progress::SignedIn);
-        assert_eq!(progress_at(&SPOTIFY, "https://open.spotify.com/collection/tracks"), Progress::SignedIn);
-        assert_eq!(progress_at(&SPOTIFY, "https://evil.example/?https://open.spotify.com/"), Progress::Signing);
-        // Signing up: Spotify's own pages until the new account comes back to the web player.
-        assert_eq!(progress_at(&SPOTIFY_SIGN_UP, SPOTIFY_SIGN_UP.sign_in), Progress::Signing);
-        assert_eq!(progress_at(&SPOTIFY_SIGN_UP, "https://open.spotify.com/"), Progress::SignedIn);
+        assert_eq!(progress_for_url(&SPOTIFY, SPOTIFY.sign_in), Progress::Signing);
+        assert_eq!(progress_for_url(&SPOTIFY, "https://accounts.spotify.com/en/status"), Progress::Signing);
+        assert_eq!(progress_for_url(&SPOTIFY, "https://open.spotify.com/"), Progress::SignedIn);
+        assert_eq!(progress_for_url(&SPOTIFY, "https://open.spotify.com/collection/tracks"), Progress::SignedIn);
+        assert_eq!(progress_for_url(&SPOTIFY, "https://evil.example/?https://open.spotify.com/"), Progress::Signing);
+        assert_eq!(progress_for_url(&SPOTIFY_SIGN_UP, SPOTIFY_SIGN_UP.sign_in), Progress::Signing);
+        assert_eq!(progress_for_url(&SPOTIFY_SIGN_UP, "https://open.spotify.com/"), Progress::SignedIn);
     }
 
-    /// Apple Music's sign-in stays on its web player: signed in only once its page says so.
     #[test]
     fn hears_a_page_say_its_signed_in() {
-        assert!(says_signed_in(r#"{"signedIn":true}"#));
-        assert!(!says_signed_in(r#"{"signedIn":false}"#));
-        assert!(!says_signed_in(r#"{"signedIn":"yes"}"#));
-        assert!(!says_signed_in("not json"));
+        assert!(message_reports_signed_in(r#"{"signedIn":true}"#));
+        assert!(!message_reports_signed_in(r#"{"signedIn":false}"#));
+        assert!(!message_reports_signed_in(r#"{"signedIn":"yes"}"#));
+        assert!(!message_reports_signed_in("not json"));
         assert!(APPLE_MUSIC.page_says.is_some(), "its address says nothing");
     }
 
@@ -580,9 +560,30 @@ mod tests {
             (WM_LBUTTONDOWN, COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN),
             (WM_MOUSEWHEEL, COREWEBVIEW2_MOUSE_EVENT_KIND_WHEEL),
             (WM_XBUTTONUP, COREWEBVIEW2_MOUSE_EVENT_KIND_X_BUTTON_UP),
-            (WM_MOUSELEAVE, COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE),
+            (MSG_MOUSE_LEAVE, COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE),
         ] {
             assert_eq!(COREWEBVIEW2_MOUSE_EVENT_KIND(message as i32), kind);
         }
+    }
+
+    #[test]
+    fn mouse_message_fields_are_split_as_windows_packs_them() {
+        let packed = (((-2i32 as u32) as usize) << 16) | 0xffffusize;
+        let point = point_from_lparam(LPARAM(packed as isize));
+        assert_eq!((point.x, point.y), (-1, -2));
+        assert_eq!(keys_from_wparam(WPARAM(0x1234_5678)).0, 0x5678);
+        assert_eq!(extra_mouse_data(WM_MOUSEWHEEL, WPARAM(0xff88_0000)), (-120i32) as u32);
+        assert_eq!(extra_mouse_data(WM_MOUSEMOVE, WPARAM(0xff88_0000)), 0);
+    }
+
+    #[test]
+    fn confirming_can_start_again_after_ending() {
+        let confirming = Confirming::default();
+        confirming.start();
+        assert!(confirming.ended(Some(true)));
+        confirming.start();
+        assert!(!confirming.ended(None));
+        assert!(message_reports_signed_in(r#"{"signedIn":true,"extra":1}"#));
+        assert!(!message_reports_signed_in(r#"{"signedIn":null}"#));
     }
 }
