@@ -1,335 +1,294 @@
-//! The truck's own speakers: where each sits in its cab and what part of the sound it plays, for YouTube's
-//! sound to come from them, around the driver's head (youtube.js plays it so).
+//! 駕駛室喇叭配置：每部車的喇叭在駕駛室內的位置，以及各自負責的頻段，
+//! 令影片聲音如同由車內喇叭發出，環繞駕駛者頭部播放。
 //!
-//! The game knows nothing of speakers: no truck definition names them and its interior models mark none, so
-//! each truck's are placed here by hand, in the SDK's cab space (the head's: metres, x right, y up, z back,
-//! from the joint the cab turns on; x = 0 is the cab's middle). A truck's interior model sits in its cab
-//! model at its `interior_*` locator, and the SDK's cab space starts at the cab model's `cabin` locator: a
-//! point of the interior model is, in cab space, itself plus the one less the other.
+//! 遊戲本身並不記錄喇叭位置，車輛定義與內飾模型均無標記，因此各車型的
+//! 喇叭均在此按實測逐一放置。座標採用 SDK 的駕駛室空間：以駕駛室轉動
+//! 支點為原點，單位為米，橫軸向右、縱軸向上、深度軸向後，駕駛室中線
+//! 為橫軸零點。內飾模型在其車身模型內有專屬定位點，而 SDK 空間始於
+//! 車身模型的駕駛室定位點，故內飾模型上的一點換算至駕駛室空間時，
+//! 需加上兩定位點之差。
 //!
-//! Each speaker plays its own band (split as a car's crossover splits it: each side's frequencies from one
-//! place) at its own level, as a car-audio tuner would set them for where it sits.
+//! 每隻喇叭只播放指定頻段，方式如同汽車音響分音：同一側的不同頻率
+//! 由同一位置發出；電平則按其位置逐隻調校，如同汽車音響調音師的做法。
 
 use serde::{Deserialize, Serialize};
 
-/// Which of the sound's channels a speaker plays.
+/// 喇叭播放的聲道。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Channel {
     Left,
     Right,
-    /// Both, mixed (a bass unit, a centre fill).
+    /// 左右混合播放（低音單元或中置補聲）。
     Both,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Speaker {
-    /// What it plays: from this many Hz up to that many (0: no limit that way).
+    /// 播放頻段：由下限至上限，單位為赫茲；零表示該方向不設限。
     pub band: [f32; 2],
-    /// How loud, against the others (dB).
+    /// 相對於其他喇叭的音量，單位為分貝。
     pub level: f32,
     pub channel: Channel,
-    /// Where it is in the cab (cab space, metres).
+    /// 在駕駛室內的位置（駕駛室空間，單位為米）。
     pub at: [f32; 3],
-    /// How much later it plays than the rest (ms): a rear fill's, so the ear places the music by the front
-    /// speakers it hears first ([`assemble`]).
+    /// 較其餘喇叭延遲播放的時間，單位為毫秒：後置補聲靠此延遲，
+    /// 令耳朵以先聽到的前方喇叭判斷音樂方位（見 [`assemble`]）。
     #[serde(default)]
     pub delay: f32,
 }
 
-/// No limit that way (a band's).
-const OPEN: f32 = 0.0;
+/// 頻段該方向不設限。
+const NO_LIMIT: f32 = 0.0;
 
-const fn speaker(band: [f32; 2], level: f32, channel: Channel, at: [f32; 3]) -> Speaker {
+/// 建立一隻預設無延遲的喇叭；常數函數以便靜態表在編譯期組成。
+const fn make_speaker(band: [f32; 2], level: f32, channel: Channel, at: [f32; 3]) -> Speaker {
     Speaker { band, level, channel, at, delay: 0.0 }
 }
 
-/// The Scania S (2016): a woofer low in each door, a tweeter in each A-pillar, and the roof's bass unit (its
-/// grille, in the middle of the headliner behind the windscreen, has a patch each side of a seam: two
-/// units). In the interior model (x = 0 the driver's seat, the cab's middle at x 0.683): the roof's is the
-/// model's own grille (X 0.33 to 1.04, Y 0.99 to 1.02, Z -0.33 to -0.27); the doors' (X -0.38 and 1.75,
-/// Y -0.72, Z -0.60) and the pillars' (X -0.33 and 1.70, Y 0.05, Z -0.97) are measured against its walls,
-/// floor and windscreen from screenshots in the cab (it has no grille of its own there). The S cab places
-/// the model at (-0.683, 2.705, -1.862) and turns on (0, 1.295, -2.246): cab space is the model's plus
-/// (-0.683, 1.41, 0.384), which is also where the SDK says the driver's head is by default (the model's
-/// origin is the head). Symmetric about the cab's middle, so a right-hand-drive S has them where they are.
-///
-/// A two-way pair each side and a bass box: the doors the body and the voices (80 Hz to 2 kHz), the
-/// pillars the highs from 2 kHz (handed over low, so more of the voices come from up there, not the
-/// knees: there's no speaker higher up for them), the roof the bass under the doors' (both sides; that low,
-/// where it is doesn't pull the picture up). The roof's two at -6 dB each: both play the bass both sides
-/// share (most music's), so together they're one speaker's worth, not twice the rest's.
-const SCANIA_S: &[Speaker] = &[
-    speaker([80.0, 2000.0], 0.0, Channel::Left, [-1.065, 0.69, -0.216]),
-    speaker([80.0, 2000.0], 0.0, Channel::Right, [1.065, 0.69, -0.216]),
-    speaker([2000.0, OPEN], 0.0, Channel::Left, [-1.015, 1.46, -0.586]),
-    speaker([2000.0, OPEN], 0.0, Channel::Right, [1.015, 1.46, -0.586]),
-    speaker([OPEN, 80.0], -6.0, Channel::Both, [-0.185, 2.41, 0.084]),
-    speaker([OPEN, 80.0], -6.0, Channel::Both, [0.185, 2.41, 0.084]),
+// 貨車喇叭表：位置均按內飾模型實測後換算至駕駛室空間，各表左右對稱，
+// 故右軚版本沿用同一組位置；頻段劃分令同一側的聲音來自同一處。
+
+/// Scania S：兩側車門低位各一隻低音、兩側 A 柱各一隻高音，車頂飾板
+/// 中部擋風玻璃後方有低音單元，飾板接縫兩側各一隻。車門負責主體與
+/// 人聲，A 柱負責高頻且分頻偏低，令更多人聲來自上方而非膝部；車頂
+/// 負責車門以下的低頻，左右混合，兩隻各降低電平，合計約等於一隻
+/// 喇叭的份量，避免共享低頻過量。位置按內飾模型牆壁、地板與擋風
+/// 玻璃量度，車頂單元則取模型本身的格柵位置。
+const SCANIA_S_SET: &[Speaker] = &[
+    make_speaker([80.0, 2000.0], 0.0, Channel::Left, [-1.065, 0.69, -0.216]),
+    make_speaker([80.0, 2000.0], 0.0, Channel::Right, [1.065, 0.69, -0.216]),
+    make_speaker([2000.0, NO_LIMIT], 0.0, Channel::Left, [-1.015, 1.46, -0.586]),
+    make_speaker([2000.0, NO_LIMIT], 0.0, Channel::Right, [1.015, 1.46, -0.586]),
+    make_speaker([NO_LIMIT, 80.0], -6.0, Channel::Both, [-0.185, 2.41, 0.084]),
+    make_speaker([NO_LIMIT, 80.0], -6.0, Channel::Both, [0.185, 2.41, 0.084]),
 ];
 
-/// The Scania R (2016): the S's interior models, all four (its speakers the same units), placed by the R's cabs
-/// 0.156 lower and 0.001 further forward (`interior_r` at (-0.683, 2.549, -1.863) against the S's `interior_s`
-/// at (-0.683, 2.705, -1.862); both cabs' `cabin` at (0, 1.295, -2.246)): the S's speakers, that much lower.
-const SCANIA_R: &[Speaker] = &[
-    speaker([80.0, 2000.0], 0.0, Channel::Left, [-1.065, 0.534, -0.217]),
-    speaker([80.0, 2000.0], 0.0, Channel::Right, [1.065, 0.534, -0.217]),
-    speaker([2000.0, OPEN], 0.0, Channel::Left, [-1.015, 1.304, -0.587]),
-    speaker([2000.0, OPEN], 0.0, Channel::Right, [1.015, 1.304, -0.587]),
-    speaker([OPEN, 80.0], -6.0, Channel::Both, [-0.185, 2.254, 0.083]),
-    speaker([OPEN, 80.0], -6.0, Channel::Both, [0.185, 2.254, 0.083]),
+/// Scania R：與 S 共用同一批內飾模型，喇叭單元相同，只是 R 的駕駛室
+/// 放置內飾的位置較低且略為靠前，故整組位置相應下移並微調深度。
+const SCANIA_R_SET: &[Speaker] = &[
+    make_speaker([80.0, 2000.0], 0.0, Channel::Left, [-1.065, 0.534, -0.217]),
+    make_speaker([80.0, 2000.0], 0.0, Channel::Right, [1.065, 0.534, -0.217]),
+    make_speaker([2000.0, NO_LIMIT], 0.0, Channel::Left, [-1.015, 1.304, -0.587]),
+    make_speaker([2000.0, NO_LIMIT], 0.0, Channel::Right, [1.015, 1.304, -0.587]),
+    make_speaker([NO_LIMIT, 80.0], -6.0, Channel::Both, [-0.185, 2.254, 0.083]),
+    make_speaker([NO_LIMIT, 80.0], -6.0, Channel::Both, [0.185, 2.254, 0.083]),
 ];
 
-/// The DAF XF, XG and XG+ (2021, and 2025's): a woofer low in each door's front, a tweeter on each A-pillar
-/// over the dashboard, a unit at each end of the headliner's front where it meets the A-pillar, and one in
-/// its middle. None has a grille of its own in the interior models:
-/// all measured against them (x = 0 the driver's seat, the cab's middle at x 0.722, the side walls at -0.51
-/// and 1.955, the floor at -1.2, the windscreen at -1.3) from screenshots in the cab: the doors' at X -0.41
-/// and 1.85, Y -0.80, Z -0.62; the pillars' at X -0.36 and 1.80, Y -0.10, Z -1.12; the corners' at X -0.11
-/// and 1.55, Y 0.33, Z -0.85; the middle's at Y 0.30, Z -0.88. The front of the cab is the same in all four
-/// interiors (only the roof and the back differ), so one set fits them all. Every cab places the model at
-/// (-0.722, 2.72, -1.896), and the SDK has the driver's head by default at (-0.722, 1.696, 0.686): the model's
-/// origin, as in the Scania. Symmetric about the cab's middle, so a right-hand-drive DAF has them too.
-///
-/// A three-way front stage and a centre: the doors (low, by the knees) only the mid-bass, so voices don't
-/// come from down there; the corners (high and forward, by the ears and the windscreen) the midrange, the
-/// voices and most of the music, out in front at eye level; the pillars the highs, close by the corners;
-/// each side's frequencies from one place. The middle a centre fill, both sides mixed, in the voices' range
-/// and quieter, holding the middle of the picture there (the driver sits to the left). (With the bands
-/// overlapping, the same sound came from five places, smeared, and too much of the bass.)
-const DAF_2021: &[Speaker] = &[
-    speaker([60.0, 400.0], 0.0, Channel::Left, [-1.128, 0.896, 0.066]),
-    speaker([60.0, 400.0], 0.0, Channel::Right, [1.128, 0.896, 0.066]),
-    speaker([4000.0, OPEN], 0.0, Channel::Left, [-1.078, 1.596, -0.434]),
-    speaker([4000.0, OPEN], 0.0, Channel::Right, [1.078, 1.596, -0.434]),
-    speaker([400.0, 4000.0], 0.0, Channel::Left, [-0.828, 2.026, -0.164]),
-    speaker([400.0, 4000.0], 0.0, Channel::Right, [0.828, 2.026, -0.164]),
-    speaker([250.0, 4000.0], -6.0, Channel::Both, [0.0, 1.996, -0.194]),
+/// DAF XF、XG 與 XG+：兩側車門前部低位各一隻低音、儀表板上方 A 柱
+/// 各一隻高音、車頂飾板前端兩端與 A 柱交界處各一隻，飾板中部另有
+/// 一隻。各內飾模型前部相同，只有車頂與後部不同，故共用一組。
+/// 三路前方聲場加中置：車門只負責中低頻，避免人聲來自膝部；兩端
+/// 高而靠前的位置負責中頻與人聲，處於視線高度；A 柱負責高頻，
+/// 緊貼兩端單元；中部為左右混合的中置補聲，處於人聲頻段且電平
+/// 較低，穩住聲像中央（駕駛者坐在左側）。頻段若重疊，同一聲音會
+/// 由多處發出而模糊，低頻亦會過量，故各頻段互不重疊。
+const DAF_2021_SET: &[Speaker] = &[
+    make_speaker([60.0, 400.0], 0.0, Channel::Left, [-1.128, 0.896, 0.066]),
+    make_speaker([60.0, 400.0], 0.0, Channel::Right, [1.128, 0.896, 0.066]),
+    make_speaker([4000.0, NO_LIMIT], 0.0, Channel::Left, [-1.078, 1.596, -0.434]),
+    make_speaker([4000.0, NO_LIMIT], 0.0, Channel::Right, [1.078, 1.596, -0.434]),
+    make_speaker([400.0, 4000.0], 0.0, Channel::Left, [-0.828, 2.026, -0.164]),
+    make_speaker([400.0, 4000.0], 0.0, Channel::Right, [0.828, 2.026, -0.164]),
+    make_speaker([250.0, 4000.0], -6.0, Channel::Both, [0.0, 1.996, -0.194]),
 ];
 
-/// The DAF XD (day, sleeper and high sleeper cabs): the XF and XG's units (owner 2026-10-26: "same units as XG/XF but
-/// lower"). Its interior models are the 2021's from the roof down: the doors, the A-pillars, the windscreen and the
-/// overhead console's front the corners' units sit on, the same in the models to 2 mm (its roof is lower, and its
-/// sunshield's 5 cm lower), so the 2021's speakers are where they are in the model. Its cabs place the model at
-/// (-0.722, 2.310, -1.898) and turn on (0, 1.383, -2.359): cab space is the model's plus (-0.722, 0.927, 0.461), the
-/// 2021's speakers 0.769 lower and 0.225 further forward (as the head is: the model's origin).
-const DAF_XD: &[Speaker] = &[
-    speaker([60.0, 400.0], 0.0, Channel::Left, [-1.128, 0.127, -0.159]),
-    speaker([60.0, 400.0], 0.0, Channel::Right, [1.128, 0.127, -0.159]),
-    speaker([4000.0, OPEN], 0.0, Channel::Left, [-1.078, 0.827, -0.659]),
-    speaker([4000.0, OPEN], 0.0, Channel::Right, [1.078, 0.827, -0.659]),
-    speaker([400.0, 4000.0], 0.0, Channel::Left, [-0.828, 1.257, -0.389]),
-    speaker([400.0, 4000.0], 0.0, Channel::Right, [0.828, 1.257, -0.389]),
-    speaker([250.0, 4000.0], -6.0, Channel::Both, [0.0, 1.227, -0.419]),
+/// DAF XD（日間、臥舖與高頂臥舖駕駛室）：沿用 XF 與 XG 的單元但位置
+/// 較低。其內飾模型由車頂以下與上述車型相同，車門、A 柱、擋風玻璃
+/// 及兩端單元所在的頭頂控制台前部均一致，只是車頂較低；駕駛室放置
+/// 內飾的位置亦較低且較靠前，故整組位置相應下移並前移。
+const DAF_XD_SET: &[Speaker] = &[
+    make_speaker([60.0, 400.0], 0.0, Channel::Left, [-1.128, 0.127, -0.159]),
+    make_speaker([60.0, 400.0], 0.0, Channel::Right, [1.128, 0.127, -0.159]),
+    make_speaker([4000.0, NO_LIMIT], 0.0, Channel::Left, [-1.078, 0.827, -0.659]),
+    make_speaker([4000.0, NO_LIMIT], 0.0, Channel::Right, [1.078, 0.827, -0.659]),
+    make_speaker([400.0, 4000.0], 0.0, Channel::Left, [-0.828, 1.257, -0.389]),
+    make_speaker([400.0, 4000.0], 0.0, Channel::Right, [0.828, 1.257, -0.389]),
+    make_speaker([250.0, 4000.0], -6.0, Channel::Both, [0.0, 1.227, -0.419]),
 ];
 
-/// The Iveco S-Way (its Active Space cab, every interior): two units behind the slatted panel low in the
-/// front of each door, a big woofer and a tweeter above and behind it, and nothing else (the slots along the
-/// dashboard's top are the windscreen's heaters). In the interior model (x = 0 the driver's seat, the cab's
-/// middle at x 0.738) the slats are the detail texture's grey striped strip (X -0.324 and 1.80), tallest at
-/// their front (Z -0.75 to -0.45, Y -0.96 to -0.72) and narrowing back and up to a thin strip: the woofer at
-/// the middle of the front part (Z -0.60, Y -0.85), the tweeter over the panel,
-/// at its top edge as it starts to narrow (Z -0.40, Y -0.73; the edge is at -0.70 there). The cab places the
-/// model at (-0.738, 2.708, -1.783) and turns on the chassis's (0, 1.024, -2.582): cab space is the model's
-/// plus (-0.738, 1.684, 0.799), which is where the game says the driver's head is by default (checked in the
-/// plugin's log). Symmetric about the cab's middle.
-///
-/// A two-way pair each side: the woofer everything up to 2 kHz (there's no bass unit), the tweeter the
-/// highs from 2 kHz (as in the Scania and the Renault).
-const IVECO_SWAY: &[Speaker] = &[
-    speaker([OPEN, 2000.0], 0.0, Channel::Left, [-1.062, 0.834, 0.199]),
-    speaker([OPEN, 2000.0], 0.0, Channel::Right, [1.062, 0.834, 0.199]),
-    speaker([2000.0, OPEN], 0.0, Channel::Left, [-1.062, 0.954, 0.399]),
-    speaker([2000.0, OPEN], 0.0, Channel::Right, [1.062, 0.954, 0.399]),
+/// Iveco S-Way（Active Space 駕駛室，各款內飾）：每側車門前部低位
+/// 條紋面板後有兩隻單元，大低音在下、高音在其上方偏後，別無其他
+/// 喇叭（儀表板頂部的槽是擋風玻璃加熱器）。低音取面板前部中央，
+/// 高音取面板上緣開始收窄處。每側兩路分音：低音負責分頻點以下
+/// 全部聲音（無獨立低音單元），高音負責其上高頻。
+const IVECO_SWAY_SET: &[Speaker] = &[
+    make_speaker([NO_LIMIT, 2000.0], 0.0, Channel::Left, [-1.062, 0.834, 0.199]),
+    make_speaker([NO_LIMIT, 2000.0], 0.0, Channel::Right, [1.062, 0.834, 0.199]),
+    make_speaker([2000.0, NO_LIMIT], 0.0, Channel::Left, [-1.062, 0.954, 0.399]),
+    make_speaker([2000.0, NO_LIMIT], 0.0, Channel::Right, [1.062, 0.954, 0.399]),
 ];
 
-/// The Volvo FH (2021's and 2024's, every interior): a woofer low in the front of each door and a panel each
-/// side of the back wall above the bed (owner 2026-10-22, from their screenshots in the cab: no tweeters, no
-/// centre; the plates by the seats, the camera housing and the trim over it aren't speakers, nor the phone's
-/// over the driver's door). Both are the interior model's own: the doors' round 21 cm grilles (X -0.353 and
-/// 1.737, Y -1.12 to -0.90, Z -1.057 to -0.849, the right one apart in the model, the left one joined to the
-/// panel over it), the back wall's 27 x 17 cm panels in the details texture (X -0.243 to 0.023 and 1.361 to
-/// 1.627, Y -0.160 to 0.012, Z 0.857), the same in every interior (x = 0 the driver's seat, the cab's middle at
-/// x 0.692); the XXL's back wall is 0.25 further back, and the 100 years edition's has a decal there. Every
-/// cab places the model at (-0.718, 2.692, -1.894) and the chassis turns it on (0, 1.246, -2.323): cab space is
-/// the model's plus (-0.718, 1.446, 0.429). Symmetric about the cab's middle.
-///
-/// The doors the stage: everything from 80 Hz up, the voices and the highs all from in front (there's no
-/// tweeter); the back wall's pair the bass under them, below 80 Hz, where which way it comes from can't be heard,
-/// so it doesn't pull the music behind the driver's head. Each side's frequencies from one place, as in the
-/// others. (Tried first, owner 2026-10-22: both full range, the back 6 dB down; then the back up to 800 Hz and
-/// the doors from 150 Hz, which doubled the low mids: "too muddy, vocals and trebles too faded".)
-const VOLVO_FH: &[Speaker] = &[
-    speaker([80.0, OPEN], 0.0, Channel::Left, [-1.045, 0.436, -0.524]),
-    speaker([80.0, OPEN], 0.0, Channel::Right, [1.045, 0.436, -0.524]),
-    speaker([OPEN, 80.0], 0.0, Channel::Left, [-0.802, 1.372, 1.286]),
-    speaker([OPEN, 80.0], 0.0, Channel::Right, [0.802, 1.372, 1.286]),
+/// Volvo FH（各款內飾）：每側車門前部低位一隻低音，床位上方後牆
+/// 兩側各一塊面板；無高音、無中置，座椅旁的牌、攝像頭外殼及其
+/// 上方飾件、駕駛者車門上方的電話喇叭均不是音響喇叭。車門與後牆
+/// 單元均為內飾模型本身的格柵，各款內飾一致，超長駕駛室的後牆
+/// 較靠後。車門負責前方聲場，分頻點以上全部聲音包括人聲與高頻
+/// 均由此發出；後牆一對只負責其下低頻，該頻段聽不出方向，不會
+/// 把音樂拉到駕駛者頭後。曾試全頻播放及後牆負責至中頻，均令
+/// 低中頻重疊混濁、人聲與高頻被掩蓋，故採現行劃分。
+const VOLVO_FH_SET: &[Speaker] = &[
+    make_speaker([80.0, NO_LIMIT], 0.0, Channel::Left, [-1.045, 0.436, -0.524]),
+    make_speaker([80.0, NO_LIMIT], 0.0, Channel::Right, [1.045, 0.436, -0.524]),
+    make_speaker([NO_LIMIT, 80.0], 0.0, Channel::Left, [-0.802, 1.372, 1.286]),
+    make_speaker([NO_LIMIT, 80.0], 0.0, Channel::Right, [0.802, 1.372, 1.286]),
 ];
 
-/// The MAN TGX (2020's: GM, GN and GX cabs, every interior): three a side (owner 2026-10-26, in the cab), each a
-/// round unit behind a shaped fabric grille: a woofer low in the door's front, a smaller unit high in it, and a
-/// tweeter on the A-pillar just above the blind-spot sensor's lamp. In the interior models (x = 0 the driver's
-/// seat, the cab's middle at x 0.734, the same in all six, the UK ones mirrored) the doors' grilles are the details
-/// texture's perforated fabric, each showing its unit's disc through it, placed from the disc (its middle mapped
-/// through the grille's texture coordinates, to 4 mm): the woofer 12.5 cm across at X -0.275 and 1.757, Y -1.050,
-/// Z -0.736, the high unit 7.4 cm at X -0.308 and 1.776, Y -0.676, Z -0.675 (owner's circle). The tweeters' 5 x 6
-/// cm grilles are in the mirrors' interior parts (every one of the ten, the lamp beside them), at (±1.058, 0.043,
-/// -0.103) from the interior's `mirror` locator (0.734, 0.049, -0.835). Every cab places the model at (-0.734,
-/// 2.804, -1.774) and every chassis turns it on (0, 1.715, -2.310) (the cabs differ only in the roof): cab space is
-/// the model's plus (-0.734, 1.089, 0.536). Symmetric about the cab's middle.
-///
-/// A three-way front, as the DAF's: the woofers the bass and the low mids, up to 400 Hz; the high door units the
-/// voices and most of the music, 400 Hz to 4 kHz; the pillars the highs.
-const MAN_TGX_2020: &[Speaker] = &[
-    speaker([OPEN, 400.0], 0.0, Channel::Left, [-1.016, 0.039, -0.200]),
-    speaker([OPEN, 400.0], 0.0, Channel::Right, [1.016, 0.039, -0.200]),
-    speaker([400.0, 4000.0], 0.0, Channel::Left, [-1.042, 0.413, -0.139]),
-    speaker([400.0, 4000.0], 0.0, Channel::Right, [1.042, 0.413, -0.139]),
-    speaker([4000.0, OPEN], 0.0, Channel::Left, [-1.058, 1.181, -0.402]),
-    speaker([4000.0, OPEN], 0.0, Channel::Right, [1.058, 1.181, -0.402]),
+/// MAN TGX（各款駕駛室與內飾）：每側三隻，均為織物格柵後的圓形
+/// 單元，車門前部低位一隻低音、車門高位一隻較小單元、A 柱盲點
+/// 感應燈上方一隻高音。車門格柵為內飾紋理上的透氣織物，可見其後
+/// 單元圓盤，位置按圓盤中心經格柵紋理座標換算；高音格柵位於
+/// 後視鏡內飾部件上。各駕駛室只差車頂，放置方式一致。三路前方
+/// 聲場如同 DAF：低音負責低頻與低中頻，車門高位單元負責人聲與
+/// 大部分音樂，A 柱負責高頻。
+const MAN_TGX_2020_SET: &[Speaker] = &[
+    make_speaker([NO_LIMIT, 400.0], 0.0, Channel::Left, [-1.016, 0.039, -0.200]),
+    make_speaker([NO_LIMIT, 400.0], 0.0, Channel::Right, [1.016, 0.039, -0.200]),
+    make_speaker([400.0, 4000.0], 0.0, Channel::Left, [-1.042, 0.413, -0.139]),
+    make_speaker([400.0, 4000.0], 0.0, Channel::Right, [1.042, 0.413, -0.139]),
+    make_speaker([4000.0, NO_LIMIT], 0.0, Channel::Left, [-1.058, 1.181, -0.402]),
+    make_speaker([4000.0, NO_LIMIT], 0.0, Channel::Right, [1.058, 1.181, -0.402]),
 ];
 
-/// The Volvo FH16 (2009's, the FH3: every cab, both interior models): one unit in each door beside the seat and
-/// nothing else (owner 2026-10-26, in the cab), behind the door's 17 cm round grille (X -0.400 and 1.839, Y -0.643, Z
-/// -0.051, in the interior models: x = 0 the driver's seat, the pair's middle at x 0.72). Every cab places the model
-/// at (-0.710, 2.618, -2.056) and every chassis turns it on (0, 1.363, -2.387): cab space is the model's plus (-0.710,
-/// 1.255, 0.331). Each plays its side's whole sound.
-const VOLVO_FH16_2009: &[Speaker] = &[
-    speaker([OPEN, OPEN], 0.0, Channel::Left, [-1.120, 0.612, 0.280]),
-    speaker([OPEN, OPEN], 0.0, Channel::Right, [1.120, 0.612, 0.280]),
+/// Volvo FH16 舊款（各駕駛室、兩款內飾模型）：每側車門座椅旁一隻
+/// 單元，別無其他，位於車門圓形格柵之後。每隻播放其一側的全部
+/// 聲音，不分頻。
+const VOLVO_FH16_2009_SET: &[Speaker] = &[
+    make_speaker([NO_LIMIT, NO_LIMIT], 0.0, Channel::Left, [-1.120, 0.612, 0.280]),
+    make_speaker([NO_LIMIT, NO_LIMIT], 0.0, Channel::Right, [1.120, 0.612, 0.280]),
 ];
 
-/// The Renault Magnum (every interior, one model: owner 2026-10-26, in the cab): its main unit in each roof corner
-/// over the side window, and a tweeter under the overhead console's front either side of the mirror. In the interior
-/// model (x = 0 the driver's seat, the cab's middle at x 0.66; the UK one mirrored): the roof's grilles in the
-/// dashboard texture, a 15.3 cm driver drawn in each (placed from its middle through the grille's texture
-/// coordinates: X -0.386 and 1.718, Y 0.983, Z -0.235); the tweeters' 4 cm discs facing down (X 0.230 and 1.088, Y
-/// 0.447, Z -0.720). Its cab places the model at (-0.687, 2.781, -1.726) and turns on (0, 1.572, -2.134): cab space
-/// is the model's plus (-0.687, 1.209, 0.408). A two-way pair each side: the roof's units to 2 kHz, the tweeters above.
-const RENAULT_MAGNUM: &[Speaker] = &[
-    speaker([OPEN, 2000.0], 0.0, Channel::Left, [-1.052, 2.192, 0.173]),
-    speaker([OPEN, 2000.0], 0.0, Channel::Right, [1.052, 2.192, 0.173]),
-    speaker([2000.0, OPEN], 0.0, Channel::Left, [-0.429, 1.656, -0.312]),
-    speaker([2000.0, OPEN], 0.0, Channel::Right, [0.429, 1.656, -0.312]),
+/// Renault Magnum（各款內飾，同一模型）：主單元在兩側車窗上方的
+/// 車頂角落，高音在頭頂控制台前部下方、後視鏡兩側。車頂格柵在
+/// 儀表板紋理上繪有單元，位置按其中心經格柵紋理座標換算；高音
+/// 為向下發聲的小圓盤。每側兩路分音：車頂單元負責分頻點以下，
+/// 高音負責其上。
+const RENAULT_MAGNUM_SET: &[Speaker] = &[
+    make_speaker([NO_LIMIT, 2000.0], 0.0, Channel::Left, [-1.052, 2.192, 0.173]),
+    make_speaker([NO_LIMIT, 2000.0], 0.0, Channel::Right, [1.052, 2.192, 0.173]),
+    make_speaker([2000.0, NO_LIMIT], 0.0, Channel::Left, [-0.429, 1.656, -0.312]),
+    make_speaker([2000.0, NO_LIMIT], 0.0, Channel::Right, [0.429, 1.656, -0.312]),
 ];
 
-/// The Iveco Hi-Way (its one cab, one interior model: owner 2026-10-26, in the cab, "the same layout" as the
-/// Stralis's, its top unit larger): a unit behind each end of the overhead console (a perforated grille in the
-/// dashboard icons texture: X -0.262 and 1.779, Y 0.441, Z -0.418) and one high on each wall beside its lamp (the
-/// oval honeycomb grille behind the lamp's: X -0.224 and 1.741, Y 1.0, Z 0.097 and 0.134), in the interior model (x = 0
-/// the driver's seat, the cab's middle at x 0.757; the UK one mirrored). Its cab places the model at (-0.745, 2.563,
-/// -1.688) and turns on (0, 1.265, -2.111): cab space is the model's plus (-0.745, 1.298, 0.423), each pair placed
-/// about the cab's middle. As the Stralis: the console's units to 4 kHz, the top units above.
-const IVECO_HIWAY: &[Speaker] = &[
-    speaker([OPEN, 4000.0], 0.0, Channel::Left, [-1.020, 1.739, 0.005]),
-    speaker([OPEN, 4000.0], 0.0, Channel::Right, [1.020, 1.739, 0.005]),
-    speaker([4000.0, OPEN], 0.0, Channel::Left, [-0.983, 2.300, 0.539]),
-    speaker([4000.0, OPEN], 0.0, Channel::Right, [0.983, 2.300, 0.539]),
+/// Iveco Hi-Way（單一駕駛室與內飾模型，佈局與 Stralis 相同而頂部
+/// 單元較大）：頭頂控制台兩端後各一隻，兩側牆壁高處燈旁各一隻。
+/// 控制台單元格柵在儀表板圖標紋理上，牆壁單元為燈後橢圓蜂窩
+/// 格柵；各對均按駕駛室中線對稱放置。分頻如同 Stralis：控制台
+/// 單元負責分頻點以下，頂部單元負責其上。
+const IVECO_HIWAY_SET: &[Speaker] = &[
+    make_speaker([NO_LIMIT, 4000.0], 0.0, Channel::Left, [-1.020, 1.739, 0.005]),
+    make_speaker([NO_LIMIT, 4000.0], 0.0, Channel::Right, [1.020, 1.739, 0.005]),
+    make_speaker([4000.0, NO_LIMIT], 0.0, Channel::Left, [-0.983, 2.300, 0.539]),
+    make_speaker([4000.0, NO_LIMIT], 0.0, Channel::Right, [0.983, 2.300, 0.539]),
 ];
 
-/// The Scania R (2009's) and the Streamline (every cab, one interior model: owner 2026-10-26, in the cab, two a side):
-/// a woofer in each door beside the seat, behind its mesh grille (the `mesh` piece, 28 x 32 cm, X -0.362 and 1.725,
-/// Y -0.645, Z 0.0), and a tweeter in each A-pillar at the mirror's height (the dashboard texture's 5.7 cm round mesh,
-/// X -0.371 and 1.734, Y -0.144, Z -0.779), in the interior model (x = 0 the driver's seat, the units' middle at x
-/// 0.682; the high roofs' round dark discs behind the head have no grille: lamps). Every cab places the model at
-/// (-0.673, 2.636, -2.368) and turns on (0, 1.422, -2.680): cab space is the model's plus (-0.673, 1.214, 0.312), the
-/// units' middle a centimetre right of the cab's (each pair placed about the cab's).
-///
-/// A two-way pair each side, as the S's doors and pillars: the doors everything up to 2 kHz (no bass unit), the
-/// pillars the highs.
-const SCANIA_R_2009: &[Speaker] = &[
-    speaker([OPEN, 2000.0], 0.0, Channel::Left, [-1.044, 0.569, 0.312]),
-    speaker([OPEN, 2000.0], 0.0, Channel::Right, [1.044, 0.569, 0.312]),
-    speaker([2000.0, OPEN], 0.0, Channel::Left, [-1.053, 1.070, -0.467]),
-    speaker([2000.0, OPEN], 0.0, Channel::Right, [1.053, 1.070, -0.467]),
+/// Scania R 舊款與 Streamline（各駕駛室，同一內飾模型，每側兩隻）：
+/// 車門座椅旁一隻低音，位於網格格柵之後；A 柱後視鏡高度一隻
+/// 高音，為儀表板紋理上的圓形網格。高頂駕駛室頭後圓形深色圓盤
+/// 無格柵，屬燈具而非喇叭。各對按駕駛室中線對稱放置。每側兩路
+/// 分音如同 S 的車門與 A 柱：車門負責分頻點以下全部聲音（無獨立
+/// 低音單元），A 柱負責高頻。
+const SCANIA_R_2009_SET: &[Speaker] = &[
+    make_speaker([NO_LIMIT, 2000.0], 0.0, Channel::Left, [-1.044, 0.569, 0.312]),
+    make_speaker([NO_LIMIT, 2000.0], 0.0, Channel::Right, [1.044, 0.569, 0.312]),
+    make_speaker([2000.0, NO_LIMIT], 0.0, Channel::Left, [-1.053, 1.070, -0.467]),
+    make_speaker([2000.0, NO_LIMIT], 0.0, Channel::Right, [1.053, 1.070, -0.467]),
 ];
 
-/// The Mercedes-Benz Actros (2014's: StreamSpace, BigSpace, GigaSpace and the 8x4's cab, every interior): three a
-/// side (owner 2026-10-26, in the cab, both trims): a woofer low in the front of each door, a tweeter in each
-/// A-pillar, and a round unit high over each door in the overhead shelf's side. All the interior model's own (x = 0
-/// the driver's seat, the cab's middle at x 0.718): the doors' decal grille, its round driver drawn in it (14 cm,
-/// placed from its middle through the grille's texture coordinates) at X -0.365 and 1.801, Y -0.659, Z -0.606; the
-/// pillars' 4.6 cm mesh discs in the details texture at X -0.353 and 1.784, Y -0.095, Z -0.785; the overhead pair's
-/// 12.4 cm honeycomb grilles at Y 0.520, the right one at X 1.773, Z -0.275, the left at X -0.340, Z -0.128 (the
-/// model has the driver's 14.7 cm further back), in every roof's part. Every cab places the model at (-0.718, 2.822,
-/// -1.954) and turns it on (0, 1.219, -2.502): cab space is the model's plus (-0.718, 1.603, 0.548).
-///
-/// A three-way front, as the DAF's (owner's approval): the woofers to 400 Hz, the overhead pair the voices from up
-/// beside the head, 400 Hz to 4 kHz, the pillars the highs.
-const ACTROS_2014: &[Speaker] = &[
-    speaker([OPEN, 400.0], 0.0, Channel::Left, [-1.083, 0.944, -0.058]),
-    speaker([OPEN, 400.0], 0.0, Channel::Right, [1.083, 0.944, -0.058]),
-    speaker([400.0, 4000.0], 0.0, Channel::Left, [-1.058, 2.123, 0.420]),
-    speaker([400.0, 4000.0], 0.0, Channel::Right, [1.055, 2.123, 0.273]),
-    speaker([4000.0, OPEN], 0.0, Channel::Left, [-1.068, 1.508, -0.237]),
-    speaker([4000.0, OPEN], 0.0, Channel::Right, [1.068, 1.508, -0.237]),
+/// Mercedes-Benz Actros（各款駕駛室與內飾，兩種飾面相同）：每側
+/// 三隻，車門前部低位一隻低音、A 柱一隻高音、車門上方頭頂儲物
+/// 架側面一隻圓形單元，均為內飾模型本身的格柵。車門格柵為貼花，
+/// 其上繪有單元，位置按中心經格柵紋理座標換算；A 柱為細節紋理
+/// 上的網格圓盤；頭頂一對為蜂窩格柵，模型中駕駛者一側較靠後，
+/// 故左右深度不同。三路前方聲場如同 DAF：低音負責低頻，頭頂一對
+/// 在頭旁高處負責人聲，A 柱負責高頻。
+const ACTROS_2014_SET: &[Speaker] = &[
+    make_speaker([NO_LIMIT, 400.0], 0.0, Channel::Left, [-1.083, 0.944, -0.058]),
+    make_speaker([NO_LIMIT, 400.0], 0.0, Channel::Right, [1.083, 0.944, -0.058]),
+    make_speaker([400.0, 4000.0], 0.0, Channel::Left, [-1.058, 2.123, 0.420]),
+    make_speaker([400.0, 4000.0], 0.0, Channel::Right, [1.055, 2.123, 0.273]),
+    make_speaker([4000.0, NO_LIMIT], 0.0, Channel::Left, [-1.068, 1.508, -0.237]),
+    make_speaker([4000.0, NO_LIMIT], 0.0, Channel::Right, [1.068, 1.508, -0.237]),
 ];
 
-/// The speakers of the truck with this SDK model id (with or without its `vehicle.` prefix), or `None` for a
-/// truck whose speakers aren't known (its sound plays as it is).
+/// 按 SDK 車型識別碼查貨車喇叭表，識別碼可帶或不帶車輛前綴；
+/// 未知車型回傳空值，其聲音原樣播放。共用駕駛室或內飾的車型
+/// 在對照表中指向同一組：電動 S 沿用 S 的駕駛室與內飾（只差儀表板
+/// 與座椅，車門、A 柱、車頂格柵相同，轉動支點亦同）；FH16 中期款
+/// 的車門與後牆與新款 FH 相同，放置方式亦同；模組版 DAF XG+ 保留
+/// 原駕駛室，頭部位置略低而座椅相同；XF Electric 沿用 XF 的駕駛室
+/// 與內飾，車門、A 柱、頭頂控制台均相同，放置方式亦同。
 pub fn in_truck(id: &str) -> Option<&'static [Speaker]> {
-    match id.strip_prefix("vehicle.").unwrap_or(id) {
-        // The S BEV: the S's cab, its own interior the S's but for the dashboard and seats (doors, pillars, roof
-        // grille alike), turned on the same point (owner 2026-10-26: "same cab with S, no difference").
-        "scania.s_2016" | "scania.s_2024e" => Some(SCANIA_S),
-        "scania.r_2016" => Some(SCANIA_R),
-        "iveco.sway" => Some(IVECO_SWAY),
-        "iveco.hiway" => Some(IVECO_HIWAY),
-        "man.tgx_2020" => Some(MAN_TGX_2020),
-        "mercedes.actros2014" => Some(ACTROS_2014),
-        "scania.r" | "scania.streamline" => Some(SCANIA_R_2009),
-        "renault.magnum" => Some(RENAULT_MAGNUM),
-        // The FH16 2012 (the FH4): the FH 2021's doors and back wall, its cabs placing them alike (owner 2026-10-26:
-        // "FH4 matches FH5").
-        "volvo.fh_2021" | "volvo.fh_2024" | "volvo.fh16_2012" => Some(VOLVO_FH),
-        "volvo.fh16" => Some(VOLVO_FH16_2009),
-        // A mod's DAF XG+ ("DAF 2021 Jasper") keeps the 2021's cab: its head sits 2 cm lower, its seat the same.
-        // The XF Electric: the 2021 XF's cab and interior (doors, pillars, overhead console alike), placed alike.
-        "daf.2021" | "new_daf.2021" | "daf.xf_electric" => Some(DAF_2021),
-        "daf.xd" => Some(DAF_XD),
-        _ => None,
+    let model = id.strip_prefix("vehicle.").unwrap_or(id);
+    const TRUCK_LOOKUP: &[(&str, &'static [Speaker])] = &[
+        ("scania.s_2016", SCANIA_S_SET),
+        ("scania.s_2024e", SCANIA_S_SET),
+        ("scania.r_2016", SCANIA_R_SET),
+        ("iveco.sway", IVECO_SWAY_SET),
+        ("iveco.hiway", IVECO_HIWAY_SET),
+        ("man.tgx_2020", MAN_TGX_2020_SET),
+        ("mercedes.actros2014", ACTROS_2014_SET),
+        ("scania.r", SCANIA_R_2009_SET),
+        ("scania.streamline", SCANIA_R_2009_SET),
+        ("renault.magnum", RENAULT_MAGNUM_SET),
+        ("volvo.fh_2021", VOLVO_FH_SET),
+        ("volvo.fh_2024", VOLVO_FH_SET),
+        ("volvo.fh16_2012", VOLVO_FH_SET),
+        ("volvo.fh16", VOLVO_FH16_2009_SET),
+        ("daf.2021", DAF_2021_SET),
+        ("new_daf.2021", DAF_2021_SET),
+        ("daf.xf_electric", DAF_2021_SET),
+        ("daf.xd", DAF_XD_SET),
+    ];
+    for &(model_id, set) in TRUCK_LOOKUP {
+        if model_id == model {
+            return Some(set);
+        }
     }
+    None
 }
 
-/// A coach body's speakers (the Coaches DLC's: their real ones have a cockpit system and a passengers' one, owner
-/// 2026-11-13), in its interior model's own space: metres from the driver's head (the model's origin, as in every
-/// truck measured: the MAN Lion's Coach's steering wheel at x 0), x right, y up, z back. Two sets, the companion's
-/// setting choosing which plays ([`crate::settings::CoachSpeakers`]): the driver's, round the driver's seat, and the
-/// passengers', every overhead unit along the aisle. Found in the interior models by their grilles' textures
-/// (examples/cab_model and the decoded `details` textures), the driver's where the owner confirmed them in the game.
+/// 客車車身的喇叭配置（客車擴充內容；真車有駕駛艙系統與乘客系統
+/// 兩套），位置以其內飾模型自身空間記錄：以駕駛者頭部為原點（模型
+/// 原點，如各貨車實測所得；MAN Lion's Coach 的軚盤橫軸為零），單位
+/// 為米，橫軸向右、縱軸向上、深度軸向後。分兩組，由 companion 設定
+/// 選擇播放哪一組（見 [`crate::settings::CoachSpeakers`]）：駕駛者組
+/// 環繞駕駛座，乘客組為沿通道排列的全部頭頂單元。位置按內飾模型
+/// 格柵紋理尋得，駕駛者組經車主在遊戲內確認。
 ///
-/// The body is the vehicle's being driven, as the game tells it the moment the player gets in (owner 2026-11-13: the
-/// current vehicle, never the save, which has no coach bought or taken since it was written): its model, and its axles
-/// (`TruckInfo::axles`). Each coach chassis fits one body only (its `suitable_for`), the interior too: two axles
-/// (4x2) the short body, three (6x2/4) the long.
+/// 車身以正在駕駛的車輛為準，遊戲在玩家上車一刻即告知，永不取自
+/// 存檔（存檔寫入後購買或取用的客車不在其中）：取其車型與軸數。
+/// 每款客車底盤只配一款車身，內飾亦然：兩軸為短車身，三軸為長
+/// 車身。
 pub struct Coach {
-    /// The model, as the SDK names it less `vehicle.` (`man.lions_24`).
+    /// 車型，即 SDK 名稱去掉車輛前綴後的寫法。
     pub model: &'static str,
-    /// The axles of the body's only chassis.
+    /// 該車身唯一底盤的軸數。
     pub axles: u32,
-    /// The body's interior (its definition's name), for the log.
+    /// 車身內飾的定義名稱，用於記錄。
     pub interior: &'static str,
-    /// The driver's speakers.
+    /// 駕駛者喇叭的位置。
     pub driver: &'static [[f32; 3]],
-    /// The overhead units' rows: each one's x, height and its units' places along the coach (z).
+    /// 頭頂單元的排：每排的橫軸位置、高度，以及各單元沿車身的深度。
     pub rows: &'static [Row],
 }
 
-/// A row of a coach's overhead units: the grilles' centres, on the units' centre line (x), at their face's height (y),
-/// one at each z (each unit's grille centre, from its plate's texture mapping).
+/// 一排客車頭頂單元：格柵中心位於單元中心線上，高度為格柵面高度，
+/// 每個深度對應一隻單元的格柵中心（按其面板紋理映射量度）。
 pub struct Row {
     pub x: f32,
     pub y: f32,
     pub z: &'static [f32],
 }
 
-/// The MAN Lion's Coach's driver's speakers (both bodies): a round unit low beside each of the driver's legs (owner's
-/// screenshots, 2026-11-13), the large round grille of its `details` texture: on the left side panel, and on the
-/// console's side right of the steering column.
-const MAN_LIONS_DRIVER: &[[f32; 3]] = &[[-0.388, -0.983, -0.738], [0.305, -0.832, -0.845]];
-/// The MAN's overhead units' rows: a perforated half-oval at each unit's rear end, 16 x 9 cm, in every unit (the
-/// rear ones' flat plates map the same part of the texture), the right row broken by the middle door.
-const MAN_LIONS_121: &[Row] = &[
+/// MAN Lion's Coach 的駕駛者喇叭（兩款車身相同）：駕駛者雙腿旁低位
+/// 各一隻圓形單元，為細節紋理上的大型圓形格柵，左側在側面板上，
+/// 右側在軚柱右方控制台側面。
+const MAN_LIONS_DRIVER_UNITS: &[[f32; 3]] = &[[-0.388, -0.983, -0.738], [0.305, -0.832, -0.845]];
+/// MAN 的頭頂單元排：每隻單元後端有半橢圓形透氣格柵，後部單元的
+/// 平面板映射同一紋理部分；右排被中門打斷，故有缺口。短車身一排
+/// 如下，長車身再往後延伸。
+const MAN_LIONS_SHORT_ROWS: &[Row] = &[
     Row {
         x: -0.195,
         y: 0.951,
@@ -337,7 +296,7 @@ const MAN_LIONS_121: &[Row] = &[
     },
     Row { x: 1.564, y: 0.952, z: &[0.889, 1.639, 2.400, 3.150, 3.900, 6.355, 7.119, 7.884, 8.649, 9.414, 9.979] },
 ];
-const MAN_LIONS_139: &[Row] = &[
+const MAN_LIONS_LONG_ROWS: &[Row] = &[
     Row {
         x: -0.195,
         y: 0.951,
@@ -351,12 +310,14 @@ const MAN_LIONS_139: &[Row] = &[
         z: &[0.889, 1.639, 2.400, 3.150, 3.900, 4.826, 7.119, 7.884, 8.649, 9.414, 10.179, 10.944, 11.780],
     },
 ];
-/// The Scania Touring's driver's speakers (both bodies): the round grille with four screws of its `details` texture,
-/// by the driver's left leg and at the dashboard's right end by the entrance step, facing back (owner's screenshot,
-/// 2026-11-13). Its compartment lids over the door and the driver's seat are plain panels, not speakers.
-const SCANIA_TOURING_DRIVER: &[[f32; 3]] = &[[-0.355, -0.874, -0.822], [1.708, -0.739, -0.943]];
-/// The Scania Touring's overhead units' rows: a round grille, about 10 cm, on each unit's centre line.
-const SCANIA_TOURING_129: &[Row] = &[
+/// Scania Touring 的駕駛者喇叭（兩款車身相同）：細節紋理上帶四顆
+/// 螺絲的圓形格柵，一隻在駕駛者左腿旁，另一隻在儀表板右端入口
+/// 梯級旁，向後發聲。車門與駕駛座上方的行李艙蓋是平坦面板，
+/// 不是喇叭。
+const SCANIA_TOURING_DRIVER_UNITS: &[[f32; 3]] = &[[-0.355, -0.874, -0.822], [1.708, -0.739, -0.943]];
+/// Scania Touring 的頭頂單元排：每隻單元中心線上有圓形格柵。
+/// 短車身如下，長車身再往後延伸一隻。
+const SCANIA_TOURING_SHORT_ROWS: &[Row] = &[
     Row {
         x: -0.144,
         y: 0.972,
@@ -368,7 +329,7 @@ const SCANIA_TOURING_129: &[Row] = &[
         z: &[0.549, 1.298, 2.048, 2.797, 3.547, 6.193, 6.942, 7.692, 8.441, 9.191, 9.917, 10.682],
     },
 ];
-const SCANIA_TOURING_137: &[Row] = &[
+const SCANIA_TOURING_LONG_ROWS: &[Row] = &[
     Row {
         x: -0.144,
         y: 0.972,
@@ -380,188 +341,209 @@ const SCANIA_TOURING_137: &[Row] = &[
         z: &[0.549, 1.298, 2.048, 2.797, 3.547, 6.193, 6.942, 7.692, 8.441, 9.191, 9.917, 10.682, 11.447],
     },
 ];
-/// The Volvo 9700's driver's speakers: a pair on the partition behind the driver's head, each side of the headrest,
-/// 13.6 cm fabric covers (owner's screenshot, 2026-11-13; the real coach's cockpit zone, its audio unit's "cockpit"
-/// knob).
-const VOLVO_9700_DRIVER: &[[f32; 3]] = &[[-0.411, 0.129, 0.365], [0.105, 0.129, 0.365]];
-/// The Volvo 9700's overhead units: only the front ones are modelled (the rest of its cabin is a low-detail model
-/// with one baked texture), a perforated grille near each one's front.
-const VOLVO_9700_143: &[Row] =
+/// Volvo 9700 的駕駛者喇叭：駕駛者頭後隔板上、頭枕兩側各一隻，
+/// 為織物罩面，對應真車駕駛艙分區（音響主機上的駕駛艙旋鈕）。
+const VOLVO_9700_DRIVER_UNITS: &[[f32; 3]] = &[[-0.411, 0.129, 0.365], [0.105, 0.129, 0.365]];
+/// Volvo 9700 的頭頂單元：只有前方單元有建模，車廂其餘部分是低
+/// 細節模型加一張烘焙紋理；格柵為每隻單元前部附近的透氣孔。
+const VOLVO_9700_ROWS: &[Row] =
     &[Row { x: -0.331, y: 0.082, z: &[4.878, 5.716] }, Row { x: 1.705, y: 0.082, z: &[3.130, 4.031, 4.932] }];
 
-/// The coach bodies: each model's by its chassis' axles (`121_4x2`, `139_6x24`, `129_4x2`, `137_6x24`, `143_6x24`).
-const COACHES: &[Coach] = &[
+/// 客車車身表：每款車型按其底盤軸數區分短、長車身。
+const COACH_BODIES: &[Coach] = &[
     Coach {
         model: "man.lions_24",
         axles: 2,
         interior: "standard_121h4",
-        driver: MAN_LIONS_DRIVER,
-        rows: MAN_LIONS_121,
+        driver: MAN_LIONS_DRIVER_UNITS,
+        rows: MAN_LIONS_SHORT_ROWS,
     },
     Coach {
         model: "man.lions_24",
         axles: 3,
         interior: "standard_139h6",
-        driver: MAN_LIONS_DRIVER,
-        rows: MAN_LIONS_139,
+        driver: MAN_LIONS_DRIVER_UNITS,
+        rows: MAN_LIONS_LONG_ROWS,
     },
     Coach {
         model: "scania.touring_23",
         axles: 2,
         interior: "standard_129h4",
-        driver: SCANIA_TOURING_DRIVER,
-        rows: SCANIA_TOURING_129,
+        driver: SCANIA_TOURING_DRIVER_UNITS,
+        rows: SCANIA_TOURING_SHORT_ROWS,
     },
     Coach {
         model: "scania.touring_23",
         axles: 3,
         interior: "standard_137h6",
-        driver: SCANIA_TOURING_DRIVER,
-        rows: SCANIA_TOURING_137,
+        driver: SCANIA_TOURING_DRIVER_UNITS,
+        rows: SCANIA_TOURING_LONG_ROWS,
     },
     Coach {
         model: "volvo.9700_23",
         axles: 3,
         interior: "standard_143d6",
-        driver: VOLVO_9700_DRIVER,
-        rows: VOLVO_9700_143,
+        driver: VOLVO_9700_DRIVER_UNITS,
+        rows: VOLVO_9700_ROWS,
     },
 ];
 
-/// The coach body of the vehicle `id` (the SDK's, with or without `vehicle.`) standing on `axles` axles, if it's one.
+/// 按車輛識別碼（SDK 寫法，可帶或不帶車輛前綴）與軸數查客車車身，
+/// 不是客車或軸數不符時回傳空值。
 pub fn coach(id: &str, axles: u32) -> Option<&'static Coach> {
     let model = id.strip_prefix("vehicle.").unwrap_or(id);
-    COACHES.iter().find(|coach| coach.model == model && coach.axles == axles)
+    for body in COACH_BODIES {
+        if body.model == model && body.axles == axles {
+            return Some(body);
+        }
+    }
+    None
 }
 
-/// Whether the vehicle `id` is one of the coaches (any body).
+/// 該車輛識別碼是否屬於任何一款客車（不分車身）。
 pub fn is_coach(id: &str) -> bool {
     let model = id.strip_prefix("vehicle.").unwrap_or(id);
-    COACHES.iter().any(|coach| coach.model == model)
+    for body in COACH_BODIES {
+        if body.model == model {
+            return true;
+        }
+    }
+    false
 }
 
-/// How fast sound goes (m/s): a coach's far units heard later.
-const SOUND_SPEED: f32 = 343.0;
-/// The passengers' overhead units' band (Hz): small ceiling units, little deep bass from them.
-const CEILING_BAND: [f32; 2] = [100.0, 16_000.0];
+/// 聲速，單位為米每秒：客車遠處單元的聲音較遲到達。
+const SPEED_OF_SOUND: f32 = 343.0;
+/// 乘客頭頂單元的頻段，單位為赫茲：小型天花單元，深低頻不多。
+const OVERHEAD_BAND: [f32; 2] = [100.0, 16_000.0];
 
 impl Coach {
-    /// The driver's speakers placed from `head` (the SDK's default head: the interior model's origin, cab space):
-    /// each its side's whole sound, as a coach's cockpit units play it, tuned to the seat as an installer tunes them,
-    /// the nearer ones later and quieter so that every unit's sound reaches the head at once and as loud (the Scania's
-    /// entrance unit is 2 m away, its left one 1.3).
+    /// 把駕駛者喇叭放到頭部位置周圍：頭部取 SDK 預設位置，即內飾
+    /// 模型原點換算至駕駛室空間之處。每隻播放其一側的全部聲音，
+    /// 如同客車駕駛艙單元，並按座位調校：較近的延遲較多且電平較低，
+    /// 令各單元的聲音同時到達頭部且音量一致（Scania 入口處的單元
+    /// 距離明顯較遠，左側一隻較近）。
     pub fn driver_speakers(&self, head: [f32; 3]) -> Vec<Speaker> {
-        let farthest = self.driver.iter().map(|at| distance(*at)).fold(0.0, f32::max);
-        self.driver
-            .iter()
-            .map(|&at| {
-                let near = distance(at);
-                Speaker {
-                    delay: (farthest - near) / SOUND_SPEED * 1000.0,
-                    ..speaker([OPEN, OPEN], 20.0 * (near / farthest).log10(), side(at), add(head, at))
-                }
-            })
-            .collect()
+        let farthest = self.driver.iter().map(|at| range_from_origin(*at)).fold(0.0, f32::max);
+        let mut placed = Vec::new();
+        for &at in self.driver {
+            let near = range_from_origin(at);
+            let delay = (farthest - near) / SPEED_OF_SOUND * 1000.0;
+            let mut unit = make_speaker(
+                [NO_LIMIT, NO_LIMIT],
+                20.0 * (near / farthest).log10(),
+                channel_for_x(at),
+                offset_point(head, at),
+            );
+            unit.delay = delay;
+            placed.push(unit);
+        }
+        placed
     }
 
-    /// The passengers' overhead units placed from `head`: each its row's side, [`CEILING_BAND`], heard from the
-    /// driver's seat as they sit (not tuned to it: a coach's cabin system is the passengers'), the further back the
-    /// later by sound's own speed, as loud as each is from there.
+    /// 把乘客頭頂單元放到頭部位置周圍：每隻按其所在排的一側播放，
+    /// 頻段取頭頂單元頻段。不按駕駛座調校——客車車廂系統是乘客的，
+    /// 駕駛者只是坐在座位上聽見：越靠後的單元按聲速自然越遲到達，
+    /// 電平不另作補償。
     pub fn passenger_speakers(&self, head: [f32; 3]) -> Vec<Speaker> {
-        let units: Vec<[f32; 3]> =
-            self.rows.iter().flat_map(|row| row.z.iter().map(move |&z| [row.x, row.y, z])).collect();
-        let nearest = units.iter().map(|at| distance(*at)).fold(f32::MAX, f32::min);
-        units
-            .iter()
-            .map(|&at| Speaker {
-                delay: (distance(at) - nearest) / SOUND_SPEED * 1000.0,
-                ..speaker(CEILING_BAND, 0.0, side(at), add(head, at))
-            })
-            .collect()
+        let mut units: Vec<[f32; 3]> = Vec::new();
+        for row in self.rows {
+            for &z in row.z {
+                units.push([row.x, row.y, z]);
+            }
+        }
+        let nearest = units.iter().map(|at| range_from_origin(*at)).fold(f32::MAX, f32::min);
+        let mut placed = Vec::new();
+        for &at in &units {
+            let delay = (range_from_origin(at) - nearest) / SPEED_OF_SOUND * 1000.0;
+            let mut unit = make_speaker(OVERHEAD_BAND, 0.0, channel_for_x(at), offset_point(head, at));
+            unit.delay = delay;
+            placed.push(unit);
+        }
+        placed
     }
 }
 
-/// How far a point of an interior model is from the driver's head (its origin), metres.
-fn distance([x, y, z]: [f32; 3]) -> f32 {
+/// 內飾模型上一點與駕駛者頭部（模型原點）的距離，單位為米。
+fn range_from_origin([x, y, z]: [f32; 3]) -> f32 {
     (x * x + y * y + z * z).sqrt()
 }
 
-/// A coach speaker's side: left of the driver's head (the model's x 0), or right.
-fn side(at: [f32; 3]) -> Channel {
+/// 客車喇叭的聲道：在駕駛者頭部（模型橫軸零點）左邊為左聲道，
+/// 否則為右聲道。
+fn channel_for_x(at: [f32; 3]) -> Channel {
     if at[0] < 0.0 { Channel::Left } else { Channel::Right }
 }
 
-fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+/// 兩點座標逐軸相加。
+fn offset_point(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
-/// What a speaker of a truck's part does where it sits, which sets what it plays ([`assemble`]).
+/// 零件喇叭所在位置決定其分工（見 [`assemble`]）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
-    /// Low in a door: the body of the sound (and the bass, with nothing behind for it).
+    /// 門下：聲音主體；後方無低音時兼負低頻。
     Door,
-    /// In an A-pillar: the highs.
+    /// A 柱：高頻。
     Pillar,
-    /// A pair high and forward, over the windscreen: the voices, out in front at eye level (the DAF's corners).
+    /// 風擋上方高處前方一對：人聲，位於眼前高度。
     Overhead,
-    /// In the middle: both sides mixed, quieter, holding the middle of the picture.
+    /// 中央：兩聲道混合，較輕，穩住聲場中央。
     Centre,
-    /// Behind the head (a rear wall): its biggest units the bass, its smaller ones a quiet fill ([`assemble`]).
+    /// 頭後後牆：最大單元作低音，較小者作輕量後方補聲（見 [`assemble`]）。
     Rear,
 }
 
-/// A speaker of a truck's part, in the part's model's own space (metres, x right, y up, z back).
+/// 貨車零件內一隻喇叭，座標在零件模型自身空間（米，x 向右、y 向上、z 向後）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Unit {
     pub role: Role,
     pub at: [f32; 3],
-    /// How wide it is (its ring, cm), where that decides what it plays (a rear wall's units); 0 where its role
-    /// alone does.
+    /// 環徑寬度（厘米）；只在決定分工時有意義（後牆單元），其餘由角色決定時為零。
     pub size: f32,
 }
 
-const fn unit(role: Role, at: [f32; 3]) -> Unit {
+// 一般單元：尺寸不參與分工。
+const fn plain_unit(role: Role, at: [f32; 3]) -> Unit {
     Unit { role, at, size: 0.0 }
 }
 
-/// A rear wall's unit, `size` cm across.
-const fn rear(size: f32, at: [f32; 3]) -> Unit {
+// 後牆單元：size 為環徑厘米。
+const fn rear_unit(size: f32, at: [f32; 3]) -> Unit {
     Unit { role: Role::Rear, at, size }
 }
 
-/// The speakers of the parts whose models (`.pmd`, as the parts' definitions name them) are these; a name
-/// ending in `*` stands for every model starting so.
-struct PartModels {
-    models: &'static [&'static str],
-    units: &'static [Unit],
+/// 某批零件的喇叭：模型檔名模式與其內喇叭；模式以星號結尾，代表所有同前綴模型。
+struct PartSpeakerSet {
+    model_patterns: &'static [&'static str],
+    fitted_units: &'static [Unit],
 }
 
-/// The Scania PGR's parts (JuseeTV's mod, `scania.5s`), measured in their models (`examples/cab_model`, its
-/// round shapes and speaker materials) and confirmed by the owner's screenshots in the cab (2026-10-24). Each
-/// sits at the interior's locator for its slot, and every interior of the truck has those slots.
-///
-/// - Door panels: the tufted leather and tartan ones a Pioneer unit (its grille: the model's round Hertz
-///   texture), the others the truck's stock unit, a 27 x 30 cm cloth grille in the same spot.
-/// - A-pillars: a tweeter in every one, in the same spot (all 35 models).
-/// - Top console: the centre fill in the middle of every one but the Classic and Highline ones; Dark
-///   Diamond's instead has a 16 cm unit at each end, facing down.
-/// - Rear walls (each unit's ring measured): JS Customs three a side, 17.8 and 13.1 cm and a 4.7 cm tweeter; V8
-///   Power two a side, 17.3 and 13.4 cm; Dark Diamond two a side of 17.3 cm (one high, one lower in); Lights +
-///   speakers one a side of 17.3 cm (the pair nearer the middle are its lights).
-const SCANIA_PGR: &[PartModels] = &[
-    PartModels {
-        models: &[
+// 組裝一組零件喇叭表項。
+const fn part_set(
+    model_patterns: &'static [&'static str],
+    fitted_units: &'static [Unit],
+) -> PartSpeakerSet {
+    PartSpeakerSet { model_patterns, fitted_units }
+}
+
+/// 斯堪尼亞改裝零件表：門板、A 柱、頂部控制台與後牆，位置在各零件模型內量得，
+/// 並經車主在駕駛室截圖確認；每件裝在內飾預留槽位。門板有絨面、格紋與原廠布面之分，
+/// A 柱全有高音，頂部多為中央補聲、深色特別版改為兩端向下單元，後牆按環徑分大小。
+const SCANIA_PGR_PARTS: &[PartSpeakerSet] = &[
+    part_set(
+        &[
             "/vehicle/truck/upgrade/doorpanel/scania_rcab_5s/doorpanels_tufted.pmd",
             "/vehicle/truck/upgrade/doorpanel/scania_rcab_5s/doorpanels_tufted_pluche_*",
         ],
-        units: &[unit(Role::Door, [-0.212, -0.056, 0.328]), unit(Role::Door, [1.919, -0.056, 0.328])],
-    },
-    PartModels {
-        models: &["/vehicle/truck/upgrade/doorpanel/scania_rcab_5s/doorpanels_tartan.pmd"],
-        units: &[unit(Role::Door, [-0.238, -0.064, 0.328]), unit(Role::Door, [1.946, -0.064, 0.328])],
-    },
-    PartModels {
-        models: &[
+        &[plain_unit(Role::Door, [-0.212, -0.056, 0.328]), plain_unit(Role::Door, [1.919, -0.056, 0.328])],
+    ),
+    part_set(
+        &["/vehicle/truck/upgrade/doorpanel/scania_rcab_5s/doorpanels_tartan.pmd"],
+        &[plain_unit(Role::Door, [-0.238, -0.064, 0.328]), plain_unit(Role::Door, [1.946, -0.064, 0.328])],
+    ),
+    part_set(
+        &[
             "/vehicle/truck/upgrade/doorpanel/scania_rcab_5s/doorpanels.pmd",
             "/vehicle/truck/upgrade/doorpanel/scania_rcab_5s/doorpanels_alcantara.pmd",
             "/vehicle/truck/upgrade/doorpanel/scania_rcab_5s/doorpanels_dark_diamond.pmd",
@@ -569,552 +551,506 @@ const SCANIA_PGR: &[PartModels] = &[
             "/vehicle/truck/upgrade/doorpanel/scania_rcab_5s/doorpanels_silver_g.pmd",
             "/vehicle/truck/upgrade/doorpanel/scania_rcab_5s/doorpanels_super70.pmd",
         ],
-        units: &[unit(Role::Door, [-0.262, -0.078, 0.317]), unit(Role::Door, [1.971, -0.078, 0.317])],
-    },
-    PartModels {
-        models: &["/vehicle/truck/upgrade/apilar/scania_rcab_5s/pilar_a*"],
-        units: &[unit(Role::Pillar, [-2.011, -0.144, 0.004]), unit(Role::Pillar, [0.076, -0.144, 0.004])],
-    },
-    PartModels {
-        models: &[
+        &[plain_unit(Role::Door, [-0.262, -0.078, 0.317]), plain_unit(Role::Door, [1.971, -0.078, 0.317])],
+    ),
+    part_set(
+        &["/vehicle/truck/upgrade/apilar/scania_rcab_5s/pilar_a*"],
+        &[plain_unit(Role::Pillar, [-2.011, -0.144, 0.004]), plain_unit(Role::Pillar, [0.076, -0.144, 0.004])],
+    ),
+    part_set(
+        &[
             "/vehicle/truck/upgrade/topconsole/scania_rcab_5s/bedconsole.pmd",
             "/vehicle/truck/upgrade/topconsole/scania_rcab_5s/bedconsole_custom.pmd",
             "/vehicle/truck/upgrade/topconsole/scania_rcab_5s/bedconsole_n.pmd",
             "/vehicle/truck/upgrade/topconsole/scania_rcab_5s/bedconsole_n_custom.pmd",
         ],
-        units: &[unit(Role::Centre, [0.019, -0.106, -0.278])],
-    },
-    PartModels {
-        models: &["/vehicle/truck/upgrade/topconsole/scania_rcab_5s/bedconsole_f.pmd"],
-        units: &[unit(Role::Centre, [0.019, -0.134, -0.088])],
-    },
-    PartModels {
-        models: &["/vehicle/truck/upgrade/topconsole/scania_rcab_5s/bedconsole_dark_diamond.pmd"],
-        units: &[unit(Role::Overhead, [-0.819, -0.163, -0.144]), unit(Role::Overhead, [0.858, -0.163, -0.144])],
-    },
-    PartModels {
-        models: &["/vehicle/truck/upgrade/rearwall/scania_rcab_5s/rearwall_interior_custom_7.pmd"],
-        units: &[
-            rear(17.8, [-0.844, 0.021, -0.060]),
-            rear(17.8, [0.877, 0.021, -0.060]),
-            rear(13.1, [-0.672, 0.020, -0.058]),
-            rear(13.1, [0.704, 0.020, -0.058]),
-            rear(4.7, [-0.565, 0.020, -0.055]),
-            rear(4.7, [0.598, 0.020, -0.055]),
+        &[plain_unit(Role::Centre, [0.019, -0.106, -0.278])],
+    ),
+    part_set(
+        &["/vehicle/truck/upgrade/topconsole/scania_rcab_5s/bedconsole_f.pmd"],
+        &[plain_unit(Role::Centre, [0.019, -0.134, -0.088])],
+    ),
+    part_set(
+        &["/vehicle/truck/upgrade/topconsole/scania_rcab_5s/bedconsole_dark_diamond.pmd"],
+        &[plain_unit(Role::Overhead, [-0.819, -0.163, -0.144]), plain_unit(Role::Overhead, [0.858, -0.163, -0.144])],
+    ),
+    part_set(
+        &["/vehicle/truck/upgrade/rearwall/scania_rcab_5s/rearwall_interior_custom_7.pmd"],
+        &[
+            rear_unit(17.8, [-0.844, 0.021, -0.060]),
+            rear_unit(17.8, [0.877, 0.021, -0.060]),
+            rear_unit(13.1, [-0.672, 0.020, -0.058]),
+            rear_unit(13.1, [0.704, 0.020, -0.058]),
+            rear_unit(4.7, [-0.565, 0.020, -0.055]),
+            rear_unit(4.7, [0.598, 0.020, -0.055]),
         ],
-    },
-    PartModels {
-        models: &["/vehicle/truck/upgrade/rearwall/scania_rcab_5s/rearwall_interior_v8.pmd"],
-        units: &[
-            rear(17.3, [-0.857, 0.124, -0.060]),
-            rear(17.3, [0.896, 0.124, -0.060]),
-            rear(13.4, [-0.664, 0.124, -0.060]),
-            rear(13.4, [0.703, 0.124, -0.060]),
+    ),
+    part_set(
+        &["/vehicle/truck/upgrade/rearwall/scania_rcab_5s/rearwall_interior_v8.pmd"],
+        &[
+            rear_unit(17.3, [-0.857, 0.124, -0.060]),
+            rear_unit(17.3, [0.896, 0.124, -0.060]),
+            rear_unit(13.4, [-0.664, 0.124, -0.060]),
+            rear_unit(13.4, [0.703, 0.124, -0.060]),
         ],
-    },
-    PartModels {
-        models: &["/vehicle/truck/upgrade/rearwall/scania_rcab_5s/rearwall_interior_dark_diamond.pmd"],
-        units: &[
-            rear(17.3, [-0.857, 0.087, -0.161]),
-            rear(17.3, [0.896, 0.087, -0.161]),
-            rear(17.3, [-0.578, -0.258, -0.161]),
-            rear(17.3, [0.561, -0.258, -0.161]),
+    ),
+    part_set(
+        &["/vehicle/truck/upgrade/rearwall/scania_rcab_5s/rearwall_interior_dark_diamond.pmd"],
+        &[
+            rear_unit(17.3, [-0.857, 0.087, -0.161]),
+            rear_unit(17.3, [0.896, 0.087, -0.161]),
+            rear_unit(17.3, [-0.578, -0.258, -0.161]),
+            rear_unit(17.3, [0.561, -0.258, -0.161]),
         ],
-    },
-    PartModels {
-        models: &["/vehicle/truck/upgrade/rearwall/scania_rcab_5s/rearwall_interior_custom_4.pmd"],
-        units: &[rear(17.3, [-0.857, 0.124, -0.060]), rear(17.3, [0.896, 0.124, -0.060])],
-    },
+    ),
+    part_set(
+        &["/vehicle/truck/upgrade/rearwall/scania_rcab_5s/rearwall_interior_custom_4.pmd"],
+        &[rear_unit(17.3, [-0.857, 0.124, -0.060]), rear_unit(17.3, [0.896, 0.124, -0.060])],
+    ),
 ];
 
-/// The Renault T's interiors (owner 2026-10-26, in the cab), each its own model with its speakers' grilles in it
-/// (x = 0 the driver's seat, the cab's middle at x 0.7; a right-hand-drive model the same mirrored about the
-/// driver, its middle at x -0.7):
-///
-/// - Every interior: a tweeter at the top of each A-pillar, a disc of the details texture's hexagonal mesh (the
-///   2013 to 2022 interiors' 6 cm at X -0.330 and 1.730, Y 0.026, Z -0.799; 2024's 5 cm at X -0.317 and 1.717,
-///   Z -0.772), and a pair on the back wall over the bed, the same size, a metal bar between them (17 x 9 cm panels
-///   of the same mesh: X 0.288 and 1.112, Y -0.072, Z 0.825; 2024's at X 0.277 and 1.123, Y -0.075, Z 0.827).
-/// - 2024's only: a big woofer low in the front of each door (the door-speaker material's flat panels, X -0.316
-///   and 1.716, Y -1.234 to -0.811, Z -0.769 to -0.502). The older ones have none there.
-///
-/// A high and a low sleeper have the same speakers in their models (2024's `_slh` and `_sl` alike); the cab places
-/// the model, and the game's default head is its origin (a low sleeper's logged at (-0.7, 1.387, 0.545), its
-/// `interior` locator less its `cabin`). So the older interiors play from the back wall up to the pillars' 2 kHz
-/// (owner 2026-10-26: as the truck does), 2024's from the doors with the back wall the bass ([`assemble`]).
-const RENAULT_T: &[PartModels] = &[
-    PartModels {
-        models: &["/vehicle/truck/renault_t/interior/model.pmd"],
-        units: &[
-            unit(Role::Pillar, [-0.330, 0.026, -0.799]),
-            unit(Role::Pillar, [1.730, 0.026, -0.799]),
-            rear(17.0, [0.288, -0.072, 0.825]),
-            rear(17.0, [1.112, -0.072, 0.825]),
+/// 雷諾 T 內飾整體模型表：A 柱頂高音與床上方後牆一對；新款另有門下低音，舊款沒有。
+/// 左右軚互為鏡像，高低臥鋪喇叭相同，放置以遊戲預設頭部位置為原點。
+/// 舊款主要由後牆發聲至高音分頻，新款由車門發聲、後牆作低音。
+const RENAULT_T_PARTS: &[PartSpeakerSet] = &[
+    part_set(
+        &["/vehicle/truck/renault_t/interior/model.pmd"],
+        &[
+            plain_unit(Role::Pillar, [-0.330, 0.026, -0.799]),
+            plain_unit(Role::Pillar, [1.730, 0.026, -0.799]),
+            rear_unit(17.0, [0.288, -0.072, 0.825]),
+            rear_unit(17.0, [1.112, -0.072, 0.825]),
         ],
-    },
-    PartModels {
-        models: &["/vehicle/truck/renault_t/interior/uk/model_uk.pmd"],
-        units: &[
-            unit(Role::Pillar, [-1.730, 0.026, -0.799]),
-            unit(Role::Pillar, [0.330, 0.026, -0.799]),
-            rear(17.0, [-1.112, -0.072, 0.825]),
-            rear(17.0, [-0.288, -0.072, 0.825]),
+    ),
+    part_set(
+        &["/vehicle/truck/renault_t/interior/uk/model_uk.pmd"],
+        &[
+            plain_unit(Role::Pillar, [-1.730, 0.026, -0.799]),
+            plain_unit(Role::Pillar, [0.330, 0.026, -0.799]),
+            rear_unit(17.0, [-1.112, -0.072, 0.825]),
+            rear_unit(17.0, [-0.288, -0.072, 0.825]),
         ],
-    },
-    PartModels {
-        models: &["/vehicle/truck/renault_t/interior/model_24/*"],
-        units: &[
-            unit(Role::Door, [-0.316, -1.022, -0.636]),
-            unit(Role::Door, [1.716, -1.022, -0.636]),
-            unit(Role::Pillar, [-0.317, 0.026, -0.772]),
-            unit(Role::Pillar, [1.717, 0.026, -0.772]),
-            rear(17.0, [0.277, -0.075, 0.827]),
-            rear(17.0, [1.123, -0.075, 0.827]),
+    ),
+    part_set(
+        &["/vehicle/truck/renault_t/interior/model_24/*"],
+        &[
+            plain_unit(Role::Door, [-0.316, -1.022, -0.636]),
+            plain_unit(Role::Door, [1.716, -1.022, -0.636]),
+            plain_unit(Role::Pillar, [-0.317, 0.026, -0.772]),
+            plain_unit(Role::Pillar, [1.717, 0.026, -0.772]),
+            rear_unit(17.0, [0.277, -0.075, 0.827]),
+            rear_unit(17.0, [1.123, -0.075, 0.827]),
         ],
-    },
-    // The E-Tech T (owner 2026-10-26: "confirmed 2024's interior"): the 2024 interior, moved in its own model by
-    // (0.005, 0.136, 0.043) (its grilles, discs and panels all), its cab moving it back as much: in the cab, a
-    // 2024 low sleeper's speakers.
-    PartModels {
-        models: &["/vehicle/truck/renault_etech_t/interior/model/etech.pmd"],
-        units: &[
-            unit(Role::Door, [-0.311, -0.886, -0.593]),
-            unit(Role::Door, [1.721, -0.886, -0.593]),
-            unit(Role::Pillar, [-0.312, 0.161, -0.729]),
-            unit(Role::Pillar, [1.722, 0.161, -0.729]),
-            rear(17.0, [0.283, 0.061, 0.870]),
-            rear(17.0, [1.128, 0.061, 0.870]),
+    ),
+    // 電動版沿用新款內飾，模型內整體移位，駕駛室放置時抵銷；以下按移位後量得值記錄。
+    part_set(
+        &["/vehicle/truck/renault_etech_t/interior/model/etech.pmd"],
+        &[
+            plain_unit(Role::Door, [-0.311, -0.886, -0.593]),
+            plain_unit(Role::Door, [1.721, -0.886, -0.593]),
+            plain_unit(Role::Pillar, [-0.312, 0.161, -0.729]),
+            plain_unit(Role::Pillar, [1.722, 0.161, -0.729]),
+            rear_unit(17.0, [0.283, 0.061, 0.870]),
+            rear_unit(17.0, [1.128, 0.061, 0.870]),
         ],
-    },
-    PartModels {
-        models: &["/vehicle/truck/renault_etech_t/interior/uk/etech_uk.pmd"],
-        units: &[
-            unit(Role::Door, [-1.721, -0.886, -0.593]),
-            unit(Role::Door, [0.311, -0.886, -0.593]),
-            unit(Role::Pillar, [-1.722, 0.161, -0.729]),
-            unit(Role::Pillar, [0.312, 0.161, -0.729]),
-            rear(17.0, [-1.128, 0.061, 0.870]),
-            rear(17.0, [-0.283, 0.061, 0.870]),
+    ),
+    part_set(
+        &["/vehicle/truck/renault_etech_t/interior/uk/etech_uk.pmd"],
+        &[
+            plain_unit(Role::Door, [-1.721, -0.886, -0.593]),
+            plain_unit(Role::Door, [0.311, -0.886, -0.593]),
+            plain_unit(Role::Pillar, [-1.722, 0.161, -0.729]),
+            plain_unit(Role::Pillar, [0.312, 0.161, -0.729]),
+            rear_unit(17.0, [-1.128, 0.061, 0.870]),
+            rear_unit(17.0, [-0.283, 0.061, 0.870]),
         ],
-    },
-    PartModels {
-        models: &["/vehicle/truck/renault_t/interior/uk_24/*"],
-        units: &[
-            unit(Role::Door, [-1.716, -1.022, -0.636]),
-            unit(Role::Door, [0.316, -1.022, -0.636]),
-            unit(Role::Pillar, [-1.717, 0.026, -0.772]),
-            unit(Role::Pillar, [0.317, 0.026, -0.772]),
-            rear(17.0, [-1.123, -0.075, 0.827]),
-            rear(17.0, [-0.277, -0.075, 0.827]),
+    ),
+    part_set(
+        &["/vehicle/truck/renault_t/interior/uk_24/*"],
+        &[
+            plain_unit(Role::Door, [-1.716, -1.022, -0.636]),
+            plain_unit(Role::Door, [0.316, -1.022, -0.636]),
+            plain_unit(Role::Pillar, [-1.717, 0.026, -0.772]),
+            plain_unit(Role::Pillar, [0.317, 0.026, -0.772]),
+            rear_unit(17.0, [-1.123, -0.075, 0.827]),
+            rear_unit(17.0, [-0.277, -0.075, 0.827]),
         ],
-    },
+    ),
 ];
 
-/// The Mercedes-Benz Actros (2009's) interior (owner 2026-10-26, in the cab: two a side, no tweeters): a woofer low
-/// in the front of each door and a unit at each front corner of the overhead shelf, both the details texture's round
-/// honeycomb grille, in both trims (x = 0 the driver's seat, the units' middle at x 0.775; the UK model mirrored):
-/// the doors' 14 cm at X -0.370 and 1.920, Y -0.746, Z -0.692; the shelf's 12 cm at X -0.245 and 1.795, Y 0.43, Z
-/// -0.454. (The panel high in each back corner is plain plastic in the model, no grille: left out.) Its high roof's
-/// cab places the model 0.295 higher than the others (`interior` at (-0.748, 2.757, -1.876) against 2.462, on the
-/// chassis's (0, 1.114, -2.273)), so it's placed by its interior, from the game's default head, as the Renault T.
-/// Doors and the shelf's pair: the doors the low end, the pair the rest from up in front ([`assemble`]).
-const ACTROS_2009: &[PartModels] = &[
-    PartModels {
-        models: &["/vehicle/truck/mercedes_actros_2009/interior/model.pmd"],
-        units: &[
-            unit(Role::Door, [-0.370, -0.746, -0.692]),
-            unit(Role::Door, [1.920, -0.746, -0.692]),
-            unit(Role::Overhead, [-0.245, 0.435, -0.454]),
-            unit(Role::Overhead, [1.795, 0.429, -0.454]),
+/// 平治 Actros 舊款內飾表：每側門下低音與頭頂擱架前角單元，兩種飾面相同，左右軚鏡像；
+/// 後角平板無喇叭網，不列入。高頂放置高度不同，故以內飾與預設頭部位置為準。
+/// 車門負責低頻，擱架一對負責其餘前聲場。
+const ACTROS_2009_PARTS: &[PartSpeakerSet] = &[
+    part_set(
+        &["/vehicle/truck/mercedes_actros_2009/interior/model.pmd"],
+        &[
+            plain_unit(Role::Door, [-0.370, -0.746, -0.692]),
+            plain_unit(Role::Door, [1.920, -0.746, -0.692]),
+            plain_unit(Role::Overhead, [-0.245, 0.435, -0.454]),
+            plain_unit(Role::Overhead, [1.795, 0.429, -0.454]),
         ],
-    },
-    PartModels {
-        models: &["/vehicle/truck/mercedes_actros_2009/interior/uk/model.pmd"],
-        units: &[
-            unit(Role::Door, [-1.920, -0.746, -0.692]),
-            unit(Role::Door, [0.370, -0.746, -0.692]),
-            unit(Role::Overhead, [-1.795, 0.429, -0.454]),
-            unit(Role::Overhead, [0.245, 0.435, -0.454]),
+    ),
+    part_set(
+        &["/vehicle/truck/mercedes_actros_2009/interior/uk/model.pmd"],
+        &[
+            plain_unit(Role::Door, [-1.920, -0.746, -0.692]),
+            plain_unit(Role::Door, [0.370, -0.746, -0.692]),
+            plain_unit(Role::Overhead, [-1.795, 0.429, -0.454]),
+            plain_unit(Role::Overhead, [0.245, 0.435, -0.454]),
         ],
-    },
+    ),
 ];
 
-/// The DAF XF (105's: owner 2026-10-26, in the cab), by its interiors' definitions, its cabs' interiors sharing one
-/// model with a part for each layout: a tweeter in each A-pillar in every cab (a 6.5 cm round piece, no grille in its
-/// texture: X -0.349 and 1.755, Y -0.168, Z -0.935), and no door speakers. The Super Space Cab's (`standard`,
-/// `exclusive`: the `super_space` part) two 14.6 cm units a side on the overhead shelf's side walls, one in front (Z
-/// -0.339) and one at the head (Z 0.095), at Y 0.389 (X -0.238 and 1.647); the Space Cab and Space Cab Plus's
-/// (`space*`: the `space` part) one 14 cm unit on the overhead console beside the tachograph (X -0.196, Y 0.394, Z
-/// -0.519). In the interior model (x = 0 the driver's seat, the pillars' middle at x 0.703; the UK one mirrored),
-/// every cab placing it at (-0.706, 2.678, -1.860) on the chassis's (0, 1.261, -2.246). The Super Space's front pair
-/// the voices over its rear pair's low end, the pillars the highs; the Space cabs' one unit everything but the highs,
-/// both sides ([`assemble`]).
-const DAF_XF_105: &[PartModels] = &[
-    PartModels {
-        models: &[
+/// DAF XF 舊款以內飾定義區分：各駕駛室 A 柱有高音、無門喇叭；超級太空駕駛室
+/// 擱架側牆每側前後各一，太空駕駛室則在頭頂控制台有單一中央單元。左右軚鏡像。
+/// 前對負責人聲、後對低頻、A 柱高頻；單一中央單元負責高頻以外兩聲道。
+const DAF_XF_105_PARTS: &[PartSpeakerSet] = &[
+    part_set(
+        &[
             "/def/vehicle/truck/daf.xf/interior/standard.sii",
             "/def/vehicle/truck/daf.xf/interior/exclusive.sii",
         ],
-        units: &[
-            unit(Role::Pillar, [-0.349, -0.168, -0.935]),
-            unit(Role::Pillar, [1.755, -0.168, -0.935]),
-            unit(Role::Overhead, [-0.238, 0.389, -0.339]),
-            unit(Role::Overhead, [1.647, 0.389, -0.339]),
-            rear(14.6, [-0.242, 0.389, 0.095]),
-            rear(14.6, [1.651, 0.389, 0.095]),
+        &[
+            plain_unit(Role::Pillar, [-0.349, -0.168, -0.935]),
+            plain_unit(Role::Pillar, [1.755, -0.168, -0.935]),
+            plain_unit(Role::Overhead, [-0.238, 0.389, -0.339]),
+            plain_unit(Role::Overhead, [1.647, 0.389, -0.339]),
+            rear_unit(14.6, [-0.242, 0.389, 0.095]),
+            rear_unit(14.6, [1.651, 0.389, 0.095]),
         ],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/daf.xf/interior/standard_uk.sii",
             "/def/vehicle/truck/daf.xf/interior/exclusive_uk.sii",
         ],
-        units: &[
-            unit(Role::Pillar, [-1.755, -0.168, -0.935]),
-            unit(Role::Pillar, [0.349, -0.168, -0.935]),
-            unit(Role::Overhead, [-1.647, 0.389, -0.339]),
-            unit(Role::Overhead, [0.238, 0.389, -0.339]),
-            rear(14.6, [-1.651, 0.389, 0.095]),
-            rear(14.6, [0.242, 0.389, 0.095]),
+        &[
+            plain_unit(Role::Pillar, [-1.755, -0.168, -0.935]),
+            plain_unit(Role::Pillar, [0.349, -0.168, -0.935]),
+            plain_unit(Role::Overhead, [-1.647, 0.389, -0.339]),
+            plain_unit(Role::Overhead, [0.238, 0.389, -0.339]),
+            rear_unit(14.6, [-1.651, 0.389, 0.095]),
+            rear_unit(14.6, [0.242, 0.389, 0.095]),
         ],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/daf.xf/interior/space.sii",
             "/def/vehicle/truck/daf.xf/interior/space_ex.sii",
             "/def/vehicle/truck/daf.xf/interior/space_plus.sii",
             "/def/vehicle/truck/daf.xf/interior/space_plus_ex.sii",
         ],
-        units: &[
-            unit(Role::Pillar, [-0.349, -0.168, -0.935]),
-            unit(Role::Pillar, [1.755, -0.168, -0.935]),
-            unit(Role::Centre, [-0.196, 0.394, -0.519]),
+        &[
+            plain_unit(Role::Pillar, [-0.349, -0.168, -0.935]),
+            plain_unit(Role::Pillar, [1.755, -0.168, -0.935]),
+            plain_unit(Role::Centre, [-0.196, 0.394, -0.519]),
         ],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/daf.xf/interior/space_uk.sii",
             "/def/vehicle/truck/daf.xf/interior/space_ex_uk.sii",
             "/def/vehicle/truck/daf.xf/interior/space_plus_uk.sii",
             "/def/vehicle/truck/daf.xf/interior/space_plus_ex_uk.sii",
         ],
-        units: &[
-            unit(Role::Pillar, [-1.755, -0.168, -0.935]),
-            unit(Role::Pillar, [0.349, -0.168, -0.935]),
-            unit(Role::Centre, [0.196, 0.394, -0.519]),
+        &[
+            plain_unit(Role::Pillar, [-1.755, -0.168, -0.935]),
+            plain_unit(Role::Pillar, [0.349, -0.168, -0.935]),
+            plain_unit(Role::Centre, [0.196, 0.394, -0.519]),
         ],
-    },
+    ),
 ];
 
-/// The DAF XF Euro 6, by its interiors' definitions (owner 2026-10-26, in the cab), its cabs' interiors sharing one
-/// model with a roof part for each layout: in every cab a woofer low in each door's front (no grille in its texture:
-/// the door trim's front panel, X -0.274 and 1.826, Y -0.735, Z -0.757) and a tweeter in each A-pillar (X -0.311 and
-/// 1.863, Y -0.332, Z -0.893); the Super Space Cab's (`standard`, `exclusive`, `stan_fl`, `excl_fl`: `roof_hi`) two
-/// 13 cm units a side on the overhead shelf's side walls, in front (Z -0.378) and at the head (Z 0.159), at Y 0.308
-/// (X -0.208 and 1.776); the Space and Space with spoiler cabs' (`*_low`, `*_l_fl`: `roof_low`) one on the overhead
-/// console beside the tachograph (X -0.109, Y 0.292, Z -0.505). In the interior model (x = 0 the driver's seat, the
-/// cab's middle at x 0.775; the UK one mirrored 1 cm over: as measured in it). Its EU and UK cabs place it at
-/// other heights, so it goes by its interior, from the game's default head ([`assemble`]: the Super Space's shelf
-/// units the voices in front and the bass at the head, the Space cabs' overhead unit a centre fill).
-const DAF_XF_EURO6: &[PartModels] = &[
-    PartModels {
-        models: &[
+/// DAF XF Euro 六以內飾定義區分：各駕駛室門下低音與 A 柱高音；超級太空駕駛室
+/// 擱架側牆每側前後各一，較低駕駛室在頭頂控制台有中央單元。左右軚按實測略有偏差，
+/// 放置以內飾與預設頭部為準。擱架前單元人聲、後單元低音，中央單元作補聲。
+const DAF_XF_EURO6_PARTS: &[PartSpeakerSet] = &[
+    part_set(
+        &[
             "/def/vehicle/truck/daf.xf_euro6/interior/standard.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/exclusive.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/stan_fl.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/excl_fl.sii",
         ],
-        units: &[
-            unit(Role::Door, [-0.274, -0.735, -0.757]),
-            unit(Role::Door, [1.826, -0.735, -0.757]),
-            unit(Role::Pillar, [-0.311, -0.332, -0.893]),
-            unit(Role::Pillar, [1.863, -0.332, -0.894]),
-            unit(Role::Overhead, [-0.208, 0.308, -0.378]),
-            unit(Role::Overhead, [1.776, 0.308, -0.378]),
-            rear(13.0, [-0.222, 0.308, 0.159]),
-            rear(13.0, [1.790, 0.308, 0.159]),
+        &[
+            plain_unit(Role::Door, [-0.274, -0.735, -0.757]),
+            plain_unit(Role::Door, [1.826, -0.735, -0.757]),
+            plain_unit(Role::Pillar, [-0.311, -0.332, -0.893]),
+            plain_unit(Role::Pillar, [1.863, -0.332, -0.894]),
+            plain_unit(Role::Overhead, [-0.208, 0.308, -0.378]),
+            plain_unit(Role::Overhead, [1.776, 0.308, -0.378]),
+            rear_unit(13.0, [-0.222, 0.308, 0.159]),
+            rear_unit(13.0, [1.790, 0.308, 0.159]),
         ],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/daf.xf_euro6/interior/standard_uk.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/exclusive_uk.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/stan_fl_uk.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/excl_fl_uk.sii",
         ],
-        units: &[
-            unit(Role::Door, [-1.816, -0.735, -0.757]),
-            unit(Role::Door, [0.284, -0.735, -0.757]),
-            unit(Role::Pillar, [-1.853, -0.332, -0.894]),
-            unit(Role::Pillar, [0.321, -0.332, -0.893]),
-            unit(Role::Overhead, [-1.767, 0.308, -0.378]),
-            unit(Role::Overhead, [0.218, 0.308, -0.378]),
-            rear(13.0, [-1.781, 0.308, 0.159]),
-            rear(13.0, [0.231, 0.308, 0.159]),
+        &[
+            plain_unit(Role::Door, [-1.816, -0.735, -0.757]),
+            plain_unit(Role::Door, [0.284, -0.735, -0.757]),
+            plain_unit(Role::Pillar, [-1.853, -0.332, -0.894]),
+            plain_unit(Role::Pillar, [0.321, -0.332, -0.893]),
+            plain_unit(Role::Overhead, [-1.767, 0.308, -0.378]),
+            plain_unit(Role::Overhead, [0.218, 0.308, -0.378]),
+            rear_unit(13.0, [-1.781, 0.308, 0.159]),
+            rear_unit(13.0, [0.231, 0.308, 0.159]),
         ],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/daf.xf_euro6/interior/standard_low.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/exclusive_low.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/stan_l_fl.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/excl_l_fl.sii",
         ],
-        units: &[
-            unit(Role::Door, [-0.274, -0.735, -0.757]),
-            unit(Role::Door, [1.826, -0.735, -0.757]),
-            unit(Role::Pillar, [-0.311, -0.332, -0.893]),
-            unit(Role::Pillar, [1.863, -0.332, -0.894]),
-            unit(Role::Centre, [-0.109, 0.292, -0.505]),
+        &[
+            plain_unit(Role::Door, [-0.274, -0.735, -0.757]),
+            plain_unit(Role::Door, [1.826, -0.735, -0.757]),
+            plain_unit(Role::Pillar, [-0.311, -0.332, -0.893]),
+            plain_unit(Role::Pillar, [1.863, -0.332, -0.894]),
+            plain_unit(Role::Centre, [-0.109, 0.292, -0.505]),
         ],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/daf.xf_euro6/interior/standard_low_uk.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/exclusive_low_uk.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/stan_l_fl_uk.sii",
             "/def/vehicle/truck/daf.xf_euro6/interior/excl_l_fl_uk.sii",
         ],
-        units: &[
-            unit(Role::Door, [-1.816, -0.735, -0.757]),
-            unit(Role::Door, [0.284, -0.735, -0.757]),
-            unit(Role::Pillar, [-1.853, -0.332, -0.894]),
-            unit(Role::Pillar, [0.321, -0.332, -0.893]),
-            unit(Role::Centre, [0.118, 0.292, -0.505]),
+        &[
+            plain_unit(Role::Door, [-1.816, -0.735, -0.757]),
+            plain_unit(Role::Door, [0.284, -0.735, -0.757]),
+            plain_unit(Role::Pillar, [-1.853, -0.332, -0.894]),
+            plain_unit(Role::Pillar, [0.321, -0.332, -0.893]),
+            plain_unit(Role::Centre, [0.118, 0.292, -0.505]),
         ],
-    },
+    ),
 ];
 
-/// The MAN TGX (the first one, 2007's), by its interiors' definitions (owner 2026-10-26, in the cab), its cabs'
-/// interiors sharing one model with a roof part for each: in every cab a woofer low in each door's front (a 13 x 20 cm
-/// grille in the dashboard texture, its driver drawn in its middle: X -0.322 and 1.897, Y -0.749, Z -0.617); the XXL's
-/// (`standard`, `exclusive`: `hi_roof`) two small round mesh units high in the front of each side wall, a 6.7 cm one
-/// over the side window (Y 0.346, Z -0.710, X -0.374 and 1.950) and a 5.5 cm one in the roof's corner over it (Y
-/// 0.476, Z -0.887, X -0.381 and 1.956). (The A-pillar's rectangle the owner wasn't sure of is plain trim in the
-/// model: left out.) In the interior model (x = 0 the driver's seat, the cab's middle at x 0.788; the UK one mirrored),
-/// every cab placing it at (-0.795, 2.800, -1.788) on the chassis's (0, 1.388, -2.301). The XXL three-way, the corner
-/// units the highs (as pillars are), the side-wall ones the voices; the XL and XLX's doors everything.
-const MAN_TGX: &[PartModels] = &[
-    PartModels {
-        models: &[
+/// MAN TGX 初代以內飾定義區分：各駕駛室門下低音；最高駕駛室側牆高處另有中高單元
+/// 與車頂角高音。A 柱矩形只是飾板，不列入。左右軚鏡像。
+/// 最高款三路分工，其餘只靠車門全頻。
+const MAN_TGX_PARTS: &[PartSpeakerSet] = &[
+    part_set(
+        &[
             "/def/vehicle/truck/man.tgx/interior/standard.sii",
             "/def/vehicle/truck/man.tgx/interior/exclusive.sii",
         ],
-        units: &[
-            unit(Role::Door, [-0.322, -0.749, -0.617]),
-            unit(Role::Door, [1.897, -0.749, -0.617]),
-            unit(Role::Overhead, [-0.374, 0.346, -0.710]),
-            unit(Role::Overhead, [1.950, 0.346, -0.710]),
-            unit(Role::Pillar, [-0.381, 0.476, -0.887]),
-            unit(Role::Pillar, [1.956, 0.476, -0.887]),
+        &[
+            plain_unit(Role::Door, [-0.322, -0.749, -0.617]),
+            plain_unit(Role::Door, [1.897, -0.749, -0.617]),
+            plain_unit(Role::Overhead, [-0.374, 0.346, -0.710]),
+            plain_unit(Role::Overhead, [1.950, 0.346, -0.710]),
+            plain_unit(Role::Pillar, [-0.381, 0.476, -0.887]),
+            plain_unit(Role::Pillar, [1.956, 0.476, -0.887]),
         ],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/man.tgx/interior/standard_uk.sii",
             "/def/vehicle/truck/man.tgx/interior/exclusive_uk.sii",
         ],
-        units: &[
-            unit(Role::Door, [0.322, -0.749, -0.617]),
-            unit(Role::Door, [-1.897, -0.749, -0.617]),
-            unit(Role::Overhead, [0.374, 0.346, -0.710]),
-            unit(Role::Overhead, [-1.950, 0.346, -0.710]),
-            unit(Role::Pillar, [0.381, 0.476, -0.887]),
-            unit(Role::Pillar, [-1.956, 0.476, -0.887]),
+        &[
+            plain_unit(Role::Door, [0.322, -0.749, -0.617]),
+            plain_unit(Role::Door, [-1.897, -0.749, -0.617]),
+            plain_unit(Role::Overhead, [0.374, 0.346, -0.710]),
+            plain_unit(Role::Overhead, [-1.950, 0.346, -0.710]),
+            plain_unit(Role::Pillar, [0.381, 0.476, -0.887]),
+            plain_unit(Role::Pillar, [-1.956, 0.476, -0.887]),
         ],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/man.tgx/interior/standard_low.sii",
             "/def/vehicle/truck/man.tgx/interior/standard_mid.sii",
             "/def/vehicle/truck/man.tgx/interior/exclusive_low.sii",
             "/def/vehicle/truck/man.tgx/interior/exclusive_mid.sii",
         ],
-        units: &[unit(Role::Door, [-0.322, -0.749, -0.617]), unit(Role::Door, [1.897, -0.749, -0.617])],
-    },
-    PartModels {
-        models: &[
+        &[plain_unit(Role::Door, [-0.322, -0.749, -0.617]), plain_unit(Role::Door, [1.897, -0.749, -0.617])],
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/man.tgx/interior/standard_uk_low.sii",
             "/def/vehicle/truck/man.tgx/interior/standard_uk_mid.sii",
             "/def/vehicle/truck/man.tgx/interior/exclusive_uk_low.sii",
             "/def/vehicle/truck/man.tgx/interior/exclusive_uk_mid.sii",
         ],
-        units: &[unit(Role::Door, [0.322, -0.749, -0.617]), unit(Role::Door, [-1.897, -0.749, -0.617])],
-    },
+        &[plain_unit(Role::Door, [0.322, -0.749, -0.617]), plain_unit(Role::Door, [-1.897, -0.749, -0.617])],
+    ),
 ];
 
-/// The MAN TGX Euro 6, by its interiors' models, one for each cab (and a 2019 one of each, the speakers alike; owner
-/// 2026-10-26, in the cab): in every cab a woofer low in each door's front (a 12 x 25 cm grille in the details texture,
-/// its driver drawn in its middle: X -0.305 and 1.791, Y -0.687, Z -0.646); the XL's a small unit in the roof's corner
-/// over the side window too (a 5 cm round honeycomb grille: X -0.331 and 1.820, Y 0.269, Z -0.456), the XLX's and
-/// XXL's none. (The A-pillar's rectangle is plain trim in the model, as in the first TGX: left out.) In the interior
-/// models (x = 0 the driver's seat, the cab's middle at x 0.743; the UK ones mirrored). The XL's corner units the
-/// highs (as pillars are) over the doors; the others' doors everything.
-const MAN_TGX_EURO6: &[PartModels] = &[
-    PartModels {
-        models: &[
+/// MAN TGX Euro 六以內飾模型區分：各駕駛室門下低音；其中一款車頂角另有高音，其餘沒有。
+/// A 柱矩形只是飾板，不列入。左右軚鏡像。有高音者高頻交車頂角，否則車門全頻。
+const MAN_TGX_EURO6_PARTS: &[PartSpeakerSet] = &[
+    part_set(
+        &[
             "/vehicle/truck/man_tgx_euro6/interior/cab_xl.pmd",
             "/vehicle/truck/man_tgx_euro6/interior/cab_xl_2019.pmd",
         ],
-        units: &[
-            unit(Role::Door, [-0.305, -0.687, -0.646]),
-            unit(Role::Door, [1.791, -0.687, -0.646]),
-            unit(Role::Pillar, [-0.331, 0.269, -0.456]),
-            unit(Role::Pillar, [1.820, 0.269, -0.456]),
+        &[
+            plain_unit(Role::Door, [-0.305, -0.687, -0.646]),
+            plain_unit(Role::Door, [1.791, -0.687, -0.646]),
+            plain_unit(Role::Pillar, [-0.331, 0.269, -0.456]),
+            plain_unit(Role::Pillar, [1.820, 0.269, -0.456]),
         ],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &[
             "/vehicle/truck/man_tgx_euro6/interior/uk/cab_xl.pmd",
             "/vehicle/truck/man_tgx_euro6/interior/uk/cab_xl_2019.pmd",
         ],
-        units: &[
-            unit(Role::Door, [0.305, -0.687, -0.646]),
-            unit(Role::Door, [-1.791, -0.687, -0.646]),
-            unit(Role::Pillar, [0.331, 0.269, -0.456]),
-            unit(Role::Pillar, [-1.820, 0.269, -0.456]),
+        &[
+            plain_unit(Role::Door, [0.305, -0.687, -0.646]),
+            plain_unit(Role::Door, [-1.791, -0.687, -0.646]),
+            plain_unit(Role::Pillar, [0.331, 0.269, -0.456]),
+            plain_unit(Role::Pillar, [-1.820, 0.269, -0.456]),
         ],
-    },
-    PartModels {
-        models: &["/vehicle/truck/man_tgx_euro6/interior/cab_xlx*", "/vehicle/truck/man_tgx_euro6/interior/cab_xxl*"],
-        units: &[unit(Role::Door, [-0.305, -0.687, -0.646]), unit(Role::Door, [1.791, -0.687, -0.646])],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &["/vehicle/truck/man_tgx_euro6/interior/cab_xlx*", "/vehicle/truck/man_tgx_euro6/interior/cab_xxl*"],
+        &[plain_unit(Role::Door, [-0.305, -0.687, -0.646]), plain_unit(Role::Door, [1.791, -0.687, -0.646])],
+    ),
+    part_set(
+        &[
             "/vehicle/truck/man_tgx_euro6/interior/uk/cab_xlx*",
             "/vehicle/truck/man_tgx_euro6/interior/uk/cab_xxl*",
         ],
-        units: &[unit(Role::Door, [0.305, -0.687, -0.646]), unit(Role::Door, [-1.791, -0.687, -0.646])],
-    },
+        &[plain_unit(Role::Door, [0.305, -0.687, -0.646]), plain_unit(Role::Door, [-1.791, -0.687, -0.646])],
+    ),
 ];
 
-/// The Renault Premium, by its interiors' definitions (owner 2026-10-26, in the cab): one unit a side, a square 15 cm
-/// grille in the dashboard texture on the roof's side wall over the door, a lamp under it, and nothing else; in the
-/// low roof's interiors (`standard`, `expensive_norm`: the `normal` part) 0.368 lower than the high roof's
-/// (`standard_high`, `expensive`: `higher`). In the interior model (x = 0 the driver's seat, the cab's middle at x
-/// 0.675; the UK one mirrored, its low roof's 4 mm over: as measured): X -0.314 and 1.667, Y 0.823 (high) or 0.455
-/// (low), Z -0.130. Every cab placing it at (-0.720, 2.468, -1.757) on (0, 1.326, -2.216). Each plays its side's
-/// whole sound.
-// 0.318 is a measured x (its UK low roof's grille), not 1/π.
+// 該橫座標為實測值，並非常數近似。
 #[allow(clippy::approx_constant)]
-const RENAULT_PREMIUM: &[PartModels] = &[
-    PartModels {
-        models: &[
+/// 雷諾 Premium 以內飾定義區分：每側車頂側牆門上方一隻，燈在其下，別無其他；
+/// 低頂位置較高頂低。左右軚鏡像，低頂右軚按實測略偏。每隻播放本側全頻。
+const RENAULT_PREMIUM_PARTS: &[PartSpeakerSet] = &[
+    part_set(
+        &[
             "/def/vehicle/truck/renault.premium/interior/standard_high.sii",
             "/def/vehicle/truck/renault.premium/interior/expensive.sii",
         ],
-        units: &[unit(Role::Overhead, [-0.314, 0.823, -0.130]), unit(Role::Overhead, [1.667, 0.823, -0.130])],
-    },
-    PartModels {
-        models: &[
+        &[plain_unit(Role::Overhead, [-0.314, 0.823, -0.130]), plain_unit(Role::Overhead, [1.667, 0.823, -0.130])],
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/renault.premium/interior/standard.sii",
             "/def/vehicle/truck/renault.premium/interior/expensive_norm.sii",
         ],
-        units: &[unit(Role::Overhead, [-0.314, 0.455, -0.130]), unit(Role::Overhead, [1.667, 0.455, -0.130])],
-    },
-    PartModels {
-        models: &[
+        &[plain_unit(Role::Overhead, [-0.314, 0.455, -0.130]), plain_unit(Role::Overhead, [1.667, 0.455, -0.130])],
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/renault.premium/interior/standard_high_uk.sii",
             "/def/vehicle/truck/renault.premium/interior/expensive_uk.sii",
         ],
-        units: &[unit(Role::Overhead, [-1.667, 0.823, -0.130]), unit(Role::Overhead, [0.314, 0.823, -0.130])],
-    },
-    PartModels {
-        models: &[
+        &[plain_unit(Role::Overhead, [-1.667, 0.823, -0.130]), plain_unit(Role::Overhead, [0.314, 0.823, -0.130])],
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/renault.premium/interior/standard_uk.sii",
             "/def/vehicle/truck/renault.premium/interior/expensive_norm_uk.sii",
         ],
-        units: &[unit(Role::Overhead, [-1.663, 0.455, -0.130]), unit(Role::Overhead, [0.318, 0.455, -0.130])],
-    },
+        &[plain_unit(Role::Overhead, [-1.663, 0.455, -0.130]), plain_unit(Role::Overhead, [0.318, 0.455, -0.130])],
+    ),
 ];
 
-/// The Iveco Stralis, by its interiors' definitions (owner 2026-10-26, in the cab): a unit behind each end panel of
-/// the overhead console, beside the radios (12 x 15 cm dark covers: X -0.320 and 1.807, Y 0.459, Z -0.462), and in
-/// the high roofs' interiors (`standard`, `exclusive`) a small unit high on the passenger's wall alone, beside its
-/// lamp (a 6 cm round mesh grille in the dashboard texture: X 1.906, Y 0.895, Z -0.099), none in the low roof's
-/// (`standard_low`, `exclusive_low`: its ceiling under where it is). In the interior model (x = 0 the driver's seat,
-/// the cab's middle at x 0.727; the UK one mirrored, the small unit on its own passenger's side), every cab placing it
-/// at (-0.745, 2.563, -1.688) on (0, 1.309, -2.140). The passenger's side its highs from the small unit, its console
-/// unit the rest; the driver's console unit its side's whole sound ([`assemble`], each side by its own units).
-const IVECO_STRALIS: &[PartModels] = &[
-    PartModels {
-        models: &[
+/// Iveco Stralis 以內飾定義區分：頭頂控制台兩端各一；高頂乘客側牆高處另有一隻小高音，
+/// 低頂沒有。左右軚鏡像，小單元在乘客側。乘客側高頻交小單元、其餘交控制台，
+/// 司機側控制台全頻。
+const IVECO_STRALIS_PARTS: &[PartSpeakerSet] = &[
+    part_set(
+        &[
             "/def/vehicle/truck/iveco.stralis/interior/standard.sii",
             "/def/vehicle/truck/iveco.stralis/interior/exclusive.sii",
         ],
-        units: &[
-            unit(Role::Overhead, [-0.320, 0.459, -0.462]),
-            unit(Role::Overhead, [1.807, 0.459, -0.462]),
-            unit(Role::Pillar, [1.906, 0.895, -0.099]),
+        &[
+            plain_unit(Role::Overhead, [-0.320, 0.459, -0.462]),
+            plain_unit(Role::Overhead, [1.807, 0.459, -0.462]),
+            plain_unit(Role::Pillar, [1.906, 0.895, -0.099]),
         ],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/iveco.stralis/interior/standard_uk.sii",
             "/def/vehicle/truck/iveco.stralis/interior/exclusive_uk.sii",
         ],
-        units: &[
-            unit(Role::Overhead, [-1.807, 0.459, -0.462]),
-            unit(Role::Overhead, [0.320, 0.459, -0.462]),
-            unit(Role::Pillar, [-1.906, 0.895, -0.099]),
+        &[
+            plain_unit(Role::Overhead, [-1.807, 0.459, -0.462]),
+            plain_unit(Role::Overhead, [0.320, 0.459, -0.462]),
+            plain_unit(Role::Pillar, [-1.906, 0.895, -0.099]),
         ],
-    },
-    PartModels {
-        models: &[
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/iveco.stralis/interior/standard_low.sii",
             "/def/vehicle/truck/iveco.stralis/interior/exclusive_low.sii",
         ],
-        units: &[unit(Role::Overhead, [-0.320, 0.459, -0.462]), unit(Role::Overhead, [1.807, 0.459, -0.462])],
-    },
-    PartModels {
-        models: &[
+        &[plain_unit(Role::Overhead, [-0.320, 0.459, -0.462]), plain_unit(Role::Overhead, [1.807, 0.459, -0.462])],
+    ),
+    part_set(
+        &[
             "/def/vehicle/truck/iveco.stralis/interior/standard_low_uk.sii",
             "/def/vehicle/truck/iveco.stralis/interior/exclusive_low_uk.sii",
         ],
-        units: &[unit(Role::Overhead, [-1.807, 0.459, -0.462]), unit(Role::Overhead, [0.320, 0.459, -0.462])],
-    },
+        &[plain_unit(Role::Overhead, [-1.807, 0.459, -0.462]), plain_unit(Role::Overhead, [0.320, 0.459, -0.462])],
+    ),
 ];
 
-/// The trucks whose speakers come from their parts (their SDK model ids, with or without `vehicle.`); the coaches too,
-/// whose interior names their body ([`coach`]).
+/// 喇叭來自零件的貨車（SDK 車型編號，可帶或不帶前綴）；客車亦然，其內飾以車身命名（見 [`coach`]）。
 pub fn by_parts(id: &str) -> bool {
-    matches!(
-        id.strip_prefix("vehicle.").unwrap_or(id),
-        "scania.5s"
-            | "renault.t"
-            | "renault.etech_t"
-            | "mercedes.actros"
-            | "daf.xf"
-            | "daf.xf_euro6"
-            | "man.tgx"
-            | "man.tgx_euro6"
-            | "renault.premium"
-            | "iveco.stralis"
-    )
+    let bare = id.strip_prefix("vehicle.").unwrap_or(id);
+    const PART_TRUCK_IDS: &[&str] = &[
+        "scania.5s",
+        "renault.t",
+        "renault.etech_t",
+        "mercedes.actros",
+        "daf.xf",
+        "daf.xf_euro6",
+        "man.tgx",
+        "man.tgx_euro6",
+        "renault.premium",
+        "iveco.stralis",
+    ];
+    PART_TRUCK_IDS.contains(&bare)
 }
 
-/// The speakers of a part with this model (its `.pmd`, as its definition names it), if it has any known.
+/// 某零件模型（定義所寫的模型檔名）已知的喇叭，如有。
 pub fn of_model(model: &str) -> Option<&'static [Unit]> {
-    let named = |name: &&str| match name.strip_suffix('*') {
-        Some(start) => model.starts_with(start),
-        None => model == *name,
-    };
-    SCANIA_PGR
-        .iter()
-        .chain(RENAULT_T)
-        .chain(ACTROS_2009)
-        .chain(DAF_XF_105)
-        .chain(DAF_XF_EURO6)
-        .chain(MAN_TGX)
-        .chain(MAN_TGX_EURO6)
-        .chain(RENAULT_PREMIUM)
-        .chain(IVECO_STRALIS)
-        .find(|part| part.models.iter().any(named))
-        .map(|part| part.units)
+    let tables: &[&[PartSpeakerSet]] = &[
+        SCANIA_PGR_PARTS,
+        RENAULT_T_PARTS,
+        ACTROS_2009_PARTS,
+        DAF_XF_105_PARTS,
+        DAF_XF_EURO6_PARTS,
+        MAN_TGX_PARTS,
+        MAN_TGX_EURO6_PARTS,
+        RENAULT_PREMIUM_PARTS,
+        IVECO_STRALIS_PARTS,
+    ];
+    for table in tables {
+        for part in *table {
+            for pattern in part.model_patterns {
+                let matched = match pattern.strip_suffix('*') {
+                    Some(start) => model.starts_with(start),
+                    None => model == *pattern,
+                };
+                if matched {
+                    return Some(part.fitted_units);
+                }
+            }
+        }
+    }
+    None
 }
 
-/// A part's unit placed in the cab: its role and size ([`Unit`]), which of the truck's parts it's in (their
-/// order's number), and where it is (cab space).
+/// 零件單元放到駕駛室後：角色與尺寸（見 [`Unit`]）、屬貨車第幾件零件、駕駛室空間位置。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Placed {
     pub role: Role,
@@ -1123,130 +1059,162 @@ pub struct Placed {
     pub at: [f32; 3],
 }
 
-/// What a placed unit plays, its role and the units fitted with it deciding.
+/// 已放置單元實際播放甚麼，由角色及同裝單元決定。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Job {
+enum Assignment {
     Door,
     Pillar,
     Overhead,
     Centre,
-    /// A rear wall's biggest units on its side: the bass.
+    /// 後牆本側最大單元：低音。
     RearBass,
-    /// A smaller one: the rear fill, quiet and late.
+    /// 較小者：後方補聲，輕而遲。
     RearFill,
-    /// A tweeter's size (6 cm or less): the fill's highs.
+    /// 高音尺寸（六厘米或以下）：補聲的高頻。
     RearHigh,
 }
 
-/// How much later the rear fill plays than the front (ms): heard first, the front places the music (the precedence
-/// effect), and the fill only makes the cab sound bigger, as a car's sound processor does it.
-const FILL_DELAY: f32 = 15.0;
+/// 後方補聲比前方遲多少（毫秒）：先聽見前方，音樂位置由前方定，補聲只令駕駛室顯得更大。
+const REAR_FILL_DELAY_MS: f32 = 15.0;
 
-/// Speakers from the units fitted, placed in the cab: each plays its side's sound (its side of the cab's middle;
-/// the centre both), and what it plays depends on what's fitted with it on its side (a unit on one side only hands
-/// over only that side's sound), so a layout that isn't fitted plays no
-/// part. The front stage places the music, each side's frequencies from one place as in the stock trucks: the doors
-/// from the bottom (from 80 Hz with rear bass) up to the overhead pair's 400 Hz or else the pillars' 2 kHz, the
-/// overhead pair to the pillars' 4 kHz (from the bottom, with nothing under it), the pillars the rest; with no pillars, whatever's highest plays to the top.
-/// The centre fills 250 Hz to 4 kHz, 6 dB down; or, the front's only unit under the highs (no doors, overhead pair or
-/// rear bass), plays all but the highs as loud as the rest. A rear wall's units by their sizes on each side: the biggest the bass
-/// under 80 Hz (the FH's; units within 2 cm of it too, so a wall of one size is all bass), and its smaller ones, if
-/// it has any, the rear fill (a sound engineer's, never the music itself from behind, which would put the singer
-/// behind the head): a mid-size unit 80 Hz to 4 kHz (to the top without a tweeter) 10 dB down, a tweeter's size the
-/// highs from 4 kHz 12 dB down, both [`FILL_DELAY`] late. With no doors, the rear wall's biggest units play what
-/// the doors would (up to where the front above them takes over) and the fill starts there: the music from behind,
-/// as a truck built so plays it (the Renault T's older interiors, owner 2026-10-26). Units sharing a job on a side,
-/// 3 dB down each.
-pub fn assemble(placed: &[Placed]) -> Vec<Speaker> {
-    let channel = |unit: &Placed| match unit.role {
+// 單元播放哪一聲道：中央兩聲道，其餘按駕駛室中線分左右。
+fn channel_of(candidate: &Placed) -> Channel {
+    match candidate.role {
         Role::Centre => Channel::Both,
-        _ if unit.at[0] < 0.0 => Channel::Left,
+        _ if candidate.at[0] < 0.0 => Channel::Left,
         _ => Channel::Right,
-    };
-    // A rear unit's job by its size among its wall's units on its side.
-    let same_wall = |a: &Placed, b: &Placed| a.role == b.role && a.part == b.part && channel(a) == channel(b);
-    let job = |unit: &Placed| match unit.role {
-        Role::Door => Job::Door,
-        Role::Pillar => Job::Pillar,
-        Role::Overhead => Job::Overhead,
-        Role::Centre => Job::Centre,
+    }
+}
+
+// 兩單元是否同屬一面後牆的同一側。
+fn shares_wall(a: &Placed, b: &Placed) -> bool {
+    a.role == b.role && a.part == b.part && channel_of(a) == channel_of(b)
+}
+
+// 單元的分工；後牆單元按其在同牆同側中的尺寸排位。
+fn assignment_of(placed: &[Placed], candidate: &Placed) -> Assignment {
+    match candidate.role {
+        Role::Door => Assignment::Door,
+        Role::Pillar => Assignment::Pillar,
+        Role::Overhead => Assignment::Overhead,
+        Role::Centre => Assignment::Centre,
         Role::Rear => {
-            let biggest =
-                placed.iter().filter(|other| same_wall(unit, other)).map(|other| other.size).fold(0.0, f32::max);
-            if unit.size >= biggest - 2.0 {
-                Job::RearBass
-            } else if unit.size <= 6.0 {
-                Job::RearHigh
+            let biggest = placed
+                .iter()
+                .filter(|other| shares_wall(candidate, other))
+                .map(|other| other.size)
+                .fold(0.0, f32::max);
+            if candidate.size >= biggest - 2.0 {
+                Assignment::RearBass
+            } else if candidate.size <= 6.0 {
+                Assignment::RearHigh
             } else {
-                Job::RearFill
+                Assignment::RearFill
             }
         }
+    }
+}
+
+// 某側是否有某種分工：只計本側單元，中央單元兩側都計；
+// 故只在一側有的單元（例如乘客側小高音）只交出該側聲音。查兩側時全計。
+fn side_has(placed: &[Placed], wanted: Assignment, side: Channel) -> bool {
+    placed.iter().any(|candidate| {
+        let theirs = channel_of(candidate);
+        assignment_of(placed, candidate) == wanted
+            && (side == Channel::Both || theirs == side || theirs == Channel::Both)
+    })
+}
+
+// 一側裝了哪些決定分頻的分工。
+struct SidePresence {
+    bass: bool,
+    doors: bool,
+    overhead: bool,
+    pillar: bool,
+}
+
+fn presence_on(placed: &[Placed], side: Channel) -> SidePresence {
+    SidePresence {
+        bass: side_has(placed, Assignment::RearBass, side),
+        doors: side_has(placed, Assignment::Door, side),
+        overhead: side_has(placed, Assignment::Overhead, side),
+        pillar: side_has(placed, Assignment::Pillar, side),
+    }
+}
+
+// 單元的頻帶（下限、上限）：由本側同裝情況決定。
+fn band_for(placed: &[Placed], candidate: &Placed, alone_centre: bool) -> (f32, f32) {
+    let presence = presence_on(placed, channel_of(candidate));
+    // 前聲場底部單元交棒給上方單元之處。
+    let low_top = if presence.overhead {
+        400.0
+    } else if presence.pillar {
+        2000.0
+    } else {
+        NO_LIMIT
     };
-    // What a side has, deciding its units' bands: its own units (and the centre, both sides'), so a unit on one side
-    // only (the Iveco Stralis's one small unit, the passenger's) hands over only that side's sound. The centre goes by
-    // both sides'.
-    let on = |wanted: Job, side: Channel| {
-        placed.iter().any(|unit| {
-            let theirs = channel(unit);
-            job(unit) == wanted && (side == Channel::Both || theirs == side || theirs == Channel::Both)
-        })
-    };
-    let has =
-        |side: Channel| (on(Job::RearBass, side), on(Job::Door, side), on(Job::Overhead, side), on(Job::Pillar, side));
-    let alone_centre = {
-        let (bass, doors, overhead, _) = has(Channel::Both);
-        !doors && !overhead && !bass
-    };
-    let band = |unit: &Placed| {
-        let (bass, doors, overhead, pillar) = has(channel(unit));
-        // Where the units at the bottom of the front hand over to those above them.
-        let low_top = if overhead {
-            400.0
-        } else if pillar {
-            2000.0
-        } else {
-            OPEN
-        };
-        // The rear wall's main units: the bass under the doors, or with no doors, everything the doors would play.
-        let rear_top = if doors { 80.0 } else { low_top };
-        match job(unit) {
-            Job::RearBass => [OPEN, rear_top],
-            Job::Door => [if bass { 80.0 } else { OPEN }, low_top],
-            // From the doors' top, or with none, the rear bass's; or, nothing under it, from the bottom (the Renault
-            // Premium's one unit a side).
-            Job::Overhead => [if doors || bass { 400.0 } else { OPEN }, if pillar { 4000.0 } else { OPEN }],
-            Job::Pillar => [if overhead { 4000.0 } else { 2000.0 }, OPEN],
-            // The front's only unit under the highs (no doors, no overhead pair, no rear bass: the DAF XF 105's Space
-            // cabs' one overhead unit): all but the highs, as loud as the rest.
-            Job::Centre if alone_centre => [OPEN, low_top],
-            Job::Centre => [250.0, 4000.0],
-            Job::RearFill => {
-                let tweeter = placed.iter().any(|other| same_wall(unit, other) && job(other) == Job::RearHigh);
-                [rear_top, if tweeter { 4000.0 } else { OPEN }]
-            }
-            Job::RearHigh => [4000.0, OPEN],
+    // 後牆主單元：有車門時只作門下低音，無車門時接替車門本應播放的範圍。
+    let rear_top = if presence.doors { 80.0 } else { low_top };
+    match assignment_of(placed, candidate) {
+        Assignment::RearBass => (NO_LIMIT, rear_top),
+        Assignment::Door => (if presence.bass { 80.0 } else { NO_LIMIT }, low_top),
+        // 由車門上限起，或無車門時由後牆低音上限起；下方全無時由最底起（單隻全頻）。
+        Assignment::Overhead => (
+            if presence.doors || presence.bass { 400.0 } else { NO_LIMIT },
+            if presence.pillar { 4000.0 } else { NO_LIMIT },
+        ),
+        Assignment::Pillar => (if presence.overhead { 4000.0 } else { 2000.0 }, NO_LIMIT),
+        // 前方高頻以下唯一單元（無車門、無頭頂一對、無後牆低音）：高頻以外全播，不減電平。
+        Assignment::Centre if alone_centre => (NO_LIMIT, low_top),
+        Assignment::Centre => (250.0, 4000.0),
+        Assignment::RearFill => {
+            let tweeter = placed
+                .iter()
+                .any(|other| shares_wall(candidate, other) && assignment_of(placed, other) == Assignment::RearHigh);
+            (rear_top, if tweeter { 4000.0 } else { NO_LIMIT })
         }
-    };
+        Assignment::RearHigh => (4000.0, NO_LIMIT),
+    }
+}
+
+/// 由已裝好並放到駕駛室的單元組裝喇叭：每隻播本側聲音（中央播兩側），播甚麼視乎本側同裝了甚麼，
+/// 未裝的佈局不參與。前聲場定音樂位置，每側頻率盡量來自一處：車門由最底（有後牆低音時由
+/// 八十赫茲）至頭頂一對的四百赫茲、否則至 A 柱的二千赫茲，頭頂一對至 A 柱的四千赫茲
+/// （下方全無時由最底起），A 柱播其餘；無 A 柱時最高者播至頂。中央補二百五十至四千赫茲、
+/// 減六分貝；若它是前方高頻以下唯一單元，則高頻以外全播且不減。後牆按每側尺寸分工：最大者
+/// 作八十赫茲以下低音（相差兩厘米內者亦然，故同尺寸一牆全作低音），較小者作後方補聲——
+/// 中型播八十至四千赫茲（無高音時至頂）、減十分貝，高音尺寸播四千赫茲以上、減十二分貝，
+/// 兩者皆遲 [`REAR_FILL_DELAY_MS`]。無車門時，後牆最大者接替車門範圍，補聲由此起，音樂來自
+/// 後方，如原車如此設計。同側同分工者各減約三分貝。
+pub fn assemble(placed: &[Placed]) -> Vec<Speaker> {
+    let both_sides = presence_on(placed, Channel::Both);
+    let alone_centre = !both_sides.doors && !both_sides.overhead && !both_sides.bass;
     placed
         .iter()
-        .map(|unit| {
-            let (side, done) = (channel(unit), job(unit));
-            let sharing = placed.iter().filter(|other| job(other) == done && channel(other) == side).count();
+        .map(|placed_unit| {
+            let (side, done) = (channel_of(placed_unit), assignment_of(placed, placed_unit));
+            let sharing = placed
+                .iter()
+                .filter(|other| assignment_of(placed, other) == done && channel_of(other) == side)
+                .count();
             let shared = if sharing > 1 { (-100.0 * (sharing as f32).log10()).round() / 10.0 } else { 0.0 };
             let (level, delay) = match done {
-                Job::Centre if alone_centre => (0.0, 0.0),
-                Job::Centre => (-6.0, 0.0),
-                Job::RearFill => (-10.0 + shared, FILL_DELAY),
-                Job::RearHigh => (-12.0 + shared, FILL_DELAY),
+                Assignment::Centre if alone_centre => (0.0, 0.0),
+                Assignment::Centre => (-6.0, 0.0),
+                Assignment::RearFill => (-10.0 + shared, REAR_FILL_DELAY_MS),
+                Assignment::RearHigh => (-12.0 + shared, REAR_FILL_DELAY_MS),
                 _ => (shared, 0.0),
             };
-            Speaker { delay, ..speaker(band(unit), level, side, unit.at) }
+            let (low, high) = band_for(placed, placed_unit, alone_centre);
+            Speaker { delay, ..make_speaker([low, high], level, side, placed_unit.at) }
         })
         .collect()
 }
 
-/// The driver's head in the cab (cab space, metres) and which way it faces (turns: heading to the left of
-/// forward, pitch up), as the telemetry has it.
+// ── 駕駛員頭部 ────────────────────────────────────────────────────
+
+/// 駕駛員頭部在駕駛室內的位置與朝向：座標為駕駛室空間（米），
+/// `heading` 為向左轉的圈數、`pitch` 為向上仰的圈數，與遙測資料一致。
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Head {
     pub x: f32,
@@ -1256,7 +1224,18 @@ pub struct Head {
     pub pitch: f32,
 }
 
+/// 頭部座標是否落在駕駛室尺度之內（有限數值，且離原點不足 10 米）。
+fn head_coordinate_plausible(value: f32) -> bool {
+    value.is_finite() && value.abs() < 10.0
+}
+
+/// 頭部朝向是否合理（有限數值，且不超過一整圈）。
+fn head_angle_plausible(value: f32) -> bool {
+    value.is_finite() && value.abs() <= 1.0
+}
+
 impl Head {
+    /// 由遙測資料取出頭部位置與朝向。
     pub fn of(telemetry: &westplay_shared::Telemetry) -> Self {
         Self {
             x: telemetry.head_x,
@@ -1267,21 +1246,24 @@ impl Head {
         }
     }
 
-    /// The head turned `by` (turns, counterclockwise) more: the game's camera turned with the steering.
+    /// 再多轉 `by` 圈（逆時針為正）：遊戲鏡頭隨軚盤轉動時的朝向。
+    /// 結果環繞回一圈之內。
     pub fn turned(self, by: f32) -> Self {
         Self { heading: (self.heading + by).rem_euclid(1.0), ..self }
     }
 
-    /// Whether it's a place in a cab and a way to face (numbers, of a cab's size).
+    /// 是否為駕駛室內一個合理的位置與朝向（數值有限、尺度合乎駕駛室）。
     pub fn is_sound(&self) -> bool {
-        [self.x, self.y, self.z].iter().all(|v| v.is_finite() && v.abs() < 10.0)
-            && [self.heading, self.pitch].iter().all(|v| v.is_finite() && v.abs() <= 1.0)
+        [self.x, self.y, self.z].into_iter().all(head_coordinate_plausible)
+            && [self.heading, self.pitch].into_iter().all(head_angle_plausible)
     }
 }
 
-/// The player's tone controls, as a car stereo's (the cab's Settings › Sound): how much of the bass, the mids and
-/// the treble, in dB each, [`Equalizer::MOST`] either way. One for every truck (owner 2026-10-22), on all the
-/// sound the players play, before it's split to the speakers (a truck whose speakers aren't known too).
+// ── 音色均衡 ──────────────────────────────────────────────────────
+
+/// 玩家的音色控制（駕駛室「設定 › 聲音」）：低、中、高三段各增減多少 dB，
+/// 範圍為 [`Equalizer::MOST`] 以內。全車共用一份，作用於玩家播放的全部聲音，
+/// 在分派到各喇叭之前（未知喇叭佈局的車款同樣適用）。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Equalizer {
@@ -1291,60 +1273,102 @@ pub struct Equalizer {
 }
 
 impl Equalizer {
-    /// How far each band goes, dB (owner 2026-10-22: a car stereo's tone range).
+    /// 每段可調的最大幅度（dB）：一般車載音響的音色範圍。
     pub const MOST: i8 = 6;
 
-    /// Each band within [`Equalizer::MOST`] either way.
+    /// 把三段各自收回 [`Equalizer::MOST`] 以內，超出部分截斷。
     pub fn clamped(self) -> Self {
-        let clamp = |db: i8| db.clamp(-Self::MOST, Self::MOST);
-        Self { bass: clamp(self.bass), mid: clamp(self.mid), treble: clamp(self.treble) }
+        let [bass, mid, treble] =
+            [self.bass, self.mid, self.treble].map(|db| db.clamp(-Self::MOST, Self::MOST));
+        Self { bass, mid, treble }
     }
 }
 
-/// The music's spectrum as a player's page measures it (cab_sound.js: after the tone, before the speakers), for
-/// the cab's Equalizer to draw behind its curve while it's open: each bar's loudness (0 to 255), low to high.
-/// Read from the page's `{"spectrum":[…]}`: whole numbers 0 to 255 only, and no more than [`SPECTRUM_MOST`].
+// ── 頻譜 ──────────────────────────────────────────────────────────
+
+/// 讀取播放頁面量得的音樂頻譜（音色調整之後、分派喇叭之前），
+/// 供駕駛室均衡器開啟時在曲線後方繪出：每條柱的響度（0 至 255），由低頻至高頻。
+/// 只接受 `{"spectrum":[…]}` 形式：元素須為 0 至 255 的整數，
+/// 條數不得多於 [`SPECTRUM_MOST`]，且不容許其他欄位；不合者一律回傳 `None`。
 pub fn read_spectrum(message: &str) -> Option<Vec<u8>> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
-    struct Said {
+    struct SpectrumPayload {
         spectrum: Vec<u8>,
     }
-    let said: Said = serde_json::from_str(message).ok()?;
-    (said.spectrum.len() <= SPECTRUM_MOST).then_some(said.spectrum)
+    match serde_json::from_str::<SpectrumPayload>(message) {
+        Ok(payload) if payload.spectrum.len() <= SPECTRUM_MOST => Some(payload.spectrum),
+        _ => None,
+    }
 }
 
-/// The most bars a spectrum may have (the page sends 48).
+/// 頻譜最多可有多少條柱（播放頁面實際送出 48 條）。
 pub const SPECTRUM_MOST: usize = 64;
 
-/// The spectrum for the cab page: `{"type":"spectrum","bars":[…]}`.
+/// 把頻譜打包成送往駕駛室頁面的訊息：`{"type":"spectrum","bars":[…]}`。
 pub fn spectrum_message(bars: &[u8]) -> String {
     serde_json::json!({ "type": "spectrum", "bars": bars }).to_string()
 }
 
-/// Whether speakers are ones a vehicle can have: a cab's handful or a coach's rows ([`MOST_SPEAKERS`]), each within a
-/// coach's length of its cab's middle, playing what can be heard, at a sensible level.
-pub fn are_sound(speakers: &[Speaker]) -> bool {
-    speakers.len() <= MOST_SPEAKERS
-        && speakers.iter().all(|s| {
-            s.at.iter().all(|v| v.is_finite() && v.abs() < 16.0)
-                && s.band.iter().all(|f| f.is_finite() && (0.0..=24_000.0).contains(f))
-                && (s.band[1] == OPEN || s.band[0] < s.band[1])
-                && s.level.is_finite()
-                && (-40.0..=12.0).contains(&s.level)
-                && (0.0..=50.0).contains(&s.delay)
-        })
+// ── 喇叭合理性檢查 ────────────────────────────────────────────────
+
+/// 單隻喇叭是否合理：位置在車身尺度之內、頻段為可聽範圍且上下限有序
+/// （上限為無上限標記時除外）、音量與延遲在合理範圍。
+fn speaker_plausible(speaker: &Speaker) -> bool {
+    let position_ok = speaker.at.iter().all(|v| v.is_finite() && v.abs() < 16.0);
+    let band_values_ok =
+        speaker.band.iter().all(|f| f.is_finite() && (0.0..=24_000.0).contains(f));
+    let band_order_ok = speaker.band[1] == NO_LIMIT || speaker.band[0] < speaker.band[1];
+    let level_ok = speaker.level.is_finite() && (-40.0..=12.0).contains(&speaker.level);
+    let delay_ok = (0.0..=50.0).contains(&speaker.delay);
+    position_ok && band_values_ok && band_order_ok && level_ok && delay_ok
 }
 
-/// The most speakers a vehicle may have: a coach's overhead units (28 in the longest bodies) and a few more.
+/// 一組喇叭是否為一輛車可能有的佈局：數量不超過 [`MOST_SPEAKERS`]
+/// （駕駛室的數隻，或客車整排的頭頂單元），且每隻本身合理。
+pub fn are_sound(speakers: &[Speaker]) -> bool {
+    speakers.len() <= MOST_SPEAKERS && speakers.iter().all(speaker_plausible)
+}
+
+/// 一輛車最多可有多少隻喇叭：最長客車車身的頭頂單元（28 隻）再預留數隻。
 pub const MOST_SPEAKERS: usize = 32;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The MAN Lion's Coach's driver's head in the cab, as the SDK said it (the owner's plugin log, 2026-11-13).
-    const MAN_HEAD: [f32; 3] = [-0.685, -0.8, -2.3];
+    /// MAN Lion's Coach 駕駛員頭部在駕駛室內的位置（SDK 實測記錄）。
+    const MAN_DRIVER_HEAD: [f32; 3] = [-0.685, -0.8, -2.3];
+
+    // ── 測試共用工具 ──────────────────────────────────────────────
+
+    /// 原廠固定佈局的全部車款（左右對稱與頻段銜接兩項測試共用）。
+    fn stock_layouts() -> Vec<&'static [Speaker]> {
+        vec![
+            SCANIA_S_SET,
+            SCANIA_R_SET,
+            DAF_2021_SET,
+            DAF_XD_SET,
+            IVECO_SWAY_SET,
+            VOLVO_FH_SET,
+            MAN_TGX_2020_SET,
+            ACTROS_2014_SET,
+            SCANIA_R_2009_SET,
+            VOLVO_FH16_2009_SET,
+            RENAULT_MAGNUM_SET,
+            IVECO_HIWAY_SET,
+        ]
+    }
+
+    /// 某聲道實際播放的頻段，由低至高、去重；延遲播放的後方補聲不計
+    /// （它與前方頻段重疊，只是較遲、較靜）。
+    fn side_bands(speakers: &[Speaker], side: Channel) -> Vec<[f32; 2]> {
+        let mut found: Vec<[f32; 2]> =
+            speakers.iter().filter(|s| s.channel == side && s.delay == 0.0).map(|s| s.band).collect();
+        found.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        found.dedup();
+        found
+    }
 
     #[test]
     fn each_coach_body_has_its_driver_pair_and_its_overhead_units() {
@@ -1357,19 +1381,17 @@ mod tests {
         ] {
             let coach = coach(id, axles).expect(interior);
             assert_eq!(coach.interior, interior);
-            let (driver, passengers) = (coach.driver_speakers(MAN_HEAD), coach.passenger_speakers(MAN_HEAD));
+            let (driver, passengers) = (coach.driver_speakers(MAN_DRIVER_HEAD), coach.passenger_speakers(MAN_DRIVER_HEAD));
             assert_eq!((driver.len(), passengers.len()), (2, overhead), "{interior}");
             assert!(are_sound(&driver) && are_sound(&passengers), "{interior}");
-            // A side each: the driver's pair left and right, each row its own.
             let channels = |speakers: &[Speaker]| speakers.iter().map(|s| s.channel).collect::<Vec<_>>();
             assert_eq!(channels(&driver), [Channel::Left, Channel::Right], "{interior}");
             for speaker in &passengers {
-                let left = speaker.at[0] < MAN_HEAD[0];
+                let left = speaker.at[0] < MAN_DRIVER_HEAD[0];
                 assert_eq!(speaker.channel, if left { Channel::Left } else { Channel::Right }, "{interior}");
-                assert_eq!(speaker.band, CEILING_BAND);
+                assert_eq!(speaker.band, OVERHEAD_BAND);
             }
         }
-        // No body on other axles, no coach of another model; and none waits for the save's parts.
         assert!(coach("vehicle.volvo.9700_23", 2).is_none() && coach("vehicle.man.lions_24", 4).is_none());
         assert!(coach("vehicle.man.tgx_2020", 2).is_none());
         for id in ["vehicle.man.lions_24", "scania.touring_23", "vehicle.volvo.9700_23"] {
@@ -1379,27 +1401,24 @@ mod tests {
 
     #[test]
     fn the_drivers_pair_reaches_the_head_at_once_and_as_loud() {
-        // The Scania Touring's: its left unit 1.3 m from the head, its entrance one 2 m.
         let coach = coach("vehicle.scania.touring_23", 2).unwrap();
-        let speakers = coach.driver_speakers(MAN_HEAD);
-        let from_head = |s: &Speaker| distance([s.at[0] - MAN_HEAD[0], s.at[1] - MAN_HEAD[1], s.at[2] - MAN_HEAD[2]]);
-        let arrival = |s: &Speaker| from_head(s) / SOUND_SPEED * 1000.0 + s.delay;
+        let speakers = coach.driver_speakers(MAN_DRIVER_HEAD);
+        let from_head = |s: &Speaker| range_from_origin([s.at[0] - MAN_DRIVER_HEAD[0], s.at[1] - MAN_DRIVER_HEAD[1], s.at[2] - MAN_DRIVER_HEAD[2]]);
+        let arrival = |s: &Speaker| from_head(s) / SPEED_OF_SOUND * 1000.0 + s.delay;
         assert!((arrival(&speakers[0]) - arrival(&speakers[1])).abs() < 0.01);
         assert!(speakers[0].delay > 1.0 && speakers[1].delay == 0.0, "{speakers:?}");
-        // As loud: each one's level against its fall with distance (1 / distance) evens them.
         let heard = |s: &Speaker| s.level - 20.0 * from_head(s).log10();
         assert!((heard(&speakers[0]) - heard(&speakers[1])).abs() < 0.01);
-        assert!(speakers.iter().all(|s| s.level <= 0.0 && s.band == [OPEN, OPEN]));
+        assert!(speakers.iter().all(|s| s.level <= 0.0 && s.band == [NO_LIMIT, NO_LIMIT]));
     }
 
     #[test]
     fn the_overhead_units_are_heard_later_the_further_back() {
         let coach = coach("vehicle.man.lions_24", 3).unwrap();
-        let speakers = coach.passenger_speakers(MAN_HEAD);
+        let speakers = coach.passenger_speakers(MAN_DRIVER_HEAD);
         let nearest = speakers.iter().map(|s| s.delay).fold(f32::MAX, f32::min);
         assert_eq!(nearest, 0.0);
         let last = speakers.iter().max_by(|a, b| a.at[2].total_cmp(&b.at[2])).unwrap();
-        // The last row's units, 11.8 m back: about 30 ms after the first.
         assert!((25.0..40.0).contains(&last.delay), "{}", last.delay);
         assert!(speakers.iter().all(|s| s.level == 0.0));
     }
@@ -1412,7 +1431,6 @@ mod tests {
         assert_eq!(in_truck("vehicle.new_daf.2021"), in_truck("vehicle.daf.2021"));
         assert_eq!(in_truck("vehicle.daf.xf_electric"), in_truck("vehicle.daf.2021"));
         assert_eq!(in_truck("vehicle.scania.s_2024e"), in_truck("vehicle.scania.s_2016"));
-        // The Renault T's come from its interior ([`by_parts`]).
         assert_eq!(in_truck("vehicle.renault.t"), None);
         assert_eq!(in_truck("vehicle.iveco.sway").map(<[_]>::len), Some(4));
         assert_eq!(in_truck("vehicle.volvo.fh_2021").map(<[_]>::len), Some(4));
@@ -1426,13 +1444,11 @@ mod tests {
         assert_eq!(in_truck("vehicle.renault.magnum").map(<[_]>::len), Some(4));
         assert_eq!(in_truck("vehicle.iveco.hiway").map(<[_]>::len), Some(4));
         assert_eq!(in_truck("vehicle.scania.streamline"), in_truck("scania.r"));
-        // The Actros 2009's come from its interior ([`by_parts`]).
         assert_eq!(in_truck("vehicle.mercedes.actros"), None);
     }
 
     #[test]
     fn the_daf_xd_has_the_2021s_speakers_where_its_cabs_put_the_same_front() {
-        // Its cabs place the 2021's front 0.769 lower and 0.225 further forward, against the cab's turning point.
         let (xf, xd) = (in_truck("daf.2021").unwrap(), in_truck("vehicle.daf.xd").unwrap());
         assert_eq!(xf.len(), xd.len());
         for (xf, xd) in xf.iter().zip(xd) {
@@ -1443,7 +1459,6 @@ mod tests {
 
     #[test]
     fn the_scania_r_has_the_ss_speakers_where_its_cab_puts_the_same_interior() {
-        // Its cabs place the S's interior 0.156 lower, 0.001 further forward.
         let (s, r) = (in_truck("scania.s_2016").unwrap(), in_truck("vehicle.scania.r_2016").unwrap());
         assert_eq!(s.len(), r.len());
         for (s, r) in s.iter().zip(r) {
@@ -1454,32 +1469,15 @@ mod tests {
 
     #[test]
     fn places_each_sides_speakers_on_its_side_of_the_cab() {
-        for speakers in [
-            SCANIA_S,
-            SCANIA_R,
-            DAF_2021,
-            DAF_XD,
-            IVECO_SWAY,
-            VOLVO_FH,
-            MAN_TGX_2020,
-            ACTROS_2014,
-            SCANIA_R_2009,
-            VOLVO_FH16_2009,
-            RENAULT_MAGNUM,
-            IVECO_HIWAY,
-        ] {
-            // The cab's middle is x = 0 (cab space starts there across).
+        for speakers in stock_layouts() {
             for speaker in speakers {
                 match speaker.channel {
-                    // At least 30 cm out (the Magnum's tweeters, either side of the mirror, the nearest).
                     Channel::Left => assert!(speaker.at[0] < -0.3, "{speaker:?}"),
                     Channel::Right => assert!(speaker.at[0] > 0.3, "{speaker:?}"),
                     Channel::Both => assert!(speaker.at[0].abs() < 0.3, "{speaker:?}"),
                 }
             }
-            // And each left one has its right one mirrored across it (but where the model has them apart: the
-            // Actros 2014's overhead pair, the driver's 14.7 cm further back).
-            let apart = |s: &Speaker| speakers == ACTROS_2014 && s.band == [400.0, 4000.0];
+            let apart = |s: &Speaker| speakers == ACTROS_2014_SET && s.band == [400.0, 4000.0];
             for left in speakers.iter().filter(|s| s.channel == Channel::Left && !apart(s)) {
                 let mirrored = |right: &&Speaker| {
                     right.channel == Channel::Right
@@ -1498,7 +1496,6 @@ mod tests {
     fn reads_only_a_spectrum_of_bars() {
         assert_eq!(read_spectrum(r#"{"spectrum":[0,12,255]}"#), Some(vec![0, 12, 255]));
         assert_eq!(read_spectrum(r#"{"spectrum":[]}"#), Some(vec![]));
-        // Not a byte each, more than it may have, anything else said, or not a spectrum at all: none.
         assert_eq!(read_spectrum(r#"{"spectrum":[256]}"#), None);
         assert_eq!(read_spectrum(r#"{"spectrum":[-1]}"#), None);
         assert_eq!(read_spectrum(&format!(r#"{{"spectrum":{:?}}}"#, vec![1u8; SPECTRUM_MOST + 1])), None);
@@ -1519,7 +1516,7 @@ mod tests {
         let head = Head { x: 0.0, y: 0.3, z: 0.1, heading: 0.05, pitch: -0.02 };
         assert!(head.is_sound());
         assert!(!Head { x: f32::NAN, ..head }.is_sound() && !Head { y: 1e9, ..head }.is_sound());
-        let bass = speaker([OPEN, 100.0], 0.0, Channel::Both, [0.0, 1.0, 0.0]);
+        let bass = make_speaker([NO_LIMIT, 100.0], 0.0, Channel::Both, [0.0, 1.0, 0.0]);
         assert!(are_sound(&[bass]));
         assert!(!are_sound(&[Speaker { at: [f32::INFINITY, 0.0, 0.0], ..bass }]));
         assert!(!are_sound(&[Speaker { band: [400.0, 60.0], ..bass }]));
@@ -1528,36 +1525,20 @@ mod tests {
 
     #[test]
     fn splits_each_sides_sound_without_overlap() {
-        // Each side's bands (the bass box's too, both sides'), from the bottom: each starts where the one
-        // under it ends, up to the top.
-        for speakers in [
-            SCANIA_S,
-            SCANIA_R,
-            DAF_2021,
-            DAF_XD,
-            IVECO_SWAY,
-            VOLVO_FH,
-            MAN_TGX_2020,
-            ACTROS_2014,
-            SCANIA_R_2009,
-            VOLVO_FH16_2009,
-            RENAULT_MAGNUM,
-            IVECO_HIWAY,
-        ] {
+        for speakers in stock_layouts() {
             let mut bands: Vec<[f32; 2]> = speakers
                 .iter()
-                .filter(|s| s.channel == Channel::Left || (s.channel == Channel::Both && s.band[0] == OPEN))
+                .filter(|s| s.channel == Channel::Left || (s.channel == Channel::Both && s.band[0] == NO_LIMIT))
                 .map(|s| s.band)
                 .collect();
             bands.sort_by(|a, b| a[0].total_cmp(&b[0]));
             bands.dedup();
             assert!(bands.windows(2).all(|pair| pair[0][1] == pair[1][0]), "{bands:?}");
-            assert_eq!(bands.last().unwrap()[1], OPEN);
+            assert_eq!(bands.last().unwrap()[1], NO_LIMIT);
         }
     }
 
-    /// The PGR's speakers with these parts (their models' files), placed as in its "Treated new gauges GPS"
-    /// interior (`pgr2/6s_model`: its slots' locators, unturned) from its default head.
+    /// 以指定零件組合（槽位與模型檔名）組裝 PGR 喇叭，位置按其「Treated new gauges GPS」內裝的槽位定位點放置。
     fn pgr(parts: &[(&str, &str)]) -> Vec<Speaker> {
         const HEAD: [f32; 3] = [-0.699, 1.151, -0.373];
         let mut placed = Vec::new();
@@ -1580,22 +1561,12 @@ mod tests {
         assemble(&placed)
     }
 
-    /// Each side's bands, low to high, each once (the rear fill's aside: it repeats the front's, late and quiet).
-    fn bands(speakers: &[Speaker], side: Channel) -> Vec<[f32; 2]> {
-        let mut bands: Vec<[f32; 2]> =
-            speakers.iter().filter(|s| s.channel == side && s.delay == 0.0).map(|s| s.band).collect();
-        bands.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        bands.dedup();
-        bands
-    }
-
     #[test]
     fn knows_the_pgrs_parts_by_their_models() {
         let model = |folder: &str, file: &str| format!("/vehicle/truck/upgrade/{folder}/scania_rcab_5s/{file}.pmd");
         assert_eq!(of_model(&model("doorpanel", "doorpanels_tufted_pluche_red")).map(<[_]>::len), Some(2));
         assert_eq!(of_model(&model("apilar", "pilar_a_leather_vents_top_b_p")).map(<[_]>::len), Some(2));
         assert_eq!(of_model(&model("rearwall", "rearwall_interior_custom_7")).map(<[_]>::len), Some(6));
-        // No speakers: the Classic and Highline consoles, the plain rear walls, the door sides.
         for (folder, file) in [
             ("topconsole", "bedconsole_4s_custom"),
             ("topconsole", "bedconsole_h"),
@@ -1609,7 +1580,6 @@ mod tests {
 
     #[test]
     fn places_the_pgrs_speakers_where_its_parts_have_them() {
-        // The owner's truck on 2026-10-24: tufted doors, leather pillars, the custom console, a plain rear wall.
         let speakers = pgr(&[
             ("doorpanel", "doorpanels_tufted"),
             ("apilar", "pilar_a_leather_vents_top_b"),
@@ -1619,33 +1589,29 @@ mod tests {
             let found = speakers.iter().find(|s| s.channel == channel && s.band == band);
             found.map(|s| s.at.map(|v| (v * 1000.0).round() / 1000.0))
         };
-        // The doors from the bottom (no rear) to the pillars' 2 kHz, the pillars above, the centre 6 dB down.
-        assert_eq!(at(Channel::Left, [OPEN, 2000.0]), Some([-1.068, 0.548, -0.333]));
-        assert_eq!(at(Channel::Right, [OPEN, 2000.0]), Some([1.063, 0.548, -0.333]));
-        assert_eq!(at(Channel::Left, [2000.0, OPEN]), Some([-1.045, 1.007, -1.111]));
+        assert_eq!(at(Channel::Left, [NO_LIMIT, 2000.0]), Some([-1.068, 0.548, -0.333]));
+        assert_eq!(at(Channel::Right, [NO_LIMIT, 2000.0]), Some([1.063, 0.548, -0.333]));
+        assert_eq!(at(Channel::Left, [2000.0, NO_LIMIT]), Some([-1.045, 1.007, -1.111]));
         assert_eq!(at(Channel::Both, [250.0, 4000.0]), Some([-0.002, 1.435, -1.109]));
         assert_eq!(speakers.iter().find(|s| s.channel == Channel::Both).map(|s| s.level), Some(-6.0));
         assert_eq!(speakers.len(), 5);
 
-        // V8 Power's rear wall, a 17.3 and a 13.4 cm unit a side: the big one the bass under 80 Hz (the doors from
-        // there), the smaller the fill, from 80 Hz to the top (no tweeter), 10 dB down and late.
         let speakers = pgr(&[
             ("doorpanel", "doorpanels"),
             ("apilar", "pilar_a"),
             ("topconsole", "bedconsole"),
             ("int_rearwall", "rearwall_interior_v8"),
         ]);
-        let rear: Vec<&Speaker> = speakers.iter().filter(|s| s.band == [OPEN, 80.0]).collect();
+        let rear: Vec<&Speaker> = speakers.iter().filter(|s| s.band == [NO_LIMIT, 80.0]).collect();
         assert_eq!(rear.len(), 2);
         assert!(rear.iter().all(|s| s.level == 0.0 && s.delay == 0.0 && (s.at[2] - 0.682).abs() < 0.002), "{rear:?}");
         assert!(rear.iter().any(|s| s.channel == Channel::Left && (s.at[0] + 0.875).abs() < 0.002));
         let fill: Vec<&Speaker> = speakers.iter().filter(|s| s.delay > 0.0).collect();
         assert_eq!(fill.len(), 2);
-        assert!(fill.iter().all(|s| s.band == [80.0, OPEN] && s.level == -10.0 && s.delay == FILL_DELAY), "{fill:?}");
+        assert!(fill.iter().all(|s| s.band == [80.0, NO_LIMIT] && s.level == -10.0 && s.delay == REAR_FILL_DELAY_MS), "{fill:?}");
         assert!(fill.iter().any(|s| s.channel == Channel::Left && (s.at[0] + 0.682).abs() < 0.002));
         assert!(speakers.iter().any(|s| s.band == [80.0, 2000.0] && s.level == 0.0));
 
-        // JS Customs', three a side of 17.8, 13.1 and 4.7 cm: the bass, the fill to 4 kHz, the tweeter's highs.
         let speakers = pgr(&[
             ("doorpanel", "doorpanels_tufted"),
             ("apilar", "pilar_a"),
@@ -1653,32 +1619,29 @@ mod tests {
         ]);
         let left = |band: [f32; 2]| speakers.iter().find(|s| s.channel == Channel::Left && s.band == band).copied();
         let (bass, fill, high) =
-            (left([OPEN, 80.0]).unwrap(), left([80.0, 4000.0]).unwrap(), left([4000.0, OPEN]).unwrap());
+            (left([NO_LIMIT, 80.0]).unwrap(), left([80.0, 4000.0]).unwrap(), left([4000.0, NO_LIMIT]).unwrap());
         assert_eq!((bass.level, bass.delay), (0.0, 0.0));
-        assert_eq!((fill.level, fill.delay), (-10.0, FILL_DELAY));
-        assert_eq!((high.level, high.delay), (-12.0, FILL_DELAY));
+        assert_eq!((fill.level, fill.delay), (-10.0, REAR_FILL_DELAY_MS));
+        assert_eq!((high.level, high.delay), (-12.0, REAR_FILL_DELAY_MS));
         assert!((high.at[0] + 0.583).abs() < 0.002, "{high:?}");
         assert_eq!(speakers.len(), 10);
 
-        // A wall of one size is all bass, no fill: Dark Diamond's two a side share it, 3 dB down each, and Lights +
-        // speakers' one a side.
         for (wall, each) in [("rearwall_interior_dark_diamond", -3.0), ("rearwall_interior_custom_4", 0.0)] {
             let speakers = pgr(&[("doorpanel", "doorpanels"), ("apilar", "pilar_a"), ("int_rearwall", wall)]);
             assert!(speakers.iter().all(|s| s.delay == 0.0), "{wall}");
-            let rear: Vec<&Speaker> = speakers.iter().filter(|s| s.band == [OPEN, 80.0]).collect();
+            let rear: Vec<&Speaker> = speakers.iter().filter(|s| s.band == [NO_LIMIT, 80.0]).collect();
             assert!(!rear.is_empty() && rear.iter().all(|s| s.level == each), "{wall}: {rear:?}");
         }
 
-        // Dark Diamond's console: its pair the voices, the doors under them, the pillars over.
         let speakers = pgr(&[
             ("doorpanel", "doorpanels_dark_diamond"),
             ("apilar", "pilar_a_dark_diamond"),
             ("topconsole", "bedconsole_dark_diamond"),
             ("int_rearwall", "rearwall_interior_dark_diamond"),
         ]);
-        let split = vec![[OPEN, 80.0], [80.0, 400.0], [400.0, 4000.0], [4000.0, OPEN]];
-        assert_eq!(bands(&speakers, Channel::Left), split);
-        assert_eq!(bands(&speakers, Channel::Right), split);
+        let split = vec![[NO_LIMIT, 80.0], [80.0, 400.0], [400.0, 4000.0], [4000.0, NO_LIMIT]];
+        assert_eq!(side_bands(&speakers, Channel::Left), split);
+        assert_eq!(side_bands(&speakers, Channel::Right), split);
         assert!(speakers.iter().all(|s| s.channel != Channel::Both));
     }
 
@@ -1702,10 +1665,10 @@ mod tests {
                     let speakers = pgr(&parts);
                     assert!(are_sound(&speakers), "{parts:?}");
                     for side in [Channel::Left, Channel::Right] {
-                        let bands = bands(&speakers, side);
-                        assert_eq!(bands.first().map(|b| b[0]), Some(OPEN), "{parts:?}");
+                        let bands = side_bands(&speakers, side);
+                        assert_eq!(bands.first().map(|b| b[0]), Some(NO_LIMIT), "{parts:?}");
                         assert!(bands.windows(2).all(|pair| pair[0][1] == pair[1][0]), "{parts:?}: {bands:?}");
-                        assert_eq!(bands.last().map(|b| b[1]), Some(OPEN), "{parts:?}");
+                        assert_eq!(bands.last().map(|b| b[1]), Some(NO_LIMIT), "{parts:?}");
                     }
                     for speaker in &speakers {
                         match speaker.channel {
@@ -1719,13 +1682,12 @@ mod tests {
         }
     }
 
-    /// The Renault T's speakers with this interior (its model's file under `interior/`), placed from `head` (the
-    /// game's default: the model's origin).
+    /// Renault T 指定內裝（`interior/` 下的模型檔）的喇叭，由預設頭部位置放置。
     fn renault_t(model: &str, head: [f32; 3]) -> Vec<Speaker> {
         renault_t_model(&format!("renault_t/interior/{model}"), head)
     }
 
-    /// The speakers with this interior model (its path under `/vehicle/truck/`), placed from `head`.
+    /// 指定內裝模型（`/vehicle/truck/` 下的路徑）的喇叭，由預設頭部位置放置。
     fn renault_t_model(model: &str, head: [f32; 3]) -> Vec<Speaker> {
         let model = format!("/vehicle/truck/{model}");
         let units = of_model(&model).unwrap_or_else(|| panic!("{model}"));
@@ -1736,7 +1698,7 @@ mod tests {
         assemble(&placed)
     }
 
-    /// The T's low sleeper's default head (logged 2026-10-26), and a right-hand-drive one's (the same mirrored).
+    /// Renault T 低頂臥鋪的預設頭部位置，及右軚版的鏡像位置。
     const T_HEAD: [f32; 3] = [-0.7, 1.387, 0.545];
     const T_HEAD_UK: [f32; 3] = [0.7, 1.387, 0.545];
 
@@ -1755,21 +1717,19 @@ mod tests {
 
     #[test]
     fn plays_the_older_renault_t_from_its_back_wall_and_2024s_from_its_doors() {
-        // 2013 to 2022: no doors, so the back wall's pair everything up to the pillars' 2 kHz (owner 2026-10-26).
         let speakers = renault_t("model.pmd", T_HEAD);
         assert_eq!(speakers.len(), 4);
         for side in [Channel::Left, Channel::Right] {
-            assert_eq!(bands(&speakers, side), vec![[OPEN, 2000.0], [2000.0, OPEN]]);
+            assert_eq!(side_bands(&speakers, side), vec![[NO_LIMIT, 2000.0], [2000.0, NO_LIMIT]]);
         }
-        let rear = speakers.iter().find(|s| s.channel == Channel::Left && s.band == [OPEN, 2000.0]).unwrap();
+        let rear = speakers.iter().find(|s| s.channel == Channel::Left && s.band == [NO_LIMIT, 2000.0]).unwrap();
         assert!(rear.at.iter().zip([-0.412, 1.315, 1.370]).all(|(a, b)| (a - b).abs() < 1e-3), "{rear:?}");
         assert!(speakers.iter().all(|s| s.level == 0.0 && s.delay == 0.0));
 
-        // 2024: the doors from 80 Hz to 2 kHz, the back wall the bass under them, the pillars the highs.
         let speakers = renault_t("model_24/antracite_slh_24.pmd", T_HEAD);
         assert_eq!(speakers.len(), 6);
         for side in [Channel::Left, Channel::Right] {
-            assert_eq!(bands(&speakers, side), vec![[OPEN, 80.0], [80.0, 2000.0], [2000.0, OPEN]]);
+            assert_eq!(side_bands(&speakers, side), vec![[NO_LIMIT, 80.0], [80.0, 2000.0], [2000.0, NO_LIMIT]]);
         }
         let door = speakers.iter().find(|s| s.channel == Channel::Left && s.band == [80.0, 2000.0]).unwrap();
         assert!(door.at.iter().zip([-1.016, 0.365, -0.091]).all(|(a, b)| (a - b).abs() < 1e-3), "{door:?}");
@@ -1778,7 +1738,6 @@ mod tests {
     #[test]
     fn plays_the_actros_2009_from_its_doors_and_its_shelfs_corners() {
         assert!(by_parts("vehicle.mercedes.actros"));
-        // The lower cabs' default head (their `interior` less the chassis's `cabin`), and a right-hand drive one.
         for (model, head) in [
             ("mercedes_actros_2009/interior/model.pmd", [-0.748, 1.348, 0.397]),
             ("mercedes_actros_2009/interior/uk/model.pmd", [0.748, 1.348, 0.397]),
@@ -1786,8 +1745,7 @@ mod tests {
             let speakers = renault_t_model(model, head);
             assert_eq!(speakers.len(), 4);
             for side in [Channel::Left, Channel::Right] {
-                // The doors the low end, the shelf's pair the rest.
-                assert_eq!(bands(&speakers, side), vec![[OPEN, 400.0], [400.0, OPEN]], "{model}");
+                assert_eq!(side_bands(&speakers, side), vec![[NO_LIMIT, 400.0], [400.0, NO_LIMIT]], "{model}");
             }
             for speaker in &speakers {
                 match speaker.channel {
@@ -1798,8 +1756,7 @@ mod tests {
         }
     }
 
-    /// The speakers of the part known by `key` (its model's or, the DAF XF 105's, its definition's path), placed
-    /// from `head`.
+    /// 以零件模型（或定義檔路徑）查得單元後，由預設頭部位置放置組裝。
     fn placed(key: &str, head: [f32; 3]) -> Vec<Speaker> {
         let units = of_model(key).unwrap_or_else(|| panic!("{key}"));
         let placed: Vec<Placed> = units
@@ -1813,29 +1770,25 @@ mod tests {
     fn plays_the_daf_xf_105_as_each_cab_has_its_speakers() {
         assert!(by_parts("vehicle.daf.xf"));
         let def = |file: &str| format!("/def/vehicle/truck/daf.xf/interior/{file}.sii");
-        // Every cab's default head: its `interior` less the chassis's `cabin`; a right-hand drive cab's mirrored.
         for (side, uk) in [(-0.706, ""), (0.706, "_uk")] {
             let head = [side, 1.417, 0.386];
-            // The Super Space Cab: the shelf's rear pair the low end, its front pair the voices, the pillars the highs.
             for interior in ["standard", "exclusive"] {
                 let speakers = placed(&def(&format!("{interior}{uk}")), head);
                 assert_eq!(speakers.len(), 6);
                 for channel in [Channel::Left, Channel::Right] {
-                    let split = vec![[OPEN, 400.0], [400.0, 4000.0], [4000.0, OPEN]];
-                    assert_eq!(bands(&speakers, channel), split, "{interior}{uk}");
+                    let split = vec![[NO_LIMIT, 400.0], [400.0, 4000.0], [4000.0, NO_LIMIT]];
+                    assert_eq!(side_bands(&speakers, channel), split, "{interior}{uk}");
                 }
             }
-            // The Space cabs: their one overhead unit all but the highs, both sides, as loud; the pillars the highs.
             for interior in ["space", "space_ex", "space_plus", "space_plus_ex"] {
                 let speakers = placed(&def(&format!("{interior}{uk}")), head);
                 let centre: Vec<&Speaker> = speakers.iter().filter(|s| s.channel == Channel::Both).collect();
                 assert_eq!(centre.len(), 1, "{interior}{uk}");
-                assert_eq!((centre[0].band, centre[0].level), ([OPEN, 2000.0], 0.0));
-                assert!(speakers.iter().filter(|s| s.channel != Channel::Both).all(|s| s.band == [2000.0, OPEN]));
+                assert_eq!((centre[0].band, centre[0].level), ([NO_LIMIT, 2000.0], 0.0));
+                assert!(speakers.iter().filter(|s| s.channel != Channel::Both).all(|s| s.band == [2000.0, NO_LIMIT]));
                 assert!(are_sound(&speakers));
             }
         }
-        // The model alone (another truck's sharing it) tells nothing.
         assert_eq!(of_model("/vehicle/truck/daf_xf/interior/model.pmd"), None);
     }
 
@@ -1843,28 +1796,24 @@ mod tests {
     fn plays_the_daf_xf_euro6_as_each_cab_has_its_speakers() {
         assert!(by_parts("vehicle.daf.xf_euro6"));
         let def = |file: &str| format!("/def/vehicle/truck/daf.xf_euro6/interior/{file}.sii");
-        // Its cabs' default heads, the EU's and the UK's (their `interior` less the chassis's `cabin`).
         for (head, uk) in [([-0.775, 1.562, 0.297], ""), ([0.728, 1.444, 0.342], "_uk")] {
-            // The Super Space Cab: four ways, the shelf's back pair the bass, the doors, the shelf's front pair, the pillars.
             for interior in ["standard", "exclusive", "stan_fl", "excl_fl"] {
                 let speakers = placed(&def(&format!("{interior}{uk}")), head);
                 assert_eq!(speakers.len(), 8, "{interior}{uk}");
-                let split = vec![[OPEN, 80.0], [80.0, 400.0], [400.0, 4000.0], [4000.0, OPEN]];
+                let split = vec![[NO_LIMIT, 80.0], [80.0, 400.0], [400.0, 4000.0], [4000.0, NO_LIMIT]];
                 for channel in [Channel::Left, Channel::Right] {
-                    assert_eq!(bands(&speakers, channel), split, "{interior}{uk}");
+                    assert_eq!(side_bands(&speakers, channel), split, "{interior}{uk}");
                 }
                 assert!(speakers.iter().all(|s| (s.at[0] < 0.0) == (s.channel == Channel::Left)), "{interior}{uk}");
             }
-            // The Space cabs: doors and pillars, the overhead unit a centre fill.
             for interior in ["standard_low", "exclusive_low", "stan_l_fl", "excl_l_fl"] {
                 let speakers = placed(&def(&format!("{interior}{uk}")), head);
                 assert_eq!(speakers.len(), 5, "{interior}{uk}");
                 for channel in [Channel::Left, Channel::Right] {
-                    assert_eq!(bands(&speakers, channel), vec![[OPEN, 2000.0], [2000.0, OPEN]], "{interior}{uk}");
+                    assert_eq!(side_bands(&speakers, channel), vec![[NO_LIMIT, 2000.0], [2000.0, NO_LIMIT]], "{interior}{uk}");
                 }
                 let centre = speakers.iter().find(|s| s.channel == Channel::Both).unwrap();
                 assert_eq!((centre.band, centre.level), ([250.0, 4000.0], -6.0));
-                // Both sides from beside the tachograph, over the driver's side: not the cab's middle.
                 let drivers_side = if uk.is_empty() { centre.at[0] < -0.8 } else { centre.at[0] > 0.8 };
                 assert!(drivers_side, "{centre:?}");
             }
@@ -1877,20 +1826,18 @@ mod tests {
         let def = |file: &str| format!("/def/vehicle/truck/man.tgx/interior/{file}.sii");
         for (side, uk) in [(-0.795, ""), (0.795, "_uk")] {
             let head = [side, 1.412, 0.513];
-            // The XXL: the doors to 400 Hz, the side walls' units to 4 kHz, the roof corners' the highs.
             for interior in ["standard", "exclusive"] {
                 let speakers = placed(&def(&format!("{interior}{uk}")), head);
                 for channel in [Channel::Left, Channel::Right] {
-                    let split = vec![[OPEN, 400.0], [400.0, 4000.0], [4000.0, OPEN]];
-                    assert_eq!(bands(&speakers, channel), split, "{interior}{uk}");
+                    let split = vec![[NO_LIMIT, 400.0], [400.0, 4000.0], [4000.0, NO_LIMIT]];
+                    assert_eq!(side_bands(&speakers, channel), split, "{interior}{uk}");
                 }
             }
-            // The XL and XLX: the doors everything.
             for interior in ["standard_low", "standard_mid", "exclusive_low", "exclusive_mid"] {
                 let file = if uk.is_empty() { interior.to_owned() } else { interior.replacen('_', "_uk_", 1) };
                 let speakers = placed(&def(&file), head);
                 assert_eq!(speakers.len(), 2, "{file}");
-                assert!(speakers.iter().all(|s| s.band == [OPEN, OPEN]), "{file}");
+                assert!(speakers.iter().all(|s| s.band == [NO_LIMIT, NO_LIMIT]), "{file}");
             }
         }
     }
@@ -1901,18 +1848,16 @@ mod tests {
         let model = |file: &str| format!("/vehicle/truck/man_tgx_euro6/interior/{file}.pmd");
         for (side, uk) in [(-0.743, ""), (0.743, "uk/")] {
             let head = [side, 1.4, 0.5];
-            // The XL: the doors to 2 kHz, the roof corners' units the highs.
             for file in ["cab_xl", "cab_xl_2019"] {
                 let speakers = placed(&model(&format!("{uk}{file}")), head);
                 for channel in [Channel::Left, Channel::Right] {
-                    assert_eq!(bands(&speakers, channel), vec![[OPEN, 2000.0], [2000.0, OPEN]], "{uk}{file}");
+                    assert_eq!(side_bands(&speakers, channel), vec![[NO_LIMIT, 2000.0], [2000.0, NO_LIMIT]], "{uk}{file}");
                 }
             }
-            // The XLX and XXL: the doors everything.
             for file in ["cab_xlx", "cab_xlx_2019", "cab_xxl", "cab_xxl_2019"] {
                 let speakers = placed(&model(&format!("{uk}{file}")), head);
                 assert_eq!(speakers.len(), 2, "{uk}{file}");
-                assert!(speakers.iter().all(|s| s.band == [OPEN, OPEN]), "{uk}{file}");
+                assert!(speakers.iter().all(|s| s.band == [NO_LIMIT, NO_LIMIT]), "{uk}{file}");
             }
         }
     }
@@ -1924,15 +1869,13 @@ mod tests {
         let height = |file: &str, head: [f32; 3]| {
             let speakers = placed(&def(file), head);
             assert_eq!(speakers.len(), 2, "{file}");
-            // Each its side's whole sound.
             for channel in [Channel::Left, Channel::Right] {
-                assert_eq!(bands(&speakers, channel), vec![[OPEN, OPEN]], "{file}");
+                assert_eq!(side_bands(&speakers, channel), vec![[NO_LIMIT, NO_LIMIT]], "{file}");
             }
             speakers[0].at[1]
         };
         let (eu, uk) = ([-0.720, 1.142, 0.459], [0.720, 1.142, 0.459]);
         for (high, low, head) in [("standard_high", "standard", eu), ("expensive_uk", "expensive_norm_uk", uk)] {
-            // The low roof's 0.368 lower.
             assert!((height(high, head) - height(low, head) - 0.368).abs() < 1e-3);
         }
     }
@@ -1941,23 +1884,20 @@ mod tests {
     fn plays_the_iveco_stralis_from_its_console_and_the_passengers_small_unit() {
         assert!(by_parts("vehicle.iveco.stralis"));
         let def = |file: &str| format!("/def/vehicle/truck/iveco.stralis/interior/{file}.sii");
-        // The passenger's side the right in a left-hand drive cab, the left in a right-hand drive one.
         for (side, uk, passenger, driver) in
             [(-0.745, "", Channel::Right, Channel::Left), (0.745, "_uk", Channel::Left, Channel::Right)]
         {
             let head = [side, 1.254, 0.452];
-            // The high roofs: the passenger's highs from the small unit, the driver's console unit everything.
             for interior in ["standard", "exclusive"] {
                 let speakers = placed(&def(&format!("{interior}{uk}")), head);
                 assert_eq!(speakers.len(), 3, "{interior}{uk}");
-                assert_eq!(bands(&speakers, passenger), vec![[OPEN, 4000.0], [4000.0, OPEN]], "{interior}{uk}");
-                assert_eq!(bands(&speakers, driver), vec![[OPEN, OPEN]], "{interior}{uk}");
+                assert_eq!(side_bands(&speakers, passenger), vec![[NO_LIMIT, 4000.0], [4000.0, NO_LIMIT]], "{interior}{uk}");
+                assert_eq!(side_bands(&speakers, driver), vec![[NO_LIMIT, NO_LIMIT]], "{interior}{uk}");
             }
-            // The low roof: the console units, each its side's whole sound.
             for interior in ["standard_low", "exclusive_low"] {
                 let speakers = placed(&def(&format!("{interior}{uk}")), head);
                 assert_eq!(speakers.len(), 2, "{interior}{uk}");
-                assert!(speakers.iter().all(|s| s.band == [OPEN, OPEN]), "{interior}{uk}");
+                assert!(speakers.iter().all(|s| s.band == [NO_LIMIT, NO_LIMIT]), "{interior}{uk}");
             }
         }
     }
@@ -1965,7 +1905,6 @@ mod tests {
     #[test]
     fn the_e_tech_t_plays_as_a_2024_low_sleeper() {
         assert!(by_parts("vehicle.renault.etech_t"));
-        // Each from its own default head (its cab's `interior` locator less the chassis's `cabin`).
         for (etech, t, side) in [
             ("renault_etech_t/interior/model/etech.pmd", "renault_t/interior/model_24/antracite_sl_24.pmd", -0.705),
             ("renault_etech_t/interior/uk/etech_uk.pmd", "renault_t/interior/uk_24/antracite_sl_24.pmd", 0.705),
@@ -2001,7 +1940,105 @@ mod tests {
                 assert!(speakers.iter().any(|right| mirrored(&right)), "{model}: {left:?}");
             }
         }
-        // A right-hand-drive interior's speakers where the left-hand one has them, in the cab.
         assert_eq!(renault_t("uk/model_uk.pmd", T_HEAD_UK).len(), renault_t("model.pmd", T_HEAD).len());
+    }
+
+    // ── 新增邊界測試 ──────────────────────────────────────────────
+
+    #[test]
+    fn spectrum_length_and_shape_boundaries() {
+        // 恰好上限條數收得下，內容原樣保留。
+        let full = format!(r#"{{"spectrum":{:?}}}"#, vec![7u8; SPECTRUM_MOST]);
+        assert_eq!(read_spectrum(&full), Some(vec![7u8; SPECTRUM_MOST]));
+        // 兩端值 0 與 255 均合法。
+        assert_eq!(read_spectrum(r#"{"spectrum":[0,255]}"#), Some(vec![0, 255]));
+        // 小數、字串、非 JSON 一律拒絕。
+        assert_eq!(read_spectrum(r#"{"spectrum":[1.5]}"#), None);
+        assert_eq!(read_spectrum(r#"{"spectrum":["3"]}"#), None);
+        assert_eq!(read_spectrum("not json"), None);
+        assert_eq!(read_spectrum(r#"{"spectrum":null}"#), None);
+        // 空頻譜訊息的輸出格式（鍵序與既有測試一致）。
+        assert_eq!(spectrum_message(&[]), r#"{"bars":[],"type":"spectrum"}"#);
+        assert_eq!(spectrum_message(&[255]), r#"{"bars":[255],"type":"spectrum"}"#);
+    }
+
+    #[test]
+    fn equalizer_clamp_edges() {
+        // 恰在上限的設定原樣保留。
+        let edge = Equalizer { bass: 6, mid: -6, treble: 0 };
+        assert_eq!(edge.clamped(), edge);
+        // 超出一格與 i8 極值都收回上限。
+        let over = Equalizer { bass: 7, mid: -7, treble: 127 };
+        assert_eq!(over.clamped(), Equalizer { bass: 6, mid: -6, treble: 6 });
+        let under = Equalizer { bass: -128, mid: 0, treble: -100 };
+        assert_eq!(under.clamped(), Equalizer { bass: -6, mid: 0, treble: -6 });
+        // 預設值三段皆為 0。
+        assert_eq!(Equalizer::default(), Equalizer { bass: 0, mid: 0, treble: 0 });
+        assert_eq!(Equalizer::MOST, 6);
+    }
+
+    #[test]
+    fn head_turn_wraps_and_sound_boundaries() {
+        let head = Head { x: -0.7, y: 1.4, z: 0.5, heading: 0.9, pitch: -0.02 };
+        // 轉過一整圈的界線會環繞回來，其餘欄位不變。
+        let turned = head.turned(0.2);
+        assert!((turned.heading - 0.1).abs() < 1e-6, "{turned:?}");
+        assert_eq!((turned.x, turned.y, turned.z, turned.pitch), (head.x, head.y, head.z, head.pitch));
+        // 反方向轉過界線同樣環繞。
+        let back = Head { heading: 0.1, ..head }.turned(-0.3);
+        assert!((back.heading - 0.8).abs() < 1e-6, "{back:?}");
+        // 不轉動時朝向不變。
+        assert_eq!(head.turned(0.0).heading, head.heading);
+        // 座標界線：絕對值須嚴格小於 10；朝向界線：絕對值可等於 1。
+        assert!(!Head { x: 10.0, ..head }.is_sound());
+        assert!(!Head { z: -10.0, ..head }.is_sound());
+        assert!(Head { heading: 1.0, pitch: -1.0, ..head }.is_sound());
+        assert!(!Head { heading: 1.01, ..head }.is_sound());
+        assert!(!Head { pitch: f32::INFINITY, ..head }.is_sound());
+    }
+
+    #[test]
+    fn are_sound_count_and_field_boundaries() {
+        let one = make_speaker([NO_LIMIT, 100.0], 0.0, Channel::Both, [0.0, 1.0, 0.0]);
+        // 空清單合法；恰好上限合法，多一隻不合法。
+        assert!(are_sound(&[]));
+        assert!(are_sound(&vec![one; MOST_SPEAKERS]));
+        assert!(!are_sound(&vec![one; MOST_SPEAKERS + 1]));
+        // 位置：絕對值須嚴格小於 16。
+        assert!(are_sound(&[Speaker { at: [15.9, -15.9, 0.0], ..one }]));
+        assert!(!are_sound(&[Speaker { at: [16.0, 0.0, 0.0], ..one }]));
+        // 頻段：上限 24000 合法、超出不合法；上下限相等（且非無上限）不合法；
+        // 上限為無上限標記時下限任意合法。
+        assert!(are_sound(&[Speaker { band: [0.0, 24_000.0], ..one }]));
+        assert!(!are_sound(&[Speaker { band: [0.0, 24_001.0], ..one }]));
+        assert!(!are_sound(&[Speaker { band: [100.0, 100.0], ..one }]));
+        assert!(are_sound(&[Speaker { band: [100.0, NO_LIMIT], ..one }]));
+        assert!(!are_sound(&[Speaker { band: [-1.0, 100.0], ..one }]));
+        assert!(!are_sound(&[Speaker { band: [f32::NAN, 100.0], ..one }]));
+        // 音量：-40 至 12 兩端合法，超出不合法。
+        assert!(are_sound(&[Speaker { level: -40.0, ..one }]));
+        assert!(are_sound(&[Speaker { level: 12.0, ..one }]));
+        assert!(!are_sound(&[Speaker { level: -40.1, ..one }]));
+        assert!(!are_sound(&[Speaker { level: 12.1, ..one }]));
+        // 延遲：0 至 50 兩端合法，超出或非數值不合法。
+        assert!(are_sound(&[Speaker { delay: 50.0, ..one }]));
+        assert!(!are_sound(&[Speaker { delay: 50.1, ..one }]));
+        assert!(!are_sound(&[Speaker { delay: -0.1, ..one }]));
+        assert!(!are_sound(&[Speaker { delay: f32::NAN, ..one }]));
+    }
+
+    #[test]
+    fn empty_and_unknown_lookups() {
+        // 沒有任何單元組裝不出喇叭。
+        assert!(assemble(&[]).is_empty());
+        // 未知車款、未知零件模型、未知客車一律查無。
+        assert_eq!(in_truck("vehicle.unknown.truck"), None);
+        assert_eq!(in_truck(""), None);
+        assert!(!by_parts("vehicle.unknown.truck"));
+        assert_eq!(of_model("/vehicle/truck/unknown/interior/model.pmd"), None);
+        assert_eq!(of_model(""), None);
+        assert!(coach("vehicle.unknown.coach", 2).is_none());
+        assert!(!is_coach("vehicle.unknown.coach"));
+        assert!(is_coach("vehicle.man.lions_24"));
     }
 }
