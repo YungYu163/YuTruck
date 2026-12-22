@@ -35,7 +35,7 @@ pub fn bridge_name() -> String {
     format!("Local\\YestPlay.Bridge.v{BRIDGE_VERSION}")
 }
 pub const BRIDGE_MAGIC: u32 = u32::from_le_bytes(*b"WPB7");
-pub const BRIDGE_VERSION: u32 = 29;
+pub const BRIDGE_VERSION: u32 = 30;
 
 /// 應用程式畫面幀的尺寸，亦是 mod 內螢幕紋理的基準尺寸
 /// （`yestplay_setup::game_mod` 以此建置）。
@@ -647,6 +647,46 @@ pub struct HostBlock {
     pub interaction_toggle: AtomicU32,
     /// 每個 [`Keybind`] 的鍵（[`keybind_value`]）：應用程式設定前為 0，意指未設定。
     pub keybinds: [AtomicU32; KEYBIND_COUNT],
+    /// 玩家在 companion 選定的打字輸入法（[`InputMethodChoice`] 代碼）；
+    /// 應用程式設定前為 0，意指跟隨 Windows 目前輸入法。
+    pub ime_choice: AtomicU32,
+}
+
+/// 玩家在 companion 預先選定的打字輸入法：進遊戲選定文字欄位時，
+/// 外掛程式把遊戲執行緒切換到該 Windows 輸入法（須已在 Windows
+/// 安裝），玩家不用在遊戲內再按 Win+空白切換。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum InputMethodChoice {
+    /// 跟隨 Windows 目前輸入法，不主動切換。
+    #[default]
+    System = 0,
+    /// 微軟拼音。
+    Pinyin = 1,
+    /// 微軟倉頡。
+    Cangjie = 2,
+    /// 微軟速成。
+    Quick = 3,
+    /// 微軟注音。
+    Zhuyin = 4,
+    /// 微軟粵語拼音。
+    Cantonese = 5,
+    /// 英文鍵盤。
+    English = 6,
+}
+
+impl InputMethodChoice {
+    pub fn from_code(code: u32) -> Self {
+        match code {
+            1 => Self::Pinyin,
+            2 => Self::Cangjie,
+            3 => Self::Quick,
+            4 => Self::Zhuyin,
+            5 => Self::Cantonese,
+            6 => Self::English,
+            _ => Self::System,
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

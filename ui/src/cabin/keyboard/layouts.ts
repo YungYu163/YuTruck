@@ -8,7 +8,8 @@ import { kanaTyped } from './kana'
  * 字母以小寫書寫；shift 按該語言規律變大寫（土耳其文 i 與 ı 是 İ 與 I），
  * 無大寫的文字則換另一組字母（格魯吉亞文、韓文雙子音）。韓文字母邊打
  * 邊拼音節，日文以羅馬字輸入邊打邊轉假名（如 iOS Romaji 鍵盤，不含漢字）；
- * 中文拼音需辭典才成漢字，故中文打拉丁字母，越南文亦然（無 Telex 聲調）。
+ * 中文打拼音字母，候選列選漢字（pinyin.ts，繁簡分列），越南文打拉丁
+ * 字母（無 Telex 聲調）。
  */
 
 /** 一套鍵盤，以其字母命名。 */
@@ -36,6 +37,8 @@ export type Language =
   | 'ka'
   | 'ja'
   | 'ko'
+  | 'zh_cn'
+  | 'zh_tw'
 
 interface Letters {
   rows: readonly [string, string, string]
@@ -86,6 +89,9 @@ const KEYBOARDS: Record<Language, Letters> = {
     typed: hangulTyped,
     deleted: hangulDeleted,
   },
+  // 中文拼音：QWERTY 打拼音，候選列選字（editing.ts 的 compose）。
+  zh_cn: { rows: QWERTY, locale: 'zh-CN' },
+  zh_tw: { rows: QWERTY, locale: 'zh-TW' },
 }
 
 /** 遊戲每種語言用的鍵盤（以語言代碼查，或一語言兩種時以完整代碼查）。 */
@@ -117,13 +123,20 @@ const BY_LANGUAGE: Record<string, Language> = {
   ka: 'ka',
   ja: 'ja',
   ko: 'ko',
+  zh_cn: 'zh_cn',
+  zh_tw: 'zh_tw',
 }
 
 /** 駕駛室語言（遊戲代碼，如 de_de）用的鍵盤：其自有鍵盤，或 QWERTY
  * （英文、意大利文、荷蘭文、葡萄牙文、波蘭文、羅馬尼亞文、波羅的海
- * 語言、加拿大法文、越南文、中文）。 */
+ * 語言、加拿大法文、越南文）。 */
 export function keyboardLanguage(language: CabinLanguage): Language {
   return BY_LANGUAGE[language] ?? BY_LANGUAGE[language.slice(0, 2)] ?? 'en'
+}
+
+/** 是否中文拼音鍵盤（簡體或繁體）。 */
+export function isChinese(language: Language): boolean {
+  return language === 'zh_cn' || language === 'zh_tw'
 }
 
 /** 顯示哪一組按鍵。 */
@@ -134,6 +147,8 @@ export type ReturnKind = 'search' | 'go' | 'done'
 
 export type Key =
   | { kind: 'char'; char: string }
+  /** 中文候選列選的字或詞：上字並消耗其拼音（pinyin.ts）。 */
+  | { kind: 'candidate'; text: string; consumed: number }
   | { kind: 'shift' }
   | { kind: 'delete' }
   /** 123、#+= 或 ABC：換另一層。 */

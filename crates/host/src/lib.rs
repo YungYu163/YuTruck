@@ -353,6 +353,9 @@ fn apply_settings(
     for (slot, value) in host_block.keybinds.iter().zip(host_cfg.settings.get().keybinds.bridge_values()) {
         slot.store(value, Ordering::Release);
     }
+    host_block
+        .ime_choice
+        .store(host_cfg.settings.get().input_method.bridge_code(), Ordering::Release);
     send_page(cab_view, &settings_message(&host_cfg.settings.get()));
 }
 

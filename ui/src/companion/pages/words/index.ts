@@ -15,6 +15,19 @@ export interface PerfWords {
   high: { title: string; detail: string }
 }
 
+/** 操作方式頁的打字輸入法選擇器：標題、說明與各選項。 */
+export interface ImeWords {
+  title: string
+  note: string
+  system: string
+  pinyin: string
+  cangjie: string
+  quick: string
+  zhuyin: string
+  cantonese: string
+  english: string
+}
+
 export interface CompanionWords {
   sections: Record<SectionId, string>
   /** YestPlay 的分支身分：標語、出處說明與原生冷藏功能。 */
@@ -138,6 +151,8 @@ export interface CompanionWords {
     keybindsNote: string
     /** `{action}`：該按鍵被視作的用途。 */
     inUse: string
+    /** 打字輸入法選擇器；語言檔未翻譯前可省略，`companionWords` 以英文補上。 */
+    ime?: ImeWords
   }
   accounts: {
     title: string
@@ -351,7 +366,20 @@ const BASE_LAYER_ENGLISH = {
 }
 
 /** 同伴程式文案，保證地圖頁專有文案齊備（未翻譯處用英文）。 */
+const IME_ENGLISH: ImeWords = {
+  title: 'Typing input method',
+  note: 'Chosen here, ready in game: selecting a text field in the cab switches to this Windows input method automatically. It must already be installed in Windows.',
+  system: 'Follow Windows',
+  pinyin: 'Microsoft Pinyin',
+  cangjie: 'Microsoft Cangjie',
+  quick: 'Microsoft Quick',
+  zhuyin: 'Microsoft Zhuyin',
+  cantonese: 'Microsoft Cantonese',
+  english: 'English keyboard',
+}
+
 export type ResolvedCompanionWords = CompanionWords & {
+  controls: CompanionWords['controls'] & { ime: ImeWords }
   map: CompanionWords['map'] & { perf: PerfWords; baseLayer: { title: string; detail: string } }
   support: CompanionWords['support'] & { policy: { title: string; text: string } }
   customize: CompanionWords['customize'] & { appsShow: { title: string; note: string } }
@@ -366,13 +394,14 @@ const RESOLVED = new Map<string, ResolvedCompanionWords>()
 
 export function companionWords(code: string): ResolvedCompanionWords {
   const words = WORDS[code] ?? WORDS.en_us
-  if (words.map.perf && words.map.baseLayer && words.support.policy && words.customize.appsShow)
+  if (words.map.perf && words.map.baseLayer && words.support.policy && words.customize.appsShow && words.controls.ime)
     return words as ResolvedCompanionWords
   const key = WORDS[code] ? code : 'en_us'
   const cached = RESOLVED.get(key)
   if (cached) return cached
   const resolved: ResolvedCompanionWords = {
     ...words,
+    controls: { ...words.controls, ime: words.controls.ime ?? IME_ENGLISH },
     map: { ...words.map, perf: words.map.perf ?? PERF_ENGLISH, baseLayer: words.map.baseLayer ?? BASE_LAYER_ENGLISH },
     support: { ...words.support, policy: words.support.policy ?? POLICY_ENGLISH },
     customize: { ...words.customize, appsShow: words.customize.appsShow ?? APPS_SHOW_ENGLISH },

@@ -1,8 +1,9 @@
-import { type CSSProperties, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { useLive } from '../state/store'
 import { useText } from '../state/text'
 import { DeleteGlyph, GlobeGlyph, HideGlyph, KeysGlyph, ShiftGlyph } from './glyphs'
-import { capital, type Key, keyRows, type Language, type ReturnKind } from './layouts'
+import { capital, isChinese, type Key, keyRows, type Language, type ReturnKind } from './layouts'
+import { pinyinCandidates } from './pinyin'
 import { useKeyboard } from './store'
 import './keyboard.css'
 
@@ -17,8 +18,8 @@ type Text = ReturnType<typeof useText>
 
 /**
  * 螢幕鍵盤，iOS 26 風格：欄位被選取時（store.ts）由 CarPlay 區域底部
- * 升起的玻璃面板，按鍵圓角半透明。字母按住時在鍵上方氣泡顯示、放手
- * 才打入，按錯可先滑到正確的鍵；shift 與刪除即時作用，刪除長按重複。
+ * 升起的玻璃面板，按鍵圓角半透明。所有鍵按下即作用（不等放手，
+ * 反應跟手），字母按住時在鍵上方氣泡顯示；刪除長按重複。
  * 由指標驅動（互動鍵的滑鼠）。
  *
  * 車輛停定時玩家自有鍵盤亦可輸入（遊戲外掛的 typing）：頂部提示條
@@ -71,8 +72,17 @@ export function Keyboard() {
     again(REPEAT_AFTER_MS)
   }
 
-  const chip = chipText(physical, moving, text)
-  const rows = keyRows(keys.language, keys.layer, keys.own !== 'en')
+  // 中文組字中：候選列（拼音加可選漢字），此時不顯示實體鍵盤提示條。
+  const compose = isChinese(keys.language) ? keys.compose : ''
+  const candidates = useMemo(
+    () => (compose ? pinyinCandidates(compose, keys.language === 'zh_tw' ? 'hant' : 'hans') : []),
+    [compose, keys.language],
+  )
+  const chip = compose ? null : chipText(physical, moving, text)
+  const rows = useMemo(
+    () => keyRows(keys.language, keys.layer, keys.own !== 'en'),
+    [keys.language, keys.layer, keys.own],
+  )
   // 按鍵寬度以第一行為準：其餘行在其下置中。
   const style = { '--across': rows[0].length } as CSSProperties
   const shiftOn = keys.layer === 'letters' && keys.shift !== 'off'
@@ -85,6 +95,41 @@ export function Keyboard() {
       aria-hidden={!field}
       inert={!field}
     >
+      {compose && (
+        <div
+          className="keyboard-candidates"
+          role="listbox"
+          aria-label={compose}
+          style={{ height: 148 }}
+        >
+          <span className="keyboard-compose" style={{ fontSize: 44 }}>
+            {compose}
+          </span>
+          <div
+            className="keyboard-candidate-list"
+            onWheel={(event) => {
+              event.currentTarget.scrollLeft += event.deltaY
+            }}
+          >
+            {candidates.map((candidate, index) => (
+              <button
+                key={`${index}:${candidate.text}`}
+                type="button"
+                tabIndex={-1}
+                className={index === 0 ? 'keyboard-candidate first' : 'keyboard-candidate'}
+                style={{ fontSize: 64, height: 120, minWidth: 140, lineHeight: 1 }}
+                onPointerDown={(event) => {
+                  // 按下即選字，不等放手／click，選字反應跟手。
+                  event.preventDefault()
+                  press({ kind: 'candidate', text: candidate.text, consumed: candidate.consumed })
+                }}
+              >
+                {candidate.text}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       {chip && (
         <div className={physical === 'typing' ? 'keyboard-chip typing' : 'keyboard-chip'} role="status">
           <KeysGlyph />
@@ -106,20 +151,18 @@ export function Keyboard() {
               onDown={(event) => {
                 if (event.button !== 0) return
                 down.current = true
-                if (key.kind === 'shift') press(key)
-                else if (key.kind === 'delete') startDeleting()
-                if (!isImmediate(key)) setHeld(`${r}:${i}`)
+                // 按下即打入，不等放手：車機螢幕小、滑鼠點按，
+                // 放手才上字會顯得反應遲鈍。氣泡仍在按住期間顯示。
+                if (key.kind === 'delete') startDeleting()
+                else press(key)
+                if (key.kind === 'char') setHeld(`${r}:${i}`)
               }}
-              onEnter={(event) => {
-                if (!isImmediate(key) && down.current && (event.buttons & 1) !== 0) setHeld(`${r}:${i}`)
-              }}
+              onEnter={() => {}}
               onLeave={() => {
                 if (held === `${r}:${i}`) setHeld(null)
                 if (key.kind === 'delete') stopRepeat()
               }}
-              onUp={() => {
-                if (held === `${r}:${i}`) press(key)
-              }}
+              onUp={() => {}}
             />
           ))}
         </div>
@@ -133,11 +176,6 @@ function chipText(physical: string, moving: boolean, text: Text): string | null 
   if (physical === 'typing') return text.keyboard.typingWithKeyboard
   if (physical !== 'paused') return null
   return moving ? text.keyboard.pausedWhileDriving : text.keyboard.selectToType
-}
-
-/** shift 與刪除按下即作用；其餘鍵在放手且停在其上時作用。 */
-function isImmediate(key: Key): boolean {
-  return key.kind === 'shift' || key.kind === 'delete'
 }
 
 interface KeyboardKeyProps {
@@ -207,6 +245,7 @@ function keyClass(key: Key, shiftOn: boolean): string {
       return 'key fn wide label'
     case 'globe':
     case 'hide':
+    case 'candidate':
       return 'key fn'
   }
 }

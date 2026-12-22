@@ -48,6 +48,40 @@ pub struct Settings {
     pub language: Option<LanguageCode>,
     #[serde(deserialize_with = "tolerant_field")]
     pub apps: AppShowSettings,
+    #[serde(deserialize_with = "tolerant_field")]
+    pub input_method: InputMethod,
+}
+
+/// 玩家在 companion 預先選定的打字輸入法；進遊戲選定文字欄位時
+/// 外掛程式切換到該 Windows 輸入法（見橋上的 `ime_choice`）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InputMethod {
+    /// 跟隨 Windows 目前輸入法。
+    #[default]
+    System,
+    Pinyin,
+    Cangjie,
+    Quick,
+    Zhuyin,
+    Cantonese,
+    English,
+}
+
+impl InputMethod {
+    /// 橋上攜帶的代碼（`yestplay_shared::InputMethodChoice`）。
+    pub fn bridge_code(self) -> u32 {
+        use yestplay_shared::InputMethodChoice as Choice;
+        (match self {
+            Self::System => Choice::System,
+            Self::Pinyin => Choice::Pinyin,
+            Self::Cangjie => Choice::Cangjie,
+            Self::Quick => Choice::Quick,
+            Self::Zhuyin => Choice::Zhuyin,
+            Self::Cantonese => Choice::Cantonese,
+            Self::English => Choice::English,
+        }) as u32
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -595,6 +629,7 @@ mod tests {
             map: MapSettings { buildings: false, roads: false, fast: true, perf_mode: PerfMode::High },
             language: LanguageCode::new("pt_br"),
             apps: AppShowSettings { music: false, ..AppShowSettings::default() },
+            input_method: InputMethod::Cantonese,
         };
         let json = to_json(&settings);
         assert!(json.contains("\"coach\": \"passengers\""), "{json}");
@@ -603,6 +638,7 @@ mod tests {
         assert!(json.contains("\"mode\": \"toggle\""), "{json}");
         assert!(json.contains("\"truckStrip\": \"off\""), "{json}");
         assert!(json.contains("\"language\": \"pt_br\""), "{json}");
+        assert!(json.contains("\"inputMethod\": \"cantonese\""), "{json}");
         assert_eq!(parse(&json).unwrap(), settings);
     }
 

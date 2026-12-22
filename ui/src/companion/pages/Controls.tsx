@@ -9,6 +9,7 @@ import {
   DEFAULT_KEY,
   KEY_PRESETS,
   KEYBIND_IDS,
+  type InputMethod,
   type KeybindId,
   type KeyCode,
   type KeyPreset,
@@ -34,7 +35,8 @@ import './Controls.css'
  * - 綁定同一時間只聆聽一項；新鍵與操作鍵相同、或與另一項
  *   以相同方式（單獨／配合操作鍵）綁定相同鍵時拒絕，並以
  *   紅字說明該鍵已綁定至哪項，綁定不被覆寫。
- * - 文案全用語言系統既有鍵，43 種語言自動跟隨，零新增文案；
+ * - 打字輸入法在此預先選定，進遊戲選欄位時自動切換到該
+ *   Windows 輸入法；文案走語言系統（未譯語言英文 fallback）。
  *   useSettings 的儲存邏輯不動，本頁只做顯示與觸發。
  * 不再借用 room 的 Group／Row／Note／KeyChooser／Switch／Slider，
  * 改自家卡片排版；預覽螢幕的光暈與導覽示範原封保留。
@@ -82,6 +84,27 @@ export function Controls({ settings: state, cw }: PageProps) {
           </section>
         )}
 
+        {settings && (
+          <section className="cp-controls-card">
+            <h2 className="cp-controls-heading">{w.ime.title}</h2>
+            <div className="cp-controls-keys">
+              {INPUT_METHODS.map((method) => (
+                <button
+                  type="button"
+                  key={method}
+                  className="cp-controls-keycap"
+                  data-chosen={(settings.inputMethod ?? 'system') === method || undefined}
+                  aria-pressed={(settings.inputMethod ?? 'system') === method}
+                  onClick={() => update({ ...settings, inputMethod: method })}
+                >
+                  <span>{w.ime[method]}</span>
+                </button>
+              ))}
+            </div>
+            <p className="cp-controls-note">{w.ime.note}</p>
+          </section>
+        )}
+
         {settings && <Keybinds settings={settings} update={update} w={w} />}
         {error && (
           <p className="cp-controls-note" data-tone="bad" role="alert">
@@ -92,6 +115,9 @@ export function Controls({ settings: state, cw }: PageProps) {
     </Panel>
   )
 }
+
+/** 打字輸入法選項次序：先跟隨系統，其後中文輸入法，最後英文。 */
+const INPUT_METHODS: InputMethod[] = ['system', 'pinyin', 'cangjie', 'quick', 'zhuyin', 'cantonese', 'english']
 
 /** 預設操作鍵的四個鍵帽：左 Alt、右 Ctrl、滑鼠後退、滑鼠前進。 */
 const KEY_CAPS: { preset: KeyPreset; cap(words: Words): ReactNode }[] = [

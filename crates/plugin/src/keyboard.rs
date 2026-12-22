@@ -12,10 +12,13 @@
 //! 玩家用 Windows 輸入法打字時，按鍵先在這裏餵給輸入法組字
 //! （`TranslateMessage`），候選窗與組字框由 Windows 自己畫在遊戲
 //! 之上；選定的字在這裏取走直接上到欄位，遊戲收不到鍵，也收不到
-//! 字。組字訊息本身放行給遊戲，令輸入法介面如常更新。
+//! 字。組字訊息本身放行給遊戲，令輸入法介面如常更新。輸入法
+//! 未能組字亦未打出字元時（例如遊戲視窗未取得 TSF 焦點），按鍵
+//! 改走保底路由直接上字（見 `flush_pending_key`），實體鍵盤不會
+//! 按下去甚麼都沒有。
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
@@ -26,7 +29,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{BOOL, PCSTR, s, w};
 
 use crate::hooks::{guarded, hook};
-use crate::{keybinds, typing};
+use crate::{keybinds, log, typing};
 
 type PeekMessageFn = unsafe extern "system" fn(*mut MSG, HWND, u32, u32, u32) -> BOOL;
 type GetMessageFn = unsafe extern "system" fn(*mut MSG, HWND, u32, u32) -> BOOL;
@@ -39,16 +42,13 @@ static TRAMPOLINE_ASYNC_KEY_STATE: AtomicUsize = AtomicUsize::new(0);
 static TRAMPOLINE_KEY_STATE: AtomicUsize = AtomicUsize::new(0);
 
 // 輸入法訊息與選定字旗標（winuser.h／imm.h 的固定值）。
-const WM_IME_STARTCOMPOSITION: u32 = 0x010d;
-const WM_IME_ENDCOMPOSITION: u32 = 0x010e;
 const WM_IME_COMPOSITION: u32 = 0x010f;
 const WM_IME_CHAR: u32 = 0x0286;
+const WM_IME_STARTCOMPOSITION: u32 = 0x010d;
+const WM_IME_ENDCOMPOSITION: u32 = 0x010e;
 /// WM_IME_COMPOSITION 的 lParam 帶此旗標時，輸入法已選定字。
 const GCS_RESULTSTR_FLAG: isize = 0x0800;
 
-/// 輸入法是否正組字（由組字開始／結束訊息追蹤；組字期間所有鍵
-/// 都歸輸入法，見 `typing::feed_ime`）。
-static COMPOSING: AtomicBool = AtomicBool::new(false);
 /// WM_CHAR 收到 UTF-16 高代理時暫存，等低代理到達才合成一字。
 static PENDING_HIGH_SURROGATE: AtomicU32 = AtomicU32::new(0);
 /// 修飾鍵目前是否按住（由訊息追蹤），用來放行切換輸入法的
@@ -56,9 +56,21 @@ static PENDING_HIGH_SURROGATE: AtomicU32 = AtomicU32::new(0);
 /// 吃掉，玩家便切不到中文輸入法。
 static MOD_WIN: AtomicBool = AtomicBool::new(false);
 static MOD_CTRL: AtomicBool = AtomicBool::new(false);
-/// 上次為哪個選定欄位與鍵盤配置設定過輸入法母語模式。
+/// 打字期間選定的欄位編號（0 表示未打字），用來偵測打字結束。
 static IME_MODE_SELECTION: AtomicU32 = AtomicU32::new(0);
-static IME_MODE_LAYOUT: AtomicUsize = AtomicUsize::new(0);
+
+/// 已餵給輸入法、等它組字或打出字元的按鍵（0 表示無）：輸入法
+/// 正常時組字／字元訊息隨即到達並清掉它；輸入法未能組字（遊戲
+/// 視窗未取得 TSF 焦點，玩家進遊戲直接打字時正是如此，要按 Win
+/// 回到遊戲才正常）亦未打出字元時，改走保底路由直接上字，字母
+/// 入車機拼音組字區出候選列，不會按下去甚麼都沒有。
+static PENDING_KEY: AtomicU32 = AtomicU32::new(0);
+static PENDING_SCANCODE: AtomicU32 = AtomicU32::new(0);
+static PENDING_TICK: AtomicU64 = AtomicU64::new(0);
+/// 保底路由已為哪個選定記錄過日誌（每個選定只記一次）。
+static FALLBACK_LOGGED_FOR: AtomicU32 = AtomicU32::new(0);
+/// 保底逾時：餵鍵後這麼久仍無組字／字元訊息，便直接上字。
+const PENDING_TIMEOUT_MS: u64 = 200;
 
 /// # Safety
 /// 在遊戲程序內、鈎子啟用之前呼叫（見 [`crate::hooks::enable_all`]）。
@@ -248,27 +260,69 @@ fn track_modifiers(key: u32, press: bool) {
     }
 }
 
+/// 把等輸入法回應的按鍵改走保底路由直接上字（見 `PENDING_KEY`）；
+/// 無等候按鍵時無事發生。
+///
+/// # Safety
+/// 在遊戲視窗執行緒上呼叫（`typing::press` 的約定）。
+unsafe fn flush_pending_key() {
+    let key: u32 = PENDING_KEY.swap(0, Ordering::AcqRel);
+    if key == 0 {
+        return;
+    }
+    let scancode: u32 = PENDING_SCANCODE.load(Ordering::Acquire);
+    let selected: u32 = typing::selection();
+    if FALLBACK_LOGGED_FOR.load(Ordering::Acquire) != selected {
+        FALLBACK_LOGGED_FOR.store(selected, Ordering::Release);
+        log!("ime fallback: no composition or char after key, typing directly");
+    }
+    // SAFETY: 遊戲視窗執行緒上呼叫（呼叫者的約定）。
+    unsafe { typing::press(key, scancode) };
+}
+
 fn screen_message(msg: &mut MSG) {
+    // 輸入法有回應（開始／結束組字、組字更新、打出字元）：等候
+    // 的按鍵已由輸入法處理，清掉保底記錄，免得重複上字。
+    if matches!(
+        msg.message,
+        WM_IME_STARTCOMPOSITION
+            | WM_IME_ENDCOMPOSITION
+            | WM_IME_COMPOSITION
+            | WM_CHAR
+            | WM_IME_CHAR
+    ) {
+        PENDING_KEY.store(0, Ordering::Release);
+    } else if typing::typing() && PENDING_KEY.load(Ordering::Acquire) != 0 {
+        // 輸入法無回應：放開該鍵時（組字串仍空）或逾時後，改走
+        // 保底路由直接上字。組字串非空表示組字已開始（開始訊息
+        // 可能排在放開訊息之後），清掉記錄不重複上字。
+        let released_pending: bool =
+            msg.message == WM_KEYUP && msg.wParam.0 as u32 == PENDING_KEY.load(Ordering::Acquire);
+        let timed_out: bool =
+            typing::tick_ms().saturating_sub(PENDING_TICK.load(Ordering::Acquire))
+                >= PENDING_TIMEOUT_MS;
+        if released_pending || timed_out {
+            // SAFETY: 遊戲視窗的訊息，在其自己的執行緒上過濾。
+            if unsafe { typing::ime_composing(msg.hwnd) } {
+                PENDING_KEY.store(0, Ordering::Release);
+            } else {
+                // SAFETY: 同上（`flush_pending_key` 的約定）。
+                unsafe { flush_pending_key() };
+            }
+        }
+    }
     // 追蹤修飾鍵（不論是否打字中，免得狀態與實際按鍵脫節）。
     if is_key_transition(msg.message) {
         track_modifiers(msg.wParam.0 as u32, is_key_press(msg.message));
     }
-    // 選定欄位或切換鍵盤配置後、玩家打字前，先把輸入法設回
-    // 中文模式（見 `typing::ensure_ime_mode`）；同一選定與配置
-    // 只設一次，玩家按 Shift 切英文不會被改回。
+    // 打字期間定期確保輸入法可用（見 `typing::ensure_ime_mode`，
+    // 內部節流）：啟用 companion 選定的輸入法、恢復被遊戲停用的
+    // 輸入法內容、母語模式只在配置改變時設一次。只在選定時設定
+    // 一次會被遊戲隨後停用，玩家實體鍵盤便只能打出英文字母。
     if typing::typing() && !msg.hwnd.0.is_null() {
-        let selection: u32 = typing::selection();
+        IME_MODE_SELECTION.store(typing::selection(), Ordering::Release);
         // SAFETY: 遊戲視窗的訊息，在其自己的執行緒上過濾。
-        let layout: usize = unsafe { typing::layout_id() };
-        if selection != 0
-            && (IME_MODE_SELECTION.load(Ordering::Acquire) != selection
-                || IME_MODE_LAYOUT.load(Ordering::Acquire) != layout)
-        {
-            IME_MODE_SELECTION.store(selection, Ordering::Release);
-            IME_MODE_LAYOUT.store(layout, Ordering::Release);
-            // SAFETY: 同上。
-            unsafe { typing::ensure_ime_mode(msg.hwnd) };
-        }
+        unsafe { typing::ensure_ime_mode(msg.hwnd) };
     }
     // 打字結束：還原我們掛上的輸入法內容（見 `typing::release_ime`），
     // 並清掉選定記錄，下次選定重新設定母語模式。
@@ -277,16 +331,11 @@ fn screen_message(msg: &mut MSG) {
         && IME_MODE_SELECTION.load(Ordering::Acquire) != 0
     {
         IME_MODE_SELECTION.store(0, Ordering::Release);
-        IME_MODE_LAYOUT.store(0, Ordering::Release);
-        COMPOSING.store(false, Ordering::Release);
+        // 等輸入法回應的按鍵先保底上字，免得最後一字遺失。
+        // SAFETY: 遊戲視窗的訊息，在其自己的執行緒上過濾。
+        unsafe { flush_pending_key() };
         // SAFETY: 遊戲視窗的訊息，在其自己的執行緒上過濾。
         unsafe { typing::release_ime(msg.hwnd) };
-    }
-    // 追蹤組字狀態（不論是否打字中，免得狀態與輸入法脫節）。
-    match msg.message {
-        WM_IME_STARTCOMPOSITION => COMPOSING.store(true, Ordering::Release),
-        WM_IME_ENDCOMPOSITION => COMPOSING.store(false, Ordering::Release),
-        _ => {}
     }
     let key: u32 = msg.wParam.0 as u32;
     if typing::typing() {
@@ -324,14 +373,32 @@ fn screen_message(msg: &mut MSG) {
         // SAFETY: 遊戲視窗的鍵訊息，在其自己的執行緒上過濾
         // （`press` 與 `feed_ime` 的約定）。
         unsafe {
-            if msg.message == WM_KEYDOWN
-                && typing::feed_ime(msg.hwnd, key, COMPOSING.load(Ordering::Acquire))
-            {
+            // 組字與否查輸入法實際組字串，不靠開始／結束訊息追蹤：
+            // 結束訊息可能因遊戲停用輸入法內容而永遠不來，狀態卡在
+            // 「組字中」時 Backspace 全被餵給輸入法，欄位刪不到字
+            // （見 `typing::ime_composing`）。
+            let composing: bool = typing::ime_composing(msg.hwnd);
+            if msg.message == WM_KEYDOWN && typing::feed_ime(msg.hwnd, key, composing) {
+                if !composing && key != 0xe5 {
+                    // 未組字時餵給輸入法的字元鍵：先把上一鍵保底
+                    // 上字（它等不到輸入法回應，保次序不遺失），
+                    // 再記錄本鍵等回應；無回應時由放開／逾時保底。
+                    // VK_PROCESSKEY（0xe5）是系統標記給輸入法的鍵，
+                    // 本身打不出字元，不記錄。
+                    flush_pending_key();
+                    PENDING_SCANCODE.store(scancode, Ordering::Release);
+                    PENDING_TICK.store(typing::tick_ms(), Ordering::Release);
+                    PENDING_KEY.store(key, Ordering::Release);
+                }
                 // 餵給輸入法組字：它會把組字／選定字訊息排回佇列，
                 // 由上面的分支取走上欄位；原鍵訊息隨後改成空訊息，
                 // 遊戲收不到（打拼音的 w 不會變油門）。
                 let _ = TranslateMessage(msg);
             } else {
+                // 欄位自己的鍵（Enter／Backspace／Esc 等）：先把等
+                // 輸入法回應的上一鍵保底上字，次序才正確（字母先
+                // 上欄位，Enter 才送出）。
+                flush_pending_key();
                 typing::press(key, scancode);
             }
         }

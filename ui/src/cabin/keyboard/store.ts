@@ -1,8 +1,9 @@
 import { create } from 'zustand'
 import type { TypedEvent, TypingState } from '../../shared/host'
-import type { Language } from './layouts'
+import { isChinese, type Language } from './layouts'
 import { initialKeyboard, type KeyboardState, press, withoutLastWord } from './editing'
 import type { Key, ReturnKind } from './layouts'
+import { pinyinCandidates } from './pinyin'
 
 /** 正在輸入的文字欄：如何讀寫其文字，以及其 Enter 鍵的作用。 */
 export interface Typing {
@@ -80,12 +81,38 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => ({
   },
 
   typed: (event) => {
-    const { field, flash } = get()
+    const { field, flash, keys } = get()
     if (!field) return
     if ('text' in event) {
-      // 實體鍵盤文字直接上字：中文經 Windows 輸入法組字選字後，
-      // 選定的字由外掛程式直接送到這裏（拼音、倉頡、注音皆可）。
-      field.write(field.read() + event.text)
+      // 中文鍵盤時，實體鍵盤的小寫字母一律入螢幕鍵盤的拼音組字區
+      // （不再要求組字已開始）：Windows 輸入法在遊戲視窗未成功組字時，
+      // 外掛送來的只是英文字母，舊做法把它們直接上欄位，玩家實體
+      // 鍵盤便只能打英文、候選列永遠不出現。入組字區後打 yinyue
+      // 即出候選列，空格選第一候選、數字鍵選對應候選，與點螢幕
+      // 鍵盤完全一致，不用再逐個點。Windows 輸入法成功組字時，選定
+      // 的中文字不是小寫字母，照舊直接上字（倉頡、粵拼等不受影響）；
+      // 想打英文詞按地球鍵切英文鍵盤，或用大寫字母。
+      if (isChinese(keys.language) && /^[a-z ]+$/.test(event.text)) {
+        for (const char of event.text) {
+          get().press(char === ' ' ? { kind: 'space' } : { kind: 'char', char })
+        }
+        // 不再額外 set flash：每次實體按鍵少一次全鍵盤重繪，反應更快。
+        return
+      }
+      // 組字中按數字鍵選候選（1 是第一候選），與 Windows 輸入法一致。
+      if (keys.compose && isChinese(keys.language) && /^[1-9]$/.test(event.text)) {
+        const variant = keys.language === 'zh_tw' ? 'hant' : 'hans'
+        const candidate = pinyinCandidates(keys.compose, variant)[Number(event.text) - 1]
+        if (candidate) {
+          get().press({ kind: 'candidate', text: candidate.text, consumed: candidate.consumed })
+          set({ flash: { char: event.text, id: (flash?.id ?? 0) + 1 } })
+          return
+        }
+      }
+      // 貼上或整段文字：組字中的拼音先原樣上字，再接上文字，不丟字。
+      const compose = get().keys.compose
+      if (compose) set({ keys: { ...get().keys, compose: '' } })
+      field.write(field.read() + compose + event.text)
       set({ flash: { char: event.text.slice(-1), id: (flash?.id ?? 0) + 1 } })
       return
     }
@@ -95,7 +122,9 @@ export const useKeyboard = create<KeyboardStore>()((set, get) => ({
         get().press({ kind: 'delete' })
         break
       case 'wordBackspace':
-        field.write(withoutLastWord(field.read()))
+        // 螢幕鍵盤拼音組字中：Ctrl+Backspace 先清組字拼音。
+        if (get().keys.compose) set({ keys: { ...get().keys, compose: '' } })
+        else field.write(withoutLastWord(field.read()))
         break
       case 'enter':
         get().press({ kind: 'return' })

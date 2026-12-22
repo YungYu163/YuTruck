@@ -124,6 +124,17 @@ export const words: CompanionWords = {
     pressKey: '请按下一个按键…',
     keybindsNote: '先点击要更改的绑定，再按下新按键。若按下新按键时同时按住 {key}，该绑定只会在操作屏幕期间生效。按 Esc 可取消。',
     inUse: '此按键已绑定至“{action}”。',
+    ime: {
+      title: '打字输入法',
+      note: '在这里先选好，进游戏便有：在车机选定文字栏位时，会自动切换到这个 Windows 输入法，不用在游戏内按 Win+空格。所选输入法须已在 Windows 安装。',
+      system: '跟随 Windows 当前输入法',
+      pinyin: '微软拼音',
+      cangjie: '微软仓颉',
+      quick: '微软速成',
+      zhuyin: '微软注音',
+      cantonese: '微软粤语拼音',
+      english: '英文键盘',
+    },
   },
   accounts: {
     title: '账户',

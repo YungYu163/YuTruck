@@ -24,6 +24,8 @@ export type KeyCode = number
 export type KeyPreset = 'leftAlt' | 'rightCtrl' | 'mouseBack' | 'mouseForward'
 export type InteractionMode = 'hold' | 'toggle'
 export type KeybindId = 'volumeUp' | 'volumeDown' | 'playPause' | 'brightnessDown' | 'brightnessUp'
+/** 打字輸入法：在 companion 預先選定，進遊戲選欄位時自動切換。 */
+export type InputMethod = 'system' | 'pinyin' | 'cangjie' | 'quick' | 'zhuyin' | 'cantonese' | 'english'
 
 /** 一個按鍵綁定：按鍵本身，以及是否需同時按住互動鍵。 */
 export interface Binding {
@@ -65,6 +67,8 @@ export interface Settings {
   }
   language: string | null
   apps: AppShow
+  /** 舊設定檔可能未有此欄位；缺省即跟隨 Windows 目前輸入法。 */
+  inputMethod?: InputMethod
 }
 
 // ── 預設值與範圍 ──────────────────────────────────────────────────

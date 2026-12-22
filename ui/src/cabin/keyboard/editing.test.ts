@@ -37,8 +37,10 @@ describe('keyRows', () => {
     expect(top(keyboardLanguage('ru_ru'))).toBe('йцукенгшщзхъ')
     expect(top(keyboardLanguage('sr_sp'))).toBe('qwertzuiopšđ')
     expect(top(keyboardLanguage('fi_fi'))).toBe('qwertyuiopå')
-    // Canada's French, Italian, Chinese: QWERTY.
-    for (const language of ['fr_ca', 'it_it', 'zh_cn', 'en_us']) expect(keyboardLanguage(language)).toBe('en')
+    // Canada's French and Italian type English QWERTY; Chinese has its own pinyin keyboard.
+    for (const language of ['fr_ca', 'it_it', 'en_us']) expect(keyboardLanguage(language)).toBe('en')
+    expect(keyboardLanguage('zh_cn')).toBe('zh_cn')
+    expect(keyboardLanguage('zh_tw')).toBe('zh_tw')
     // No row wider than the top one: the keys take its width.
     for (const language of ['tr', 'de', 'fr', 'hu', 'et', 'hr', 'ru', 'uk', 'bg', 'mk', 'sr', 'ka', 'ko'] as const) {
       const rows = keyRows(language, 'letters')
@@ -131,6 +133,33 @@ describe('press', () => {
   it('brings the letters back after a space typed on the numbers', () => {
     const result = typed([{ kind: 'layer', to: 'numbers' }, char('4'), char('2'), { kind: 'space' }])
     expect(result).toMatchObject({ text: '42 ', state: { layer: 'letters' } })
+  })
+
+  it('composes Chinese from pinyin: candidates, space for the first, delete steps back', () => {
+    const zh = initialKeyboard('zh_tw')
+    const spell = (word: string) => Array.from(word, char)
+    // Letters compose without entering the text yet.
+    const composing = typed(spell('ni'), zh)
+    expect(composing).toMatchObject({ text: '', state: { compose: 'ni' } })
+    // Space takes the first candidate.
+    expect(typed([...spell('ni'), { kind: 'space' }], zh).text).toBe('你')
+    // A whole word's pinyin offers the word first (traditional for zh_tw).
+    expect(typed([...spell('yinyue'), { kind: 'space' }], zh).text).toBe('音樂')
+    expect(typed([...spell('yinyue'), { kind: 'space' }], initialKeyboard('zh_cn')).text).toBe('音乐')
+    // Picking a syllable's character leaves the rest composing.
+    const picked = typed([...spell('yinyue'), { kind: 'candidate', text: '音', consumed: 3 }], zh)
+    expect(picked).toMatchObject({ text: '音', state: { compose: 'yue' } })
+    expect(press(picked.state, picked.text, { kind: 'space' }, 0).text).toBe('音月')
+    // Delete steps back through the pinyin before touching the text.
+    expect(typed([...spell('ni'), { kind: 'delete' }], zh).state.compose).toBe('n')
+    // Return commits the first candidate instead of submitting; again submits.
+    const committed = typed([...spell('hao'), { kind: 'return' }], zh)
+    expect(committed.text).toBe('好')
+    expect(press(committed.state, committed.text, { kind: 'return' }, 0)).toMatchObject({ submit: true })
+    // Capitals type Latin directly (acronyms), flushing any pinyin first.
+    expect(typed([...spell('ni'), { kind: 'shift' }, char('a')], zh).text).toBe('niA')
+    // ü is typed with v.
+    expect(typed([...spell('nv'), { kind: 'space' }], zh).text).toBe('女')
   })
 
   it('says when return submits and when the keyboard is put away', () => {
