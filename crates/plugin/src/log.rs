@@ -1,13 +1,15 @@
-//! File logging to `Documents\WestPlay\logs`. The SCS log callback may only be used on the game's main
-//! thread during SDK callbacks, so everything else (render-thread hooks) goes through this file logger.
+//! 外掛程式自己的檔案日誌，落在 `Documents\WestPlay\logs`。
 //!
-//! The game's threads never touch the disk: a line logged is queued, and a thread of the plugin's own
-//! writes it (and the other files, [`write_file_later`]); a write stalling on the disk would stall the
-//! game's frame. That thread runs the plugin's code, so [`shutdown`] stops it before the plugin is
-//! unloaded; lines logged after that are written straight away.
+//! SCS 的日誌回呼只能在遊戲主執行緒、SDK 回呼期間使用，渲染執行緒等其他位置
+//! 產生的訊息因此一律走這裏。遊戲執行緒只負責把一行文字排進佇列，真正碰
+//! 磁碟的是外掛程式專屬的寫入執行緒，免得一次緩慢的寫入拖住遊戲畫面；
+//! [`write_file_later`] 的診斷檔案同樣交給它。該執行緒執行的是外掛程式的
+//! 程式碼，所以卸載前必須先以 [`shutdown`] 把它停下，之後的訊息改為即時
+//! 直寫。
 //!
-//! A crash is written straight away too, by the plugin's exception handler ([`on_exception`]): the game closing as
-//! it starts left no line after the plugin's (players, 2026-11-06), so nothing said whose code it was in.
+//! 崩潰訊息亦是即時直寫，由例外處理常式 [`vectored_exception_entry`] 在
+//! 例外發生當下寫入：遊戲一啟動便關閉時，日誌在外掛程式之後再無下文，
+//! 無從得知當時執行的是誰的程式碼（玩家回報，2026-11-06），故不能等佇列。
 
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
@@ -15,8 +17,8 @@ use std::io::Write;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicUsize, Ordering};
-use std::sync::mpsc::{self, Sender};
-use std::sync::{Mutex, OnceLock};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Instant;
 
@@ -30,67 +32,95 @@ use windows::Win32::System::Diagnostics::Debug::{
 };
 use windows::Win32::UI::Shell::{FOLDERID_Documents, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
 
-/// The log file while no writer thread runs (before [`init`]'s, and after [`shutdown`]).
-static LOG_FILE: Mutex<Option<File>> = Mutex::new(None);
-static WRITER: Mutex<Option<Writer>> = Mutex::new(None);
-static START: OnceLock<Instant> = OnceLock::new();
-static LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
+// ---------------------------------------------------------------------------
+// 共用狀態：時鐘與日誌目錄
+// ---------------------------------------------------------------------------
 
-/// The log file for [`on_exception`] (its handle, written with no lock; 0: none), and the copy of it that keeps
-/// the handle open.
-static CRASH_FILE: AtomicIsize = AtomicIsize::new(0);
-static CRASH_FILE_KEPT: Mutex<Option<File>> = Mutex::new(None);
-/// The exception handler while it's registered (0: not).
-static EXCEPTION_HANDLER: AtomicUsize = AtomicUsize::new(0);
-/// The places (instructions) exceptions were written at, each once (0: a free slot): code that catches its own
-/// exceptions raises them at one place again and again (a player's OptiScaler, 2026-11-07, probing memory byte by
-/// byte: 7 of the 8 lines 2.2.2 kept, the one that closed the game seconds later never written).
-static EXCEPTIONS_SAID_AT: [AtomicUsize; EXCEPTION_PLACES] = [const { AtomicUsize::new(0) }; EXCEPTION_PLACES];
-const EXCEPTION_PLACES: usize = 32;
-/// The filter Windows called for an exception nothing caught before the plugin's ([`on_unhandled`]) (0: none).
-static UNHANDLED_BEFORE: AtomicUsize = AtomicUsize::new(0);
-/// Whether the plugin's [`on_unhandled`] is set (1) or not (0).
-static UNHANDLED_SET: AtomicU32 = AtomicU32::new(0);
+/// 日誌時間戳的起點，第一次 [`init`]（或第一次寫入）時定下，其後不重設。
+static CLOCK_START: OnceLock<Instant> = OnceLock::new();
+/// 已解析的日誌目錄，解析一次後沿用。
+static CACHED_LOG_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-/// A file to write in the log folder: its name, and what to write, made on the writer's thread.
-type FileJob = (&'static str, Box<dyn FnOnce() -> String + Send>);
+/// 取鎖；鎖中毒時取回裏面的值繼續用，日誌不因別處的 panic 而停擺。
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
-enum Job {
+/// 自時鐘起點至今的秒數；時鐘尚未定下時為 0（崩潰路徑不初始化任何東西）。
+fn seconds_since_start() -> f64 {
+    CLOCK_START.get().map_or(0.0, |start| start.elapsed().as_secs_f64())
+}
+
+/// 一行日誌的完整形狀：靠右對齊、闊九格、三位小數的秒數，空格，再加訊息。
+fn stamped_message(seconds: f64, message: &str) -> String {
+    format!("[{:>9.3}] {message}", seconds)
+}
+
+// ---------------------------------------------------------------------------
+// 背景寫入執行緒
+// ---------------------------------------------------------------------------
+
+/// 沒有寫入執行緒時（[`init`] 之前、[`shutdown`] 之後）直寫用的日誌檔。
+static DIRECT_FILE: Mutex<Option<File>> = Mutex::new(None);
+/// 正在運作的寫入執行緒；`None` 表示訊息要直寫或丟棄（視種類而定）。
+static WRITER_SLOT: Mutex<Option<WriterThread>> = Mutex::new(None);
+
+/// 延後寫入的檔案：檔名，加上在寫入執行緒上才產生內容的閉包。
+type DeferredFile = (&'static str, Box<dyn FnOnce() -> String + Send>);
+
+/// 交給寫入執行緒的一件工作。
+enum WorkItem {
     Line(String),
-    File(FileJob),
+    File(DeferredFile),
 }
 
-/// The thread writing the logs, and the way to hand it work.
-struct Writer {
-    jobs: Sender<Job>,
-    thread: JoinHandle<File>,
+/// 寫入執行緒本身，以及把工作交給它的通道。
+struct WriterThread {
+    sender: Sender<WorkItem>,
+    handle: JoinHandle<File>,
 }
 
-/// Starts the thread writing `file` (and other files in `dir`), handing the file back when its jobs end.
-fn start_writer(dir: PathBuf, mut file: File) -> std::io::Result<Writer> {
-    let (jobs, queue) = mpsc::channel::<Job>();
-    let thread = std::thread::Builder::new().name("westplay-log".into()).spawn(move || {
-        while let Ok(job) = queue.recv() {
-            run(&mut file, &dir, job);
-            // Whatever else is queued already, then one flush: a crash loses at most what came meanwhile.
-            while let Ok(next) = queue.try_recv() {
-                run(&mut file, &dir, next);
-            }
-            let _ = file.flush();
+/// 啟動寫入執行緒：它負責寫 `file` 與 `dir` 內的延後檔案，工作全部做完
+/// （通道關閉）後把日誌檔交還呼叫者。
+fn spawn_writer(dir: PathBuf, file: File) -> std::io::Result<WriterThread> {
+    let (sender, inbox) = mpsc::channel::<WorkItem>();
+    let handle = std::thread::Builder::new()
+        .name("westplay-log".into())
+        .spawn(move || writer_loop(file, dir, inbox))?;
+    Ok(WriterThread { sender, handle })
+}
+
+/// 寫入執行緒的主迴圈：等一件工作，把當下已排隊的其餘工作一併做完才
+/// flush 一次，崩潰時最多遺失 flush 之後才到的內容。通道關閉且佇列
+/// 清空後，交還日誌檔。
+fn writer_loop(mut file: File, dir: PathBuf, inbox: Receiver<WorkItem>) -> File {
+    while let Ok(item) = inbox.recv() {
+        execute_work(&mut file, &dir, item);
+        while let Ok(next) = inbox.try_recv() {
+            execute_work(&mut file, &dir, next);
         }
-        file
-    })?;
-    Ok(Writer { jobs, thread })
+        let _ = file.flush();
+    }
+    file
 }
 
-fn run(file: &mut File, dir: &Path, job: Job) {
-    match job {
-        Job::Line(line) => {
+/// 在寫入執行緒上執行一件工作；失敗一律靜默，日誌不應反過來影響遊戲。
+fn execute_work(file: &mut File, dir: &Path, item: WorkItem) {
+    match item {
+        WorkItem::Line(line) => {
             let _ = writeln!(file, "{line}");
         }
-        Job::File((name, contents)) => {
+        WorkItem::File((name, contents)) => {
             let _ = fs::write(dir.join(name), contents());
         }
+    }
+}
+
+/// 把工作交給寫入執行緒；沒有執行緒（或它已結束）時原物交還。
+fn submit_work(item: WorkItem) -> Result<(), WorkItem> {
+    match lock_unpoisoned(&WRITER_SLOT).as_ref() {
+        Some(writer) => writer.sender.send(item).map_err(|mpsc::SendError(item)| item),
+        None => Err(item),
     }
 }
 
@@ -99,148 +129,214 @@ macro_rules! log {
     ($($arg:tt)*) => { $crate::log::write(&format!($($arg)*)) };
 }
 
-/// Starts the log afresh (`plugin.log` emptied), unless it's running already: the game's telemetry and
-/// TruckersMP's SDK each start the plugin, in either order, and the second mustn't empty the first's lines.
-/// After [`shutdown`] (an `sdk reload`), it starts afresh again.
+/// 重新開始日誌（清空 `plugin.log`），除非已經在運作：遊戲的遙測與
+/// TruckersMP 的 SDK 各自啟動外掛程式一次，次序不定，後到的一個不能
+/// 清掉先到者已寫的行。[`shutdown`] 之後（`sdk reload`）則重新開始。
 pub fn init() {
-    if WRITER.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+    if lock_unpoisoned(&WRITER_SLOT).is_some() {
         return;
     }
-    START.get_or_init(Instant::now);
+    CLOCK_START.get_or_init(Instant::now);
     let dir = log_dir();
     let _ = fs::create_dir_all(dir);
     let Ok(file) = OpenOptions::new().create(true).write(true).truncate(true).open(dir.join("plugin.log")) else {
         return;
     };
-    catch_crashes(&file);
-    // Without its thread, lines are written straight away.
+    install_crash_reporting(&file);
+    // 執行緒起不來時，退回直寫模式：先留一份檔案控制代碼的複本。
     let fallback = file.try_clone().ok();
-    match start_writer(dir.clone(), file) {
-        Ok(writer) => *WRITER.lock().unwrap_or_else(|e| e.into_inner()) = Some(writer),
-        Err(_) => *LOG_FILE.lock().unwrap_or_else(|e| e.into_inner()) = fallback,
+    match spawn_writer(dir.clone(), file) {
+        Ok(writer) => *lock_unpoisoned(&WRITER_SLOT) = Some(writer),
+        Err(_) => *lock_unpoisoned(&DIRECT_FILE) = fallback,
     }
 }
 
-/// Stops the writer thread once everything queued is written, and the exception handler (call before the plugin
-/// is unloaded: both run the plugin's code).
+/// 停下寫入執行緒（等已排隊的工作全部寫完）與例外處理常式。兩者執行的
+/// 都是外掛程式的程式碼，必須在外掛程式卸載前呼叫。
 pub fn shutdown() {
-    stop_catching_crashes();
-    let writer = WRITER.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let Some(Writer { jobs, thread }) = writer {
-        drop(jobs);
-        if let Ok(file) = thread.join() {
-            *LOG_FILE.lock().unwrap_or_else(|e| e.into_inner()) = Some(file);
+    remove_crash_reporting();
+    let writer = lock_unpoisoned(&WRITER_SLOT).take();
+    if let Some(WriterThread { sender, handle }) = writer {
+        drop(sender);
+        if let Ok(file) = handle.join() {
+            *lock_unpoisoned(&DIRECT_FILE) = Some(file);
         }
     }
 }
 
+/// 寫一行日誌，前面加上自啟動起計的秒數。優先排給寫入執行緒；沒有
+/// 執行緒時直寫並即時 flush；連直寫的檔案也沒有時靜默丟棄。
 pub fn write(message: &str) {
-    let elapsed = START.get_or_init(Instant::now).elapsed();
-    let line = format!("[{:>9.3}] {message}", elapsed.as_secs_f64());
-    let line = match queue(Job::Line(line)) {
+    let elapsed = CLOCK_START.get_or_init(Instant::now).elapsed();
+    let line = stamped_message(elapsed.as_secs_f64(), message);
+    let line = match submit_work(WorkItem::Line(line)) {
         Ok(()) => return,
-        Err(Job::Line(line)) => line,
-        Err(Job::File(_)) => return,
+        Err(WorkItem::Line(line)) => line,
+        Err(WorkItem::File(_)) => return,
     };
-    let mut guard = LOG_FILE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = lock_unpoisoned(&DIRECT_FILE);
     if let Some(file) = guard.as_mut() {
         let _ = writeln!(file, "{line}");
         let _ = file.flush();
     }
 }
 
-/// Writes a crash into `file` (the log) as it happens ([`on_exception`]): registered once, until [`shutdown`].
-fn catch_crashes(file: &File) {
-    if let Ok(kept) = file.try_clone() {
-        CRASH_FILE.store(kept.as_raw_handle() as isize, Ordering::Release);
-        *CRASH_FILE_KEPT.lock().unwrap_or_else(|e| e.into_inner()) = Some(kept);
-    }
-    if EXCEPTION_HANDLER.load(Ordering::Acquire) != 0 {
-        return;
-    }
-    // SAFETY: `on_exception` is the plugin's own, valid until [`stop_catching_crashes`] takes it out before the
-    // plugin is unloaded.
-    let handler = unsafe { AddVectoredExceptionHandler(1, Some(on_exception)) };
-    EXCEPTION_HANDLER.store(handler as usize, Ordering::Release);
-    // SAFETY: `on_unhandled` likewise; the filter it replaces is kept, called after it, and put back.
-    let before = unsafe { SetUnhandledExceptionFilter(Some(on_unhandled)) };
-    UNHANDLED_BEFORE.store(before.map_or(0, |filter| filter as usize), Ordering::Release);
-    UNHANDLED_SET.store(1, Ordering::Release);
+/// 在寫入執行緒上把 `contents` 產生的內容寫成日誌目錄內的 `name` 檔案。
+/// 沒有寫入執行緒時甚麼也不做：這類檔案只是診斷資料，不值得佔用遊戲
+/// 執行緒的時間，閉包亦不會被呼叫。
+pub fn write_file_later(name: &'static str, contents: impl FnOnce() -> String + Send + 'static) {
+    let _ = submit_work(WorkItem::File((name, Box::new(contents))));
 }
 
-/// Takes the exception handler out (the plugin is being unloaded: its code is going).
-fn stop_catching_crashes() {
-    let handler = EXCEPTION_HANDLER.swap(0, Ordering::AcqRel);
+// ---------------------------------------------------------------------------
+// 崩潰即時記錄
+// ---------------------------------------------------------------------------
+
+/// 例外處理常式直寫用的日誌檔控制代碼（不取鎖；0 表示沒有），以及令
+/// 該控制代碼保持開啟的那份檔案物件。
+static CRASH_HANDLE: AtomicIsize = AtomicIsize::new(0);
+static CRASH_HANDLE_OWNER: Mutex<Option<File>> = Mutex::new(None);
+/// 已註冊的 vectored exception handler（0 表示未註冊）。
+static VECTORED_HANDLER: AtomicUsize = AtomicUsize::new(0);
+/// 已記錄過的例外發生位置（指令位址），每個位置只記一次，0 是空位：
+/// 會自行捕捉例外的程式碼會在同一位置反覆引發例外（某玩家的
+/// OptiScaler，2026-11-07，逐 byte 探測記憶體：2.2.2 保留的 8 行裏佔
+/// 7 行，數秒後真正令遊戲關閉的那一行反而沒寫下）。
+static REPORTED_FAULT_SITES: [AtomicUsize; FAULT_SITE_CAPACITY] =
+    [const { AtomicUsize::new(0) }; FAULT_SITE_CAPACITY];
+const FAULT_SITE_CAPACITY: usize = 32;
+/// 外掛程式安裝 [`unhandled_exception_entry`] 之前，Windows 原本會呼叫
+/// 的未捕捉例外過濾器（0 表示原本沒有）。
+static PRIOR_UNHANDLED_FILTER: AtomicUsize = AtomicUsize::new(0);
+/// 外掛程式的未捕捉例外過濾器是否已安裝（1 是、0 否）。
+static UNHANDLED_INSTALLED: AtomicU32 = AtomicU32::new(0);
+
+/// 未捕捉例外過濾器的函數型別，與 Windows 的定義一致。
+type UnhandledFilterFn = unsafe extern "system" fn(*const EXCEPTION_POINTERS) -> i32;
+
+/// 把存起來的整數還原成檔案控制代碼。
+fn handle_from_bits(bits: isize) -> HANDLE {
+    HANDLE(bits as *mut core::ffi::c_void)
+}
+
+/// 把位元組即時寫入崩潰日誌檔。
+///
+/// # Safety
+/// `file` 必須是保持開啟的日誌檔控制代碼，`bytes` 在呼叫期間有效。
+unsafe fn emit_bytes(file: HANDLE, bytes: &[u8]) {
+    // SAFETY: 由呼叫者保證控制代碼與緩衝區有效；寫入不取鎖、不配置記憶體。
+    let _ = unsafe { WriteFile(file, Some(bytes), None, None) };
+}
+
+/// 把存起來的整數還原成未捕捉例外過濾器函數指標。
+///
+/// # Safety
+/// `bits` 必須是先前由 Windows 回傳的過濾器函數指標轉成的整數。
+unsafe fn filter_from_bits(bits: usize) -> UnhandledFilterFn {
+    // SAFETY: 由呼叫者保證 `bits` 來自 Windows 回傳的過濾器指標。
+    unsafe { std::mem::transmute::<usize, UnhandledFilterFn>(bits) }
+}
+
+/// 安裝崩潰即時記錄：例外發生當下直接寫入 `file`（日誌檔）。只註冊
+/// 一次，至 [`shutdown`] 為止；重複呼叫只更新直寫的檔案。
+fn install_crash_reporting(file: &File) {
+    if let Ok(kept) = file.try_clone() {
+        CRASH_HANDLE.store(kept.as_raw_handle() as isize, Ordering::Release);
+        *lock_unpoisoned(&CRASH_HANDLE_OWNER) = Some(kept);
+    }
+    if VECTORED_HANDLER.load(Ordering::Acquire) != 0 {
+        return;
+    }
+    // SAFETY: `vectored_exception_entry` 是外掛程式自己的函數，在
+    // `remove_crash_reporting` 於卸載前將它移除之前一直有效。
+    let handler = unsafe { AddVectoredExceptionHandler(1, Some(vectored_exception_entry)) };
+    VECTORED_HANDLER.store(handler as usize, Ordering::Release);
+    // SAFETY: `unhandled_exception_entry` 同理；它取代的過濾器會被保留、
+    // 在它之後呼叫，並在移除時放回原處。
+    let before = unsafe { SetUnhandledExceptionFilter(Some(unhandled_exception_entry)) };
+    PRIOR_UNHANDLED_FILTER.store(before.map_or(0, |filter| filter as usize), Ordering::Release);
+    UNHANDLED_INSTALLED.store(1, Ordering::Release);
+}
+
+/// 移除例外處理常式（外掛程式即將卸載，其程式碼將不存在）。
+fn remove_crash_reporting() {
+    let handler = VECTORED_HANDLER.swap(0, Ordering::AcqRel);
     if handler != 0 {
-        // SAFETY: the handle `AddVectoredExceptionHandler` gave, taken out once.
+        // SAFETY: 這是 `AddVectoredExceptionHandler` 回傳的控制代碼，只移除一次。
         unsafe { RemoveVectoredExceptionHandler(handler as *const core::ffi::c_void) };
     }
-    if UNHANDLED_SET.swap(0, Ordering::AcqRel) != 0 {
-        let before = UNHANDLED_BEFORE.swap(0, Ordering::AcqRel);
-        // SAFETY: the filter that was there before the plugin's put back as it was (none, 0); one set over the
-        // plugin's since is left where it is (it may call the plugin's, which can't be known).
+    if UNHANDLED_INSTALLED.swap(0, Ordering::AcqRel) != 0 {
+        let before = PRIOR_UNHANDLED_FILTER.swap(0, Ordering::AcqRel);
+        // SAFETY: 把原本的過濾器原樣放回（原本沒有便是 0）；若期間有人
+        // 在外掛程式之上再裝了別的過濾器，則維持現狀不動（它可能呼叫
+        // 外掛程式的過濾器，無從得知）。
         unsafe {
-            let before: LPTOP_LEVEL_EXCEPTION_FILTER = (before != 0).then(|| {
-                std::mem::transmute::<usize, unsafe extern "system" fn(*const EXCEPTION_POINTERS) -> i32>(before)
-            });
+            let before: LPTOP_LEVEL_EXCEPTION_FILTER =
+                (before != 0).then(|| filter_from_bits(before));
             let current = SetUnhandledExceptionFilter(before);
-            if current.is_some_and(|filter| filter as usize != on_unhandled as *const () as usize) {
+            if current.is_some_and(|filter| filter as usize != unhandled_exception_entry as *const () as usize) {
                 SetUnhandledExceptionFilter(current);
             }
         }
     }
 }
 
-/// Each of the game's exceptions as it's raised, before anything catches it: one that ends a process
-/// (`crash::FATAL`) is written into the log at once, with whose code it was in (the plugin's, the game's, another
-/// plugin's), once for each place it's raised at, up to [`EXCEPTION_PLACES`]. Written straight to the file, with no
-/// lock and no memory taken: the game may be failing. Nothing else is done: the game's own handling goes on (and may
-/// catch it: [`on_unhandled`] says the one nothing did).
+/// 遊戲的每個例外在被任何人捕捉之前先經過這裏：會終止程序的那種
+/// （`crash::FATAL`）即時寫入日誌，註明當時執行的是誰的程式碼（外掛
+/// 程式、遊戲、還是其他外掛程式），每個發生位置只寫一次，上限
+/// [`FAULT_SITE_CAPACITY`] 個。直寫檔案、不取鎖、不配置記憶體：遊戲
+/// 當時可能正在崩潰。除此之外甚麼也不做，遊戲的原有處理照常進行
+/// （它可能捕捉到該例外；沒人捕捉的那個由
+/// [`unhandled_exception_entry`] 交代）。
 ///
 /// # Safety
-/// Called by Windows with the exception's pointers.
-unsafe extern "system" fn on_exception(info: *mut EXCEPTION_POINTERS) -> i32 {
-    /// Windows' `EXCEPTION_CONTINUE_SEARCH`: the exception goes on to whatever handles it.
-    const CONTINUE_SEARCH: i32 = 0;
-    // SAFETY: Windows' pointers to the exception, only read; the handle is the log file's, kept open.
+/// 由 Windows 以例外的指標呼叫。
+unsafe extern "system" fn vectored_exception_entry(info: *mut EXCEPTION_POINTERS) -> i32 {
+    /// Windows 的 `EXCEPTION_CONTINUE_SEARCH`：例外交回後續處理。
+    const CONTINUE_SEARCHING: i32 = 0;
+    // SAFETY: Windows 提供的例外指標，只讀取；控制代碼是保持開啟的日誌檔。
     unsafe {
         let Some(record) = info.as_ref().and_then(|info| info.ExceptionRecord.as_ref()) else {
-            return CONTINUE_SEARCH;
+            return CONTINUE_SEARCHING;
         };
-        let handle = CRASH_FILE.load(Ordering::Acquire);
-        if handle == 0 || !crash::is_fatal(record.ExceptionCode.0 as u32) || !first_at(record.ExceptionAddress as usize)
+        let handle = CRASH_HANDLE.load(Ordering::Acquire);
+        if handle == 0
+            || !crash::is_fatal(record.ExceptionCode.0 as u32)
+            || !claim_fault_site(record.ExceptionAddress as usize)
         {
-            return CONTINUE_SEARCH;
+            return CONTINUE_SEARCHING;
         }
-        let elapsed = START.get().map_or(0.0, |start| start.elapsed().as_secs_f64());
+        let elapsed = seconds_since_start();
         let mut line = crash::Line::new();
         let _ = write!(line, "[{elapsed:>9.3}] an exception, caught or not (said once for its place): ");
         crash::describe(record, &mut line);
         let _ = line.write_str("\n");
-        let file = HANDLE(handle as *mut core::ffi::c_void);
-        let _ = WriteFile(file, Some(line.as_bytes()), None, None);
-        write_callers(file, record.ExceptionAddress as usize);
+        let file = handle_from_bits(handle);
+        emit_bytes(file, line.as_bytes());
+        emit_caller_chain(file, record.ExceptionAddress as usize);
         let _ = FlushFileBuffers(file);
     }
-    CONTINUE_SEARCH
+    CONTINUE_SEARCHING
 }
 
-/// Writes into the log (`file`) the calls that led to an exception at `fault`, as [`on_exception`] writes: on the
-/// stack, no lock taken (`crash::callers`).
-fn write_callers(file: HANDLE, fault: usize) {
+/// 把導致 `fault` 處例外的呼叫鏈寫入日誌（`file`），方式與
+/// [`vectored_exception_entry`] 相同：在堆疊上組裝、不取鎖
+/// （`crash::callers`）。不 flush，由呼叫者其後一併處理。
+fn emit_caller_chain(file: HANDLE, fault: usize) {
     let mut frames = [core::ptr::null_mut(); crash::CALLERS];
     let found = crash::callers(fault, &mut frames);
     let mut line = crash::Line::new();
     let _ = line.write_str("            called from: ");
     crash::write_callers(found, &mut line);
     let _ = line.write_str("\n");
-    // SAFETY: the log file's handle, kept open; a line on the stack.
-    let _ = unsafe { WriteFile(file, Some(line.as_bytes()), None, None) };
+    // SAFETY: 保持開啟的日誌檔控制代碼；一行文字在堆疊上。
+    unsafe { emit_bytes(file, line.as_bytes()) };
 }
 
-/// Whether `place` (an exception's instruction) is new: taken into [`EXCEPTIONS_SAID_AT`], while there's room.
-fn first_at(place: usize) -> bool {
-    for slot in &EXCEPTIONS_SAID_AT {
+/// `place`（例外的指令位址）是否首次出現：是的話佔下
+/// [`REPORTED_FAULT_SITES`] 的一個空位（尚有空位時），並回報首次。
+fn claim_fault_site(place: usize) -> bool {
+    for slot in &REPORTED_FAULT_SITES {
         match slot.compare_exchange(0, place, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => return true,
             Err(taken) if taken == place => return false,
@@ -250,77 +346,70 @@ fn first_at(place: usize) -> bool {
     false
 }
 
-/// An exception nothing caught, the one that ends the game (Windows' last chance before its own crash handling):
-/// written into the log as [`on_exception`] writes, then handed to the filter that was there before the plugin's.
+/// 沒人捕捉到的例外，即真正令遊戲結束的那個（Windows 在自家崩潰處理
+/// 之前的最後機會）：以與 [`vectored_exception_entry`] 相同的方式寫入
+/// 日誌，然後交給外掛程式安裝之前原本的過濾器。
 ///
 /// # Safety
-/// Called by Windows with the exception's pointers.
-unsafe extern "system" fn on_unhandled(info: *const EXCEPTION_POINTERS) -> i32 {
-    /// Windows' `EXCEPTION_CONTINUE_SEARCH`: its own handling goes on.
-    const CONTINUE_SEARCH: i32 = 0;
-    // SAFETY: Windows' pointers to the exception, only read; the handle is the log file's, kept open; the filter
-    // before the plugin's is called with what Windows gave this one.
+/// 由 Windows 以例外的指標呼叫。
+unsafe extern "system" fn unhandled_exception_entry(info: *const EXCEPTION_POINTERS) -> i32 {
+    /// Windows 的 `EXCEPTION_CONTINUE_SEARCH`：交回 Windows 自行處理。
+    const CONTINUE_SEARCHING: i32 = 0;
+    // SAFETY: Windows 提供的例外指標，只讀取；控制代碼是保持開啟的
+    // 日誌檔；原本的過濾器以 Windows 給這裏的同一份資料呼叫。
     unsafe {
-        let handle = CRASH_FILE.load(Ordering::Acquire);
+        let handle = CRASH_HANDLE.load(Ordering::Acquire);
         if handle != 0
             && let Some(record) = info.as_ref().and_then(|info| info.ExceptionRecord.as_ref())
         {
-            let elapsed = START.get().map_or(0.0, |start| start.elapsed().as_secs_f64());
+            let elapsed = seconds_since_start();
             let mut line = crash::Line::new();
             let _ = write!(line, "[{elapsed:>9.3}] the game is crashing, nothing caught it: ");
             crash::describe(record, &mut line);
             let _ = line.write_str("\n");
-            let file = HANDLE(handle as *mut core::ffi::c_void);
-            let _ = WriteFile(file, Some(line.as_bytes()), None, None);
+            let file = handle_from_bits(handle);
+            emit_bytes(file, line.as_bytes());
             let _ = FlushFileBuffers(file);
         }
-        // The calls that led there were written with its first sighting ([`on_exception`]): from here, Windows'
-        // walk of the stack doesn't reach them.
-        match UNHANDLED_BEFORE.load(Ordering::Acquire) {
-            0 => CONTINUE_SEARCH,
+        // 導致崩潰的呼叫鏈已在首次見到該例外時寫下
+        // （[`vectored_exception_entry`]）：從這裏走堆疊已到不了那裏。
+        match PRIOR_UNHANDLED_FILTER.load(Ordering::Acquire) {
+            0 => CONTINUE_SEARCHING,
             before => {
-                let before =
-                    std::mem::transmute::<usize, unsafe extern "system" fn(*const EXCEPTION_POINTERS) -> i32>(before);
+                let before = filter_from_bits(before);
                 before(info)
             }
         }
     }
 }
 
-/// Writes the file `name` in the log folder with what `contents` makes, on the writer's thread (nothing
-/// without it: such files are diagnostics, not worth a game thread's time).
-pub fn write_file_later(name: &'static str, contents: impl FnOnce() -> String + Send + 'static) {
-    let _ = queue(Job::File((name, Box::new(contents))));
-}
+// ---------------------------------------------------------------------------
+// 日誌目錄
+// ---------------------------------------------------------------------------
 
-/// Hands a job to the writer thread, or back if there's none.
-fn queue(job: Job) -> Result<(), Job> {
-    match WRITER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        Some(writer) => writer.jobs.send(job).map_err(|mpsc::SendError(job)| job),
-        None => Err(job),
-    }
-}
-
+/// 日誌目錄（`Documents\WestPlay\logs`），首次呼叫時解析並快取。
 pub fn log_dir() -> &'static PathBuf {
-    LOG_DIR.get_or_init(|| documents_dir().join("WestPlay").join("logs"))
+    CACHED_LOG_DIR.get_or_init(|| documents_dir().join("WestPlay").join("logs"))
 }
 
-/// The player's Documents folder (Windows' own, wherever it's moved).
+/// 玩家的「文件」資料夾（以 Windows 的記錄為準，不論它被搬到哪裏）。
 pub fn documents_dir() -> PathBuf {
-    // SAFETY: Windows hands back a CoTaskMem string, read before it's freed here.
+    // SAFETY: Windows 交回一個 CoTaskMem 字串，在這裏讀完才釋放。
     unsafe {
         match SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None) {
             Ok(pwstr) => {
                 let path = pwstr.to_string().map(PathBuf::from);
                 CoTaskMemFree(Some(pwstr.0 as *const _));
-                path.unwrap_or_else(|_| fallback_documents_dir())
+                path.unwrap_or_else(|_| documents_fallback())
             }
-            Err(_) => fallback_documents_dir(),
+            Err(_) => documents_fallback(),
         }
     }
 }
 
-fn fallback_documents_dir() -> PathBuf {
+/// 向 Windows 查詢失敗時的退路：`USERPROFILE` 下的 `Documents`，
+/// 連這個也沒有便用暫存目錄。
+fn documents_fallback() -> PathBuf {
     std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Documents")).unwrap_or_else(std::env::temp_dir)
 }
 
@@ -328,17 +417,18 @@ fn fallback_documents_dir() -> PathBuf {
 mod tests {
     use super::*;
 
-    /// This test's name, for running it again as a process that crashes.
+    /// 本測試的完整名稱，供以獨立程序重跑它來製造崩潰時指定。
     const CRASH_TEST: &str = "log::tests::writes_a_crash_into_the_log_as_it_happens_and_lets_it_go_on";
 
-    /// A bad memory access in a process of its own (this test run again, told by `WESTPLAY_CRASH_LOG`): the log
-    /// says what it was and where, the process still ends as it would have. Taken out, the handler is gone.
+    /// 在獨立程序（以 `WESTPLAY_CRASH_LOG` 告知而重跑的本測試）裏做一次
+    /// 壞記憶體存取：日誌寫明那是甚麼、在哪裏發生，程序仍如常結束。
+    /// 移除之後，處理常式確實不在。
     #[test]
     fn writes_a_crash_into_the_log_as_it_happens_and_lets_it_go_on() {
         if let Ok(path) = std::env::var("WESTPLAY_CRASH_LOG") {
             let file = File::create(path).unwrap();
-            catch_crashes(&file);
-            // SAFETY: none: a write to an address nothing is at, on purpose.
+            install_crash_reporting(&file);
+            // SAFETY: 沒有安全可言：故意寫入一個甚麼也沒有的位址。
             unsafe { std::ptr::without_provenance_mut::<u8>(0x10).write_volatile(1) };
             unreachable!("the bad access didn't end the process");
         }
@@ -354,7 +444,8 @@ mod tests {
             .unwrap();
         assert!(!status.success(), "the crash was caught: the game would have gone on wrongly");
         let text = fs::read_to_string(&path).unwrap();
-        // Seen as it's raised, then, nothing catching it, as what ends the process: both at its place.
+        // 例外引發時先記一次，其後沒人捕捉、成為終止程序的那個再記一次：
+        // 兩次都在同一位置。
         assert!(
             text.contains("] an exception, caught or not (said once for its place): access violation (0xC0000005) at "),
             "{text}"
@@ -363,33 +454,33 @@ mod tests {
             text.contains("] the game is crashing, nothing caught it: access violation (0xC0000005) at "),
             "{text}"
         );
-        // With the calls that led there, from the faulting function's caller down to the thread's start: the test
-        // harness's, in this test's executable, then Windows'.
+        // 連同導致崩潰的呼叫鏈，由出事函數的呼叫者一路到執行緒起點：
+        // 先是本測試執行檔裏的測試框架，然後是 Windows 的。
         let called = text.lines().find(|line| line.starts_with("            called from: ")).unwrap_or_default();
         assert!(called.contains(".exe+0x") && called.contains(" <- ") && called.contains("ntdll.dll+0x"), "{text}");
         assert_eq!(text.matches("            called from: ").count(), 1, "{text}");
         assert_eq!(text.matches(", writing 0x0000000000000010").count(), 2, "{text}");
         let _ = fs::remove_dir_all(&dir);
-        // In this process: registered once, taken out by the shutdown.
+        // 在本程序內：只註冊一次，shutdown 時移除。
         let file = File::create(std::env::temp_dir().join(format!("westplay-plugin-crash-{}.log", std::process::id())))
             .unwrap();
-        catch_crashes(&file);
-        let first = EXCEPTION_HANDLER.load(Ordering::Acquire);
-        catch_crashes(&file);
-        assert!(first != 0 && EXCEPTION_HANDLER.load(Ordering::Acquire) == first, "registered once");
-        stop_catching_crashes();
-        assert_eq!(EXCEPTION_HANDLER.load(Ordering::Acquire), 0);
-        assert_eq!(UNHANDLED_SET.load(Ordering::Acquire), 0);
+        install_crash_reporting(&file);
+        let first = VECTORED_HANDLER.load(Ordering::Acquire);
+        install_crash_reporting(&file);
+        assert!(first != 0 && VECTORED_HANDLER.load(Ordering::Acquire) == first, "registered once");
+        remove_crash_reporting();
+        assert_eq!(VECTORED_HANDLER.load(Ordering::Acquire), 0);
+        assert_eq!(UNHANDLED_INSTALLED.load(Ordering::Acquire), 0);
     }
 
-    /// An exception raised at one place again and again (code catching its own) is written once, and others still
-    /// get their line after it.
+    /// 在同一位置反覆引發的例外（自行捕捉的程式碼）只寫一次，其後的
+    /// 其他位置仍各有自己的一行。
     #[test]
     fn says_each_place_once() {
-        assert!(first_at(0x7000_0001));
-        assert!(!first_at(0x7000_0001));
-        assert!(!first_at(0x7000_0001));
-        assert!(first_at(0x7000_0002));
+        assert!(claim_fault_site(0x7000_0001));
+        assert!(!claim_fault_site(0x7000_0001));
+        assert!(!claim_fault_site(0x7000_0001));
+        assert!(claim_fault_site(0x7000_0002));
     }
 
     #[test]
@@ -397,16 +488,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("westplay-log-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let file = File::create(dir.join("plugin.log")).unwrap();
-        let writer = start_writer(dir.clone(), file).unwrap();
+        let writer = spawn_writer(dir.clone(), file).unwrap();
         for i in 0..1000 {
-            writer.jobs.send(Job::Line(format!("line {i}"))).unwrap();
+            writer.sender.send(WorkItem::Line(format!("line {i}"))).unwrap();
         }
-        // A file's contents are made on the writer's thread, not the caller's (a game thread, in the game).
+        // 檔案內容在寫入執行緒上產生，不在呼叫者（遊戲裏即遊戲執行緒）上。
         let caller = std::thread::current().id();
         let (made_on, made) = mpsc::channel();
         writer
-            .jobs
-            .send(Job::File((
+            .sender
+            .send(WorkItem::File((
                 "textures.txt",
                 Box::new(move || {
                     made_on.send(std::thread::current().id()).unwrap();
@@ -414,16 +505,44 @@ mod tests {
                 }),
             )))
             .unwrap();
-        // Stopping waits for everything queued.
-        let Writer { jobs, thread } = writer;
-        drop(jobs);
-        drop(thread.join().unwrap());
+        // 停止時等已排隊的工作全部做完。
+        let WriterThread { sender, handle } = writer;
+        drop(sender);
+        drop(handle.join().unwrap());
         assert_ne!(made.recv().unwrap(), caller);
         let lines: Vec<String> =
             fs::read_to_string(dir.join("plugin.log")).unwrap().lines().map(String::from).collect();
         assert_eq!(lines.len(), 1000);
         assert!(lines.iter().enumerate().all(|(i, line)| *line == format!("line {i}")));
         assert_eq!(fs::read_to_string(dir.join("textures.txt")).unwrap(), "kinds");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// 時間戳的闊度與小數位數固定，秒數變大時只是左邊空格減少。
+    #[test]
+    fn stamps_lines_with_a_fixed_width_clock() {
+        assert_eq!(stamped_message(0.0, "ready"), "[    0.000] ready");
+        assert_eq!(stamped_message(1.5, "ready"), "[    1.500] ready");
+        assert_eq!(stamped_message(123.4567, "ready"), "[  123.457] ready");
+        assert_eq!(stamped_message(0.0, ""), "[    0.000] ");
+    }
+
+    /// 直接執行工作時，行寫入日誌檔、延後檔案寫入指定目錄，互不干擾。
+    #[test]
+    fn executes_a_line_and_a_file_side_by_side() {
+        let dir = std::env::temp_dir().join(format!("westplay-log-execute-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let mut file = File::create(dir.join("plugin.log")).unwrap();
+        execute_work(&mut file, &dir, WorkItem::Line("first".to_string()));
+        execute_work(
+            &mut file,
+            &dir,
+            WorkItem::File(("notes.txt", Box::new(|| "contents".to_string()))),
+        );
+        execute_work(&mut file, &dir, WorkItem::Line("second".to_string()));
+        drop(file);
+        assert_eq!(fs::read_to_string(dir.join("plugin.log")).unwrap(), "first\nsecond\n");
+        assert_eq!(fs::read_to_string(dir.join("notes.txt")).unwrap(), "contents");
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -1,25 +1,21 @@
-//! In-cabin screen takeover.
+//! 駕駛室畫面接管：把應用程式的畫面填入遊戲自己的螢幕紋理。
 //!
-//! The WestPlay mod (`westplay_setup::game_mod`, built from the player's own game) patches the game's GPS UI scripts: each draws one full-screen
-//! image, the *screen texture* of its layout (B8G8R8A8 sRGB, one mip), as the top layer of the script's
-//! "screen on" group. The game renders it like any other UI image, through its own render-target pooling,
-//! post-processing, flipping and mip generation, and switches the screen on and off with the truck's
-//! electrics.
+//! 原理分工很簡單。螢幕模組（由玩家的遊戲建置）替每個版面在遊戲的 GPS 介面腳本上
+//! 疊一張全幅圖片，圖片背後就是該版面的螢幕紋理（B8G8R8A8 sRGB、單層 mip），
+//! 放在腳本「螢幕開啟」群組的最上層。遊戲照常以自己的渲染目標池、後處理、翻轉與
+//! mip 生成去畫它，電源開關亦由車輛電氣系統決定；我們不碰遊戲的渲染目標，
+//! 只負責在遊戲綁定該紋理繪製之前，把最新一幀應用畫面抄進去。
 //!
-//! Every layout (`crates/shared/screen_layouts.txt`) has its own texture, [`SCREEN_WIDTH`] wide and
-//! [`SCREEN_HEIGHT`] plus the layout's index high, so its size tells which kind of screen the game is
-//! drawing; we publish that for the app, which picks its screen profile by it. App frames are
-//! [`SCREEN_WIDTH`] x [`SCREEN_HEIGHT`]; a texture's extra rows repeat the frame's bottom row.
+//! 版面靠尺寸辨認：每個版面（清單見 `crates/shared/screen_layouts.txt`）的紋理寬度
+//! 固定為 `SCREEN_WIDTH`，高度是 `SCREEN_HEIGHT` 加上版面索引，所以高度本身就
+//! 說明遊戲正在畫哪一種螢幕。這個判斷會發布給應用程式，讓它選對螢幕設定檔。
+//! 應用幀只有 `SCREEN_WIDTH` x `SCREEN_HEIGHT`，紋理多出的列以幀的底列重複填滿。
 //!
-//! We never touch the game's render targets; we only keep the screen texture filled: when the game binds it
-//! to draw a screen, we copy the newest app frame into it first.
-//!
-//! WestPlay's tablet (`westplay_shared::TABLET`) is a model whose screen shows its layout's texture itself, drawn
-//! in the game's 3D pass rather than into a screen's render target. Every screen texture is also known by the view
-//! the game makes of it ([`on_view_created`]), and found among the views the game binds by that view's address
-//! alone, whatever the target: the tablet's only so, a truck screen's too. When WestPlay is switched off, the app is
-//! not running, or the truck isn't one WestPlay supports on this screen (most trucks share the stock one),
-//! it is made fully transparent, so the game's original screen shows through.
+//! 平板是例外：它是遊戲 3D 場景中的一個模型，螢幕直接顯示其版面的紋理，
+//! 不經任何螢幕渲染目標。因此每個螢幕紋理的檢視（view）建立時都會被記住
+//! （見 `on_view_created`），之後無論遊戲綁到哪個目標，只要綁定的檢視地址
+//! 對得上就刷新——平板只靠這條路，車輛自身螢幕亦然。當功能關閉、應用未運行，
+//! 或當前車輛在該螢幕上不受支援時，紋理填入全透明，讓遊戲原本的畫面透出來。
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -44,215 +40,350 @@ use windows::core::Interface;
 use crate::frame::FrameSource;
 use crate::{bridge, log};
 
-/// Screen textures the game has not drawn for this many frames are released (it reloads them e.g. when
-/// the truck changes; we hold references, so without this they would accumulate).
-const STALE_AFTER_FRAMES: u64 = 600;
+// ---------------------------------------------------------------------------
+// 常數
+// ---------------------------------------------------------------------------
 
-/// `ScreenTexture::version` when the texture holds transparent pixels.
-const TRANSPARENT: u64 = u64::MAX;
+/// 螢幕紋理連續這麼多幀沒被遊戲繪製便釋放。換車時遊戲會重新載入紋理，
+/// 而我們持有引用，不清理的話舊紋理會一直累積。
+const UNUSED_RELEASE_FRAMES: u64 = 600;
 
-/// One loaded instance of the screen texture.
-struct ScreenTexture {
-    texture: ID3D11Texture2D,
-    height: u32,
-    /// Version of the app frame last copied into it, [`TRANSPARENT`], or 0 for the mod's initial content.
-    version: u64,
-    last_used: u64,
+/// 已顯示版本欄位取此值，代表紋理內目前是全透明像素。
+const TRANSPARENT_VERSION: u64 = u64::MAX;
+
+/// 駕駛室已繪製、電氣開啟、卻一直沒有任何已知版面螢幕出現時，
+/// 要等這麼多幀才判定此車不受支援（螢幕通常在電氣開啟後一兩幀內出現）。
+const NO_SCREEN_GRACE_FRAMES: u64 = 120;
+
+/// 一塊受支援螢幕在多少幀內被畫過，仍算「最近畫過」：
+/// 另一塊螢幕被畫時，車輛仍視為受支援。
+const SUPPORTED_RECENT_WINDOW: u64 = 30;
+
+/// 同時記住的螢幕紋理檢視上限（一般一張紋理只有一個檢視，
+/// 遊戲通常只為每張紋理建立一次）。
+const MAX_KEPT_VIEWS: usize = 8;
+
+// ---------------------------------------------------------------------------
+// 跨執行緒狀態（原子旗標）
+//
+// 繪製執行緒上的 hook 與其他執行緒（遙測、互動鍵）共用這些旗標，
+// 故全部以原子型別存放；每處讀寫的 Ordering 沿用原有語意，不可隨意改動。
+// ---------------------------------------------------------------------------
+
+/// 當前綁定的渲染目標是否像螢幕介面目標（值得檢查隨後綁定的紋理）。
+static TARGET_LOOKS_LIKE_SCREEN: AtomicBool = AtomicBool::new(false);
+/// 目前遊戲幀號，由 `on_frame` 推進。
+static CURRENT_FRAME: AtomicU64 = AtomicU64::new(0);
+/// 遊戲正在畫的螢幕，在玩家所在車輛上是否屬於我們：原廠 GPS 螢幕被多款
+/// 不受支援的車輛共用，故不能只看版面。未畫過任何螢幕前為 false。
+static TRUCK_HAS_OUR_SCREEN: AtomicBool = AtomicBool::new(false);
+/// 我們在當前車輛的螢幕最近一次被畫的幀（0：換車後未畫過）。平板與車輛
+/// 自身螢幕並排繪製，後者在此車可能不屬於我們；車輛是否受支援看兩者
+/// 任何一塊最近有沒有被畫，而非最後畫的是哪一塊。
+static LAST_SUPPORTED_FRAME: AtomicU64 = AtomicU64::new(0);
+/// 日誌是否已說過此車螢幕不屬於我們（每輛車只說一次，換車時重置）。
+static UNSUPPORTED_LOGGED: AtomicBool = AtomicBool::new(false);
+/// 日誌是否已說過駕駛室標記在此車被畫（每輛車只說一次，換車時重置）：
+/// 藉此知道相機系統在此車是否以標記為準，而非以平板為準
+/// （平板是儀表板擺設的掛件，在駕駛室外亦會被畫）。
+static CAB_MARK_LOGGED: AtomicBool = AtomicBool::new(false);
+/// 平板在此車是否保持空白（見 `westplay_shared::tablet_apart_file`：
+/// 2026-10-26 擁有者決定，任何車輛套裝都可掛平板，但在不該顯示的車輛上
+/// 要藏起），隨換車更新。
+static TABLET_KEPT_BLANK: AtomicBool = AtomicBool::new(false);
+/// 換車以來，車輛自身螢幕（非平板）是否已顯示過我們的畫面：
+/// 若已顯示，平板在此車保持空白（2026-10-27 擁有者決定）。兩塊同時顯示時，
+/// 頁面會每幀在兩種版面之間來回排版（一名玩家的 Scania S 自身螢幕加平板：
+/// 每秒 85 次，頁面變慢甚至凍結）。
+static OWN_SCREEN_SHOWN: AtomicBool = AtomicBool::new(false);
+/// 換車以來被畫過的車輛自身螢幕是否屬於巴士（見 `westplay_shared::bus_layout`）：
+/// 在巴士上，平板一被畫便接管我們的畫面（2026-11-13 擁有者決定：
+/// 玩家覺得巴士自身螢幕太小）。
+static OWN_SCREEN_IS_BUS: AtomicBool = AtomicBool::new(false);
+/// 平板是否已在此巴士接管：由那時起直至換車，巴士自身螢幕交還遊戲
+/// （狀態要保持住，否則視線離開平板便會把畫面交回巴士螢幕，
+/// 頁面又在兩種版面之間來回排版）。
+static TABLET_TOOK_OVER_BUS: AtomicBool = AtomicBool::new(false);
+/// 換車以來，任何已知版面的螢幕（不論是否屬於我們）最近一次被畫的幀
+/// （0：未畫過）。
+static LAST_ANY_LAYOUT_FRAME: AtomicU64 = AtomicU64::new(0);
+/// 駕駛室開始在電氣開啟下被繪製、卻沒有這類螢幕的幀（0：不是這情況）。
+static CAB_NO_SCREEN_SINCE: AtomicU64 = AtomicU64::new(0);
+
+/// 已記住檢視的地址（0：空槽），與遊戲綁定的每個檢視逐一比對：
+/// 一幀有數千次綁定，比對不能呼叫檢視本身的任何方法。
+static KEPT_VIEW_ADDRS: [AtomicUsize; MAX_KEPT_VIEWS] = [const { AtomicUsize::new(0) }; MAX_KEPT_VIEWS];
+
+/// 最近一次設定的渲染目標（寬、高、格式打包成一個數；0：無），供日誌使用。
+static LAST_TARGET_SIGNATURE: AtomicU64 = AtomicU64::new(0);
+/// 日誌是否已說過車輛螢幕被畫進我們不檢查的目標（每輛車只說一次，換車時重置）。
+static OTHER_TARGET_LOGGED: AtomicBool = AtomicBool::new(false);
+
+// ---------------------------------------------------------------------------
+// 紋理簿記（互斥鎖保護）
+// ---------------------------------------------------------------------------
+
+/// 一張已載入的螢幕紋理實例。
+struct TrackedScreen {
+    handle: ID3D11Texture2D,
+    pixel_height: u32,
+    /// 最近抄入的應用幀版本、`TRANSPARENT_VERSION`，或 0（模組的初始內容）。
+    shown_version: u64,
+    last_drawn_frame: u64,
 }
 
 #[derive(Default)]
-struct State {
-    screens: Vec<ScreenTexture>,
-    frames: FrameSource,
-    /// All-zero texture copied in while WestPlay is off, as high as the highest screen texture.
-    transparent: Option<ID3D11Texture2D>,
-    /// The device `frames` and `transparent` were made on (its address; 0 before any).
-    device: usize,
+struct ScreenStore {
+    tracked: Vec<TrackedScreen>,
+    frame_feed: FrameSource,
+    /// 功能關閉時抄入的全零紋理，高度與最高的螢幕紋理相同。
+    blank_texture: Option<ID3D11Texture2D>,
+    /// `frame_feed` 與 `blank_texture` 所屬裝置的地址（未有任何裝置前為 0）。
+    device_addr: usize,
 }
 
-impl State {
-    /// Makes `device` (its address) the one this state's textures belong to: if the game has a new one (it
-    /// recreated it), the old device's textures are let go, to be made again on the new one (a copy between
-    /// two devices' textures is undefined). Holding them keeps the old device alive, so its address can't
-    /// come back as the new one's meanwhile. Returns whether it changed.
-    fn adopt_device(&mut self, device: usize) -> bool {
-        if self.device == device {
+impl ScreenStore {
+    /// 把 `device_addr` 設為本簿記的紋理所屬裝置：若遊戲換了新裝置
+    /// （它重建了裝置），舊裝置的紋理全部放掉，之後在新裝置上重建
+    /// （跨裝置抄紋理是未定義行為）。持有舊紋理會令舊裝置保持存活，
+    /// 其地址在此期間不會被新裝置重用。回傳裝置是否改變。
+    fn switch_device_if_needed(&mut self, device_addr: usize) -> bool {
+        if self.device_addr == device_addr {
             return false;
         }
-        self.device = device;
-        self.frames = FrameSource::default();
-        self.transparent = None;
+        self.device_addr = device_addr;
+        self.frame_feed = FrameSource::default();
+        self.blank_texture = None;
         true
     }
 }
 
-struct Shared(State);
-// SAFETY: its COM pointers are only used on the game's render thread, and only through the mutex it's kept in.
-unsafe impl Send for Shared {}
+struct GuardedStore(ScreenStore);
+// SAFETY: 其 COM 指標只在遊戲的繪製執行緒上使用，且只經它所在的互斥鎖存取。
+unsafe impl Send for GuardedStore {}
 
-static STATE: LazyLock<Mutex<Shared>> = LazyLock::new(|| Mutex::new(Shared(State::default())));
-/// Whether the bound render target looks like a screen UI target (worth inspecting the bound textures).
-static CURRENT_IS_CANDIDATE: AtomicBool = AtomicBool::new(false);
-/// Current game frame, advanced by `on_frame`.
-static FRAME: AtomicU64 = AtomicU64::new(0);
-/// Whether a screen the game draws is WestPlay's in the truck the player is in (`screen_supported`): the stock
-/// GPS screen is shared by trucks WestPlay doesn't support. False until a screen is drawn.
-static ON_SUPPORTED_TRUCK: AtomicBool = AtomicBool::new(false);
-/// The frame a screen of WestPlay's in this truck was last drawn in (0: none since the truck changed). The
-/// tablet is drawn beside the truck's own screen, which isn't WestPlay's there: the truck is WestPlay's while
-/// either was drawn lately, not by whichever was drawn last.
-static SUPPORTED_DRAWN: AtomicU64 = AtomicU64::new(0);
-/// Whether the log has said this truck's screen isn't WestPlay's (once a truck: `truck_changed`).
-static UNSUPPORTED_SAID: AtomicBool = AtomicBool::new(false);
-/// Whether the log has said the cab's mark is drawn in this truck (once a truck: `truck_changed`): so whether the
-/// camera system goes by it here, not by the tablet (which, a hookup on a dashboard set's toy spot, is drawn from
-/// outside the cab too).
-static CAB_MARK_SAID: AtomicBool = AtomicBool::new(false);
-/// Whether the tablet stays blank in this truck (`westplay_shared::tablet_apart_file`: owner 2026-10-26, a hookup any
-/// vehicle's set takes, kept from showing in those it mustn't), as the truck changes.
-static TABLET_BLANK: AtomicBool = AtomicBool::new(false);
-/// Whether the truck's own screen (not the tablet) has shown WestPlay since the truck changed: the tablet then stays
-/// blank in it (owner 2026-10-27). Both showing, the page was laid out for one and then the other every frame (a
-/// player's Scania S, its own screen and the tablet: 85 times a second, the page slowing and freezing).
-static OWN_SCREEN_SEEN: AtomicBool = AtomicBool::new(false);
-/// Whether the vehicle's own screen drawn since the vehicle changed is a bus's (`westplay_shared::bus_layout`): in a
-/// bus the tablet takes WestPlay over from it once drawn (owner 2026-11-13: players find the buses' screens small).
-static OWN_SCREEN_BUS: AtomicBool = AtomicBool::new(false);
-/// Whether the tablet has taken WestPlay over in this bus: from then until the vehicle changes, the bus's own screen is
-/// the game's again (held, so that looking away from the tablet doesn't hand WestPlay back to the bus's screen, the
-/// page laid out for one and then the other).
-static TABLET_TOOK_BUS: AtomicBool = AtomicBool::new(false);
-/// The frame any screen of WestPlay's layouts (WestPlay's or not) was last drawn in, in this truck (0: none since the
-/// truck changed).
-static ANY_SCREEN_DRAWN: AtomicU64 = AtomicU64::new(0);
-/// The frame the cab began being drawn with the electrics on and no such screen (0: it isn't).
-static CAB_WITHOUT_SCREEN: AtomicU64 = AtomicU64::new(0);
-/// How long the cab is drawn with the electrics on and no screen of WestPlay's layouts before its truck counts as
-/// not WestPlay's (frames: a screen starts with the electrics in a frame or two).
-const NO_SCREEN_FRAMES: u64 = 120;
-/// How lately (frames) a screen of WestPlay's was drawn for the truck to still be WestPlay's when another is.
-const SUPPORTED_LATELY: u64 = 30;
+static STORE: LazyLock<Mutex<GuardedStore>> = LazyLock::new(|| Mutex::new(GuardedStore(ScreenStore::default())));
 
-/// The screen textures' views the game made (the tablet's, and the trucks' screens'), at most this many at once (one
-/// a texture is usual: the game makes a texture's view once).
-const KEPT_VIEWS: usize = 8;
-/// Their addresses (0: a free slot), compared with each view the game binds: a frame's thousands of binds call
-/// nothing of theirs.
-static VIEW_ADDRESSES: [AtomicUsize; KEPT_VIEWS] = [const { AtomicUsize::new(0) }; KEPT_VIEWS];
-
-/// A view of a screen texture, held (a reference of ours: its address can't be another's while kept), its texture
-/// and its layout.
-struct KeptView {
-    view: ID3D11ShaderResourceView,
-    texture: ID3D11Texture2D,
-    height: u32,
-    layout: usize,
+fn lock_store() -> std::sync::MutexGuard<'static, GuardedStore> {
+    STORE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-struct KeptViews(Vec<KeptView>);
-// SAFETY: as `Shared`: used on the game's render thread, through the mutex.
-unsafe impl Send for KeptViews {}
-
-static KEPT: LazyLock<Mutex<KeptViews>> = LazyLock::new(|| Mutex::new(KeptViews(Vec::new())));
-
-fn kept_views() -> std::sync::MutexGuard<'static, KeptViews> {
-    KEPT.lock().unwrap_or_else(|e| e.into_inner())
+/// 一個被記住的螢幕紋理檢視：持有我們自己的引用（地址在記住期間不會
+/// 被其他物件重用），連同其紋理、高度與版面索引。
+struct RememberedView {
+    srv: ID3D11ShaderResourceView,
+    handle: ID3D11Texture2D,
+    pixel_height: u32,
+    layout_index: usize,
 }
 
-/// The render target last set ([`target_said`]: width, height and format; 0: none), for the log.
-static CURRENT_TARGET: AtomicU64 = AtomicU64::new(0);
-/// Whether the log has said a truck's screen was drawn into a target WestPlay doesn't look in (once a truck:
-/// `truck_changed`).
-static OTHER_TARGET_SAID: AtomicBool = AtomicBool::new(false);
+struct RememberedViews(Vec<RememberedView>);
+// SAFETY: 與 `GuardedStore` 相同：只在遊戲的繪製執行緒上、經互斥鎖使用。
+unsafe impl Send for RememberedViews {}
 
-/// A render target's width, height and format in one number, for [`CURRENT_TARGET`].
-fn target_said(desc: &D3D11_TEXTURE2D_DESC) -> u64 {
+static REMEMBERED: LazyLock<Mutex<RememberedViews>> =
+    LazyLock::new(|| Mutex::new(RememberedViews(Vec::new())));
+
+fn lock_remembered() -> std::sync::MutexGuard<'static, RememberedViews> {
+    REMEMBERED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+// ---------------------------------------------------------------------------
+// 純判斷輔助（不碰全域狀態，方便單元測試）
+// ---------------------------------------------------------------------------
+
+/// 把渲染目標的寬、高、格式打包成一個數，供 `LAST_TARGET_SIGNATURE` 存放。
+fn pack_target_signature(desc: &D3D11_TEXTURE2D_DESC) -> u64 {
     (desc.Width as u64 & 0xffff) << 32 | (desc.Height as u64 & 0xffff) << 16 | (desc.Format.0 as u64 & 0xffff)
 }
 
-/// Whether the truck's screen is one WestPlay shows on (see [`ON_SUPPORTED_TRUCK`]).
-pub fn on_supported_truck() -> bool {
-    ON_SUPPORTED_TRUCK.load(Ordering::Acquire)
+/// 判斷一塊螢幕在此刻應否顯示我們的畫面所需的全部輸入。
+struct VisibilityInputs {
+    is_tablet: bool,
+    layout_supported: bool,
+    tablet_kept_blank: bool,
+    own_screen_shown: bool,
+    is_bus: bool,
+    tablet_took_over: bool,
 }
 
-/// The player is in another truck (or the game told its truck again): whether WestPlay is on its screen is
-/// known again only once the game draws a screen of WestPlay's in it. Until then, holding the interaction
-/// key takes nothing from the game (a player's log, 2026-10-21: in a Mercedes Actros after a DAF 2021, the
-/// key still took the mouse).
-pub fn truck_changed(id: &str) {
-    // The vehicles the tablet stays blank in, as setup last wrote them beside the mod (none: none). A truck with
-    // no id (the game says one now and then while the player stays in theirs, as under TruckersMP, 2026-10-26)
-    // leaves it as it was.
-    if !id.is_empty() {
-        let file = westplay_shared::tablet_apart_file(crate::game_id());
-        let path = crate::log::log_dir().parent().map(|dir| dir.join(file));
-        let marks =
-            path.and_then(|path| std::fs::read_to_string(path).ok()).map(|text| westplay_shared::read_marks(&text));
-        let blank = marks.is_some_and(|marks| westplay_shared::vehicle_marked(id, &marks));
-        if blank && !TABLET_BLANK.load(Ordering::Acquire) {
-            log!("tablet: kept blank in this truck");
-        }
-        TABLET_BLANK.store(blank, Ordering::Release);
-        // Another truck: its own screen not seen showing WestPlay yet, not known to be a bus's, the tablet not taken
-        // over.
-        OWN_SCREEN_SEEN.store(false, Ordering::Release);
-        OWN_SCREEN_BUS.store(false, Ordering::Release);
-        TABLET_TOOK_BUS.store(false, Ordering::Release);
+/// 一塊螢幕是否在此顯示我們的畫面：版面須在此車受支援；平板在被要求
+/// 保持空白的車輛上不顯示，車輛自身螢幕已顯示過時亦不顯示，
+/// 但巴士例外（平板照樣接管）；巴士自身螢幕在平板接管後不再顯示。
+fn decide_shows_here(inputs: VisibilityInputs) -> bool {
+    if inputs.is_tablet {
+        inputs.layout_supported && !inputs.tablet_kept_blank && (!inputs.own_screen_shown || inputs.is_bus)
+    } else {
+        inputs.layout_supported && !(inputs.is_bus && inputs.tablet_took_over)
     }
-    SUPPORTED_DRAWN.store(0, Ordering::Release);
-    UNSUPPORTED_SAID.store(false, Ordering::Release);
-    CAB_MARK_SAID.store(false, Ordering::Release);
-    OTHER_TARGET_SAID.store(false, Ordering::Release);
-    ANY_SCREEN_DRAWN.store(0, Ordering::Release);
-    CAB_WITHOUT_SCREEN.store(0, Ordering::Release);
+}
+
+/// 一塊屬於我們的螢幕最近一次在 `drawn_frame` 被畫（0：換車後未畫過），
+/// 在 `frame` 是否仍算最近畫過。
+fn was_drawn_recently(drawn_frame: u64, frame: u64) -> bool {
+    drawn_frame != 0 && frame.saturating_sub(drawn_frame) <= SUPPORTED_RECENT_WINDOW
+}
+
+/// 紋理描述是否符合模組圖片的基本形狀：單層 mip、單張陣列、指定格式。
+fn has_mod_image_shape(desc: &D3D11_TEXTURE2D_DESC) -> bool {
+    desc.MipLevels == 1 && desc.ArraySize == 1 && desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
+}
+
+/// 若紋理是遊戲由模組載入的螢幕紋理，回傳其版面索引。
+fn layout_index_for_texture(desc: &D3D11_TEXTURE2D_DESC) -> Option<usize> {
+    if !has_mod_image_shape(desc) {
+        return None;
+    }
+    screen_layout_for_texture(desc.Width, desc.Height)
+}
+
+/// 紋理是否為指定尺寸的標記圖（模組檔案格式、尺寸吻合）。
+fn is_mark_texture(desc: &D3D11_TEXTURE2D_DESC, width: u32, height: u32) -> bool {
+    has_mod_image_shape(desc) && desc.Width == width && desc.Height == height
+}
+
+/// 紋理是否為駕駛室標記（尺寸見 `westplay_shared::CAB_MARK_WIDTH`）。
+fn is_cab_mark_texture(desc: &D3D11_TEXTURE2D_DESC) -> bool {
+    is_mark_texture(desc, CAB_MARK_WIDTH, CAB_MARK_HEIGHT)
+}
+
+/// 紋理是否為泊車相機標記（尺寸見 `westplay_shared::PARKING_MARK_WIDTH`）。
+fn is_parking_mark_texture(desc: &D3D11_TEXTURE2D_DESC) -> bool {
+    is_mark_texture(desc, PARKING_MARK_WIDTH, PARKING_MARK_HEIGHT)
+}
+
+/// 螢幕介面目標的特徵：小型、單取樣、RGBA8，且可同時作渲染目標與取樣來源。
+fn looks_like_screen_target(desc: &D3D11_TEXTURE2D_DESC) -> bool {
+    let rt_and_srv = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32;
+    desc.BindFlags & rt_and_srv == rt_and_srv
+        && desc.ArraySize == 1
+        && desc.SampleDesc.Count == 1
+        && desc.Width <= 2048
+        && desc.Height <= 2048
+        && (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM)
+}
+
+/// 綁定中的紋理屬於哪一類，決定隨後如何處理。
+enum BoundTextureKind {
+    CabMark,
+    ParkingMark,
+    Screen(usize),
+    Other,
+}
+
+/// 分類一張綁定中的紋理：駕駛室標記、泊車標記、螢幕紋理（附版面索引），
+/// 或其他。檢查次序與原有流程一致：先標記、後螢幕。
+fn classify_bound_texture(desc: &D3D11_TEXTURE2D_DESC) -> BoundTextureKind {
+    if is_cab_mark_texture(desc) {
+        BoundTextureKind::CabMark
+    } else if is_parking_mark_texture(desc) {
+        BoundTextureKind::ParkingMark
+    } else if let Some(layout) = layout_index_for_texture(desc) {
+        BoundTextureKind::Screen(layout)
+    } else {
+        BoundTextureKind::Other
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 對外入口：車輛狀態
+// ---------------------------------------------------------------------------
+
+/// 車輛螢幕是否為我們顯示的螢幕（見 `TRUCK_HAS_OUR_SCREEN`）。
+pub fn on_supported_truck() -> bool {
+    TRUCK_HAS_OUR_SCREEN.load(Ordering::Acquire)
+}
+
+/// 讀取平板在此車是否須保持空白：名單由設定程式寫在模組旁邊
+/// （沒有檔案即沒有名單）。
+fn read_tablet_kept_blank(id: &str) -> bool {
+    let file = westplay_shared::tablet_apart_file(crate::game_id());
+    let path = crate::log::log_dir().parent().map(|dir| dir.join(file));
+    let marks =
+        path.and_then(|path| std::fs::read_to_string(path).ok()).map(|text| westplay_shared::read_marks(&text));
+    marks.is_some_and(|marks| westplay_shared::vehicle_marked(id, &marks))
+}
+
+/// 重置每輛車一次的旗標與幀記錄，並通知應用程式支援狀態待重新確認。
+fn reset_per_truck_state() {
+    LAST_SUPPORTED_FRAME.store(0, Ordering::Release);
+    UNSUPPORTED_LOGGED.store(false, Ordering::Release);
+    CAB_MARK_LOGGED.store(false, Ordering::Release);
+    OTHER_TARGET_LOGGED.store(false, Ordering::Release);
+    LAST_ANY_LAYOUT_FRAME.store(0, Ordering::Release);
+    CAB_NO_SCREEN_SINCE.store(0, Ordering::Release);
     if let Some(bridge) = bridge::get() {
         bridge.plugin.truck_supported.store(0, Ordering::Release);
     }
-    if ON_SUPPORTED_TRUCK.swap(false, Ordering::AcqRel) {
+}
+
+/// 玩家換了另一輛車（或遊戲再次告知同一輛車）：我們是否在其螢幕上，
+/// 要等遊戲在新車畫出一塊屬於我們的螢幕才重新得知。在此之前，按住
+/// 互動鍵不應從遊戲取走任何東西（一名玩家的記錄，2026-10-21：
+/// 由 DAF 2021 換到 Mercedes Actros 後，按鍵仍取走滑鼠）。
+pub fn truck_changed(id: &str) {
+    // 平板保持空白的車輛名單，以設定程式最後寫在模組旁邊的為準（沒有檔案即沒有）。
+    // 車輛 id 為空時（遊戲偶爾會在玩家仍坐在原車時這樣告知，例如 TruckersMP 下，
+    // 2026-10-26），保持原狀不動。
+    if !id.is_empty() {
+        let blank = read_tablet_kept_blank(id);
+        if blank && !TABLET_KEPT_BLANK.load(Ordering::Acquire) {
+            log!("tablet: kept blank in this truck");
+        }
+        TABLET_KEPT_BLANK.store(blank, Ordering::Release);
+        // 另一輛車：自身螢幕未見顯示我們的畫面、未知是否巴士、平板未接管。
+        OWN_SCREEN_SHOWN.store(false, Ordering::Release);
+        OWN_SCREEN_IS_BUS.store(false, Ordering::Release);
+        TABLET_TOOK_OVER_BUS.store(false, Ordering::Release);
+    }
+    reset_per_truck_state();
+    if TRUCK_HAS_OUR_SCREEN.swap(false, Ordering::AcqRel) {
         log!("screen: another truck, WestPlay's screen not seen in it yet");
     }
 }
 
-fn state() -> std::sync::MutexGuard<'static, Shared> {
-    STATE.lock().unwrap_or_else(|e| e.into_inner())
-}
+// ---------------------------------------------------------------------------
+// 對外入口：繪製 hook
+// ---------------------------------------------------------------------------
 
-/// Called at the start of `OMSetRenderTargets*`.
+/// 在 `OMSetRenderTargets*` 開始時呼叫：記下目標是否像螢幕介面目標，
+/// 供隨後的綁定檢查決定是否值得逐一檢查紋理。
 ///
 /// # Safety
-/// From the `OMSetRenderTargets*` hooks, with the game's arguments, on its render thread.
+/// 由 `OMSetRenderTargets*` 的 hook 以遊戲的引數、在其繪製執行緒上呼叫。
 pub unsafe fn on_set_render_targets(count: u32, views: *const *mut c_void) {
-    // SAFETY: the game's own arguments to `OMSetRenderTargets` (the caller's contract).
+    // SAFETY: 遊戲傳給 `OMSetRenderTargets` 的引數（呼叫方的合約）。
     unsafe {
-        let target = first_target(count, views);
-        let candidate = target.as_ref().is_some_and(is_screen_target);
-        CURRENT_IS_CANDIDATE.store(candidate, Ordering::Relaxed);
-        CURRENT_TARGET.store(target.as_ref().map_or(0, target_said), Ordering::Relaxed);
+        let target = read_first_target_desc(count, views);
+        let candidate = target.as_ref().is_some_and(looks_like_screen_target);
+        TARGET_LOOKS_LIKE_SCREEN.store(candidate, Ordering::Relaxed);
+        LAST_TARGET_SIGNATURE.store(target.as_ref().map_or(0, pack_target_signature), Ordering::Relaxed);
     }
 }
 
-/// Called at the start of `PSSetShaderResources`, before the textures are bound. If the game is about
-/// to draw the screen texture, refresh it with the newest app frame.
+/// 在 `PSSetShaderResources` 開始時、紋理綁定之前呼叫。
+/// 若遊戲即將繪製螢幕紋理，先把最新一幀應用畫面填進去。
 ///
 /// # Safety
-/// From the `PSSetShaderResources` hook, with the game's arguments, on its render thread.
+/// 由 `PSSetShaderResources` 的 hook 以遊戲的引數、在其繪製執行緒上呼叫。
 pub unsafe fn on_set_shader_resources(context: *mut c_void, count: u32, views: *const *mut c_void) {
-    // SAFETY: the game's own arguments to `PSSetShaderResources` (the caller's contract): `count` views (checked
-    // for a sane number), each a live view or null, and its live context.
+    // SAFETY: 遊戲傳給 `PSSetShaderResources` 的引數（呼叫方的合約）：
+    // `count` 個檢視（已檢查數量合理），每個都是存活的檢視或空指標，
+    // 連同其存活的裝置內容。
     unsafe {
         if views.is_null() || count == 0 || count > 128 {
             return;
         }
         let views = std::slice::from_raw_parts(views, count as usize);
-        if VIEW_ADDRESSES.iter().any(|address| address.load(Ordering::Relaxed) != 0) {
-            refresh_kept(context, views);
+        if KEPT_VIEW_ADDRS.iter().any(|address| address.load(Ordering::Relaxed) != 0) {
+            refresh_remembered(context, views);
         }
-        if !CURRENT_IS_CANDIDATE.load(Ordering::Relaxed) {
+        if !TARGET_LOOKS_LIKE_SCREEN.load(Ordering::Relaxed) {
             return;
         }
         for view in views {
-            // A kept view's texture was refreshed by its address, whatever the target.
-            if is_kept(*view) {
+            // 已記住檢視的紋理已按地址刷新，不論目標是甚麼。
+            if is_remembered_view(*view) {
                 continue;
             }
             let Some(view) = ID3D11ShaderResourceView::from_raw_borrowed(view) else { continue };
@@ -260,97 +391,90 @@ pub unsafe fn on_set_shader_resources(context: *mut c_void, count: u32, views: *
             let Ok(texture) = resource.cast::<ID3D11Texture2D>() else { continue };
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             texture.GetDesc(&mut desc);
-            if is_cab_mark(&desc) {
-                cab_drawn();
-                continue;
-            }
-            if is_parking_mark(&desc) {
-                parking_drawn();
-                continue;
-            }
-            if let Some(layout) = screen_layout(&desc)
-                && let Some(context) = ID3D11DeviceContext::from_raw_borrowed(&context)
-            {
-                refresh(context, texture, desc.Height, layout);
+            match classify_bound_texture(&desc) {
+                BoundTextureKind::CabMark => note_cab_mark(),
+                BoundTextureKind::ParkingMark => note_parking_mark(),
+                BoundTextureKind::Screen(layout) => {
+                    if let Some(context) = ID3D11DeviceContext::from_raw_borrowed(&context) {
+                        refresh_one_screen(context, texture, desc.Height, layout);
+                    }
+                }
+                BoundTextureKind::Other => {}
             }
         }
     }
 }
 
-/// Whether a screen shows WestPlay itself: a layout WestPlay's in the truck (`supported`); the tablet not where it's
-/// kept blank (`blank`: the vehicles set apart), nor once the truck's own screen has shown WestPlay (`own_seen`), but
-/// in a bus (`bus`) it does, and the bus's own screen not once the tablet has taken over (`tablet_took`).
-fn shows_here(tablet: bool, supported: bool, blank: bool, own_seen: bool, bus: bool, tablet_took: bool) -> bool {
-    if tablet { supported && !blank && (!own_seen || bus) } else { supported && !(bus && tablet_took) }
-}
-
-/// Whether a screen of WestPlay's, last drawn in frame `drawn` (0: none since the truck changed), was drawn
-/// lately at `frame`.
-fn drawn_lately(drawn: u64, frame: u64) -> bool {
-    drawn != 0 && frame.saturating_sub(drawn) <= SUPPORTED_LATELY
-}
-
-/// The game made a view (`view`) of `resource`: kept if it's a screen texture (the tablet's or a truck screen's),
-/// to be known by its address wherever the game binds it. The tablet is drawn in the 3D pass, never into a screen
-/// target. A truck's screen is drawn into one, but not always one [`is_screen_target`] takes, it seems: a player's
-/// log (2026-10-27, Scania S under TruckersMP, a 1920 x 1080 game with 2880 x 2160 targets of its own) had it go
-/// unrefreshed for 14 minutes after the game ran again from its menu, frozen on its last picture while the
-/// dashboard's mark beside it was seen all along; [`refresh_kept`] says the target if so.
+/// 遊戲為 `resource` 建立了檢視 `view`：若它是螢幕紋理（平板的或車輛
+/// 螢幕的），便記住它，之後無論遊戲綁到哪裡都以地址認出。平板在 3D
+/// 場景中繪製，永遠不進螢幕目標。車輛螢幕會進螢幕目標，但似乎不總是
+/// 進 `looks_like_screen_target` 認可的那種：一名玩家的記錄
+/// （2026-10-27，TruckersMP 下的 Scania S，1920 x 1080 遊戲配
+/// 2880 x 2160 的自家目標）顯示，遊戲由選單重跑後它有 14 分鐘沒被刷新、
+/// 凍結在最後一幅畫面，而旁邊儀表板的標記一直被看見；
+/// `refresh_remembered` 會在這種情況說出目標。
 ///
 /// # Safety
-/// From the `CreateShaderResourceView` hook, with the resource the game gave and the live view it just made.
+/// 由 `CreateShaderResourceView` 的 hook 呼叫，`resource` 是遊戲給的資源，
+/// `view` 是裝置剛為它建立的存活檢視。
 pub unsafe fn on_view_created(resource: *mut c_void, view: *mut c_void) {
-    // SAFETY: the game's own resource and the view the device just made of it (the caller's contract), both live
-    // in this call; the view kept is a reference of ours.
+    // SAFETY: 遊戲自己的資源與裝置剛為它建立的檢視（呼叫方的合約），
+    // 兩者在本次呼叫內都存活；記住的是我們自己的一份引用。
     unsafe {
         let Some(resource) = ID3D11Resource::from_raw_borrowed(&resource) else { return };
         let Ok(texture) = resource.cast::<ID3D11Texture2D>() else { return };
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         texture.GetDesc(&mut desc);
-        let Some(layout) = screen_layout(&desc) else { return };
+        let Some(layout) = layout_index_for_texture(&desc) else { return };
         let Some(view) = ID3D11ShaderResourceView::from_raw_borrowed(&view) else { return };
         let id = screen_layouts()[layout].id;
-        let mut kept = kept_views();
-        let Some(slot) = VIEW_ADDRESSES.iter().find(|address| address.load(Ordering::Acquire) == 0) else {
-            log!("screen: more than {KEPT_VIEWS} views of screen textures at once, {id}'s not kept");
+        let mut remembered = lock_remembered();
+        let Some(slot) = KEPT_VIEW_ADDRS.iter().find(|address| address.load(Ordering::Acquire) == 0) else {
+            log!("screen: more than {} views of screen textures at once, {id}'s not kept", MAX_KEPT_VIEWS);
             return;
         };
-        kept.0.push(KeptView { view: view.clone(), texture, height: desc.Height, layout });
+        remembered.0.push(RememberedView {
+            srv: view.clone(),
+            handle: texture,
+            pixel_height: desc.Height,
+            layout_index: layout,
+        });
         slot.store(view.as_raw() as usize, Ordering::Release);
         if id == TABLET {
-            log!("tablet: its screen texture's view made ({} kept)", kept.0.len());
+            log!("tablet: its screen texture's view made ({} kept)", remembered.0.len());
         } else {
-            log!("screen: {id}'s texture view made ({} kept)", kept.0.len());
+            log!("screen: {id}'s texture view made ({} kept)", remembered.0.len());
         }
     }
 }
 
-/// Whether `view` (an address the game binds) is one of the kept views.
-fn is_kept(view: *mut c_void) -> bool {
-    !view.is_null() && VIEW_ADDRESSES.iter().any(|address| address.load(Ordering::Relaxed) == view as usize)
+/// `view`（遊戲綁定的地址）是否為已記住的檢視之一。
+fn is_remembered_view(view: *mut c_void) -> bool {
+    !view.is_null() && KEPT_VIEW_ADDRS.iter().any(|address| address.load(Ordering::Relaxed) == view as usize)
 }
 
-/// Each screen texture refreshed whose kept view is one of `views` (the game's, about to be bound).
+/// 刷新每一張其已記住檢視在 `views` 之中的螢幕紋理
+/// （`views` 是遊戲即將綁定的檢視）。
 ///
 /// # Safety
-/// As [`on_set_shader_resources`]: the game's live context, and its views' addresses.
-unsafe fn refresh_kept(context: *mut c_void, views: &[*mut c_void]) {
-    // SAFETY: the views are only compared by address; the textures refreshed are ours (held), on the game's live
-    // context (the caller's contract).
+/// 與 `on_set_shader_resources` 相同：遊戲的存活裝置內容與其檢視地址。
+unsafe fn refresh_remembered(context: *mut c_void, views: &[*mut c_void]) {
+    // SAFETY: 檢視只以地址比對；被刷新的紋理是我們持有的，
+    // 在遊戲的存活裝置內容上操作（呼叫方的合約）。
     unsafe {
-        for &bound in views.iter().filter(|view| is_kept(**view)) {
-            let found = kept_views()
+        for &bound in views.iter().filter(|view| is_remembered_view(**view)) {
+            let found = lock_remembered()
                 .0
                 .iter()
-                .find(|kept| kept.view.as_raw() == bound)
-                .map(|kept| (kept.texture.clone(), kept.height, kept.layout));
+                .find(|kept| kept.srv.as_raw() == bound)
+                .map(|kept| (kept.handle.clone(), kept.pixel_height, kept.layout_index));
             let Some((texture, height, layout)) = found else { continue };
-            // A truck's screen drawn into a target WestPlay didn't look in before: said once a truck, with the target.
+            // 車輛螢幕被畫進先前不檢查的目標：每輛車說一次，連同目標尺寸。
             if layout != westplay_shared::tablet_layout()
-                && !CURRENT_IS_CANDIDATE.load(Ordering::Relaxed)
-                && !OTHER_TARGET_SAID.swap(true, Ordering::AcqRel)
+                && !TARGET_LOOKS_LIKE_SCREEN.load(Ordering::Relaxed)
+                && !OTHER_TARGET_LOGGED.swap(true, Ordering::AcqRel)
             {
-                let target = CURRENT_TARGET.load(Ordering::Relaxed);
+                let target = LAST_TARGET_SIGNATURE.load(Ordering::Relaxed);
                 log!(
                     "screen: {} drawn into a {}x{} target (format {}), not a screen target's: refreshed by its view",
                     screen_layouts()[layout].id,
@@ -360,29 +484,42 @@ unsafe fn refresh_kept(context: *mut c_void, views: &[*mut c_void]) {
                 );
             }
             let Some(context) = ID3D11DeviceContext::from_raw_borrowed(&context) else { return };
-            refresh(context, texture, height, layout);
+            refresh_one_screen(context, texture, height, layout);
         }
     }
 }
 
-/// Lets go of the kept views the game holds no more (only ours left), their slots free again.
-fn release_views() {
-    let mut kept = kept_views();
-    kept.0.retain(|kept| {
-        // SAFETY: our own reference to the view keeps it live: its count read by taking one more and giving it
-        // back (IUnknown's first slots, as every COM object's).
-        let others = unsafe {
-            let raw = kept.view.as_raw();
-            let vtable = *(raw as *const *const windows::core::IUnknown_Vtbl);
-            ((*vtable).AddRef)(raw);
-            ((*vtable).Release)(raw) > 1
-        };
+/// 檢視是否仍被我們以外的人持有：讀引用計數的方法是多取一份再交還
+/// （IUnknown 的首兩個槽位，任何 COM 物件皆然）。
+///
+/// # Safety
+/// `view` 是我們持有的引用，呼叫期間保持存活。
+unsafe fn view_held_by_others(view: &ID3D11ShaderResourceView) -> bool {
+    // SAFETY: 我們自己的引用令檢視保持存活（呼叫方的合約）。
+    unsafe {
+        let raw = view.as_raw();
+        let vtable = *(raw as *const *const windows::core::IUnknown_Vtbl);
+        ((*vtable).AddRef)(raw);
+        ((*vtable).Release)(raw) > 1
+    }
+}
+
+/// 把地址從記住名單中除名，釋放其槽位。
+fn forget_view_address(address: usize) {
+    for slot in &KEPT_VIEW_ADDRS {
+        let _ = slot.compare_exchange(address, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
+
+/// 放掉遊戲已不再持有的已記住檢視（只剩我們的一份），槽位重新可用。
+fn prune_remembered_views() {
+    let mut remembered = lock_remembered();
+    remembered.0.retain(|kept| {
+        // SAFETY: 我們自己的引用令檢視保持存活，引用計數以多取一份再交還讀取。
+        let others = unsafe { view_held_by_others(&kept.srv) };
         if !others {
-            let address = kept.view.as_raw() as usize;
-            for slot in &VIEW_ADDRESSES {
-                let _ = slot.compare_exchange(address, 0, Ordering::AcqRel, Ordering::Acquire);
-            }
-            let id = screen_layouts()[kept.layout].id;
+            forget_view_address(kept.srv.as_raw() as usize);
+            let id = screen_layouts()[kept.layout_index].id;
             if id == TABLET {
                 log!("tablet: a view of its screen let go");
             } else {
@@ -393,156 +530,218 @@ fn release_views() {
     });
 }
 
-/// # Safety
-/// On the game's render thread, with its live context and a screen texture of its.
-unsafe fn refresh(context: &ID3D11DeviceContext, texture: ID3D11Texture2D, height: u32, layout: usize) {
-    // SAFETY: the game's live context and screen texture (the caller's contract); copies stay within both
-    // textures (whole frames, or the box of the screen's height).
-    unsafe {
-        let frame = FRAME.load(Ordering::Relaxed);
-        let mut state = state();
-        let state = &mut state.0;
-        let index = match state.screens.iter().position(|s| s.texture.as_raw() == texture.as_raw()) {
-            Some(index) => index,
-            None => {
-                let id = screen_layouts()[layout].id;
-                log!("screen texture loaded: {id} ({} in use)", state.screens.len() + 1);
-                state.screens.push(ScreenTexture { texture, height, version: 0, last_used: frame });
-                state.screens.len() - 1
-            }
-        };
-        let screen = &mut state.screens[index];
-        screen.last_used = frame;
+// ---------------------------------------------------------------------------
+// 刷新管線
+// ---------------------------------------------------------------------------
 
-        let Ok(device) = screen.texture.GetDevice() else { return };
-        if state.adopt_device(device.as_raw() as usize) && state.device != 0 {
-            log!("screens: on device {:#x}", state.device);
-        }
-        let screen = &mut state.screens[index];
-        // A truck's id can't be read while the telemetry thread writes it: the last answer stands meanwhile.
-        let truck = bridge::get().and_then(|b| b.plugin.truck.read());
-        let tablet = layout == westplay_shared::tablet_layout();
-        let supported =
-            truck.as_ref().map_or_else(on_supported_truck, |truck| screen_supported(layout, truck.id.as_str()));
-        // A bus: its own screen's layout says so, the tablet beside it is told by that.
-        let bus = if tablet {
-            OWN_SCREEN_BUS.load(Ordering::Acquire)
-        } else {
-            let bus = westplay_shared::bus_layout(layout);
-            if bus {
-                OWN_SCREEN_BUS.store(true, Ordering::Release);
-            }
-            bus
-        };
-        if supported && !tablet && !OWN_SCREEN_SEEN.swap(true, Ordering::AcqRel) {
+/// 在簿記中找出這張紋理的索引；未見過的先登記（並記日誌）。
+fn find_or_register_screen(
+    store: &mut ScreenStore,
+    texture: ID3D11Texture2D,
+    height: u32,
+    layout: usize,
+    frame: u64,
+) -> usize {
+    match store.tracked.iter().position(|s| s.handle.as_raw() == texture.as_raw()) {
+        Some(index) => index,
+        None => {
             let id = screen_layouts()[layout].id;
-            if bus {
-                log!("screen: {id} shows WestPlay in this bus, until a WestPlay tablet in it is drawn");
-            } else {
-                log!("screen: {id} shows WestPlay in this truck: the tablet kept blank in it");
-            }
+            log!("screen texture loaded: {id} ({} in use)", store.tracked.len() + 1);
+            store.tracked.push(TrackedScreen {
+                handle: texture,
+                pixel_height: height,
+                shown_version: 0,
+                last_drawn_frame: frame,
+            });
+            store.tracked.len() - 1
         }
-        let tablet_took = TABLET_TOOK_BUS.load(Ordering::Acquire);
-        let here = shows_here(
-            tablet,
-            supported,
-            TABLET_BLANK.load(Ordering::Acquire),
-            OWN_SCREEN_SEEN.load(Ordering::Acquire),
-            bus,
-            tablet_took,
-        );
-        if tablet && here && bus && !TABLET_TOOK_BUS.swap(true, Ordering::AcqRel) {
-            log!("tablet: shows WestPlay in this bus, the bus's own screen the game's again");
-            // A parking camera the bus's screen showed is over WestPlay no more.
-            if let Some(bridge) = bridge::get() {
-                bridge.plugin.parking_frame.store(0, Ordering::Release);
-            }
-        }
-        // The bus's own screen, the tablet having taken over: the game's, and only telling that the cab is drawn.
-        let given_up = !tablet && bus && tablet_took;
-        let lately = drawn_lately(SUPPORTED_DRAWN.load(Ordering::Acquire), frame);
-        if here {
-            SUPPORTED_DRAWN.store(frame.max(1), Ordering::Release);
-        }
-        // WestPlay's truck while one of its screens was drawn lately (the tablet, beside the truck's own), and the bus
-        // whose tablet took WestPlay over from its own screen.
-        let supported = here || lately || given_up;
-        let was = ON_SUPPORTED_TRUCK.swap(supported, Ordering::AcqRel);
-        ANY_SCREEN_DRAWN.store(frame.max(1), Ordering::Release);
-        // Said for the app (the companion says a truck isn't WestPlay's): WestPlay's once a screen of WestPlay's has
-        // been drawn in it at all (the tablet, left out as the player looks away from it, beside a truck's own screen
-        // that isn't WestPlay's), until the truck changes.
-        if let Some(bridge) = bridge::get() {
-            let ever = SUPPORTED_DRAWN.load(Ordering::Acquire) != 0;
-            let said = if here || ever { TRUCK_SUPPORTED } else { TRUCK_UNSUPPORTED };
-            bridge.plugin.truck_supported.store(said, Ordering::Release);
-        }
-        // Said once a truck (or as it stops being WestPlay's): a truck first seen unsupported was said nothing
-        // (a player's Actros MP4, 2026-10-24: the log never said why WestPlay didn't show).
-        if !supported && (was || !UNSUPPORTED_SAID.swap(true, Ordering::AcqRel)) {
-            let truck = truck.map(|truck| truck.id.as_str().to_owned()).unwrap_or_default();
-            log!("screen: {} isn't WestPlay's in {truck}, the game's own shows", screen_layouts()[layout].id);
-        }
-        // This screen WestPlay's itself: the truck's own, beside the tablet, keeps the game's.
-        let enabled = here && bridge::get().is_some_and(|b| b.host.screen_enabled.load(Ordering::Acquire) == 1);
-        let latest = if enabled { state.frames.update(&device, context) } else { None };
-        match latest {
-            Some((latest, version)) => {
-                if screen.version != version {
-                    copy_frame(context, &screen.texture, screen.height, &latest);
-                    screen.version = version;
-                }
-            }
-            None => {
-                if screen.version != TRANSPARENT {
-                    if state.transparent.is_none() {
-                        state.transparent = create_transparent(&device);
-                    }
-                    if let Some(transparent) = &state.transparent {
-                        let all = D3D11_BOX {
-                            left: 0,
-                            top: 0,
-                            front: 0,
-                            right: SCREEN_WIDTH,
-                            bottom: screen.height,
-                            back: 1,
-                        };
-                        context.CopySubresourceRegion(&screen.texture, 0, 0, 0, 0, transparent, 0, Some(&all));
-                        screen.version = TRANSPARENT;
-                    }
-                }
-            }
-        }
+    }
+}
 
-        // The screen WestPlay is on, said for the app (not the truck's own beside the tablet, nor a bus's own screen
-        // the tablet took over from: WestPlay stays laid out for the tablet as the player looks away from it).
-        if let Some(bridge) = bridge::get() {
-            let plugin = &bridge.plugin;
-            let on_it = (here || !lately) && !given_up;
-            if on_it {
-                let published = layout as u32 + 1;
-                if plugin.screen_layout.swap(published, Ordering::AcqRel) != published {
-                    log!("screen layout: {}", screen_layouts()[layout].id);
-                }
+/// 判斷這塊螢幕是否屬於巴士：自身螢幕由其版面說明，平板則由先前
+/// 自身螢幕留下的記錄得知（自身螢幕確認是巴士時順道記錄）。
+fn resolve_is_bus(is_tablet: bool, layout: usize) -> bool {
+    if is_tablet {
+        OWN_SCREEN_IS_BUS.load(Ordering::Acquire)
+    } else {
+        let bus = westplay_shared::bus_layout(layout);
+        if bus {
+            OWN_SCREEN_IS_BUS.store(true, Ordering::Release);
+        }
+        bus
+    }
+}
+
+/// 把支援狀態說給應用程式聽（同伴程式會說某輛車不屬於我們）：
+/// 只要屬於我們的螢幕曾在此車被畫過一次（包括玩家視線離開的平板，
+/// 旁邊是另一塊不屬於我們的自身螢幕），便說受支援，直至換車。
+fn publish_truck_supported(visible_here: bool) {
+    if let Some(bridge) = bridge::get() {
+        let ever = LAST_SUPPORTED_FRAME.load(Ordering::Acquire) != 0;
+        let said = if visible_here || ever { TRUCK_SUPPORTED } else { TRUCK_UNSUPPORTED };
+        bridge.plugin.truck_supported.store(said, Ordering::Release);
+    }
+}
+
+/// 發布我們正在哪塊螢幕上，供應用程式排版（不是平板旁邊的自身螢幕，
+/// 也不是平板已接管的巴士自身螢幕：玩家視線離開平板時，
+/// 頁面仍按平板排版）；並在適當時告知相機系統駕駛室正在繪製。
+fn publish_active_layout(layout: usize, visible_here: bool, supported_lately: bool, given_up: bool, is_tablet: bool) {
+    if let Some(bridge) = bridge::get() {
+        let plugin = &bridge.plugin;
+        let on_it = (visible_here || !supported_lately) && !given_up;
+        if on_it {
+            let published = layout as u32 + 1;
+            if plugin.screen_layout.swap(published, Ordering::AcqRel) != published {
+                log!("screen layout: {}", screen_layouts()[layout].id);
             }
-            // The cab drawn, for the camera system: not by the tablet in a truck whose cab has its mark (the tablet
-            // is drawn from outside the cab too, as a hookup on a set's toy spot); by a bus's own screen still, drawn
-            // only from inside.
-            if (on_it && !(tablet && CAB_MARK_SAID.load(Ordering::Acquire))) || given_up {
-                plugin.screen_frame.store(plugin.heartbeat.load(Ordering::Relaxed), Ordering::Release);
+        }
+        // 駕駛室正在繪製，供相機系統使用：在有駕駛室標記的車輛上不以平板為準
+        // （平板在駕駛室外亦會被畫，它是擺設的掛件）；巴士自身螢幕則照算，
+        // 它只會在車廂內被畫。
+        if (on_it && !(is_tablet && CAB_MARK_LOGGED.load(Ordering::Acquire))) || given_up {
+            plugin.screen_frame.store(plugin.heartbeat.load(Ordering::Relaxed), Ordering::Release);
+        }
+    }
+}
+
+/// 確保螢幕紋理目前顯示全透明（功能關閉或此螢幕不屬於我們時）：
+/// 全零紋理按需要建立，抄入範圍覆蓋螢幕的整個高度。
+///
+/// # Safety
+/// 與 `refresh_one_screen` 相同：遊戲的存活裝置與裝置內容，
+/// `index` 是簿記中有效的螢幕索引。
+unsafe fn show_blank_if_needed(
+    store: &mut ScreenStore,
+    index: usize,
+    context: &ID3D11DeviceContext,
+    device: &ID3D11Device,
+) {
+    // SAFETY: 遊戲的存活裝置、裝置內容與螢幕紋理（呼叫方的合約）；
+    // 抄入範圍在兩張紋理之內（螢幕的整個高度）。
+    unsafe {
+        let screen = &mut store.tracked[index];
+        if screen.shown_version != TRANSPARENT_VERSION {
+            if store.blank_texture.is_none() {
+                store.blank_texture = make_blank_texture(device);
+            }
+            if let Some(blank) = &store.blank_texture {
+                let all = D3D11_BOX {
+                    left: 0,
+                    top: 0,
+                    front: 0,
+                    right: SCREEN_WIDTH,
+                    bottom: screen.pixel_height,
+                    back: 1,
+                };
+                context.CopySubresourceRegion(&screen.handle, 0, 0, 0, 0, blank, 0, Some(&all));
+                screen.shown_version = TRANSPARENT_VERSION;
             }
         }
     }
 }
 
-/// Copies an app frame ([`SCREEN_WIDTH`] x [`SCREEN_HEIGHT`]) into a screen texture of the given height,
-/// repeating the frame's bottom row in the texture's extra rows.
+/// 刷新一張即將被遊戲繪製的螢幕紋理：判斷它在此車是否顯示我們的畫面，
+/// 是的話抄入最新應用幀，否則填透明；同時更新支援狀態與發布資訊。
 ///
 /// # Safety
-/// As [`refresh`]: live textures of the game's device, `height` the screen texture's.
-unsafe fn copy_frame(context: &ID3D11DeviceContext, screen: &ID3D11Texture2D, height: u32, frame: &ID3D11Texture2D) {
-    // SAFETY: the game's live context and textures (the caller's contract); the frame is the screen's width,
-    // and rows past it repeat its last row, within the screen's height.
+/// 在遊戲的繪製執行緒上，`context` 是其存活裝置內容，
+/// `texture` 是它的一張螢幕紋理。
+unsafe fn refresh_one_screen(context: &ID3D11DeviceContext, texture: ID3D11Texture2D, height: u32, layout: usize) {
+    // SAFETY: 遊戲的存活裝置內容與螢幕紋理（呼叫方的合約）；
+    // 抄入範圍在兩張紋理之內（整幀，或螢幕高度的方框）。
+    unsafe {
+        let frame = CURRENT_FRAME.load(Ordering::Relaxed);
+        let mut guard = lock_store();
+        let store = &mut guard.0;
+        let index = find_or_register_screen(store, texture, height, layout, frame);
+        store.tracked[index].last_drawn_frame = frame;
+
+        let Ok(device) = store.tracked[index].handle.GetDevice() else { return };
+        if store.switch_device_if_needed(device.as_raw() as usize) && store.device_addr != 0 {
+            log!("screens: on device {:#x}", store.device_addr);
+        }
+        // 遙測執行緒寫入車輛 id 時讀不到：期間沿用上一個答案。
+        let truck = bridge::get().and_then(|b| b.plugin.truck.read());
+        let is_tablet = layout == westplay_shared::tablet_layout();
+        let layout_supported =
+            truck.as_ref().map_or_else(on_supported_truck, |truck| screen_supported(layout, truck.id.as_str()));
+        let is_bus = resolve_is_bus(is_tablet, layout);
+        if layout_supported && !is_tablet && !OWN_SCREEN_SHOWN.swap(true, Ordering::AcqRel) {
+            let id = screen_layouts()[layout].id;
+            if is_bus {
+                log!("screen: {id} shows WestPlay in this bus, until a WestPlay tablet in it is drawn");
+            } else {
+                log!("screen: {id} shows WestPlay in this truck: the tablet kept blank in it");
+            }
+        }
+        let tablet_took_over = TABLET_TOOK_OVER_BUS.load(Ordering::Acquire);
+        let shows_here = decide_shows_here(VisibilityInputs {
+            is_tablet,
+            layout_supported,
+            tablet_kept_blank: TABLET_KEPT_BLANK.load(Ordering::Acquire),
+            own_screen_shown: OWN_SCREEN_SHOWN.load(Ordering::Acquire),
+            is_bus,
+            tablet_took_over,
+        });
+        if is_tablet && shows_here && is_bus && !TABLET_TOOK_OVER_BUS.swap(true, Ordering::AcqRel) {
+            log!("tablet: shows WestPlay in this bus, the bus's own screen the game's again");
+            // 巴士螢幕曾顯示的泊車相機，不再覆蓋在我們的畫面之上。
+            if let Some(bridge) = bridge::get() {
+                bridge.plugin.parking_frame.store(0, Ordering::Release);
+            }
+        }
+        // 巴士自身螢幕、平板已接管：交還遊戲，只用來告知駕駛室正在繪製。
+        let given_up = !is_tablet && is_bus && tablet_took_over;
+        let supported_lately = was_drawn_recently(LAST_SUPPORTED_FRAME.load(Ordering::Acquire), frame);
+        if shows_here {
+            LAST_SUPPORTED_FRAME.store(frame.max(1), Ordering::Release);
+        }
+        // 屬於我們的螢幕最近被畫過（包括自身螢幕旁邊的平板），
+        // 或平板已從巴士自身螢幕接管，車輛都算受支援。
+        let truck_supported_now = shows_here || supported_lately || given_up;
+        let was_supported = TRUCK_HAS_OUR_SCREEN.swap(truck_supported_now, Ordering::AcqRel);
+        LAST_ANY_LAYOUT_FRAME.store(frame.max(1), Ordering::Release);
+        publish_truck_supported(shows_here);
+        // 每輛車說一次（或在它停止受支援時說）：一開始就不受支援的車輛
+        // 先前甚麼都沒說（一名玩家的 Actros MP4，2026-10-24：
+        // 日誌從未說明為何沒有顯示）。
+        if !truck_supported_now && (was_supported || !UNSUPPORTED_LOGGED.swap(true, Ordering::AcqRel)) {
+            let truck_name = truck.map(|truck| truck.id.as_str().to_owned()).unwrap_or_default();
+            log!("screen: {} isn't WestPlay's in {}, the game's own shows", screen_layouts()[layout].id, truck_name);
+        }
+        // 這塊螢幕本身是否顯示我們的畫面：平板旁邊的自身螢幕保持遊戲原樣。
+        let enabled = shows_here && bridge::get().is_some_and(|b| b.host.screen_enabled.load(Ordering::Acquire) == 1);
+        let latest = if enabled { store.frame_feed.update(&device, context) } else { None };
+        match latest {
+            Some((latest, version)) => {
+                let screen = &mut store.tracked[index];
+                if screen.shown_version != version {
+                    blit_app_frame(context, &screen.handle, screen.pixel_height, &latest);
+                    screen.shown_version = version;
+                }
+            }
+            None => show_blank_if_needed(store, index, context, &device),
+        }
+
+        publish_active_layout(layout, shows_here, supported_lately, given_up, is_tablet);
+    }
+}
+
+/// 把一幀應用畫面（`SCREEN_WIDTH` x `SCREEN_HEIGHT`）抄入指定高度的
+/// 螢幕紋理，多出的列重複幀的底列。
+///
+/// # Safety
+/// 與 `refresh_one_screen` 相同：遊戲裝置上的存活紋理，
+/// `height` 是螢幕紋理的高度。
+unsafe fn blit_app_frame(
+    context: &ID3D11DeviceContext,
+    screen: &ID3D11Texture2D,
+    height: u32,
+    frame: &ID3D11Texture2D,
+) {
+    // SAFETY: 遊戲的存活裝置內容與紋理（呼叫方的合約）；幀的寬度與螢幕相同，
+    // 超出幀高的列重複其最後一列，範圍在螢幕高度之內。
     unsafe {
         context.CopySubresourceRegion(screen, 0, 0, 0, 0, frame, 0, None);
         let bottom_row = D3D11_BOX {
@@ -559,13 +758,15 @@ unsafe fn copy_frame(context: &ID3D11DeviceContext, screen: &ID3D11Texture2D, he
     }
 }
 
+/// 建立全零紋理，關閉時抄入螢幕紋理令其透明。
+///
 /// # Safety
-/// The game's live device, on its render thread.
-unsafe fn create_transparent(device: &ID3D11Device) -> Option<ID3D11Texture2D> {
-    // SAFETY: the game's live device (the caller's contract); `zeros` covers the whole texture and lives
-    // through the call.
+/// 遊戲的存活裝置，在其繪製執行緒上呼叫。
+unsafe fn make_blank_texture(device: &ID3D11Device) -> Option<ID3D11Texture2D> {
+    // SAFETY: 遊戲的存活裝置（呼叫方的合約）；`zeros` 覆蓋整張紋理，
+    // 並在呼叫期間保持存活。
     unsafe {
-        // As tall as the tallest screen texture (the last layout's), so it covers any of them.
+        // 與最高的螢幕紋理（最後一個版面）同高，足以覆蓋任何一張。
         let height = ScreenLayout::texture_height(screen_layouts().len() - 1);
         let desc = D3D11_TEXTURE2D_DESC {
             Width: SCREEN_WIDTH,
@@ -596,38 +797,15 @@ unsafe fn create_transparent(device: &ID3D11Device) -> Option<ID3D11Texture2D> {
     }
 }
 
-/// If this is a WestPlay screen texture as the game loads it from the mod: the index of its layout.
-fn screen_layout(desc: &D3D11_TEXTURE2D_DESC) -> Option<usize> {
-    if desc.MipLevels != 1 || desc.ArraySize != 1 || desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB {
-        return None;
-    }
-    screen_layout_for_texture(desc.Width, desc.Height)
-}
+// ---------------------------------------------------------------------------
+// 標記圖處理
+// ---------------------------------------------------------------------------
 
-/// Whether a texture is the cab's mark (`westplay_shared::CAB_MARK_WIDTH`): in the mod's file format, at its size.
-fn is_cab_mark(desc: &D3D11_TEXTURE2D_DESC) -> bool {
-    desc.MipLevels == 1
-        && desc.ArraySize == 1
-        && desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
-        && desc.Width == CAB_MARK_WIDTH
-        && desc.Height == CAB_MARK_HEIGHT
-}
-
-/// Whether a texture is the parking camera's mark (`westplay_shared::PARKING_MARK_WIDTH`): in the mod's file format,
-/// at its size.
-fn is_parking_mark(desc: &D3D11_TEXTURE2D_DESC) -> bool {
-    desc.MipLevels == 1
-        && desc.ArraySize == 1
-        && desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
-        && desc.Width == PARKING_MARK_WIDTH
-        && desc.Height == PARKING_MARK_HEIGHT
-}
-
-/// The parking camera's mark drawn: the game's camera over WestPlay's screen, this frame, said for the app (whose
-/// screen takes no clicks under it). Logged as it starts showing, after a while without. Not once the tablet has
-/// taken WestPlay over in a bus: the camera shows on the bus's own screen then, not over WestPlay.
-fn parking_drawn() {
-    if TABLET_TOOK_BUS.load(Ordering::Acquire) {
+/// 泊車相機標記被畫：遊戲相機在本幀覆蓋在我們的螢幕之上，說給應用程式聽
+/// （其螢幕在此期間不接受點擊）。開始顯示時記日誌，久未顯示後再顯示亦然。
+/// 平板已在巴士接管後不算：那時相機顯示在巴士自身螢幕上，不在我們之上。
+fn note_parking_mark() {
+    if TABLET_TOOK_OVER_BUS.load(Ordering::Acquire) {
         return;
     }
     let Some(bridge) = bridge::get() else { return };
@@ -639,51 +817,44 @@ fn parking_drawn() {
     }
 }
 
-/// The cab's mark drawn into a dashboard's screen: the camera in the cab, this frame, said for the app.
-fn cab_drawn() {
+/// 駕駛室標記被畫進儀表板螢幕：相機在本幀位於駕駛室內，說給應用程式聽。
+fn note_cab_mark() {
     let Some(bridge) = bridge::get() else { return };
     let plugin = &bridge.plugin;
     plugin.cab_frame.store(plugin.heartbeat.load(Ordering::Relaxed), Ordering::Release);
-    if !CAB_MARK_SAID.swap(true, Ordering::AcqRel) {
+    if !CAB_MARK_LOGGED.swap(true, Ordering::AcqRel) {
         log!("cab: the dashboard's mark drawn: the camera in the cab is told by it");
     }
-    // A truck with no screen of WestPlay's layouts at all (a mod truck's own GPS screen): its cab drawn a while with
-    // the electrics on (with them off, no screen is drawn in any truck) and no such screen, not WestPlay's.
-    let frame = FRAME.load(Ordering::Relaxed);
+    // 完全沒有已知版面螢幕的車輛（改裝車自家的 GPS 螢幕）：駕駛室在電氣
+    // 開啟下被畫了一段時間（電氣關閉時任何車都不畫螢幕）、卻沒有這類螢幕，
+    // 便判定不受支援。
+    let frame = CURRENT_FRAME.load(Ordering::Relaxed);
     let electrics = plugin.telemetry.read().is_some_and(|telemetry| telemetry.electric_enabled);
-    // Never once a screen of WestPlay's has been drawn in this truck (its tablet, looked away from).
+    // 屬於我們的螢幕曾在此車被畫過（例如玩家視線離開的平板）便永不判定。
     if !electrics
-        || SUPPORTED_DRAWN.load(Ordering::Acquire) != 0
-        || drawn_lately(ANY_SCREEN_DRAWN.load(Ordering::Acquire), frame)
+        || LAST_SUPPORTED_FRAME.load(Ordering::Acquire) != 0
+        || was_drawn_recently(LAST_ANY_LAYOUT_FRAME.load(Ordering::Acquire), frame)
     {
-        CAB_WITHOUT_SCREEN.store(0, Ordering::Release);
+        CAB_NO_SCREEN_SINCE.store(0, Ordering::Release);
         return;
     }
-    let since = CAB_WITHOUT_SCREEN.load(Ordering::Acquire);
+    let since = CAB_NO_SCREEN_SINCE.load(Ordering::Acquire);
     if since == 0 {
-        CAB_WITHOUT_SCREEN.store(frame.max(1), Ordering::Release);
-    } else if frame.saturating_sub(since) > NO_SCREEN_FRAMES
+        CAB_NO_SCREEN_SINCE.store(frame.max(1), Ordering::Release);
+    } else if frame.saturating_sub(since) > NO_SCREEN_GRACE_FRAMES
         && plugin.truck_supported.swap(TRUCK_UNSUPPORTED, Ordering::AcqRel) != TRUCK_UNSUPPORTED
     {
         log!("screen: no screen of WestPlay's layouts in this truck: not WestPlay's");
     }
 }
 
-/// Screen UI targets are small single-sample RGBA8 render targets that can also be sampled.
-fn is_screen_target(desc: &D3D11_TEXTURE2D_DESC) -> bool {
-    let rt_and_srv = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32;
-    desc.BindFlags & rt_and_srv == rt_and_srv
-        && desc.ArraySize == 1
-        && desc.SampleDesc.Count == 1
-        && desc.Width <= 2048
-        && desc.Height <= 2048
-        && (desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB || desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM)
-}
-
+/// 讀取第一個渲染目標的紋理描述（沒有或引數不合理時回傳 None）。
+///
 /// # Safety
-/// As [`on_set_render_targets`].
-unsafe fn first_target(count: u32, views: *const *mut c_void) -> Option<D3D11_TEXTURE2D_DESC> {
-    // SAFETY: the game's arguments (the caller's contract): at least one view when `count` is set (checked).
+/// 與 `on_set_render_targets` 相同。
+unsafe fn read_first_target_desc(count: u32, views: *const *mut c_void) -> Option<D3D11_TEXTURE2D_DESC> {
+    // SAFETY: 遊戲的引數（呼叫方的合約）：`count` 非零時至少有一個檢視
+    // （已檢查數量）。
     unsafe {
         if views.is_null() || count == 0 || count > 8 {
             return None;
@@ -696,117 +867,240 @@ unsafe fn first_target(count: u32, views: *const *mut c_void) -> Option<D3D11_TE
     }
 }
 
-/// Called once per presented game frame.
-pub fn on_frame(frame: u64) {
-    FRAME.store(frame, Ordering::Relaxed);
-    if !frame.is_multiple_of(300) {
-        return;
-    }
-    release_views();
-    let mut state = state();
-    let before = state.0.screens.len();
-    state.0.screens.retain(|s| frame.saturating_sub(s.last_used) < STALE_AFTER_FRAMES);
-    if state.0.screens.len() != before {
-        log!("released {} unused screen textures, {} in use", before - state.0.screens.len(), state.0.screens.len());
-        // None drawn for a while: not on WestPlay's screen any more, whatever truck this is.
-        if state.0.screens.is_empty() {
-            ON_SUPPORTED_TRUCK.store(false, Ordering::Release);
+// ---------------------------------------------------------------------------
+// 對外入口：每幀維護與統計
+// ---------------------------------------------------------------------------
+
+/// 釋放久未被繪製的螢幕紋理；全部釋放後，不再視為在我們的螢幕上。
+fn prune_stale_screens(frame: u64) {
+    let mut guard = lock_store();
+    let before = guard.0.tracked.len();
+    guard.0.tracked.retain(|s| frame.saturating_sub(s.last_drawn_frame) < UNUSED_RELEASE_FRAMES);
+    if guard.0.tracked.len() != before {
+        log!("released {} unused screen textures, {} in use", before - guard.0.tracked.len(), guard.0.tracked.len());
+        // 一段時間沒有任何螢幕被畫：不論是甚麼車，都不再在我們的螢幕上。
+        if guard.0.tracked.is_empty() {
+            TRUCK_HAS_OUR_SCREEN.store(false, Ordering::Release);
         }
     }
 }
 
+/// 每呈現一幀遊戲畫面呼叫一次。
+pub fn on_frame(frame: u64) {
+    CURRENT_FRAME.store(frame, Ordering::Relaxed);
+    if !frame.is_multiple_of(300) {
+        return;
+    }
+    prune_remembered_views();
+    prune_stale_screens(frame);
+}
+
 pub fn log_stats() {
-    log!("screen textures in use: {}", state().0.screens.len());
+    log!("screen textures in use: {}", lock_store().0.tracked.len());
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// 以位置引數組裝可見性輸入，令斷言保持簡潔：
+    /// 平板、版面受支援、平板保持空白、自身螢幕已顯示、巴士、平板已接管。
+    fn visibility(
+        is_tablet: bool,
+        layout_supported: bool,
+        tablet_kept_blank: bool,
+        own_screen_shown: bool,
+        is_bus: bool,
+        tablet_took_over: bool,
+    ) -> VisibilityInputs {
+        VisibilityInputs { is_tablet, layout_supported, tablet_kept_blank, own_screen_shown, is_bus, tablet_took_over }
+    }
+
     #[test]
-    fn another_truck_is_not_on_westplays_screen_until_one_is_drawn_in_it() {
-        ON_SUPPORTED_TRUCK.store(true, Ordering::Release);
+    fn 換車後未畫過屬於我們的螢幕便不算受支援() {
+        TRUCK_HAS_OUR_SCREEN.store(true, Ordering::Release);
         truck_changed("scania.s_2016");
         assert!(!on_supported_truck());
-        // Told again with nothing to clear: still not.
+        // 再次告知、無可清除：仍然不算。
         truck_changed("scania.s_2016");
         assert!(!on_supported_truck());
     }
 
     #[test]
-    fn the_tablet_keeps_the_truck_westplays_beside_its_own_screen() {
-        // The tablet drawn in frame 100; the truck's own screen (not WestPlay's) in the same frame, the next, or
-        // half a second on at 60 fps: the truck is still WestPlay's.
+    fn 平板在自身螢幕旁邊仍令車輛算受支援() {
+        // 平板在第 100 幀被畫；車輛自身螢幕（不屬於我們）在同一幀、
+        // 下一幀、或 60 fps 下半秒後被畫：車輛仍算受支援。
         for frame in [100, 101, 130] {
-            assert!(drawn_lately(100, frame), "{frame}");
+            assert!(was_drawn_recently(100, frame), "{frame}");
         }
-        // No tablet for longer (the camera outside, the tablet taken off), or none since the truck changed.
-        assert!(!drawn_lately(100, 131));
-        assert!(!drawn_lately(0, 10));
-        // Drawn after it in the same frame order: as lately as can be.
-        assert!(drawn_lately(101, 100));
+        // 平板更久沒被畫（相機在車外、平板被拆下），或換車後從未被畫。
+        assert!(!was_drawn_recently(100, 131));
+        assert!(!was_drawn_recently(0, 10));
+        // 在同一幀次序中較後被畫：算是最最近。
+        assert!(was_drawn_recently(101, 100));
     }
 
     #[test]
-    fn the_tablet_is_blank_once_the_trucks_own_screen_shows_westplay() {
-        // A truck's own screen of WestPlay's shows it; one that isn't WestPlay's in the truck doesn't.
-        assert!(shows_here(false, true, false, true, false, false));
-        assert!(!shows_here(false, false, false, false, false, false));
-        // The tablet shows it in a truck whose own screen hasn't (none of WestPlay's, or not seen yet)...
-        assert!(shows_here(true, true, false, false, false, false));
-        // ...but not once it has, nor in the vehicles it's kept blank in.
-        assert!(!shows_here(true, true, false, true, false, false));
-        assert!(!shows_here(true, true, true, false, false, false));
+    fn 最近畫過的窗口邊界() {
+        // 窗口恰好 30 幀：邊界內算最近，邊界外不算。
+        assert!(was_drawn_recently(1, 31));
+        assert!(!was_drawn_recently(1, 32));
+        // 幀號倒退時飽和相減為 0，仍算最近（與原有語意一致）。
+        assert!(was_drawn_recently(5, 0));
     }
 
     #[test]
-    fn in_a_bus_the_tablet_takes_westplay_over_from_its_own_screen() {
-        // The bus's own screen shows WestPlay until the tablet has taken over, then not.
-        assert!(shows_here(false, true, false, true, true, false));
-        assert!(!shows_here(false, true, false, true, true, true));
-        // The tablet in a bus shows it though the bus's own screen has.
-        assert!(shows_here(true, true, false, true, true, false));
-        assert!(shows_here(true, true, false, true, true, true));
-        // Not where it's kept blank, bus or not.
-        assert!(!shows_here(true, true, true, true, true, false));
-        // A truck's own screen keeps WestPlay whatever the tablet does.
-        assert!(shows_here(false, true, false, true, false, true));
+    fn 自身螢幕顯示後平板保持空白() {
+        // 屬於我們的自身螢幕顯示畫面；在此車不受支援的自身螢幕不顯示。
+        assert!(decide_shows_here(visibility(false, true, false, true, false, false)));
+        assert!(!decide_shows_here(visibility(false, false, false, false, false, false)));
+        // 平板在自身螢幕未顯示的車輛上顯示（沒有屬於我們的自身螢幕，或未見）……
+        assert!(decide_shows_here(visibility(true, true, false, false, false, false)));
+        // ……但自身螢幕已顯示後不顯示，被要求保持空白的車輛上亦然。
+        assert!(!decide_shows_here(visibility(true, true, false, true, false, false)));
+        assert!(!decide_shows_here(visibility(true, true, true, false, false, false)));
+        // 平板版面不受支援時，不論其他條件都不顯示。
+        assert!(!decide_shows_here(visibility(true, false, false, false, true, false)));
     }
 
     #[test]
-    fn a_real_truck_change_forgets_the_own_screen_an_unnamed_one_doesnt() {
-        OWN_SCREEN_SEEN.store(true, Ordering::Release);
-        // TruckersMP's now-and-then truck with no id, the player still in theirs.
+    fn 巴士上平板由自身螢幕接管() {
+        // 巴士自身螢幕在平板接管前顯示，之後不顯示。
+        assert!(decide_shows_here(visibility(false, true, false, true, true, false)));
+        assert!(!decide_shows_here(visibility(false, true, false, true, true, true)));
+        // 巴士上的平板即使自身螢幕已顯示仍照樣顯示。
+        assert!(decide_shows_here(visibility(true, true, false, true, true, false)));
+        assert!(decide_shows_here(visibility(true, true, false, true, true, true)));
+        // 被要求保持空白時，巴士與否都不顯示。
+        assert!(!decide_shows_here(visibility(true, true, true, true, true, false)));
+        // 貨車自身螢幕不論平板如何都保持顯示。
+        assert!(decide_shows_here(visibility(false, true, false, true, false, true)));
+    }
+
+    #[test]
+    fn 真換車忘記自身螢幕狀態無名告知不忘記() {
+        OWN_SCREEN_SHOWN.store(true, Ordering::Release);
+        // TruckersMP 偶爾告知的無 id 車輛，玩家仍坐在原車。
         truck_changed("");
-        assert!(OWN_SCREEN_SEEN.load(Ordering::Acquire));
+        assert!(OWN_SCREEN_SHOWN.load(Ordering::Acquire));
         truck_changed("scania.s_2016");
-        assert!(!OWN_SCREEN_SEEN.load(Ordering::Acquire));
+        assert!(!OWN_SCREEN_SHOWN.load(Ordering::Acquire));
     }
 
     #[test]
-    fn says_a_targets_size_and_format_in_one_number() {
-        // The player's log's 2880 x 2160 sRGB target, read back as the log line does.
+    fn 目標尺寸與格式打包成一個數() {
+        // 玩家記錄中的 2880 x 2160 sRGB 目標，按日誌行的方式讀回。
         let desc = D3D11_TEXTURE2D_DESC {
             Width: 2880,
             Height: 2160,
             Format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
             ..Default::default()
         };
-        let said = target_said(&desc);
+        let said = pack_target_signature(&desc);
         assert_eq!((said >> 32, (said >> 16) & 0xffff, said & 0xffff), (2880, 2160, 29));
-        assert!(!is_screen_target(&desc));
+        assert!(!looks_like_screen_target(&desc));
     }
 
     #[test]
-    fn lets_the_old_devices_textures_go_when_the_game_has_a_new_device() {
-        let mut state = State::default();
-        assert!(state.adopt_device(0x1000));
-        // The same device: kept.
-        assert!(!state.adopt_device(0x1000));
-        // A new one: everything made on the old one goes.
-        state.frames = FrameSource::default();
-        assert!(state.adopt_device(0x2000));
-        assert_eq!(state.device, 0x2000);
-        assert!(state.transparent.is_none());
+    fn 目標打包截斷超出十六位的欄位() {
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: 0x1_0001,
+            Height: 0x2_0002,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+            ..Default::default()
+        };
+        let said = pack_target_signature(&desc);
+        assert_eq!((said >> 32, (said >> 16) & 0xffff, said & 0xffff), (1, 2, 29));
+    }
+
+    #[test]
+    fn 螢幕目標的邊界條件() {
+        let bind = (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32;
+        let make_base = || D3D11_TEXTURE2D_DESC {
+            Width: 2048,
+            Height: 2048,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            BindFlags: bind,
+            ..Default::default()
+        };
+        assert!(looks_like_screen_target(&make_base()));
+        // 超出尺寸上限、多重取樣、缺取樣綁定、陣列多於一張：都不算。
+        assert!(!looks_like_screen_target(&D3D11_TEXTURE2D_DESC { Width: 2049, ..make_base() }));
+        assert!(!looks_like_screen_target(&D3D11_TEXTURE2D_DESC { Height: 2049, ..make_base() }));
+        assert!(!looks_like_screen_target(&D3D11_TEXTURE2D_DESC {
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 2, Quality: 0 },
+            ..make_base()
+        }));
+        assert!(!looks_like_screen_target(&D3D11_TEXTURE2D_DESC {
+            BindFlags: D3D11_BIND_RENDER_TARGET.0 as u32,
+            ..make_base()
+        }));
+        assert!(!looks_like_screen_target(&D3D11_TEXTURE2D_DESC { ArraySize: 2, ..make_base() }));
+    }
+
+    #[test]
+    fn 標記圖須格式與尺寸同時吻合() {
+        let make_cab = || D3D11_TEXTURE2D_DESC {
+            Width: CAB_MARK_WIDTH,
+            Height: CAB_MARK_HEIGHT,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+            ..Default::default()
+        };
+        assert!(is_cab_mark_texture(&make_cab()));
+        assert!(!is_cab_mark_texture(&D3D11_TEXTURE2D_DESC { Height: CAB_MARK_HEIGHT + 1, ..make_cab() }));
+        assert!(!is_cab_mark_texture(&D3D11_TEXTURE2D_DESC { Format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, ..make_cab() }));
+        assert!(!is_cab_mark_texture(&D3D11_TEXTURE2D_DESC { MipLevels: 2, ..make_cab() }));
+
+        let make_parking = || D3D11_TEXTURE2D_DESC {
+            Width: PARKING_MARK_WIDTH,
+            Height: PARKING_MARK_HEIGHT,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+            ..Default::default()
+        };
+        assert!(is_parking_mark_texture(&make_parking()));
+        assert!(!is_parking_mark_texture(&D3D11_TEXTURE2D_DESC { Width: PARKING_MARK_WIDTH + 1, ..make_parking() }));
+    }
+
+    #[test]
+    fn 螢幕紋理形狀不符便沒有版面() {
+        // 格式、mip、陣列任何一項不符，都不是模組的螢幕紋理。
+        let make_wrong_format = || D3D11_TEXTURE2D_DESC {
+            Width: SCREEN_WIDTH,
+            Height: SCREEN_HEIGHT,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM_SRGB,
+            ..Default::default()
+        };
+        assert_eq!(layout_index_for_texture(&make_wrong_format()), None);
+        let make_right_format =
+            || D3D11_TEXTURE2D_DESC { Format: DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, ..make_wrong_format() };
+        assert_eq!(layout_index_for_texture(&D3D11_TEXTURE2D_DESC { MipLevels: 2, ..make_right_format() }), None);
+        assert_eq!(layout_index_for_texture(&D3D11_TEXTURE2D_DESC { ArraySize: 2, ..make_right_format() }), None);
+        // 尺寸細得不可能是螢幕紋理。
+        assert_eq!(
+            layout_index_for_texture(&D3D11_TEXTURE2D_DESC { Width: 1, Height: 1, ..make_right_format() }),
+            None
+        );
+    }
+
+    #[test]
+    fn 遊戲換裝置時放掉舊裝置的紋理() {
+        let mut store = ScreenStore::default();
+        assert!(store.switch_device_if_needed(0x1000));
+        // 同一裝置：保留。
+        assert!(!store.switch_device_if_needed(0x1000));
+        // 新裝置：舊裝置上建立的一切都放掉。
+        store.frame_feed = FrameSource::default();
+        assert!(store.switch_device_if_needed(0x2000));
+        assert_eq!(store.device_addr, 0x2000);
+        assert!(store.blank_texture.is_none());
     }
 }
