@@ -795,7 +795,10 @@ export interface YouTubeAnswer {
 // ---------------------------------------------------------------------------
 
 /** 輸入的一個單位：一段文字，或有特殊意義的按鍵。 */
-export type TypedEvent = { text: string } | { key: 'backspace' | 'wordBackspace' | 'enter' | 'escape' }
+export type TypedEvent =
+  | { text: string }
+  | { key: 'backspace' | 'wordBackspace' | 'enter' | 'escape' }
+  | { ime: { compose: string; candidates: string[] } }
 
 /**
  * 玩家實體鍵盤是否正輸入至所選欄位：
@@ -999,6 +1002,8 @@ export type PageMessage =
   | { type: 'detours'; id: number; nodes: string[] }
   /** 目前選定的文字欄位編號（每次選取遞增，0 為無），供實體鍵盤輸入。 */
   | { type: 'typing'; selection: number }
+  /** 頁面鍵盤語言：英文時字母直接上欄位，不走拼音掛鈎。 */
+  | { type: 'typingEnglish'; english: boolean }
   | { type: 'youtube'; command: YouTubeCommand }
   | { type: 'spotify'; command: SpotifyCommand }
   | { type: 'appleMusic'; command: AppleMusicCommand }

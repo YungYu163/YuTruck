@@ -16,6 +16,12 @@ export interface PinyinCandidate {
 
 /** 搜尋常用詞：拼音、簡體、繁體。 */
 const WORDS: readonly (readonly [string, string, string])[] = [
+  ['ouka', '欧卡', '歐卡'],
+  ['lengcang', '冷藏', '冷藏'],
+  ['huoyun', '货运', '貨運'],
+  ['daohang', '导航', '導航'],
+  ['jiayouzhan', '加油站', '加油站'],
+  ['xiuxiqu', '休息区', '休息區'],
   ['yinyue', '音乐', '音樂'],
   ['gequ', '歌曲', '歌曲'],
   ['shipin', '视频', '影片'],

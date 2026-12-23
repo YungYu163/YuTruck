@@ -1034,6 +1034,13 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
                 Some(PageMessage::Typing { selection }) => {
                     game_bridge.bridge().typing.selection.store(selection, Ordering::Release);
                 }
+                Some(PageMessage::TypingEnglish { english }) => {
+                    game_bridge
+                        .bridge()
+                        .typing
+                        .english
+                        .store(u32::from(english), Ordering::Release);
+                }
                 Some(PageMessage::Routes { id, node, also }) => {
                     let to = u64::from_str_radix(&node, 16).unwrap_or(0);
                     let also = also.as_deref().and_then(|node| u64::from_str_radix(node, 16).ok());
@@ -2143,6 +2150,7 @@ enum PageMessage {
     AppleMusic { command: apple_music::Command },
     YoutubeMusic { command: youtube_music::Command },
     Typing { selection: u32 },
+    TypingEnglish { english: bool },
     Route { id: u32, action: PageRouteAction, node: Option<String> },
     Routes { id: u32, node: String, also: Option<String> },
     Follow { id: u32, index: usize },

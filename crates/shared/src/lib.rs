@@ -746,6 +746,9 @@ pub fn keybind_of(value: u32) -> Option<(u32, bool)> {
 pub struct TypingBlock {
     /// 應用程式：欄位選擇，每次選擇都變的數字（0：沒有選擇欄位）。
     pub selection: AtomicU32,
+    /// 應用程式：頁面鍵盤是否為英文（地球鍵切換）：1 英文，
+    /// 字母逐鍵上欄位、不餵系統拼音；0 中文，拼音掛鈎照常。
+    pub english: AtomicU32,
     /// 外掛程式：一個 [`TypingState`] 代碼。
     pub state: AtomicU32,
     /// 外掛程式：打了甚麼，最舊在先：字元（Unicode 純量值）與 [`TypedKey`] 代碼。
@@ -785,6 +788,14 @@ pub enum TypedKey {
     Escape = 0x8000_0004,
     /// Ctrl+V：應用程式貼上 PC 剪貼簿的內容。
     Paste = 0x8000_0005,
+    /// 系統輸入法組字同步開始：其後為組字串字元、分隔碼、候選詞
+    /// （詞與詞之間以分隔碼隔開）、結束碼，令頁面自家候選列顯示
+    /// 系統組字（倉頡／注音等非拼音輸入法；拼音走自家組字不經此）。
+    ImeSyncStart = 0x8000_0010,
+    /// 組字同步分隔碼（組字串與候選、候選與候選之間）。
+    ImeSyncSep = 0x8000_0011,
+    /// 組字同步結束碼。
+    ImeSyncEnd = 0x8000_0012,
 }
 
 impl TypedKey {
@@ -795,6 +806,9 @@ impl TypedKey {
             0x8000_0003 => Some(Self::Enter),
             0x8000_0004 => Some(Self::Escape),
             0x8000_0005 => Some(Self::Paste),
+            0x8000_0010 => Some(Self::ImeSyncStart),
+            0x8000_0011 => Some(Self::ImeSyncSep),
+            0x8000_0012 => Some(Self::ImeSyncEnd),
             _ => None,
         }
     }

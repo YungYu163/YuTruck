@@ -30,6 +30,7 @@ export function Keyboard() {
   const field = useKeyboard((state) => state.field)
   const keys = useKeyboard((state) => state.keys)
   const physical = useKeyboard((state) => state.physical)
+  const imeSync = useKeyboard((state) => state.imeSync)
   const moving = useLive((state) => (state.telemetry ? Math.abs(state.telemetry.speed) * 3.6 > 1 : false))
   const text = useText()
   // Enter 鍵在鍵盤收起期間保持其名稱。
@@ -78,7 +79,7 @@ export function Keyboard() {
     () => (compose ? pinyinCandidates(compose, keys.language === 'zh_tw' ? 'hant' : 'hans') : []),
     [compose, keys.language],
   )
-  const chip = compose ? null : chipText(physical, moving, text)
+  const chip = compose || imeSync ? null : chipText(physical, moving, text)
   const rows = useMemo(
     () => keyRows(keys.language, keys.layer, keys.own !== 'en'),
     [keys.language, keys.layer, keys.own],
@@ -100,9 +101,8 @@ export function Keyboard() {
           className="keyboard-candidates"
           role="listbox"
           aria-label={compose}
-          style={{ height: 148 }}
         >
-          <span className="keyboard-compose" style={{ fontSize: 44 }}>
+          <span className="keyboard-compose">
             {compose}
           </span>
           <div
@@ -116,16 +116,40 @@ export function Keyboard() {
                 key={`${index}:${candidate.text}`}
                 type="button"
                 tabIndex={-1}
-                className={index === 0 ? 'keyboard-candidate first' : 'keyboard-candidate'}
-                style={{ fontSize: 64, height: 120, minWidth: 140, lineHeight: 1 }}
+                className={`${index === 0 ? 'keyboard-candidate first' : 'keyboard-candidate'} len-${Math.min([...candidate.text].length, 4)}`}
                 onPointerDown={(event) => {
                   // 按下即選字，不等放手／click，選字反應跟手。
                   event.preventDefault()
                   press({ kind: 'candidate', text: candidate.text, consumed: candidate.consumed })
                 }}
               >
+                {index < 6 && (
+                  <span className="keyboard-candidate-number" aria-hidden>
+                    {index + 1}
+                  </span>
+                )}
                 {candidate.text}
               </button>
+            ))}
+          </div>
+        </div>
+      )}
+      {!compose && imeSync && (
+        <div className="keyboard-candidates" role="listbox" aria-label={imeSync.compose}>
+          <span className="keyboard-compose">{imeSync.compose}</span>
+          <div className="keyboard-candidate-list">
+            {imeSync.candidates.map((candidate, index) => (
+              <div
+                key={`${index}:${candidate}`}
+                className={`${index === 0 ? 'keyboard-candidate first' : 'keyboard-candidate'} len-${Math.min([...candidate].length, 4)}`}
+              >
+                {index < 6 && (
+                  <span className="keyboard-candidate-number" aria-hidden>
+                    {index + 1}
+                  </span>
+                )}
+                {candidate}
+              </div>
             ))}
           </div>
         </div>

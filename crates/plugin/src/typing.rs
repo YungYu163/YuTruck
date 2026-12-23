@@ -34,6 +34,18 @@ const MOVING_THRESHOLD_KMH: f32 = 1.0;
 
 /// 鍵此刻是否往欄位打字（鍵盤鈎子在任何執行緒上讀取）。
 static KEYS_CAPTURED: AtomicBool = AtomicBool::new(false);
+/// 系統選字條隱藏寬限截止（毫秒）：選定刷新、打字剛結束選定字
+/// 遲到等空檔，`typing()` 可能短暫為假，候選元素在此刻 Begin
+/// 會拿到 pbShow=1 畫出系統條，其後 Update 無 pbShow 可再藏，
+/// 左上角選字條便回來（Yu 實機）。ensure 期間持續續期，結束
+/// 後再寬限兩秒，空檔一律隱藏。
+static UI_HIDE_UNTIL: AtomicU64 = AtomicU64::new(0);
+
+/// 此刻是否應隱藏系統選字條：打字中、欄位仍選定（刷新空檔
+/// 選定編號不為零），或在隱藏寬限內。
+pub fn hide_system_ui() -> bool {
+    typing() || selection() != 0 || tick_ms() <= UI_HIDE_UNTIL.load(Ordering::Acquire)
+}
 static SELECTION_GATE: Mutex<SelectionGate> =
     Mutex::new(SelectionGate { last_seen: 0, allowed_for: 0 });
 
@@ -103,13 +115,20 @@ impl SelectionGate {
 }
 
 /// 打字期間仍歸遊戲的鍵：功能鍵、Print Screen、Windows 鍵與
-/// 選單鍵（截圖、遊戲自己的功能鍵用途、切換視窗）。
+/// 選單鍵（截圖、遊戲自己的功能鍵用途、切換視窗）、滑鼠鍵
+/// （VK_LBUTTON 至 VK_XBUTTON2，0x01–0x06），以及 Alt
+/// （VK_MENU／VK_LMENU）：Alt 是畫面互動召喚滑鼠鍵，打字接管
+/// 吃掉它會令玩家打完字按 Alt 召喚不到滑鼠、鬆開視角亦卡死
+/// （Yu 實機）。Alt 本身不打出字元，放行不影響組字；AltGr
+/// 字元仍由字母鍵翻譯（鍵盤狀態照常讀到修飾鍵）。
 pub fn stays_the_games(key: u32) -> bool {
     let is_function_key: bool = (VK_F1.0 as u32..=VK_F24.0 as u32).contains(&key);
     let is_system_key: bool = [VK_SNAPSHOT, VK_LWIN, VK_RWIN, VK_APPS]
         .iter()
         .any(|candidate| candidate.0 as u32 == key);
-    is_function_key || is_system_key
+    let is_mouse_button: bool = (0x01..=0x06).contains(&key);
+    let is_alt: bool = key == VK_MENU.0 as u32 || key == 0xa4 || key == 0xa5;
+    is_function_key || is_system_key || is_mouse_button || is_alt
 }
 
 /// 同一批鍵以 DirectInput 掃描碼表示（擴展鍵帶 0x80）：F1–F15、
@@ -117,7 +136,7 @@ pub fn stays_the_games(key: u32) -> bool {
 pub fn stays_the_games_scancode(scancode: u32) -> bool {
     matches!(
         scancode,
-        0x3b..=0x44 | 0x57 | 0x58 | 0x64..=0x66 | 0xb7 | 0xdb..=0xdd
+        0x38 | 0x3b..=0x44 | 0x57 | 0x58 | 0x64..=0x66 | 0xb7 | 0xdb..=0xdd
     )
 }
 
@@ -142,8 +161,18 @@ pub unsafe fn press(key: u32, scancode: u32) {
 pub fn push_text(text: &str) {
     let Some(bridge) = bridge::get() else { return };
     for character in text.chars().filter(|character| !character.is_control()) {
-        if !bridge.typing.keys.push(u32::from(character)) {
-            log!("typing queue full, a key dropped");
+        // 選定字不可因佇列瞬間塞滿（候選同步段落佔位）而遺失：
+        // 主機每幀取走佇列，短暫重試等它騰空，逾時才放棄並記錄。
+        let mut pushed: bool = bridge.typing.keys.push(u32::from(character));
+        for _ in 0..50 {
+            if pushed {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            pushed = bridge.typing.keys.push(u32::from(character));
+        }
+        if !pushed {
+            log!("typing queue full, a committed character dropped");
         }
     }
 }
@@ -163,9 +192,44 @@ pub fn push_text(text: &str) {
 /// # Safety
 /// 在遊戲視窗執行緒上呼叫（讀取的鍵盤狀態屬於該執行緒）。
 pub unsafe fn feed_ime(_window: HWND, key: u32, composing: bool) -> bool {
+    // 拼音掛鈎系統輸入法運算（微軟拼音雲詞庫與學習能力），候選經
+    // TSF UI-less 讀入自家候選列、系統選字條三層隱藏（見
+    // `install_uiless_sink`）。只有掛鈎讀不到候選降級後（見
+    // `sync_ime_candidates`），拼音才繞過系統輸入法，字母直接送
+    // 頁面自家拼音組字區，保證不出現無字可選。
+    // SAFETY: 遊戲視窗執行緒上讀本執行緒配置（呼叫者的約定）。
+    // 頁面鍵盤切英文（地球鍵）：字母逐鍵上欄位，絕不餵系統
+    // 拼音。舊做法插件不知頁面語言，ensure 又把 conversion 補
+    // 回 native，玩家切英文仍組中文拼音、英文打不出來。
+    if english_keyboard() {
+        return false;
+    }
+    // Yu 拍板不用掛鈎微軟拼音：拼音一律自家詞庫，字母不餵系統。
+    if pinyin_route(ime_choice(), unsafe { layout_id() }) {
+        return false;
+    }
     // SAFETY: 呼叫者的約定（見上）。
     let ctrl: bool = !composing && unsafe { ctrl_only() };
     should_feed(key, composing, ctrl)
+}
+
+/// 玩家在 companion 選定的輸入法（橋接區代碼）。
+pub fn ime_choice() -> InputMethodChoice {
+    match bridge::get() {
+        Some(bridge) => {
+            InputMethodChoice::from_code(bridge.host.ime_choice.load(Ordering::Acquire))
+        }
+        None => InputMethodChoice::System,
+    }
+}
+
+/// 是否走拼音掛鈎／降級路線：companion 選拼音，或跟隨系統而
+/// 目前配置為中文（Yu 實機日誌無 ime route 行，companion 當時
+/// 非拼音選擇，系統拼音組字卻無路線接管）。跟隨系統而配置
+/// 非中文時不接管，維持系統路徑。
+fn pinyin_route(choice: InputMethodChoice, layout: usize) -> bool {
+    choice == InputMethodChoice::Pinyin
+        || (choice == InputMethodChoice::System && (layout & 0xffff) & 0x3ff == 0x04)
 }
 
 /// [`feed_ime`] 的純判斷部分，方便測試。
@@ -203,6 +267,14 @@ unsafe fn ctrl_only() -> bool {
         }
         let down = |vk: u16| keyboard_state[vk as usize] & 0x80 != 0;
         down(VK_CONTROL.0) && !down(VK_MENU.0)
+    }
+}
+
+/// 頁面鍵盤是否為英文（地球鍵切換，經橋接區告知）。
+pub fn english_keyboard() -> bool {
+    match bridge::get() {
+        Some(bridge) => bridge.typing.english.load(Ordering::Acquire) != 0,
+        None => false,
     }
 }
 
@@ -273,6 +345,74 @@ unsafe extern "system" {
     fn imm_get_description(layout: usize, buffer: *mut u16, length: u32) -> u32;
 }
 
+/// IMM 組字窗／候選窗位置結構（imm.h 的 COMPOSITIONFORM／
+/// CANDIDATEFORM）：把系統窗移到畫面外作降級，見
+/// [`hide_system_ime_windows`]。
+#[repr(C)]
+struct ImePoint {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
+struct ImeRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+#[repr(C)]
+struct CompositionForm {
+    style: u32,
+    current_pos: ImePoint,
+    area: ImeRect,
+}
+
+#[repr(C)]
+struct CandidateForm {
+    index: u32,
+    style: u32,
+    current_pos: ImePoint,
+    area: ImeRect,
+}
+
+#[link(name = "imm32")]
+unsafe extern "system" {
+    #[link_name = "ImmSetCompositionWindow"]
+    fn imm_set_composition_window(context: HIMC, form: *const CompositionForm) -> i32;
+    #[link_name = "ImmSetCandidateWindow"]
+    fn imm_set_candidate_window(context: HIMC, form: *const CandidateForm) -> i32;
+}
+
+/// 把系統組字窗與候選窗移到畫面外（降級層）：TSF UI-less
+/// （見 [`install_uiless_sink`]）是正道，但個別輸入法不支援
+/// UIElement 時仍會自己畫窗；位置移出畫面至少不遮遊戲畫面，
+/// 選字改看車機自家候選列。打字期間定期呼叫，輸入法改回
+/// 位置亦會再被移走。
+///
+/// # Safety
+/// `context` 須為遊戲視窗有效的輸入法內容。
+unsafe fn hide_system_ime_windows(context: HIMC) {
+    // CFS_POINT = 0x0002、 CFS_CANDIDATEPOS = 0x0040。
+    let composition = CompositionForm {
+        style: 0x0002,
+        current_pos: ImePoint { x: -10000, y: -10000 },
+        area: ImeRect { left: -10000, top: -10000, right: -9900, bottom: -9900 },
+    };
+    let candidate = CandidateForm {
+        index: 0,
+        style: 0x0040,
+        current_pos: ImePoint { x: -10000, y: -10000 },
+        area: ImeRect { left: -10000, top: -10000, right: -9900, bottom: -9900 },
+    };
+    // SAFETY: 以本地結構呼叫 IMM（見上）。
+    unsafe {
+        let _ = imm_set_composition_window(context, &composition);
+        let _ = imm_set_candidate_window(context, &candidate);
+    }
+}
+
 #[link(name = "user32")]
 unsafe extern "system" {
     #[link_name = "GetKeyboardLayoutList"]
@@ -326,7 +466,7 @@ fn ime_matches(choice: InputMethodChoice, description: &str, layout: usize) -> b
 // `ActivateProfile` 啟用該 profile（只限本程序）。這裏手寫 COM
 // vtable，不依賴 windows crate 的 TextServices 綁定簽名。
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct ComGuid {
     data1: u32,
     data2: u16,
@@ -439,6 +579,11 @@ unsafe extern "system" {
     ) -> i32;
     #[link_name = "CoInitializeEx"]
     fn co_initialize_ex(reserved: *mut std::ffi::c_void, model: u32) -> i32;
+    #[link_name = "CoCreateFreeThreadedMarshaler"]
+    fn co_create_free_threaded_marshaler(
+        outer: *mut std::ffi::c_void,
+        inner: *mut *mut std::ffi::c_void,
+    ) -> i32;
 }
 
 #[link(name = "oleaut32")]
@@ -659,7 +804,10 @@ unsafe fn activate_chosen_ime() -> InputMethodChoice {
             let layout_ok: bool = if choice == InputMethodChoice::English {
                 !ime_layout() && (layout_id() & 0xffff) & 0x3ff == 0x09
             } else {
-                ime_layout()
+                // 中文輸入法配置主語言須為中文：英文配置的
+                // ImmIsIME 亦可能回報 true（日誌 layout 0x8090809
+                // ime true），只認 ime_layout 會誤判已切好。
+                (layout_id() & 0xffff) & 0x3ff == 0x04
             };
             if layout_ok {
                 return choice;
@@ -711,6 +859,18 @@ const IACE_DEFAULT: u32 = 0x0010;
 /// 輸入法內容是否由我們在打字期間重新掛上（遊戲原本停用了它）：
 /// 打字結束時要還原停用，免得駕駛期間輸入法吃掉遊戲鍵。
 static WE_ASSOCIATED_IME: AtomicBool = AtomicBool::new(false);
+/// 拼音繞過時是否已解除遊戲視窗的輸入法內容（打字結束要恢復）。
+static WE_DISSOCIATED_IME: AtomicBool = AtomicBool::new(false);
+/// 拼音掛鈎讀不到候選時降級自家拼音詞庫（本次選定內有效，
+/// 打字結束重置，下次選定再試掛鈎）。
+static FALLBACK_OWN_PINYIN: AtomicBool = AtomicBool::new(false);
+/// TSF 掛鈎是否成功讀到候選（成功後不再計降級次數）。
+static HOOK_READ_OK: AtomicBool = AtomicBool::new(false);
+/// 組字中但讀不到候選的連續次數（達門檻降級自家詞庫）。
+static HOOK_MISSES: AtomicU32 = AtomicU32::new(0);
+/// 本次選定已記錄走哪條拼音路（掛鈎／降級，只記一次）。
+static ROUTE_LOGGED_FOR: AtomicU32 = AtomicU32::new(0);
+static ENGLISH_LOGGED_FOR: AtomicU32 = AtomicU32::new(0);
 
 /// 轉換模式的「母語輸入」位元（IME_CMODE_NATIVE）：清掉時拼音
 /// 等輸入法處於英文模式，打出的全是英文字母。
@@ -720,6 +880,10 @@ const IME_CMODE_NATIVE: u32 = 0x0001;
 /// 輸入法內容，故打字期間要定期檢查並恢復），與上次已設母語模式
 /// 的配置加選擇（只設一次，玩家按 Shift 切英文不會被改回）。
 static LAST_ENSURE_TICK: AtomicU64 = AtomicU64::new(0);
+/// ensure 釘住的執行緒（0 表示未釘）：多個訊息泵執行緒各有
+/// 自己的鍵盤配置，輪流 ensure 令 layout 在中英文間橫跳
+/// （Yu 日誌每 200 毫秒交替），只認第一條打字執行緒。
+static ENSURE_THREAD: AtomicU32 = AtomicU32::new(0);
 static NATIVE_SET_FOR: AtomicUsize = AtomicUsize::new(usize::MAX);
 static LOGGED_NO_CONTEXT: AtomicBool = AtomicBool::new(false);
 
@@ -750,6 +914,31 @@ unsafe extern "system" {
     ) -> u32;
     #[link_name = "AttachThreadInput"]
     fn attach_thread_input(attach: u32, attach_to: u32, connect: i32) -> i32;
+    #[link_name = "GetCapture"]
+    fn get_capture() -> *mut std::ffi::c_void;
+}
+
+/// 焦點操作後只記錄滑鼠狀態，絕不干預捕捉：遊戲自己的視角／
+/// 互動狀態機持有滑鼠捕捉（mouse look 與 Alt 召喚圓標都靠它），
+/// 我們 SetCapture／ReleaseCapture 或補 WM_MOUSEMOVE 都會與它
+/// 打架——還原時釋放遊戲視窗的捕捉，視角與 Alt 滑鼠一併卡死
+/// （Yu 實機嚴重卡住）。簡化原則：只交還焦點與輸入法，捕捉、
+/// 游標與互動模式全歸遊戲自己管。
+///
+/// # Safety
+/// 在遊戲視窗執行緒上呼叫（與 [`ensure_window_focus`] 相同）。
+unsafe fn restore_mouse_cursor(game: *mut std::ffi::c_void, captured_before: *mut std::ffi::c_void) {
+    // SAFETY: 以遊戲視窗呼叫 user32 查詢函數（見上）。
+    unsafe {
+        log!(
+            "ime mouse state: game {:#x} capture_before {:#x} capture_now {:#x} focus {:#x} foreground {:#x} (no capture intervention)",
+            game as usize,
+            captured_before as usize,
+            get_capture() as usize,
+            get_focus() as usize,
+            get_foreground_window() as usize
+        );
+    }
 }
 
 #[link(name = "kernel32")]
@@ -762,6 +951,63 @@ unsafe extern "system" {
 /// 自己切去其他程式時不搶回來），與已檢查過 TSF 焦點的選定。
 static FOCUS_ACTIVATED_FOR: AtomicU32 = AtomicU32::new(0);
 static TSF_CHECKED_FOR: AtomicU32 = AtomicU32::new(0);
+/// 首次開啟輸入欄時前台啟用可能失敗（遊戲視窗未就緒、前台鎖定）：
+/// 同一選定在首次嘗試後三秒內允許重試，逾時不再搶前台。
+static FOCUS_FIRST_TRY_TICK: AtomicU64 = AtomicU64::new(0);
+/// 最近見到的遊戲視窗（訊息泵記錄）：打字接管後即使訊息佇列
+/// 空著，也能主動確保焦點與輸入法路由，不等下一則訊息。
+static LAST_WINDOW: AtomicUsize = AtomicUsize::new(0);
+/// 打字結束視角還原的自檢重試：還原只跑一次是間歇卡住的根源
+/// ——還原那一刻前台可能短暫不在遊戲（Alt 召喚、覆蓋層、焦點
+/// 轉換中），或訊息泵執行緒不是視窗執行緒（GetCapture／
+/// ReleaseCapture 是執行緒佇列狀態，錯執行緒呼叫靜默無效），
+/// 一次失敗便永遠不還原，視角有時卡、有時不卡（Yu 實機）。
+/// 改為排程後由訊息泵在視窗執行緒上自檢重試至成功或逾時。
+static VIEW_RESTORE_UNTIL: AtomicU64 = AtomicU64::new(0);
+static VIEW_RESTORE_NEXT_TICK: AtomicU64 = AtomicU64::new(0);
+static VIEW_RESTORE_ATTEMPTS: AtomicU32 = AtomicU32::new(0);
+static VIEW_RESTORE_ALT_WAIT: AtomicBool = AtomicBool::new(false);
+const VIEW_RESTORE_WINDOW_MS: u64 = 3000;
+const VIEW_RESTORE_RETRY_MS: u64 = 100;
+
+/// 記錄遊戲視窗，供 [`ensure_ime_mode_pump`] 使用。
+pub fn note_window(window: HWND) {
+    if !window.0.is_null() {
+        LAST_WINDOW.store(window.0 as usize, Ordering::Release);
+    }
+}
+
+/// 最近見到的遊戲視窗（未記錄時為空），供打字結束還原使用。
+pub fn last_window() -> HWND {
+    HWND(LAST_WINDOW.load(Ordering::Acquire) as *mut std::ffi::c_void)
+}
+
+/// 訊息泵每幀呼叫：打字期間主動確保焦點與輸入法路由（內部
+/// 節流）。首次開啟輸入欄時遊戲可能未有訊息到達，舊做法只在
+/// 訊息到達時確保，焦點永遠不啟用，玩家要點地球鍵來回切換
+/// （滑鼠互動令遊戲取得前台）才打到字。
+///
+/// # Safety
+/// 在遊戲視窗執行緒上呼叫（訊息泵所在執行緒）；本函數會核對
+/// 執行緒，不符即跳過。
+pub unsafe fn ensure_ime_mode_pump() {
+    if !typing() {
+        return;
+    }
+    let window: usize = LAST_WINDOW.load(Ordering::Acquire);
+    if window == 0 {
+        return;
+    }
+    // SAFETY: 以記錄的遊戲視窗呼叫 user32 查詢（見上）。
+    unsafe {
+        let owner_thread: u32 =
+            get_window_thread_process_id(window as *mut std::ffi::c_void, std::ptr::null_mut());
+        if owner_thread == 0 || owner_thread != get_current_thread_id() {
+            return;
+        }
+        ensure_ime_mode(HWND(window as *mut std::ffi::c_void));
+    }
+}
 
 /// CLSID_TF_ThreadMgr 與 IID_ITfThreadMgr。
 const CLSID_TF_THREAD_MGR: ComGuid =
@@ -783,6 +1029,675 @@ struct ThreadMgrVtbl {
     set_focus: usize,
     associate_focus: usize,
     is_thread_focus: unsafe extern "system" fn(*mut std::ffi::c_void, *mut i32) -> i32,
+    get_function_provider: usize,
+    enum_function_providers: usize,
+    get_global_compartment: usize,
+    activate_ex: unsafe extern "system" fn(*mut std::ffi::c_void, *mut u32, u32) -> i32,
+    get_active_flags: unsafe extern "system" fn(*mut std::ffi::c_void, *mut u32) -> i32,
+}
+
+/// IID_ITfThreadMgrEx、IID_ITfSource、IID_ITfUIElementSink 與
+/// IID_IUnknown（msctf.h／unknwn.h 固定值）。
+const IID_TF_THREAD_MGR_EX: ComGuid =
+    com_guid(0x3e90_ade3, 0x7594, 0x4cb0, [0xbb, 0x58, 0x69, 0x62, 0x8f, 0x5f, 0x45, 0x8c]);
+const IID_TF_SOURCE: ComGuid =
+    com_guid(0x4ea4_8a35, 0x60ae, 0x446f, [0x8f, 0xd6, 0xe6, 0xa8, 0xd8, 0x24, 0x59, 0xf7]);
+const IID_TF_UI_ELEMENT_SINK: ComGuid =
+    com_guid(0xea1e_a136, 0x19df, 0x11d7, [0xa6, 0xd2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c]);
+const IID_UNKNOWN: ComGuid =
+    com_guid(0x0000_0000, 0x0000, 0x0000, [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46]);
+/// IID_IMarshal（objidl.h 固定值）：sink 聚合 free-threaded
+/// marshaler，跨 apartment 封送不再因 IID 未註冊失敗。
+const IID_MARSHAL: ComGuid =
+    com_guid(0x0000_0003, 0x0000, 0x0000, [0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46]);
+
+/// TF_TMAE_UIELEMENTENABLEDONLY：以 UI-less 模式啟用 TSF，
+/// 輸入法的候選窗等 UI 元素先問 [`UiElementSink`] 是否顯示。
+const TF_TMAE_UIELEMENTENABLEDONLY: u32 = 0x0000_0004;
+
+/// ITfSource 的 vtable（只列到要用的方法）。
+#[repr(C)]
+struct SourceVtbl {
+    query_interface: ComQueryInterface,
+    add_ref: ComRelease,
+    release: ComRelease,
+    advise_sink: unsafe extern "system" fn(
+        *mut std::ffi::c_void,
+        *const ComGuid,
+        *mut std::ffi::c_void,
+        *mut u32,
+    ) -> i32,
+    unadvise_sink: usize,
+}
+
+
+/// IID_ITfUIElementMgr、IID_ITfCandidateListUIElement 與
+/// IID_ITfReadingInformationUIElement（msctf.h 固定值）。
+const IID_TF_UI_ELEMENT_MGR: ComGuid =
+    com_guid(0xea1e_a135, 0x19df, 0x11d7, [0xa6, 0xd2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c]);
+const IID_TF_CANDIDATE_LIST_UI_ELEMENT: ComGuid =
+    com_guid(0xea1e_a138, 0x19df, 0x11d7, [0xa6, 0xd2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c]);
+const IID_TF_READING_INFO_UI_ELEMENT: ComGuid =
+    com_guid(0xea1e_a139, 0x19df, 0x11d7, [0xa6, 0xd2, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c]);
+
+/// ITfUIElementMgr 的 vtable：以元素編號取回 UI 元素物件。
+#[repr(C)]
+struct UiElementMgrVtbl {
+    query_interface: ComQueryInterface,
+    add_ref: ComRelease,
+    release: ComRelease,
+    begin_ui_element: usize,
+    update_ui_element: usize,
+    end_ui_element: usize,
+    get_ui_element: unsafe extern "system" fn(
+        *mut std::ffi::c_void,
+        u32,
+        *mut *mut std::ffi::c_void,
+    ) -> i32,
+    enum_ui_elements: usize,
+}
+
+/// ITfUIElement 的 vtable：元素 Begin 時若 pbShow 已被寫成顯示
+/// （選定刷新空檔），延後讀取時以 `show(false)` 主動藏回，
+/// Update 沒有 pbShow 可補救。
+#[repr(C)]
+struct UiElementVtbl {
+    query_interface: ComQueryInterface,
+    add_ref: ComRelease,
+    release: ComRelease,
+    get_description: usize,
+    get_guid: usize,
+    show: unsafe extern "system" fn(*mut std::ffi::c_void, i32) -> i32,
+    is_shown: usize,
+}
+
+/// ITfCandidateListUIElement 的 vtable（繼承 ITfUIElement 的
+/// GetDescription／GetGUID 在前）：讀系統輸入法算好的候選。
+#[repr(C)]
+struct CandidateListVtbl {
+    query_interface: ComQueryInterface,
+    add_ref: ComRelease,
+    release: ComRelease,
+    get_description: usize,
+    get_guid: usize,
+    // ITfUIElement::Show／IsShown（msctf.h）：漏列會令其後每個
+    // 方法槽位錯位兩格，GetDocumentMgr 把指標寫入 u32 變數
+    // 造成堆疊損壞崩潰（Yu 實機點擊搜尋崩潰根因）。
+    show: usize,
+    is_shown: usize,
+    get_updated_flags: usize,
+    get_document_mgr: usize,
+    get_count: unsafe extern "system" fn(*mut std::ffi::c_void, *mut u32) -> i32,
+    get_selection: unsafe extern "system" fn(*mut std::ffi::c_void, *mut u32) -> i32,
+    get_string:
+        unsafe extern "system" fn(*mut std::ffi::c_void, u32, *mut *mut u16) -> i32,
+    get_page_index: unsafe extern "system" fn(
+        *mut std::ffi::c_void,
+        *mut u32,
+        u32,
+        *mut u32,
+    ) -> i32,
+    set_page_index: usize,
+    get_current_page: unsafe extern "system" fn(*mut std::ffi::c_void, *mut u32) -> i32,
+}
+
+/// ITfReadingInformationUIElement 的 vtable：讀組字拼音串。
+#[repr(C)]
+struct ReadingInfoVtbl {
+    query_interface: ComQueryInterface,
+    add_ref: ComRelease,
+    release: ComRelease,
+    get_description: usize,
+    get_guid: usize,
+    show: usize,
+    is_shown: usize,
+    get_updated_flags: usize,
+    get_document_mgr: usize,
+    get_string:
+        unsafe extern "system" fn(*mut std::ffi::c_void, *mut *mut u16) -> i32,
+}
+
+/// 讀 BSTR 內容並釋放（BSTR 長度前綴在指標前四位元組，單位
+/// 為位元組）；空指標返回空字串。
+///
+/// # Safety
+/// `text` 須為 TSF 返回的 BSTR 或空。
+unsafe fn take_bstr(text: *mut u16) -> String {
+    if text.is_null() {
+        return String::new();
+    }
+    // SAFETY: BSTR 約定（見上）；讀完以 SysFreeString 釋放。
+    unsafe {
+        let bytes: u32 = *((text as *const u8).sub(4) as *const u32);
+        if bytes > 512 || bytes % 2 != 0 {
+            // 長度不合理：不是有效 BSTR，不讀內容只釋放，防崩潰。
+            sys_free_string(text);
+            return String::new();
+        }
+        let units: usize = bytes as usize / 2;
+        let value: String =
+            String::from_utf16_lossy(std::slice::from_raw_parts(text, units));
+        sys_free_string(text);
+        value
+    }
+}
+
+/// 最近同步的組字串與候選（組字與候選是兩個 UI 元素，分別更新，
+/// 各自更新時與另一半合併同步到頁面）。
+static HOOK_COMPOSE: Mutex<String> = Mutex::new(String::new());
+static HOOK_CANDIDATES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// 以元素編號讀系統候選／組字並同步到自家候選列（TSF UI-less
+/// 掛鈎）：Begin／UpdateUIElement 時呼叫，系統窗不畫（pbShow=0），
+/// 候選改在車機橫條大字顯示。讀到候選即標記掛鈎成功。
+///
+/// # Safety
+/// 由 TSF 在遊戲視窗執行緒上呼叫（sink 回呼約定）。
+unsafe fn read_ui_element(element_id: u32) {
+    let manager: usize = UI_THREAD_MGR.load(Ordering::Acquire);
+    if manager == 0 {
+        return;
+    }
+    // SAFETY: manager 為 install_uiless_sink 保持存活的 TSF 物件；
+    // 取回的元素與介面用後釋放（見上）。
+    unsafe {
+        let manager: *mut std::ffi::c_void = manager as *mut std::ffi::c_void;
+        let mgr_vtbl: *const ThreadMgrVtbl =
+            *(manager as *const *const ThreadMgrVtbl);
+        if mgr_vtbl.is_null() {
+            return;
+        }
+        let mut element_mgr: *mut std::ffi::c_void = std::ptr::null_mut();
+        let hr: i32 = ((*mgr_vtbl).query_interface)(
+            manager,
+            &IID_TF_UI_ELEMENT_MGR,
+            &mut element_mgr,
+        );
+        if hr < 0 || element_mgr.is_null() {
+            return;
+        }
+        let em_vtbl: *const UiElementMgrVtbl =
+            *(element_mgr as *const *const UiElementMgrVtbl);
+        if em_vtbl.is_null() {
+            release_com(element_mgr);
+            return;
+        }
+        let mut element: *mut std::ffi::c_void = std::ptr::null_mut();
+        let hr: i32 = ((*em_vtbl).get_ui_element)(element_mgr, element_id, &mut element);
+        release_com(element_mgr);
+        if hr < 0 || element.is_null() {
+            return;
+        }
+        let elem_vtbl: *const ThreadMgrVtbl =
+            *(element as *const *const ThreadMgrVtbl);
+        if elem_vtbl.is_null() {
+            release_com(element);
+            return;
+        }
+        // 主動藏回系統條：Begin 可能在選定刷新空檔拿到顯示，
+        // 其後 Update 無 pbShow；每次延後讀取先 Show(false)，
+        // 系統條穩定不出現，自家橫條照常同步。
+        if hide_system_ui() {
+            let ui_vtbl: *const UiElementVtbl =
+                *(element as *const *const UiElementVtbl);
+            if !ui_vtbl.is_null() {
+                let _ = ((*ui_vtbl).show)(element, 0);
+            }
+        }
+        // 候選清單元素：讀目前頁頭六個候選（編號與系統頁一致，
+        // 數字鍵選字對應不變）。
+        let mut candidate_list: *mut std::ffi::c_void = std::ptr::null_mut();
+        let hr: i32 = ((*elem_vtbl).query_interface)(
+            element,
+            &IID_TF_CANDIDATE_LIST_UI_ELEMENT,
+            &mut candidate_list,
+        );
+        if hr >= 0 && !candidate_list.is_null() {
+            let list_vtbl: *const CandidateListVtbl =
+                *(candidate_list as *const *const CandidateListVtbl);
+            let mut count: u32 = 0;
+            let mut page: u32 = 0;
+            let mut page_count: u32 = 0;
+            let _ = ((*list_vtbl).get_count)(candidate_list, &mut count);
+            let _ = ((*list_vtbl).get_current_page)(candidate_list, &mut page);
+            let _ = ((*list_vtbl).get_page_index)(
+                candidate_list,
+                std::ptr::null_mut(),
+                0,
+                &mut page_count,
+            );
+            let mut starts: Vec<u32> = vec![0; page_count.min(64) as usize];
+            if !starts.is_empty() {
+                let _ = ((*list_vtbl).get_page_index)(
+                    candidate_list,
+                    starts.as_mut_ptr(),
+                    starts.len() as u32,
+                    &mut page_count,
+                );
+            }
+            if count > 4096 || page > 1024 {
+                release_com(candidate_list);
+                release_com(element);
+                return;
+            }
+            let start: u32 = starts.get(page as usize).copied().unwrap_or(0).min(count);
+            let end: u32 = starts
+                .get(page as usize + 1)
+                .copied()
+                .unwrap_or(count)
+                .min(start + 6)
+                .min(count);
+            let mut candidates: Vec<String> = Vec::new();
+            for index in start..end {
+                let mut text: *mut u16 = std::ptr::null_mut();
+                if ((*list_vtbl).get_string)(candidate_list, index, &mut text) >= 0 {
+                    let value: String = take_bstr(text);
+                    if !value.is_empty() {
+                        candidates.push(value);
+                    }
+                }
+            }
+            release_com(candidate_list);
+            if !candidates.is_empty() {
+                if !HOOK_READ_OK.swap(true, Ordering::AcqRel) {
+                    log!(
+                        "ime hook: tsf candidates read ok ({} candidates, system strip hidden)",
+                        candidates.len()
+                    );
+                }
+                HOOK_MISSES.store(0, Ordering::Release);
+                let compose: String = HOOK_COMPOSE
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
+                *HOOK_CANDIDATES
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                    candidates.clone();
+                push_ime_sync(&compose, &candidates);
+            }
+            release_com(element);
+            return;
+        }
+        // 組字（reading）元素：讀拼音組字串，與已讀候選合併同步。
+        let mut reading: *mut std::ffi::c_void = std::ptr::null_mut();
+        let hr: i32 = ((*elem_vtbl).query_interface)(
+            element,
+            &IID_TF_READING_INFO_UI_ELEMENT,
+            &mut reading,
+        );
+        if hr >= 0 && !reading.is_null() {
+            let reading_vtbl: *const ReadingInfoVtbl =
+                *(reading as *const *const ReadingInfoVtbl);
+            let mut text: *mut u16 = std::ptr::null_mut();
+            if ((*reading_vtbl).get_string)(reading, &mut text) >= 0 {
+                let compose: String = take_bstr(text);
+                let candidates: Vec<String> = HOOK_CANDIDATES
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
+                *HOOK_COMPOSE
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                    compose.clone();
+                push_ime_sync(&compose, &candidates);
+            }
+            release_com(reading);
+        }
+        release_com(element);
+    }
+}
+
+/// 系統候選元素結束：清掉自家候選列同步。
+fn clear_hook_sync() {
+    HOOK_COMPOSE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    HOOK_CANDIDATES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    push_ime_sync("", &[]);
+}
+
+/// ITfUIElementSink 的 vtable：輸入法要顯示候選窗等 UI 元素時
+/// 先呼叫 `begin_ui_element`，`pb_show` 寫 0 即不畫系統窗，
+/// 選字改看車機自家候選列（編號與數字鍵選字照常，組字與
+/// 上字不受影響）。
+#[repr(C)]
+struct UiElementSinkVtbl {
+    query_interface: ComQueryInterface,
+    add_ref: ComRelease,
+    release: ComRelease,
+    begin_ui_element:
+        unsafe extern "system" fn(*mut std::ffi::c_void, u32, *mut i32) -> i32,
+    update_ui_element: unsafe extern "system" fn(*mut std::ffi::c_void, u32) -> i32,
+    end_ui_element: unsafe extern "system" fn(*mut std::ffi::c_void, u32) -> i32,
+}
+
+// SAFETY: vtable 全是函數指標，跨執行緒唯讀共用安全。
+unsafe impl Sync for UiElementSinkVtbl {}
+
+#[repr(C)]
+struct UiElementSink {
+    vtbl: *const UiElementSinkVtbl,
+    refs: AtomicU32,
+    /// 聚合的 free-threaded marshaler 內層物件（0 表示未建立）。
+    marshal: AtomicUsize,
+}
+
+// SAFETY: 物件只經 COM 呼叫存取，引用計數為原子操作。
+unsafe impl Sync for UiElementSink {}
+
+/// 已記錄過幾次隱藏系統候選窗（只記頭幾次，免日誌洗版）。
+static UI_HIDDEN_LOGGED: AtomicU32 = AtomicU32::new(0);
+/// 待讀的 UI 元素佇列（候選與 reading 各自排隊，不互相覆蓋）：
+/// Begin／Update 回呼內不直接讀候選（在 TSF 回呼內重入
+/// GetUIElement 會令 textinputframework 寫入空結構崩潰，
+/// Yu 日誌 access violation writing 0x4），只記錄編號，
+/// 由 ensure 在打字執行緒上延後讀取。
+static PENDING_UI_ELEMENTS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// 現存 UI 元素編號（候選清單與組字 reading 是兩個元素）：
+/// 任一元素 End 只移除自己，全部結束才清自家候選列。舊做法
+/// 單槽待讀加任一 End 全清，reading 更新覆蓋候選待讀、或
+/// reading End 清掉候選，組字有而候選列空白（Yu 截圖 ouka）。
+static ACTIVE_UI_ELEMENTS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn queue_ui_element(element_id: u32) {
+    {
+        let mut active = ACTIVE_UI_ELEMENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !active.contains(&element_id) {
+            active.push(element_id);
+        }
+    }
+    let mut pending = PENDING_UI_ELEMENTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !pending.contains(&element_id) && pending.len() < 8 {
+        pending.push(element_id);
+    }
+}
+
+/// # Safety
+/// 由 TSF 以 COM 約定呼叫；`object` 為 [`UiElementSink`]。
+unsafe extern "system" fn ui_sink_query_interface(
+    object: *mut std::ffi::c_void,
+    iid: *const ComGuid,
+    out: *mut *mut std::ffi::c_void,
+) -> i32 {
+    if object.is_null() || iid.is_null() || out.is_null() {
+        return -2147467261; // E_POINTER
+    }
+    // SAFETY: 呼叫者的約定（見上）；iid 指向有效 GUID。
+    unsafe {
+        if *iid == IID_MARSHAL {
+            let sink: &UiElementSink = &*(object as *const UiElementSink);
+            let inner: usize = sink.marshal.load(Ordering::Acquire);
+            if inner != 0 {
+                let inner_object: *mut std::ffi::c_void = inner as *mut std::ffi::c_void;
+                let vtbl: *const UiElementSinkVtbl =
+                    *(inner_object as *const *const UiElementSinkVtbl);
+                return ((*vtbl).query_interface)(inner_object, iid, out);
+            }
+        }
+        if *iid == IID_UNKNOWN || *iid == IID_TF_UI_ELEMENT_SINK {
+            *out = object;
+            let sink: &UiElementSink = &*(object as *const UiElementSink);
+            sink.refs.fetch_add(1, Ordering::AcqRel);
+            return 0; // S_OK
+        }
+        *out = std::ptr::null_mut();
+        -2147467262 // E_NOINTERFACE
+    }
+}
+
+/// # Safety
+/// 與 [`ui_sink_query_interface`] 相同。
+unsafe extern "system" fn ui_sink_add_ref(object: *mut std::ffi::c_void) -> u32 {
+    if object.is_null() {
+        return 0;
+    }
+    // SAFETY: 呼叫者的約定（見上）。
+    unsafe {
+        let sink: &UiElementSink = &*(object as *const UiElementSink);
+        sink.refs.fetch_add(1, Ordering::AcqRel) + 1
+    }
+}
+
+/// # Safety
+/// 與 [`ui_sink_query_interface`] 相同；物件為靜態洩漏，
+/// 引用歸零亦不釋放，免 TSF 之後再呼叫已釋放物件。
+unsafe extern "system" fn ui_sink_release(object: *mut std::ffi::c_void) -> u32 {
+    if object.is_null() {
+        return 0;
+    }
+    // SAFETY: 呼叫者的約定（見上）。
+    unsafe {
+        let sink: &UiElementSink = &*(object as *const UiElementSink);
+        let previous: u32 = sink.refs.fetch_sub(1, Ordering::AcqRel);
+        if previous == 0 {
+            sink.refs.fetch_add(1, Ordering::AcqRel);
+            0
+        } else {
+            previous - 1
+        }
+    }
+}
+
+/// # Safety
+/// 由 TSF 呼叫；`pb_show` 為有效 BOOL 指標或空。
+unsafe extern "system" fn ui_sink_begin(
+    _object: *mut std::ffi::c_void,
+    element_id: u32,
+    pb_show: *mut i32,
+) -> i32 {
+    if !pb_show.is_null() {
+        // 打字期間不畫系統候選窗（候選經掛鈎同步到車機自家
+        // 候選列）；非打字期間（遊戲原生欄位）照常顯示。
+        let hide: bool = hide_system_ui();
+        // SAFETY: 呼叫者的約定（見上）。
+        unsafe { *pb_show = if hide { 0 } else { 1 } };
+        if UI_HIDDEN_LOGGED.fetch_add(1, Ordering::AcqRel) < 10 {
+            log!("ime ui-less: BeginUIElement hide={}", hide);
+        }
+        if hide {
+            queue_ui_element(element_id);
+        }
+    }
+    0 // S_OK
+}
+
+/// # Safety
+/// 由 TSF 呼叫；打字期間讀更新後的候選／組字同步到自家列。
+unsafe extern "system" fn ui_sink_update(
+    _object: *mut std::ffi::c_void,
+    element_id: u32,
+) -> i32 {
+    if hide_system_ui() {
+        queue_ui_element(element_id);
+    }
+    0 // S_OK
+}
+
+/// # Safety
+/// 由 TSF 呼叫；打字期間清掉自家候選列同步。
+unsafe extern "system" fn ui_sink_end(
+    _object: *mut std::ffi::c_void,
+    element_id: u32,
+) -> i32 {
+    let all_ended: bool = {
+        let mut active = ACTIVE_UI_ELEMENTS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        active.retain(|id| *id != element_id);
+        active.is_empty()
+    };
+    PENDING_UI_ELEMENTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .retain(|id| *id != element_id);
+    if all_ended && hide_system_ui() {
+        clear_hook_sync();
+    }
+    0 // S_OK
+}
+
+static UI_ELEMENT_SINK_VTBL: UiElementSinkVtbl = UiElementSinkVtbl {
+    query_interface: ui_sink_query_interface,
+    add_ref: ui_sink_add_ref,
+    release: ui_sink_release,
+    begin_ui_element: ui_sink_begin,
+    update_ui_element: ui_sink_update,
+    end_ui_element: ui_sink_end,
+};
+
+/// UI-less sink 是否已安裝（只裝一次），與保持存活的 TSF
+/// 物件指標（永不釋放／停用，免輸入法被停用）。
+static UI_SINK_INSTALLED: AtomicBool = AtomicBool::new(false);
+/// sink 安裝所在執行緒：TSF 狀態屬執行緒，打字結束還原會重置
+/// ensure 釘住執行緒，下次選定可能落在另一條訊息泵執行緒；
+/// 只裝一次的舊做法令新執行緒無 sink，系統條回來。換執行緒
+/// 必須重掛。
+static UI_SINK_THREAD: AtomicU32 = AtomicU32::new(0);
+/// AdviseSink 是否失敗（失敗即降級自家詞庫，並節流重試）。
+static UI_SINK_FAILED: AtomicBool = AtomicBool::new(false);
+static UI_SINK_RETRY_TICK: AtomicU64 = AtomicU64::new(0);
+#[allow(dead_code)]
+static UI_THREAD_MGR: AtomicUsize = AtomicUsize::new(0);
+#[allow(dead_code)]
+static UI_SOURCE: AtomicUsize = AtomicUsize::new(0);
+#[allow(dead_code)]
+static UI_SINK_COOKIE: AtomicU32 = AtomicU32::new(0);
+
+/// 安裝 TSF UI-less sink（只裝一次）：以
+/// `TF_TMAE_UIELEMENTENABLEDONLY` 啟用本執行緒 TSF，再經
+/// `ITfSource::AdviseSink` 掛上 [`UiElementSink`]，輸入法
+/// 顯示候選窗前先問我們，打字期間一律不畫系統窗。
+/// 啟用旗標為疊加式，遊戲執行緒已被輸入法啟用亦可再加；
+/// 失敗只記日誌，另有移出畫面與 WM_IME_SETCONTEXT 兩層降級。
+///
+/// # Safety
+/// 在遊戲視窗執行緒上呼叫（TSF 狀態屬於該執行緒）。
+unsafe fn install_uiless_sink() {
+    let thread: u32 = get_current_thread_id();
+    if UI_SINK_INSTALLED.load(Ordering::Acquire)
+        && UI_SINK_THREAD.load(Ordering::Acquire) == thread
+        && !UI_SINK_FAILED.load(Ordering::Acquire)
+    {
+        return;
+    }
+    if UI_SINK_THREAD.load(Ordering::Acquire) != thread {
+        // 換執行緒重掛：舊執行緒的 sink 管不到本執行緒組字。
+        UI_SINK_INSTALLED.store(false, Ordering::Release);
+        UI_SINK_FAILED.store(false, Ordering::Release);
+        UI_SINK_RETRY_TICK.store(0, Ordering::Release);
+        UI_SINK_THREAD.store(thread, Ordering::Release);
+        log!("ime ui-less: reinstalling sink on thread {}", thread);
+    }
+    // 失敗重試節流五秒，免每幀重建 TSF 物件洗日誌。
+    let now: u64 = tick_ms();
+    if UI_SINK_FAILED.load(Ordering::Acquire)
+        && now.saturating_sub(UI_SINK_RETRY_TICK.load(Ordering::Acquire)) < 5000
+    {
+        return;
+    }
+    UI_SINK_RETRY_TICK.store(now, Ordering::Release);
+    UI_SINK_INSTALLED.store(true, Ordering::Release);
+    UI_SINK_FAILED.store(false, Ordering::Release);
+    // SAFETY: 本執行緒上建立 TSF 物件並掛 sink（見上）；物件
+    // 指標存入靜態變數保持存活，sink 物件洩漏不釋放。
+    unsafe {
+        let mut manager: *mut std::ffi::c_void = std::ptr::null_mut();
+        // CLSCTX_INPROC_SERVER = 1。
+        let mut hr: i32 = co_create_instance(
+            &CLSID_TF_THREAD_MGR,
+            std::ptr::null_mut(),
+            1,
+            &IID_TF_THREAD_MGR_EX,
+            &mut manager,
+        );
+        if hr == -2147221008 {
+            // CO_E_NOTINITIALIZED：先初始化 COM 再試。
+            let _ = co_initialize_ex(std::ptr::null_mut(), 2);
+            hr = co_create_instance(
+                &CLSID_TF_THREAD_MGR,
+                std::ptr::null_mut(),
+                1,
+                &IID_TF_THREAD_MGR_EX,
+                &mut manager,
+            );
+        }
+        if hr < 0 || manager.is_null() {
+            log!("ime ui-less: create thread mgr failed hr {:#010x}", hr as u32);
+            // 失敗不鎖死：下次 ensure 再試（COM 可能稍後才就緒）。
+            UI_SINK_FAILED.store(true, Ordering::Release);
+            return;
+        }
+        UI_THREAD_MGR.store(manager as usize, Ordering::Release);
+        let vtbl: *const ThreadMgrVtbl = *(manager as *const *const ThreadMgrVtbl);
+        let mut client_id: u32 = 0;
+        hr = ((*vtbl).activate_ex)(manager, &mut client_id, TF_TMAE_UIELEMENTENABLEDONLY);
+        let mut active_flags: u32 = 0;
+        let flags_hr: i32 = ((*vtbl).get_active_flags)(manager, &mut active_flags);
+        log!(
+            "ime ui-less: ActivateEx hr {:#010x} client {} thread {} activeFlags {:#x} flagsHr {:#010x}",
+            hr as u32,
+            client_id,
+            get_current_thread_id(),
+            active_flags,
+            flags_hr as u32
+        );
+        let mut source: *mut std::ffi::c_void = std::ptr::null_mut();
+        hr = ((*vtbl).query_interface)(manager, &IID_TF_SOURCE, &mut source);
+        if hr < 0 || source.is_null() {
+            log!("ime ui-less: query ITfSource failed hr {:#010x}", hr as u32);
+            UI_SINK_FAILED.store(true, Ordering::Release);
+            return;
+        }
+        UI_SOURCE.store(source as usize, Ordering::Release);
+        let sink: *mut UiElementSink = Box::into_raw(Box::new(UiElementSink {
+            vtbl: &UI_ELEMENT_SINK_VTBL,
+            refs: AtomicU32::new(1),
+            marshal: AtomicUsize::new(0),
+        }));
+        // 聚合 free-threaded marshaler：遊戲執行緒 apartment 與
+        // TSF 物件不一致時，AdviseSink 封送 sink 會因
+        // IID_ITfUIElementSink 未註冊封送器回 REGDB_E_IIDNOTREG
+        // (0x80040155，Yu 日誌實證，GUID 本身正確）；FTM 令
+        // sink 可跨 apartment 直接呼叫。
+        let mut marshal: *mut std::ffi::c_void = std::ptr::null_mut();
+        let marshal_hr: i32 =
+            co_create_free_threaded_marshaler(sink as *mut std::ffi::c_void, &mut marshal);
+        if marshal_hr >= 0 && !marshal.is_null() {
+            (*sink).marshal.store(marshal as usize, Ordering::Release);
+        }
+        log!(
+            "ime ui-less: free-threaded marshaler hr {:#010x}",
+            marshal_hr as u32
+        );
+        let source_vtbl: *const SourceVtbl = *(source as *const *const SourceVtbl);
+        let mut cookie: u32 = 0;
+        hr = ((*source_vtbl).advise_sink)(
+            source,
+            &IID_TF_UI_ELEMENT_SINK,
+            sink as *mut std::ffi::c_void,
+            &mut cookie,
+        );
+        UI_SINK_COOKIE.store(cookie, Ordering::Release);
+        log!(
+            "ime ui-less: AdviseSink hr {:#010x} cookie {}",
+            hr as u32,
+            cookie
+        );
+        if hr < 0 {
+            // sink 未掛上：標記失敗，ensure 即降級自家詞庫，
+            // 不再等組字讀不到候選才降級；五秒後節流重試。
+            UI_SINK_FAILED.store(true, Ordering::Release);
+        }
+    }
 }
 
 /// 本執行緒是否已有 TSF 焦點（輸入法組字的前提）；查不到返回
@@ -858,8 +1773,16 @@ unsafe fn ensure_window_focus(window: HWND, is_ime: bool) {
         let foreground: *mut std::ffi::c_void = get_foreground_window();
         let selected: u32 = selection();
         if foreground != root {
-            if FOCUS_ACTIVATED_FOR.load(Ordering::Acquire) == selected {
+            // 每個選定只啟用一次，但首次開啟時啟用可能失敗：
+            // 同一選定首次嘗試後三秒內允許重試，逾時不再搶。
+            let now: u64 = tick_ms();
+            if FOCUS_ACTIVATED_FOR.load(Ordering::Acquire) == selected
+                && now.saturating_sub(FOCUS_FIRST_TRY_TICK.load(Ordering::Acquire)) >= 3000
+            {
                 return;
+            }
+            if FOCUS_ACTIVATED_FOR.load(Ordering::Acquire) != selected {
+                FOCUS_FIRST_TRY_TICK.store(now, Ordering::Release);
             }
             FOCUS_ACTIVATED_FOR.store(selected, Ordering::Release);
             // 附上前台執行緒的輸入佇列，繞過前台鎖定，把前台與
@@ -871,24 +1794,30 @@ unsafe fn ensure_window_focus(window: HWND, is_ime: bool) {
                 && foreground_thread != 0
                 && foreground_thread != current_thread
                 && attach_thread_input(current_thread, foreground_thread, 1) != 0;
+            let captured_before: *mut std::ffi::c_void = get_capture();
             let _ = set_foreground_window(root);
             let _ = bring_window_to_top(root);
             let _ = set_focus(game);
             if attached {
                 let _ = attach_thread_input(current_thread, foreground_thread, 0);
             }
-            log!(
-                "ime focus: foreground {:#x} was not the game, activated game window {:#x}",
-                foreground as usize,
-                root as usize
-            );
+            restore_mouse_cursor(game, captured_before);
+            if now == FOCUS_FIRST_TRY_TICK.load(Ordering::Acquire) {
+                log!(
+                    "ime focus: foreground {:#x} was not the game, activated game window {:#x}",
+                    foreground as usize,
+                    root as usize
+                );
+            }
             return;
         }
         let focus: *mut std::ffi::c_void = get_focus();
         let focus_in_game: bool = !focus.is_null()
             && (focus == game || get_ancestor(focus, 2) == root);
         if !focus_in_game {
+            let captured_before: *mut std::ffi::c_void = get_capture();
             let _ = set_focus(game);
+            restore_mouse_cursor(game, captured_before);
             if FOCUS_ACTIVATED_FOR.load(Ordering::Acquire) != selected {
                 FOCUS_ACTIVATED_FOR.store(selected, Ordering::Release);
                 log!(
@@ -906,8 +1835,10 @@ unsafe fn ensure_window_focus(window: HWND, is_ime: bool) {
             match tsf_thread_focus() {
                 Some(true) => log!("ime tsf focus: thread focus ok"),
                 Some(false) => {
+                    let captured_before: *mut std::ffi::c_void = get_capture();
                     let _ = set_focus(std::ptr::null_mut());
                     let _ = set_focus(game);
+                    restore_mouse_cursor(game, captured_before);
                     log!("ime tsf focus: no thread focus, cycled window focus");
                 }
                 None => log!("ime tsf focus: could not query thread focus"),
@@ -926,18 +1857,96 @@ unsafe fn ensure_window_focus(window: HWND, is_ime: bool) {
 /// # Safety
 /// 與 [`feed_ime`] 相同。
 pub unsafe fn ensure_ime_mode(window: HWND) {
+    // 重新打字即取消未完成的視角還原重試，免得與打字焦點
+    // 確保互相拉扯（連續多輪打字一致性的前提）。
+    VIEW_RESTORE_UNTIL.store(0, Ordering::Release);
+    // 釘住第一條打字執行緒：其他訊息泵執行緒的配置不同，
+    // 輪流 ensure 會令 layout 中英文橫跳、native 反覆重設。
+    let thread: u32 = get_current_thread_id();
+    if ENSURE_THREAD.load(Ordering::Acquire) == 0 {
+        ENSURE_THREAD.store(thread, Ordering::Release);
+    } else if ENSURE_THREAD.load(Ordering::Acquire) != thread {
+        return;
+    }
+    // TSF 掛鈎已停用（Yu 拍板自家詞庫）：不再安裝 UI-less
+    // sink、不讀系統候選，減少狀態干預；系統條靠解除輸入法
+    // 內容令其無從出現（拼音／英文分支）。
+    UI_HIDE_UNTIL.store(tick_ms().saturating_add(3000), Ordering::Release);
     let now: u64 = tick_ms();
     if now.saturating_sub(LAST_ENSURE_TICK.load(Ordering::Acquire)) < 200 {
         return;
     }
     LAST_ENSURE_TICK.store(now, Ordering::Release);
+    // 頁面鍵盤英文：解除遊戲視窗輸入法內容，系統拼音無從組字，
+    // 字母逐鍵上欄位（見 `feed_ime`）；切回中文時下方正常路徑
+    // 會重新掛上內容、拼音掛鈎照常。每次 ensure 都核對內容，
+    // 中英來回切換不殘留。
+    if english_keyboard() {
+        // SAFETY: 遊戲視窗執行緒上呼叫（呼叫者的約定）。
+        unsafe {
+            ensure_window_focus(window, false);
+            let context = ImmGetContext(window);
+            if !context.0.is_null() {
+                let _ = ImmReleaseContext(window, context);
+                let _ = imm_associate_context(window, std::ptr::null_mut());
+                WE_DISSOCIATED_IME.store(true, Ordering::Release);
+                if ENGLISH_LOGGED_FOR.load(Ordering::Acquire) != selection() {
+                    ENGLISH_LOGGED_FOR.store(selection(), Ordering::Release);
+                    log!("ime route: english keyboard, system ime bypassed");
+                }
+            }
+        }
+        return;
+    }
+    // 拼音降級自家詞庫時才繞過系統輸入法（見 `feed_ime`）：
+    // 解除遊戲視窗的輸入法內容，系統組字窗無從出現；打字結束
+    // 由 `release_ime` 恢復預設內容。只解除一次。
+    // SAFETY: 遊戲視窗執行緒上讀本執行緒配置（呼叫者的約定）。
+    if pinyin_route(ime_choice(), unsafe { layout_id() }) {
+        // SAFETY: 遊戲視窗執行緒上呼叫（呼叫者的約定）。
+        unsafe {
+            ensure_window_focus(window, false);
+            if !WE_DISSOCIATED_IME.swap(true, Ordering::AcqRel) {
+                let _ = imm_associate_context(window, std::ptr::null_mut());
+                log!("ime route: own pinyin dictionary, system ime bypassed (hook disabled)");
+            }
+        }
+        return;
+    }
     // SAFETY: 以遊戲視窗呼叫 IMM 函數；取得的輸入法內容在返回
     // 前釋放（見上）。
     unsafe {
+        // 非拼音輸入法（倉頡／注音等）維持系統路徑；TSF 掛鈎
+        // 已停用，不安裝 sink。
         // 先切到玩家在 companion 選定的輸入法，再確保它打開並
         // 處於母語模式；玩家不用在遊戲內按 Win+空白切換。
         let choice: InputMethodChoice = activate_chosen_ime();
         let layout: usize = layout_id();
+        let route: bool = pinyin_route(choice, layout);
+        if ROUTE_LOGGED_FOR.load(Ordering::Acquire) != selection() {
+            ROUTE_LOGGED_FOR.store(selection(), Ordering::Release);
+            log!(
+                "ime route: choice {:?} layout {:#x} pinyin_route {} sink_failed {}",
+                choice,
+                layout,
+                route,
+                UI_SINK_FAILED.load(Ordering::Acquire)
+            );
+        }
+        // AdviseSink 失敗即降級自家詞庫：sink 未掛上，系統條
+        // 不藏、候選讀不到，不等組字連續讀空才降級。
+        if route
+            && UI_SINK_FAILED.load(Ordering::Acquire)
+            && !FALLBACK_OWN_PINYIN.swap(true, Ordering::AcqRel)
+        {
+            log!("ime route: AdviseSink failed, falling back to own pinyin dictionary");
+            ensure_window_focus(window, false);
+            if !WE_DISSOCIATED_IME.swap(true, Ordering::AcqRel) {
+                let _ = imm_associate_context(window, std::ptr::null_mut());
+                log!("ime route: own pinyin dictionary, system ime bypassed (hook disabled)");
+            }
+            return;
+        }
         let is_ime: bool = ime_layout();
         // 先確保遊戲視窗有前台與焦點（見 `ensure_window_focus`）：
         // 無焦點時輸入法沒有 TSF 焦點，組字永遠不開始，玩家要按
@@ -971,17 +1980,21 @@ pub unsafe fn ensure_ime_mode(window: HWND) {
             return;
         }
         LOGGED_NO_CONTEXT.store(false, Ordering::Release);
+        // 降級層：不支援 UIElement 的輸入法仍自己畫窗，把
+        // 系統組字／候選窗移出畫面，免遮遊戲左上角。
+        hide_system_ime_windows(context);
         imm_set_open_status(context, 1);
-        // 母語模式只在配置或選擇改變時設一次。
-        let native_key: usize = layout ^ ((choice as usize) << 56);
+        // 母語模式缺失即補設（配置橫跳時亦然），日誌只記
+        // 每個選定第一次，免 layout 交替洗版。
+        let mut conversion: u32 = 0;
+        let mut sentence: u32 = 0;
+        let conversion_known: bool =
+            imm_get_conversion_status(context, &mut conversion, &mut sentence) != 0;
+        if conversion_known && conversion & IME_CMODE_NATIVE == 0 {
+            imm_set_conversion_status(context, conversion | IME_CMODE_NATIVE, sentence);
+        }
+        let native_key: usize = selection() as usize ^ ((choice as usize) << 56);
         if NATIVE_SET_FOR.load(Ordering::Acquire) != native_key {
-            let mut conversion: u32 = 0;
-            let mut sentence: u32 = 0;
-            let conversion_known: bool =
-                imm_get_conversion_status(context, &mut conversion, &mut sentence) != 0;
-            if conversion_known && conversion & IME_CMODE_NATIVE == 0 {
-                imm_set_conversion_status(context, conversion | IME_CMODE_NATIVE, sentence);
-            }
             NATIVE_SET_FOR.store(native_key, Ordering::Release);
             log!(
                 "ime ensure: layout {:#x} ime {} context {} conversion {:#x} native set",
@@ -995,6 +2008,156 @@ pub unsafe fn ensure_ime_mode(window: HWND) {
     }
 }
 
+/// 打字結束恢復視角控制（簡化版）：只交還鍵盤焦點，絕不干預
+/// 滑鼠捕捉、游標或補滑鼠訊息。遊戲自己的視角／互動狀態機
+/// 持有捕捉，先前還原時 ReleaseCapture 釋放遊戲視窗的捕捉，
+/// 視角與 Alt 召喚滑鼠一併嚴重卡死（Yu 實機）；捕捉歸遊戲管，
+/// 我們不碰，它便自行恢復。
+///
+/// # Safety
+/// 與 [`feed_ime`] 相同（遊戲視窗執行緒上呼叫）。
+unsafe fn restore_view_control(window: HWND) -> bool {
+    let game: *mut std::ffi::c_void = window.0;
+    if game.is_null() {
+        return false;
+    }
+    // SAFETY: 以遊戲視窗呼叫 user32 焦點與捕捉函數（見上）。
+    unsafe {
+        // 捕捉與焦點是執行緒佇列狀態：不在視窗執行緒上呼叫
+        // GetCapture／ReleaseCapture／SetFocus 靜默無效，還原
+        // 看似跑了其實甚麼都沒做——訊息泵哪條執行緒先跑到
+        // 還原分支便決定成敗，正是間歇卡住的競態。錯執行緒
+        // 直接回報未完成，等視窗執行緒的訊息泵重試。
+        let owner_thread: u32 =
+            get_window_thread_process_id(game, std::ptr::null_mut());
+        if owner_thread == 0 || owner_thread != get_current_thread_id() {
+            return false;
+        }
+        let root: *mut std::ffi::c_void = {
+            let ancestor: *mut std::ffi::c_void = get_ancestor(game, 2);
+            if ancestor.is_null() { game } else { ancestor }
+        };
+        // 前台短暫不在遊戲（Alt 召喚、覆蓋層、焦點轉換中）時
+        // 不搶前台、亦不算還原完成：回報未完成由重試排程在
+        // 寬限內再試，前台回來即還原。舊做法在此直接放棄且
+        // 永不重試，視角便間歇卡住。
+        // Alt 仍按住（玩家正召喚滑鼠）時不還原：此刻交回
+        // 視角狀態機會與 Alt 互動模式打架，鬆開後狀態殘留
+        // 卡住。等 Alt 鬆開再還原，寬限由排程自動延長。
+        let mut keyboard_state = [0u8; 256];
+        let alt_down: bool = GetKeyboardState(&mut keyboard_state).is_ok()
+            && keyboard_state[VK_MENU.0 as usize] & 0x80 != 0;
+        VIEW_RESTORE_ALT_WAIT.store(alt_down, Ordering::Release);
+        if alt_down {
+            log!(
+                "ime view restore step: waiting alt release, foreground {:#x} root {:#x} focus {:#x} capture {:#x}",
+                get_foreground_window() as usize,
+                root as usize,
+                get_focus() as usize,
+                get_capture() as usize
+            );
+            return false;
+        }
+        if get_foreground_window() != root {
+            log!(
+                "ime view restore step: foreground {:#x} is not game root {:#x}, focus {:#x} capture {:#x}, retrying",
+                get_foreground_window() as usize,
+                root as usize,
+                get_focus() as usize,
+                get_capture() as usize
+            );
+            return false;
+        }
+        let focus: *mut std::ffi::c_void = get_focus();
+        if focus.is_null() || get_ancestor(focus, 2) != root {
+            let _ = set_focus(game);
+        }
+        // 絕不 ReleaseCapture／SetCapture：捕捉是遊戲視角與
+        // Alt 互動狀態機的命脈，釋放它正是嚴重卡死的根源。
+        // 只記錄狀態供日誌判讀，每步可見。
+        let capture: *mut std::ffi::c_void = get_capture();
+        let focus_after: *mut std::ffi::c_void = get_focus();
+        let focus_ok: bool = !focus_after.is_null()
+            && get_ancestor(focus_after, 2) == root;
+        log!(
+            "ime view restore step: foreground {:#x} root {:#x} focus {:#x} focus_ok {} capture {:#x} alt_down {} (capture untouched)",
+            get_foreground_window() as usize,
+            root as usize,
+            focus_after as usize,
+            focus_ok,
+            capture as usize,
+            alt_down
+        );
+        focus_ok
+    }
+}
+
+/// 排程打字結束視角還原並立即試一次：未達標由訊息泵在寬限內
+/// 自檢重試（見 [`restore_view_pending_pump`]），不再一次定生死。
+///
+/// # Safety
+/// 與 [`feed_ime`] 相同（遊戲視窗執行緒上呼叫最佳；錯執行緒
+/// 呼叫只排程，實際還原等視窗執行緒的訊息泵）。
+unsafe fn schedule_view_restore(window: HWND) {
+    let now: u64 = tick_ms();
+    VIEW_RESTORE_UNTIL.store(now.saturating_add(VIEW_RESTORE_WINDOW_MS), Ordering::Release);
+    VIEW_RESTORE_NEXT_TICK.store(now, Ordering::Release);
+    VIEW_RESTORE_ATTEMPTS.store(0, Ordering::Release);
+    // SAFETY: 呼叫者的約定（見上）。
+    unsafe { restore_view_pending_pump() };
+    let _ = window;
+}
+
+/// 訊息泵每幀呼叫（非打字期間）：視角還原自檢重試。成功即
+/// 停並記日誌；寬限內每 100 毫秒在視窗執行緒上重試；逾時
+/// 停並記日誌狀態，供判讀（前台不在遊戲多為玩家已切走，
+/// 不搶前台）。
+///
+/// # Safety
+/// 訊息泵所在執行緒呼叫；執行緒不符由還原函數自行回報未
+/// 完成，不誤動其他執行緒的捕捉／焦點。
+pub unsafe fn restore_view_pending_pump() {
+    let until: u64 = VIEW_RESTORE_UNTIL.load(Ordering::Acquire);
+    if until == 0 {
+        return;
+    }
+    let now: u64 = tick_ms();
+    if now < VIEW_RESTORE_NEXT_TICK.load(Ordering::Acquire) {
+        return;
+    }
+    let window: HWND = last_window();
+    if window.0.is_null() {
+        VIEW_RESTORE_UNTIL.store(0, Ordering::Release);
+        return;
+    }
+    VIEW_RESTORE_NEXT_TICK.store(now.saturating_add(VIEW_RESTORE_RETRY_MS), Ordering::Release);
+    let attempts: u32 = VIEW_RESTORE_ATTEMPTS.fetch_add(1, Ordering::AcqRel) + 1;
+    // SAFETY: 訊息泵所在執行緒（見上）。
+    let done: bool = unsafe { restore_view_control(window) };
+    if done {
+        VIEW_RESTORE_UNTIL.store(0, Ordering::Release);
+        log!("ime view restore: ok after {} attempt(s)", attempts);
+        return;
+    }
+    if VIEW_RESTORE_ALT_WAIT.load(Ordering::Acquire) {
+        // Alt 未鬆開不算逾時：延長寬限，等鬆開後完成還原。
+        VIEW_RESTORE_UNTIL.store(now.saturating_add(1000), Ordering::Release);
+        return;
+    }
+    if now >= until {
+        VIEW_RESTORE_UNTIL.store(0, Ordering::Release);
+        log!(
+            "ime view restore: gave up after {} attempt(s), foreground or focus not the game",
+            attempts
+        );
+    }
+}
+
+/// 是否有視角還原重試進行中（訊息泵據此在非打字期間續跑）。
+pub fn view_restore_pending() -> bool {
+    VIEW_RESTORE_UNTIL.load(Ordering::Acquire) != 0
+}
+
 /// 打字結束時呼叫：若輸入法內容是我們在打字期間掛上的，還原
 /// 遊戲原本的停用狀態，免得駕駛期間輸入法吃掉遊戲鍵；遊戲自己
 /// 掛的內容不動，其原生文字欄位照常可用輸入法。
@@ -1002,13 +2165,43 @@ pub unsafe fn ensure_ime_mode(window: HWND) {
 /// # Safety
 /// 與 [`feed_ime`] 相同。
 pub unsafe fn release_ime(window: HWND) {
+    UI_HIDE_UNTIL.store(tick_ms().saturating_add(2000), Ordering::Release);
     LAST_IME_CHOICE.store(u32::MAX, Ordering::Release);
     LAST_ACTIVATE_TICK.store(0, Ordering::Release);
     LAST_ENSURE_TICK.store(0, Ordering::Release);
     NATIVE_SET_FOR.store(usize::MAX, Ordering::Release);
     FOCUS_ACTIVATED_FOR.store(0, Ordering::Release);
+    FOCUS_FIRST_TRY_TICK.store(0, Ordering::Release);
     TSF_CHECKED_FOR.store(0, Ordering::Release);
+    // 下次選定再試掛鈎：降級與掛鈎成功記錄一併重置。
+    FALLBACK_OWN_PINYIN.store(false, Ordering::Release);
+    HOOK_READ_OK.store(false, Ordering::Release);
+    HOOK_MISSES.store(0, Ordering::Release);
+    ROUTE_LOGGED_FOR.store(0, Ordering::Release);
+    ENGLISH_LOGGED_FOR.store(0, Ordering::Release);
+    ENSURE_THREAD.store(0, Ordering::Release);
+    PENDING_UI_ELEMENTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    ACTIVE_UI_ELEMENTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clear();
+    clear_hook_sync();
+    if WE_DISSOCIATED_IME.swap(false, Ordering::AcqRel) {
+        // SAFETY: 以遊戲視窗呼叫 IMM 函數（見上）。
+        unsafe {
+            let _ = imm_associate_context_ex(window, std::ptr::null_mut(), IACE_DEFAULT);
+        }
+        log!("ime context restored after own pinyin");
+        // SAFETY: 遊戲視窗執行緒上呼叫（呼叫者的約定）。
+        unsafe { schedule_view_restore(window) };
+        return;
+    }
     if !WE_ASSOCIATED_IME.swap(false, Ordering::AcqRel) {
+        // SAFETY: 遊戲視窗執行緒上呼叫（呼叫者的約定）。
+        unsafe { schedule_view_restore(window) };
         return;
     }
     // SAFETY: 以遊戲視窗呼叫 IMM 函數（見上）。
@@ -1016,6 +2209,8 @@ pub unsafe fn release_ime(window: HWND) {
         let _ = imm_associate_context(window, std::ptr::null_mut());
     }
     log!("ime context released after typing");
+    // SAFETY: 遊戲視窗執行緒上呼叫（呼叫者的約定）。
+    unsafe { schedule_view_restore(window) };
 }
 
 /// 輸入法目前是否真的在組字（組字串非空）。
@@ -1072,6 +2267,195 @@ pub unsafe fn ime_result(window: HWND) -> String {
         }
         let _ = ImmReleaseContext(window, context);
         text
+    }
+}
+
+/// IMM 候選清單讀取（imm.h 的 CANDIDATELIST）：倉頡／注音等系統
+/// 輸入法組字時，把組字串與頭六個候選同步到頁面自家候選列，
+/// 系統窗藏起後玩家仍看得到候選、按數字鍵選字。
+#[link(name = "imm32")]
+unsafe extern "system" {
+    #[link_name = "ImmNotifyIME"]
+    fn imm_notify_ime(context: HIMC, action: u32, index: u32, value: u32) -> i32;
+    #[link_name = "ImmGetCandidateListW"]
+    fn imm_get_candidate_list(
+        context: HIMC,
+        index: u32,
+        list: *mut u8,
+        length: u32,
+    ) -> u32;
+}
+
+/// 上次同步的組字內容雜湊（相同不重送，免塞滿按鍵佇列）。
+static LAST_SYNC_HASH: AtomicU64 = AtomicU64::new(0);
+
+/// 讀系統組字串與候選並同步到頁面（內容變了才送）；組字結束
+/// 時送空同步清掉自家候選列。拼音掛鈎主要經 TSF sink 同步，
+/// 此 IMM 路徑作後備讀取與降級判定。
+///
+/// # Safety
+/// 與 [`feed_ime`] 相同（遊戲視窗執行緒上呼叫）。
+pub unsafe fn sync_ime_candidates(window: HWND) {
+    // SAFETY: 以遊戲視窗呼叫 IMM 函數；內容在返回前釋放（見上）。
+    let (compose, mut candidates): (String, Vec<String>) = unsafe {
+        let context = ImmGetContext(window);
+        if context.0.is_null() {
+            (String::new(), Vec::new())
+        } else {
+            let compose: String = composition_text(context, GCS_COMPSTR);
+            let mut candidates: Vec<String> = Vec::new();
+            // CANDIDATELIST：dwSize, dwStyle, dwCount, dwSelection,
+            // dwPageStart, dwPageSize, dwOffset[1..]（位元組偏移）。
+            let needed: u32 = imm_get_candidate_list(context, 0, std::ptr::null_mut(), 0);
+            if needed >= 28 && needed <= 65536 {
+                let mut buffer = vec![0u8; needed as usize];
+                let copied: u32 =
+                    imm_get_candidate_list(context, 0, buffer.as_mut_ptr(), needed);
+                if copied >= 28 {
+                    let read_u32 = |offset: usize| -> u32 {
+                        u32::from_ne_bytes(
+                            buffer[offset..offset + 4].try_into().unwrap_or([0; 4]),
+                        )
+                    };
+                    let count: usize = (read_u32(8) as usize).min(6);
+                    for index in 0..count {
+                        let offset: usize = read_u32(24 + index * 4) as usize;
+                        if offset + 2 > buffer.len() {
+                            continue;
+                        }
+                        let mut units: Vec<u16> = Vec::new();
+                        let mut at: usize = offset;
+                        while at + 2 <= buffer.len() && units.len() < 8 {
+                            let unit: u16 =
+                                u16::from_ne_bytes([buffer[at], buffer[at + 1]]);
+                            if unit == 0 {
+                                break;
+                            }
+                            units.push(unit);
+                            at += 2;
+                        }
+                        if !units.is_empty() {
+                            candidates.push(String::from_utf16_lossy(&units));
+                        }
+                    }
+                }
+            }
+            let _ = ImmReleaseContext(window, context);
+            (compose, candidates)
+        }
+    };
+    // 讀完才藏系統窗：先藏後讀（english-fix）令 IMM 候選清單
+    // 讀空，同步以空候選覆蓋 TSF 已讀候選，候選列空白。
+    // SAFETY: 以遊戲視窗呼叫 IMM 函數；內容在返回前釋放。
+    unsafe {
+        if hide_system_ui() {
+            let context = ImmGetContext(window);
+            if !context.0.is_null() {
+                hide_system_ime_windows(context);
+                let _ = ImmReleaseContext(window, context);
+            }
+        }
+    }
+    // IMM 對 TSF 拼音常讀不到候選：以 TSF 掛鈎已讀候選補齊，
+    // 絕不以空候選覆蓋自家橫條（組字有、候選空白的根因）。
+    if !compose.is_empty() && candidates.is_empty() {
+        candidates = HOOK_CANDIDATES
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+    }
+    if !compose.is_empty() {
+        *HOOK_COMPOSE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = compose.clone();
+    }
+    // 掛鈎降級判定：拼音組字中但 TSF 與 IMM 都讀不到候選，
+    // 連續四次即降級自家拼音詞庫（取消系統組字，之後字母走
+    // 自家組字區），保證不出現無字可選；只限 companion 選
+    // 拼音時（跟隨系統時頁面語言未必中文，維持系統路徑）。
+    // SAFETY: 遊戲視窗執行緒上讀本執行緒配置（呼叫者的約定）。
+    if pinyin_route(ime_choice(), unsafe { layout_id() })
+        && !FALLBACK_OWN_PINYIN.load(Ordering::Acquire)
+        && !compose.is_empty()
+        && candidates.is_empty()
+        && !HOOK_READ_OK.load(Ordering::Acquire)
+    {
+        let misses: u32 = HOOK_MISSES.fetch_add(1, Ordering::AcqRel) + 1;
+        if misses >= 4 {
+            FALLBACK_OWN_PINYIN.store(true, Ordering::Release);
+            log!(
+                "ime route: hook read no candidates {} times, falling back to own pinyin dictionary",
+                misses
+            );
+            // SAFETY: 遊戲視窗執行緒上呼叫 IMM（呼叫者的約定）；
+            // CPS_CANCEL = 0x0004，取消未完成的系統組字。
+            unsafe {
+                let context = ImmGetContext(window);
+                if !context.0.is_null() {
+                    let _ = imm_notify_ime(context, 0x0004, 0, 0);
+                    let _ = ImmReleaseContext(window, context);
+                }
+            }
+            push_ime_sync("", &[]);
+            return;
+        }
+    }
+    push_ime_sync(&compose, &candidates);
+}
+
+/// 把組字串與候選同步到頁面自家候選列（雜湊去重，相同不重送）。
+fn push_ime_sync(compose: &str, candidates: &[String]) {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for character in compose.chars().chain(candidates.iter().flat_map(|c| c.chars())) {
+        hash ^= u64::from(character);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    hash ^= candidates.len() as u64;
+    if LAST_SYNC_HASH.swap(hash, Ordering::AcqRel) == hash {
+        return;
+    }
+    let Some(bridge) = bridge::get() else { return };
+    let mut codes: Vec<u32> = vec![TypedKey::ImeSyncStart as u32];
+    codes.extend(compose.chars().take(16).map(u32::from));
+    for candidate in candidates {
+        codes.push(TypedKey::ImeSyncSep as u32);
+        codes.extend(candidate.chars().take(8).map(u32::from));
+    }
+    codes.push(TypedKey::ImeSyncEnd as u32);
+    for code in codes {
+        if !bridge.typing.keys.push(code) {
+            log!("ime sync: queue full, candidate sync dropped");
+            break;
+        }
+    }
+}
+
+/// 讀組字串／選定字（`which` 為 GCS_COMPSTR／GCS_RESULTSTR）。
+///
+/// # Safety
+/// `context` 須為有效輸入法內容。
+unsafe fn composition_text(
+    context: HIMC,
+    which: windows::Win32::UI::Input::Ime::IME_COMPOSITION_STRING,
+) -> String {
+    // SAFETY: 緩衝區大小先向 IMM 查詢（見上）。
+    unsafe {
+        let bytes: i32 = ImmGetCompositionStringW(context, which, None, 0);
+        if bytes <= 0 {
+            return String::new();
+        }
+        let mut buffer = vec![0u16; bytes as usize / 2];
+        let copied: i32 = ImmGetCompositionStringW(
+            context,
+            which,
+            Some(buffer.as_mut_ptr() as *mut std::ffi::c_void),
+            bytes as u32,
+        );
+        if copied <= 0 {
+            return String::new();
+        }
+        let units: usize = (copied as usize / 2).min(buffer.len());
+        String::from_utf16_lossy(&buffer[..units])
     }
 }
 
@@ -1191,6 +2575,14 @@ mod tests {
     }
 
     #[test]
+    fn pinyin_route_covers_system_chinese_layout() {
+        assert!(pinyin_route(InputMethodChoice::Pinyin, 0x809_0809));
+        assert!(pinyin_route(InputMethodChoice::System, 0x804_0804));
+        assert!(!pinyin_route(InputMethodChoice::System, 0x809_0809));
+        assert!(!pinyin_route(InputMethodChoice::English, 0x804_0804));
+    }
+
+    #[test]
     fn character_keys_feed_the_ime_others_stay_with_the_field() {
         // 字母、數字、空格、標點會打出字元，餵輸入法組字。
         assert!(is_character_key(u32::from(b'Y')) && is_character_key(u32::from(b'1')));
@@ -1236,6 +2628,23 @@ mod tests {
         assert!(ime_matches(English, "", 0x0409_0409));
         assert!(!ime_matches(English, "", 0x0404_0404));
         assert!(!ime_matches(System, "Microsoft Pinyin", 0x0804_0804));
+    }
+
+    #[test]
+    fn mouse_buttons_stay_the_games_while_typing() {
+        // VK_LBUTTON 至 VK_XBUTTON2：畫面互動點按不被打字隱藏。
+        for key in 0x01..=0x06 {
+            assert!(stays_the_games(key));
+        }
+        assert!(!stays_the_games(u32::from(b'W')));
+    }
+
+    #[test]
+    fn alt_stays_the_games_for_mouse_summon() {
+        assert!(stays_the_games(VK_MENU.0 as u32));
+        assert!(stays_the_games(0xa4));
+        assert!(stays_the_games(0xa5));
+        assert!(stays_the_games_scancode(0x38));
     }
 
     #[test]

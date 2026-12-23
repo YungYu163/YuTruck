@@ -38,8 +38,35 @@ impl 事件收集 {
 /// 貼上以 `paste` 給出的文字表示）；無內容時回傳 `None`。
 pub fn typed_message(codes: &[u32], paste: impl Fn() -> Option<String>) -> Option<String> {
     let mut 收集 = 事件收集::default();
+    // 組字同步段落（ImeSyncStart..ImeSyncEnd）可能跨幀切開，
+    // 未完段落留待下一批代碼接續。
+    thread_local! {
+        static 同步段落: std::cell::RefCell<Option<Vec<String>>> =
+            const { std::cell::RefCell::new(None) };
+    }
     for &代碼 in codes {
         match TypedKey::from_code(代碼) {
+            Some(TypedKey::ImeSyncStart) => {
+                同步段落.with(|段落| *段落.borrow_mut() = Some(vec![String::new()]));
+            }
+            Some(TypedKey::ImeSyncSep) => {
+                同步段落.with(|段落| {
+                    if let Some(部分) = 段落.borrow_mut().as_mut() {
+                        部分.push(String::new());
+                    }
+                });
+            }
+            Some(TypedKey::ImeSyncEnd) => {
+                let 部分: Vec<String> =
+                    同步段落.with(|段落| 段落.borrow_mut().take()).unwrap_or_default();
+                收集.收尾文字();
+                let 組字: &str = 部分.first().map(String::as_str).unwrap_or("");
+                let 候選: Vec<&str> =
+                    部分.iter().skip(1).map(String::as_str).collect();
+                收集.事件.push(serde_json::json!({
+                    "ime": { "compose": 組字, "candidates": 候選 }
+                }));
+            }
             Some(TypedKey::Paste) => {
                 收集.收尾文字();
                 if let Some(貼上文字) = paste().map(|文字| 整理成一行(&文字)).filter(|文字| !文字.is_empty()) {
@@ -52,7 +79,19 @@ pub fn typed_message(codes: &[u32], paste: impl Fn() -> Option<String>) -> Optio
             Some(TypedKey::Escape) => 收集.加入按鍵("escape"),
             None => {
                 if let Some(字元) = char::from_u32(代碼) {
-                    收集.文字.push(字元);
+                    let 在同步中: bool = 同步段落.with(|段落| {
+                        if let Some(部分) = 段落.borrow_mut().as_mut() {
+                            if let Some(尾) = 部分.last_mut() {
+                                尾.push(字元);
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                    if !在同步中 {
+                        收集.文字.push(字元);
+                    }
                 }
             }
         }

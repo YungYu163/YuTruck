@@ -10,8 +10,9 @@
 //! 綁定生效期間按下時，整次按壓連同放開都攔下（見 `keybinds`）。
 //!
 //! 玩家用 Windows 輸入法打字時，按鍵先在這裏餵給輸入法組字
-//! （`TranslateMessage`），候選窗與組字框由 Windows 自己畫在遊戲
-//! 之上；選定的字在這裏取走直接上到欄位，遊戲收不到鍵，也收不到
+//! （`TranslateMessage`），系統候選窗與組字框被隱藏（UI-less sink、
+//! WM_IME_SETCONTEXT 旗標與移出畫面三層，見 `typing`），
+//! 選字看車機自家候選列；選定的字在這裏取走直接上到欄位，遊戲收不到鍵，也收不到
 //! 字。組字訊息本身放行給遊戲，令輸入法介面如常更新。輸入法
 //! 未能組字亦未打出字元時（例如遊戲視窗未取得 TSF 焦點），按鍵
 //! 改走保底路由直接上字（見 `flush_pending_key`），實體鍵盤不會
@@ -46,6 +47,8 @@ const WM_IME_COMPOSITION: u32 = 0x010f;
 const WM_IME_CHAR: u32 = 0x0286;
 const WM_IME_STARTCOMPOSITION: u32 = 0x010d;
 const WM_IME_ENDCOMPOSITION: u32 = 0x010e;
+/// 輸入法內容啟用訊息：lParam 旗標決定系統畫哪些輸入法窗。
+const WM_IME_SETCONTEXT: u32 = 0x0281;
 /// WM_IME_COMPOSITION 的 lParam 帶此旗標時，輸入法已選定字。
 const GCS_RESULTSTR_FLAG: isize = 0x0800;
 
@@ -58,6 +61,13 @@ static MOD_WIN: AtomicBool = AtomicBool::new(false);
 static MOD_CTRL: AtomicBool = AtomicBool::new(false);
 /// 打字期間選定的欄位編號（0 表示未打字），用來偵測打字結束。
 static IME_MODE_SELECTION: AtomicU32 = AtomicU32::new(0);
+/// WM_IME_SETCONTEXT 旗標清除是否已記錄（只記一次）。
+static SETCONTEXT_LOGGED: AtomicBool = AtomicBool::new(false);
+/// 打字結束後選定字寬限截止時刻（毫秒）：選字訊息可能在欄位
+/// 選定已清除（點搜尋、收鍵盤、貨車開動）之後才到達，寬限內
+/// 仍取走上欄位，免得最後選的字遺失或漏進遊戲。
+static COMMIT_GRACE_UNTIL: AtomicU64 = AtomicU64::new(0);
+const COMMIT_GRACE_MS: u64 = 2000;
 
 /// 已餵給輸入法、等它組字或打出字元的按鍵（0 表示無）：輸入法
 /// 正常時組字／字元訊息隨即到達並清掉它；輸入法未能組字（遊戲
@@ -111,6 +121,36 @@ unsafe extern "system" fn detour_peek_message(
         // 只窺看不取走的訊息仍留在佇列，待遊戲取走時才過濾。
         if result.as_bool() && !msg.is_null() && remove & PM_REMOVE.0 != 0 {
             guarded(|| screen_message(&mut *msg));
+        }
+        // 打字期間每幀主動確保焦點與輸入法路由：首次開啟輸入欄
+        // 時佇列可能空著，舊做法等訊息到達才確保，焦點永遠不
+        // 啟用。內部節流 200 毫秒，執行緒不符自動跳過。
+        if typing::typing() {
+            guarded(|| {
+                // SAFETY: 訊息泵所在執行緒（遊戲視窗執行緒）。
+                unsafe { typing::ensure_ime_mode_pump() }
+            });
+        } else if IME_MODE_SELECTION.load(Ordering::Acquire) != 0
+            || typing::view_restore_pending()
+        {
+            // 打字結束主動還原：舊做法只在下一則視窗訊息到達時
+            // 還原輸入法內容與滑鼠捕捉，佇列空著便一直拖著，
+            // 玩家要點一下滑鼠（產生訊息）才能轉動視角。訊息泵
+            // 每幀檢查，結束即還原，無需點按。
+            guarded(|| {
+                let window: HWND = typing::last_window();
+                if !window.0.is_null() {
+                    // SAFETY: 訊息泵所在執行緒（遊戲視窗執行緒）。
+                    unsafe {
+                        release_typing_session(window);
+                        // 視角還原自檢重試：一次還原未達標（前台
+                        // 短暫不在遊戲、泵執行緒不是視窗執行緒）
+                        // 在寬限內每幀重試至成功，連續多輪一致，
+                        // 不再有時卡、有時不卡。
+                        typing::restore_view_pending_pump();
+                    }
+                }
+            });
         }
         result
     }
@@ -280,7 +320,52 @@ unsafe fn flush_pending_key() {
     unsafe { typing::press(key, scancode) };
 }
 
+/// 打字結束還原（只跑一次）：等輸入法回應的按鍵先保底上字，
+/// 再還原輸入法內容、焦點與滑鼠捕捉，並開選定字寬限，令遲到
+/// 的選定字訊息仍上欄位。
+///
+/// # Safety
+/// 在遊戲視窗執行緒上呼叫。
+unsafe fn release_typing_session(window: HWND) {
+    if IME_MODE_SELECTION.swap(0, Ordering::AcqRel) == 0 {
+        return;
+    }
+    COMMIT_GRACE_UNTIL.store(
+        typing::tick_ms().saturating_add(COMMIT_GRACE_MS),
+        Ordering::Release,
+    );
+    // SAFETY: 遊戲視窗執行緒上呼叫（呼叫者的約定）。
+    unsafe {
+        flush_pending_key();
+        typing::release_ime(window);
+    }
+}
+
 fn screen_message(msg: &mut MSG) {
+    // 記錄遊戲視窗，供訊息泵主動確保焦點使用。
+    typing::note_window(msg.hwnd);
+    // 打字期間清掉系統輸入法窗的顯示旗標（組字窗／候選窗／
+    // 指南窗全不畫，選字看車機自家候選列）：微軟官方遊戲
+    // IME 做法是處理 WM_IME_SETCONTEXT 時把 lParam 設 0 再交
+    // 預設處理。非打字期間不動，遊戲原生欄位照常。
+    if typing::hide_system_ui() && msg.message == WM_IME_SETCONTEXT {
+        msg.lParam = LPARAM(0);
+        if !SETCONTEXT_LOGGED.swap(true, Ordering::AcqRel) {
+            log!("ime hide: WM_IME_SETCONTEXT flags cleared");
+        }
+    }
+    // 系統組字更新：同步組字串與候選到自家候選列（非拼音路徑；
+    // 拼音已繞過系統輸入法，不會有這些訊息）。
+    if typing::typing()
+        && matches!(
+            msg.message,
+            WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION | WM_IME_COMPOSITION
+        )
+        && !msg.hwnd.0.is_null()
+    {
+        // SAFETY: 遊戲視窗的組字訊息，在其自己的執行緒上過濾。
+        unsafe { typing::sync_ime_candidates(msg.hwnd) };
+    }
     // 輸入法有回應（開始／結束組字、組字更新、打出字元）：等候
     // 的按鍵已由輸入法處理，清掉保底記錄，免得重複上字。
     if matches!(
@@ -329,19 +414,24 @@ fn screen_message(msg: &mut MSG) {
     if !typing::typing()
         && !msg.hwnd.0.is_null()
         && IME_MODE_SELECTION.load(Ordering::Acquire) != 0
+        && !matches!(
+            msg.message,
+            WM_IME_COMPOSITION | WM_CHAR | WM_IME_CHAR
+        )
     {
-        IME_MODE_SELECTION.store(0, Ordering::Release);
-        // 等輸入法回應的按鍵先保底上字，免得最後一字遺失。
+        // 選定字／字元訊息先由下方分支取走上欄位，其後訊息或
+        // 訊息泵才還原，免得還原搶在選定字之前令它遺失。
         // SAFETY: 遊戲視窗的訊息，在其自己的執行緒上過濾。
-        unsafe { flush_pending_key() };
-        // SAFETY: 遊戲視窗的訊息，在其自己的執行緒上過濾。
-        unsafe { typing::release_ime(msg.hwnd) };
+        unsafe { release_typing_session(msg.hwnd) };
     }
     let key: u32 = msg.wParam.0 as u32;
-    if typing::typing() {
+    let commit_session: bool = typing::typing()
+        || IME_MODE_SELECTION.load(Ordering::Acquire) != 0
+        || typing::tick_ms() <= COMMIT_GRACE_UNTIL.load(Ordering::Acquire);
+    if commit_session {
         // 輸入法選定的字：直接上到欄位，訊息不交給遊戲（否則遊戲
         // 會經預設處理再收到一份 WM_CHAR）。組字中的其他訊息放行，
-        // 令組字框與候選窗如常更新。
+        // 令輸入法如常組字更新。
         if msg.message == WM_IME_COMPOSITION && msg.lParam.0 & GCS_RESULTSTR_FLAG != 0 {
             // SAFETY: 遊戲視窗的組字訊息，在其自己的執行緒上過濾
             // （`ime_result` 的約定）。
@@ -352,8 +442,15 @@ fn screen_message(msg: &mut MSG) {
         }
         // 輸入法直接送出的字元（英文模式、全形標點等）：同樣上欄位。
         if msg.message == WM_CHAR || msg.message == WM_IME_CHAR {
-            push_char_unit(key);
-            blank_message(msg);
+            // 寬限期只取選定字（非 ASCII 或輸入法字元）；打字已
+            // 結束後的 ASCII 字元歸遊戲原生欄位，不誤捕。
+            if !typing::typing() && msg.message == WM_CHAR && key < 128 {
+                // 放行給遊戲（不改寫訊息）。
+            } else {
+                push_char_unit(key);
+                blank_message(msg);
+                return;
+            }
             return;
         }
         // 輸入法自己的鍵訊息（WM_IME_KEYDOWN／UP）放行給遊戲的

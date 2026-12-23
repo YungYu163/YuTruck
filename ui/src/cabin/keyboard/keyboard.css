@@ -86,8 +86,8 @@
   background: var(--key);
   color: var(--text);
   font: inherit;
-  font-size: 30px;
-  font-weight: 450;
+  font-size: 44px;
+  font-weight: 500;
   text-align: center;
   text-box: trim-both ex alphabetic;
 }
@@ -102,7 +102,7 @@
 
 .keyboard .key.fn {
   background: var(--key-fn);
-  font-size: 21px;
+  font-size: 32px;
   font-weight: 600;
 }
 
@@ -112,8 +112,8 @@
 }
 
 .keyboard .key svg {
-  width: 30px;
-  height: 30px;
+  width: 42px;
+  height: 42px;
 }
 
 .keyboard .key.wide,
@@ -136,7 +136,7 @@
 
 .keyboard-row.bottom .key.space {
   flex-grow: 6;
-  font-size: 21px;
+  font-size: 30px;
   font-weight: 500;
   color: color-mix(in srgb, var(--text) 55%, transparent);
 }
@@ -145,7 +145,7 @@
   flex-grow: 2.2;
   background: var(--system-blue);
   color: #fff;
-  font-size: 22px;
+  font-size: 32px;
   font-weight: 650;
 }
 
@@ -157,15 +157,15 @@
   bottom: calc(100% - 6px);
   display: block;
   z-index: 1;
-  width: 116px;
-  height: 132px;
-  padding-top: 34px;
+  width: 132px;
+  height: 148px;
+  padding-top: 38px;
   border-radius: 28px;
   background: var(--key-bubble);
   box-shadow: inset 0 1px 0 var(--lg-ring-drawn),
     0 12px 30px rgb(0 0 0 / 0.35);
   color: var(--text);
-  font-size: 58px;
+  font-size: 74px;
   text-box: trim-both ex alphabetic;
   translate: -50% 0;
   pointer-events: none;
@@ -193,11 +193,11 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 62px;
+  height: 68px;
   padding-inline: 18px;
   border-radius: 18px;
   background: var(--field);
-  font-size: calc(27px * var(--text-scale, 1));
+  font-size: calc(31px * var(--text-scale, 1));
   color: var(--text);
   transition: box-shadow 200ms var(--motion-ease);
 }
@@ -232,7 +232,7 @@
 .text-field-caret {
   flex: none;
   width: 3px;
-  height: 32px;
+  height: 38px;
   margin-inline: 1px;
   border-radius: 2px;
   background: var(--system-blue);
@@ -327,11 +327,50 @@
   }
 
   .keyboard .key {
-    font-size: 22px;
+    font-size: 32px;
   }
 
   .keyboard .key.fn {
-    font-size: 16px;
+    font-size: 24px;
+  }
+
+  .keyboard .key svg {
+    width: 30px;
+    height: 30px;
+  }
+
+  .keyboard-row.bottom .key.space {
+    font-size: 22px;
+  }
+
+  .keyboard-row.bottom .key.return {
+    font-size: 24px;
+  }
+
+  .keyboard .keyboard-candidates {
+    height: 104px;
+    padding: 8px 14px;
+    gap: 10px;
+  }
+
+  .keyboard .keyboard-compose {
+    min-width: 72px;
+    font-size: 34px;
+  }
+
+  .keyboard .keyboard-candidate {
+    height: 84px;
+    padding: 0 14px;
+    font-size: 52px;
+  }
+
+  .keyboard .keyboard-candidate.len-1 { font-size: 52px; }
+  .keyboard .keyboard-candidate.len-2 { font-size: 46px; }
+  .keyboard .keyboard-candidate.len-3 { font-size: 40px; }
+  .keyboard .keyboard-candidate.len-4 { font-size: 36px; }
+
+  .keyboard .keyboard-candidate-number {
+    font-size: 22px;
   }
 }
 
@@ -360,10 +399,10 @@
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 16px;
-  height: 148px;
-  padding: 12px 18px;
-  border-radius: 32px;
+  gap: 14px;
+  height: 132px;
+  padding: 12px 16px;
+  border-radius: 28px;
   /* 實色底不用 backdrop-filter：候選列每次按鍵都重繪，
      模糊合成在車機畫面串流上最拖慢反應。 */
   background: var(--key-bubble);
@@ -373,9 +412,9 @@
 
 .keyboard-compose {
   flex: none;
-  min-width: 110px;
+  min-width: 88px;
   color: var(--text-dim);
-  font-size: 44px;
+  font-size: 40px;
   font-weight: 600;
   letter-spacing: 1px;
 }
@@ -383,7 +422,7 @@
 .keyboard-candidate-list {
   flex: 1;
   display: flex;
-  gap: 10px;
+  gap: 6px;
   min-width: 0;
   overflow-x: auto;
   overscroll-behavior-x: contain;
@@ -394,26 +433,52 @@
   display: none;
 }
 
-.keyboard-candidate {
+.keyboard .keyboard-candidate {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  position: relative;
   flex: none;
-  min-width: 140px;
-  height: 120px;
-  padding: 0 24px;
+  height: 104px;
+  padding: 0 20px;
   border: 0;
-  border-radius: 24px;
+  border-radius: 18px;
   touch-action: manipulation;
   user-select: none;
-  background: var(--key);
+  background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 64px;
-  font-weight: 600;
+  font-size: 60px;
+  font-weight: 650;
   line-height: 1;
   text-align: center;
 }
 
-.keyboard-candidate.first {
+.keyboard .keyboard-candidate.first {
   background: var(--system-blue);
   color: #fff;
 }
 
+/* 選擇器必須帶 .keyboard 前綴：shell.css 的 .shell button { font: inherit }
+   權重 (0,1,1) 高於單一 .keyboard-candidate (0,1,0)，會把候選字體
+   重置為繼承的根字體（約 16px），實機只剩小點。帶前綴後 (0,2,0) 勝出。
+   多字詞按字數縮放，但不低於可讀下限（駕駛室小螢幕）。 */
+.keyboard .keyboard-candidate.len-1 { font-size: 60px; }
+.keyboard .keyboard-candidate.len-2 { font-size: 52px; }
+.keyboard .keyboard-candidate.len-3 { font-size: 46px; }
+.keyboard .keyboard-candidate.len-4 { font-size: 40px; }
+
+
+/* 候選編號：字左邊的小數字（橫條選字樣式），與實體鍵盤數字鍵 1–6 對應。 */
+.keyboard .keyboard-candidate-number {
+  flex: none;
+  color: var(--text-dim);
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.keyboard .keyboard-candidate.first .keyboard-candidate-number {
+  color: rgb(255 255 255 / 0.75);
+}
