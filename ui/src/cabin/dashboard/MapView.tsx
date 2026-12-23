@@ -5,7 +5,9 @@ import { GuidanceCard } from '../maps/GuidanceCard'
 import { DashboardMapControls, MapControls } from '../maps/MapControls'
 import { MapSearch } from '../maps/MapSearch'
 import { nextStop } from '../maps/nextStop'
-import { useMapData } from '../maps/mapData'
+import { QuickStop } from '../maps/QuickStop'
+import { RouteAlerts } from '../maps/RouteAlerts'
+import { useMapData, useMapScale } from '../maps/mapData'
 import { RoadMap } from '../maps/RoadMap'
 import { useClockStyle } from '../state/hooks'
 import { useLive } from '../state/store'
@@ -95,6 +97,8 @@ export function MapView({ interactive = false }: { interactive?: boolean }) {
           {data && interactive && <MapControls />}
           {data && !interactive && <DashboardMapControls />}
           {data && interactive && <MapSearch />}
+          {data && interactive && <RouteAlerts />}
+          {data && interactive && <QuickStop />}
         </div>
       </div>
     </div>
@@ -109,6 +113,7 @@ export function MapView({ interactive = false }: { interactive?: boolean }) {
  */
 function TripPill({ card = false }: { card?: boolean }) {
   const text = useText()
+  const scale = useMapScale()
   const clock = useClockStyle()
   const trip = useLive(
     useShallow((state) => {
@@ -125,9 +130,14 @@ function TripPill({ card = false }: { card?: boolean }) {
           )
         : null
       const total = formatTripTime(minutes, text)
+      // 雙口徑：遊戲時間（遙測 navigationTime，遊戲時鐘分鐘）與真實時間
+      // （遊戲分鐘除以地圖比例 scale，比例來自地圖自帶 manifest.scale，
+      // 舊地圖用 ETS2 預設 19；城市內時間比例不同，故真實口徑標 ≈）。
+      const real = formatTripTime(minutes / scale, text)
+      const dual = `${text.gameTimeLabel ?? 'game'} ${total} · ${text.realTimeLabel ?? 'real'} ≈${real}`
       return [
         formatGameTime(Math.round(cabClock(telemetry, state.clockShift) + minutes), clock),
-        stop ? `${formatTripTime(stop.minutes, text)} | ${total}` : total,
+        stop ? `${formatTripTime(stop.minutes, text)} | ${dual}` : dual,
         formatTripDistance(telemetry.navigationDistance, text.decimal, state.mph),
       ]
     }),

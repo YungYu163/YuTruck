@@ -843,6 +843,8 @@ pub enum RouteAction {
     /// 經途徑點 `vias`（按次序）往節點的路線，如 YestPlay 所規劃：
     /// 玩家挑選的路線，由它們持有。不在工作途中。
     Follow = 4,
+    /// 移除節點那一個途經點，其餘途經點與任務目的地保留。
+    RemoveStop = 5,
 }
 
 impl RouteAction {
@@ -852,6 +854,7 @@ impl RouteAction {
             2 => Some(Self::Go),
             3 => Some(Self::End),
             4 => Some(Self::Follow),
+            5 => Some(Self::RemoveStop),
             _ => None,
         }
     }
@@ -1560,7 +1563,8 @@ mod tests {
         assert_eq!(TypedKey::from_code(0x8000_0000), None);
         assert_eq!(TypedKey::from_code(0x8000_0006), None);
         assert_eq!(RouteAction::from_code(0), None);
-        assert_eq!(RouteAction::from_code(5), None);
+        assert_eq!(RouteAction::from_code(5), Some(RouteAction::RemoveStop));
+        assert_eq!(RouteAction::from_code(6), None);
         assert_eq!(RouteAnswer::from_code(0), None);
         assert_eq!(RouteAnswer::from_code(-6), None);
         assert_eq!(RouteAnswer::from_code(3), None);

@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
+import { create } from 'zustand'
 import { SearchGlyph } from '../keyboard/glyphs'
 import { useKeyboard } from '../keyboard/store'
 import { TextField } from '../keyboard/TextField'
-import { useLive } from '../state/store'
 import { useText } from '../state/text'
 import { Destinations } from './Destinations'
-import { guidanceOf } from './guidance'
 
 /** How long the word that the game took a change stays over the map, ms. */
 const CONFIRMATION_MS = 2500
@@ -14,11 +13,19 @@ const CLOSING_MS = 280
 const FIELD = 'map-search'
 
 /**
- * Maps' search, always at hand: a button over the map's top left, where CarPlay keeps it, or its top right
- * while a route is guided (the turn-by-turn banner has the left), since a route can still take more stops
- * (the game's waypoints, put in order by the game). It opens Destinations (Destinations.tsx) under the search
- * field: the panel grows out of the button, and shrinks back into it when it closes. The keyboard comes up when
- * the field is pressed, not with the panel (owner 2026-11-03).
+ * 搜尋面板的開關：入口已併入左側欄（Sidebar.tsx 的放大鏡圖標，
+ * Yu 2026-12-23 拍板），地圖上不再浮搜尋標。左欄按下時先開地圖
+ * 應用再置 open，面板在地圖頁掛載後即開啟。
+ */
+export const useMapSearchPanel = create<{ open: boolean; setOpen(open: boolean): void }>()((set) => ({
+  open: false,
+  setOpen: (open) => set({ open }),
+}))
+
+/**
+ * Maps' search, opened from the sidebar's search icon (Yu 2026-12-23: no floating search button over the
+ * map). It opens Destinations (Destinations.tsx) under the search field on the map's left, beside the
+ * sidebar. The keyboard comes up when the field is pressed, not with the panel (owner 2026-11-03).
  * A change the game takes closes it, with a word over the map.
  */
 export function MapSearch() {
@@ -27,18 +34,20 @@ export function MapSearch() {
   const [query, setQuery] = useState('')
   const [confirmation, setConfirmation] = useState<{ text: string; id: number } | null>(null)
   const typing = useKeyboard((state) => state.field?.id === FIELD)
-  const guided = useLive(({ route, routeNext, telemetry }) => {
-    return (
-      route !== null &&
-      guidanceOf(route.distances, route.maneuvers, routeNext, telemetry?.navigationDistance ?? 0) !== null
-    )
-  })
+  const requested = useMapSearchPanel((state) => state.open)
 
   useEffect(() => {
     if (!confirmation) return
     const timer = setTimeout(() => setConfirmation(null), CONFIRMATION_MS)
     return () => clearTimeout(timer)
   }, [confirmation])
+
+  useEffect(() => {
+    if (requested && phase === 'closed') setPhase('open')
+  }, [requested, phase])
+
+  // 離開地圖頁（面板卸載）時重置開關，免得回來時面板自行彈出。
+  useEffect(() => () => useMapSearchPanel.getState().setOpen(false), [])
 
   useEffect(() => {
     if (phase !== 'closing') return
@@ -51,18 +60,14 @@ export function MapSearch() {
 
   const close = () => {
     useKeyboard.getState().detach(FIELD)
+    useMapSearchPanel.getState().setOpen(false)
     setPhase('closing')
   }
-  // Grows from where its button is: the map's top left, or top right beside the turn-by-turn banner. Open, it
-  // stays on that side: Go hands the route to the game, whose route comes, goes and comes back as it takes it
-  // (the hand-over), and the panel jumped from side to side with it (owner 2026-10-21).
-  const [openedRight, setOpenedRight] = useState(false)
-  const side = openedRight ? ' right' : ''
 
   return (
     <>
       {phase !== 'closed' ? (
-        <div className={`map-search glass${side}${typing ? ' typing' : ''}${phase === 'closing' ? ' closing' : ''}`}>
+        <div className={`map-search glass${typing ? ' typing' : ''}${phase === 'closing' ? ' closing' : ''}`}>
           <div className="map-search-top">
             <TextField
               id={FIELD}
@@ -90,22 +95,7 @@ export function MapSearch() {
             />
           </div>
         </div>
-      ) : (
-        <button
-          type="button"
-          className={
-            guided ? 'map-search-button glass guided yp-search-button' : 'map-search-button glass yp-search-button'
-          }
-          aria-label={text.search}
-          onClick={() => {
-            setOpenedRight(guided)
-            setPhase('open')
-          }}
-        >
-          <SearchGlyph />
-          <span className="yp-control-label">{text.search}</span>
-        </button>
-      )}
+      ) : null}
       {confirmation && (
         <div key={confirmation.id} className="map-confirmation glass" role="status">
           {/* In a part of its own: what's on a glass comes and goes with it (liquidGlass.css). */}

@@ -120,7 +120,7 @@ unsafe fn apply_request(located: &Located, action: RouteAction, uid: u64, vias: 
         let navigator = core.add(located.nav_offset);
         let node = match action {
             RouteAction::End => None,
-            RouteAction::AddStop | RouteAction::Go | RouteAction::Follow => match (located.lookup)(core, uid) {
+            RouteAction::AddStop | RouteAction::Go | RouteAction::Follow | RouteAction::RemoveStop => match (located.lookup)(core, uid) {
                 found if found.is_null() => return RouteAnswer::NoSuchNode,
                 found => Some(make_target(found as usize)),
             },
@@ -272,7 +272,30 @@ fn draft_route(
             new_added.push(node);
             Ok(finish_draft(on_job, mode, new_ordered, new_added))
         }
-        (RouteAction::Go | RouteAction::AddStop, None) => Err(RouteAnswer::Unexpected),
+        (RouteAction::RemoveStop, Some(node)) => {
+            // 只移除該節點一個途經點：路線次序與加入次序同步剔除，
+            // 其餘停靠與任務目的地原樣保留；剔空且無任務即無路線（模式 0）。
+            if destination.is_some_and(|end| node_addr(&end) == node_addr(&node)) {
+                // 任務目的地歸遊戲保留，不可由取消停靠移除。
+                return Err(RouteAnswer::Unexpected);
+            }
+            if !waypoints.iter().any(|stop| node_addr(stop) == node_addr(&node)) {
+                // 本來就不是途經點：已是想要的狀態，據實回報。
+                return Err(RouteAnswer::AlreadyThere);
+            }
+            let kept_ordered: Vec<NavTarget> = ordered
+                .iter()
+                .copied()
+                .filter(|stop| node_addr(stop) != node_addr(&node))
+                .collect();
+            let kept_added: Vec<NavTarget> = waypoints
+                .iter()
+                .copied()
+                .filter(|stop| node_addr(stop) != node_addr(&node))
+                .collect();
+            Ok(finish_draft(on_job, mode, with_destination(&kept_ordered, destination), kept_added))
+        }
+        (RouteAction::Go | RouteAction::AddStop | RouteAction::RemoveStop, None) => Err(RouteAnswer::Unexpected),
         // 經途經點跟隨路線：`draft_follow`。
         (RouteAction::Follow, _) => Err(RouteAnswer::Unexpected),
     }
@@ -799,6 +822,29 @@ mod tests {
         // 任務中：前往目的地的路保留。
         let planned = draft_on_line(RouteAction::End, 2, &[a, destination], &[a], None).unwrap();
         assert_eq!((planned.mode_code, node_list(&planned.ordered), planned.added_order.len()), (2, vec![0xd0], 0));
+    }
+
+    #[test]
+    fn removing_one_stop_keeps_the_rest_and_destination() {
+        let (a, b, destination) = (make_target(0xa0), make_target(0xb0), make_target(0xd0));
+        // 任務中移除中間一站：其餘停靠與目的地保留，模式不變。
+        let planned = draft_on_line(RouteAction::RemoveStop, 1, &[a, b, destination], &[b, a], Some(a)).unwrap();
+        assert_eq!(planned.mode_code, 1);
+        assert_eq!(node_list(&planned.ordered), [0xb0, 0xd0]);
+        assert_eq!(node_list(&planned.added_order), [0xb0]);
+        // 無任務移除唯一一站：路線結束（模式 0）。
+        let planned = draft_on_line(RouteAction::RemoveStop, 5, &[a], &[a], Some(a)).unwrap();
+        assert_eq!(planned, RouteDraft { mode_code: 0, ordered: vec![], added_order: vec![] });
+        // 本來不是途經點：據實回報，不假裝已移除。
+        assert_eq!(
+            draft_on_line(RouteAction::RemoveStop, 5, &[a], &[a], Some(b)),
+            Err(RouteAnswer::AlreadyThere)
+        );
+        // 任務目的地不可移除。
+        assert_eq!(
+            draft_on_line(RouteAction::RemoveStop, 1, &[a, destination], &[a], Some(destination)),
+            Err(RouteAnswer::Unexpected)
+        );
     }
 
     #[test]

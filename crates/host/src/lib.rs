@@ -2164,6 +2164,7 @@ enum PageRouteAction {
     AddStop,
     Go,
     End,
+    RemoveStop,
 }
 
 impl From<PageRouteAction> for yestplay_shared::RouteAction {
@@ -2172,6 +2173,7 @@ impl From<PageRouteAction> for yestplay_shared::RouteAction {
             PageRouteAction::AddStop => Self::AddStop,
             PageRouteAction::Go => Self::Go,
             PageRouteAction::End => Self::End,
+            PageRouteAction::RemoveStop => Self::RemoveStop,
         }
     }
 }
@@ -2890,6 +2892,14 @@ mod tests {
         ));
         assert!(matches!(yestplay_shared::RouteAction::from(PageRouteAction::Go), yestplay_shared::RouteAction::Go));
         assert!(matches!(yestplay_shared::RouteAction::from(PageRouteAction::End), yestplay_shared::RouteAction::End));
+        assert!(matches!(
+            yestplay_shared::RouteAction::from(PageRouteAction::RemoveStop),
+            yestplay_shared::RouteAction::RemoveStop
+        ));
+        assert_eq!(
+            parse_page_message(r#"{"type":"route","id":6,"action":"removeStop","node":"478ef4c4cd160002"}"#),
+            Some(PageMessage::Route { id: 6, action: PageRouteAction::RemoveStop, node: Some("478ef4c4cd160002".into()) })
+        );
         assert_eq!(
             parse_page_message(r#"{"type":"follow","id":9,"index":2}"#),
             Some(PageMessage::Follow { id: 9, index: 2 })

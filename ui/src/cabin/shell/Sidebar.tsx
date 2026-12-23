@@ -6,6 +6,8 @@ import { homeButtonTarget, sidebarApps } from '../state/navigation'
 import { go, useCabin, useLive } from '../state/store'
 import { useText } from '../state/text'
 import { cabClock } from '../../shared/host'
+import { SearchGlyph } from '../keyboard/glyphs'
+import { useMapSearchPanel } from '../maps/MapSearch'
 
 /** 可由玩家選擇顯示與否的音樂類應用；關閉顯示的不佔側欄位置。 */
 const TOGGLEABLE_MUSIC_APPS = ['music', 'spotify', 'youtube', 'youtubeMusic'] as const
@@ -68,12 +70,25 @@ export function Sidebar() {
   const apps = sidebarApps(recents, profile.recents ?? 3, hidden)
   const clock = useClockStyle(false)
   const tablet = useLive((state) => state.screenLayout === 'tablet')
+  const text = useText()
 
   return (
     // 它有自己的轉場名稱：畫面切換時保持原位（shell/transitions.css）。
     <aside className="sidebar glass lg-system" style={{ viewTransitionName: 'sidebar' }}>
       <StatusBlock timeLabel={gameTime === null ? '--:--' : formatGameTime(gameTime, clock)} />
       <nav className="recent" aria-label="Apps">
+        {/* 搜尋併入左欄（Yu 2026-12-23）：地圖上不再浮搜尋標，點此開地圖並開啟搜尋面板。 */}
+        <button
+          type="button"
+          className="sidebar-search"
+          aria-label={text.search}
+          onClick={() => {
+            useMapSearchPanel.getState().setOpen(true)
+            if (!(route.kind === 'app' && route.app === 'maps')) go({ type: 'openApp', app: 'maps' }, 'sidebar')
+          }}
+        >
+          <SearchGlyph />
+        </button>
         {apps.map((app) => (
           <RecentApp key={app} app={app} current={route.kind === 'app' && route.app === app} />
         ))}

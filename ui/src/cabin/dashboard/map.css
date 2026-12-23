@@ -167,14 +167,14 @@
   border: calc(var(--sign) * 7 / 66) solid #e3141b;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.3);
   color: #111;
-  font-size: calc(var(--sign) * 0.38);
+  font-size: calc(var(--sign) * 0.52);
   font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 
 .speed-limit.three-digits {
-  font-size: calc(var(--sign) * 0.33);
+  font-size: calc(var(--sign) * 0.42);
   letter-spacing: -0.06em;
 }
 
@@ -309,13 +309,13 @@
   gap: 2px;
   background: #f4fafc;
   color: #0b2a38;
-  border-radius: 26px;
-  padding: 16px 34px;
+  border-radius: 30px;
+  padding: 20px 40px;
   box-shadow: 0 16px 40px rgb(0 0 0 / 0.4);
   bottom: 26px;
 }
 .yp-arrival-main {
-  font-size: calc(38px * var(--text-scale, 1));
+  font-size: calc(46px * var(--text-scale, 1));
   font-weight: 700;
   line-height: 1.1;
 }
@@ -323,7 +323,7 @@
   font-variant-numeric: tabular-nums;
 }
 .yp-arrival-sub {
-  font-size: calc(24px * var(--text-scale, 1));
+  font-size: calc(29px * var(--text-scale, 1));
   color: #40606f;
   font-weight: 600;
 }
@@ -333,17 +333,17 @@
   bottom: 150px;
 }
 .yp-map-app .speed-limit {
-  --sign: 88px;
+  --sign: 104px;
 }
 .yp-map-app .speed-badge {
   width: auto;
-  min-width: 92px;
-  height: 76px;
+  min-width: 108px;
+  height: 90px;
   border-radius: 20px;
   padding: 0 16px;
   background: rgb(10 38 50 / 0.92);
   color: #fff;
-  font-size: 40px;
+  font-size: 48px;
   border: 1px solid rgb(125 211 252 / 0.3);
 }
 .yp-over-limit {
@@ -351,7 +351,7 @@
   color: #241a02;
   font-weight: 800;
   border-radius: 16px;
-  padding: 10px 16px;
-  font-size: calc(22px * var(--text-scale, 1));
+  padding: 12px 20px;
+  font-size: calc(26px * var(--text-scale, 1));
   white-space: nowrap;
 }

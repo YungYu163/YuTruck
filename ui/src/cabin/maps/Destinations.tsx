@@ -1,7 +1,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { formatTripDistance, formatTripTime } from '../../shared/format'
-import type { PlannedRoute, RouteAction, RouteAnswer } from '../../shared/host'
+import type { PlannedRoute, RouteAnswer } from '../../shared/host'
 import { useKeyboard } from '../keyboard/store'
 import { useLive } from '../state/store'
 import { type Strings, useText } from '../state/text'
@@ -30,8 +30,16 @@ import { setRouteCorridor, useTruckersMp } from './truckersmp'
 /** 經緯度一對：[lng, lat]。 */
 type LngLat = [number, number]
 
-/** 「找附近」格子顯示的分類，次序固定，不隨語言或資料變動。 */
-const NEARBY_KINDS: DestinationKind[] = ['fuel', 'parking', 'service', 'hotel', 'company', 'dealer', 'ferry', 'city']
+/** 「附近地點」格子顯示的規劃分類，次序固定，不隨語言或資料變動。 */
+const NEARBY_KINDS: DestinationKind[] = ['company', 'dealer', 'ferry', 'city']
+
+/**
+ * 搜尋面板瘦身（Yu 2026-12-23）：「路線沿途」區移除——油站／休息區／
+ * 維修／酒店由快速停靠覆蓋（行駛中兩步完成：點圖標入口、點 +）；
+ * 面板只留快速面板沒有的公司／經銷商／渡輪／城市，作規劃與詳情卡
+ * 用途，有無路線一致。「最近去過」區同日移除（底層 recents 資料與
+ * remember 保留，只是不再渲染，免孤兒引用）。
+ */
 
 /** 沿路線清單最多列多少個停靠點，免得清單長到滑不完。 */
 const ALONG_LIMIT = 40
@@ -179,7 +187,7 @@ function BackButton({ label, onClick }: { label: ReactNode; onClick(): void }) {
   )
 }
 
-/** 總覽：由上而下是結束路線（適用時）、自己的車庫、附近分類格、最近去過。 */
+/** 總覽：由上而下是結束路線（適用時）、自己的車庫、附近規劃分類格。 */
 function Overview({
   places,
   from,
@@ -196,7 +204,6 @@ function Overview({
   const text = useText()
   const ownedGarages = useLive((state) => state.ownedGarages)
   const headquarters = useLive((state) => state.headquarters)
-  const recents = useRecents((state) => state.places)
   const { onJob, hasRoute } = useRouteFlags()
   const garages = ownGarages(places, ownedGarages, headquarters)
   const [endProblem, setEndProblem] = useState<string | null>(null)
@@ -230,7 +237,7 @@ function Overview({
         </section>
       )}
       <section>
-        <h3>{hasRoute ? text.destinations.alongRoute : text.destinations.findNearby}</h3>
+        <h3>{text.destinations.findNearby}</h3>
         <div className="destinations-nearby">
           {NEARBY_KINDS.map((kind) => {
             const label = text.destinations.nearby[kind]
@@ -244,12 +251,6 @@ function Overview({
           })}
         </div>
       </section>
-      {recents.length > 0 && (
-        <section>
-          <h3>{text.destinations.recents}</h3>
-          <PlaceRows places={recents} from={from} onChoose={onChoose} />
-        </section>
-      )}
     </>
   )
 }
@@ -433,7 +434,7 @@ function DetailCard({
     setProblem((last) => ({ message: answerMessage(answer, text), id: (last?.id ?? 0) + 1 }))
 
   /** 直接請遊戲改路線（加停靠點，或規劃不到路線時的出發）。 */
-  const askGame = async (action: RouteAction) => {
+  const askGame = async (action: 'go' | 'addStop') => {
     setAsking(true)
     setProblem(null)
     // 先記下改之前的剩餘距離與時間，之後的差額就是停靠點的代價。

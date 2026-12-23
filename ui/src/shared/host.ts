@@ -803,8 +803,8 @@ export type TypedEvent = { text: string } | { key: 'backspace' | 'wordBackspace'
  */
 export type TypingState = 'off' | 'typing' | 'paused'
 
-/** 對遊戲路線的要求：加中途站、單獨前往某地，或清除中途站。 */
-export type RouteAction = 'addStop' | 'go' | 'end'
+/** 對遊戲路線的要求：加中途站、移除一個中途站、單獨前往某地，或清除中途站。 */
+export type RouteAction = 'addStop' | 'removeStop' | 'go' | 'end'
 
 /**
  * 主機自行規劃的一條路線：規劃取向、長度（米）與時間（秒，均以地圖地面計，

@@ -997,8 +997,49 @@ export function setLiveMapAppearance(appearance: Appearance) {
   applyAppearance(session)
 }
 
+/** 快速停靠預覽標記（null：無預覽中）；標記樣式在 quickStop.css。 */
+let previewMarker: maplibregl.Marker | null = null
+
+/** 預覽一個地點：平滑平移縮放到該處、北向上俯視、醒目針標記，
+ * 進入瀏覽模式令回正箭頭出現（一鍵回跟隨）；關面板時由
+ * endPlacePreview 自動回跟隨，不困住玩家。面板在右側，取景右留白
+ * 令地點落在面板左邊可見區。 */
+export function previewPlaceOnMap(at: [number, number]) {
+  if (!session || !session.canInteract) return
+  enterBrowse(session)
+  session.northUpMode = false
+  if (!previewMarker) {
+    const element = document.createElement('div')
+    element.className = 'yp-preview-pin'
+    element.innerHTML =
+      '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4c-8 0-14 6-14 14 0 10 14 26 14 26s14-16 14-26c0-8-6-14-14-14Z" fill="currentColor"/><circle cx="24" cy="18" r="6" fill="#08222a"/></svg>'
+    previewMarker = new maplibregl.Marker({ element, pitchAlignment: 'viewport', rotationAlignment: 'viewport' })
+  }
+  previewMarker.setLngLat(at).addTo(session.glMap)
+  session.glMap.easeTo({
+    center: at,
+    zoom: Math.max(session.glMap.getZoom(), 15.5),
+    bearing: 0,
+    pitch: 0,
+    padding: { top: 40, right: Math.min(600, session.glMap.getContainer().clientWidth * 0.45), bottom: 120, left: 40 },
+    duration: 700,
+  })
+}
+
+/** 結束地點預覽（關快速停靠面板時）：移除標記並滑翔回跟隨貨車。 */
+export function endPlacePreview() {
+  if (!previewMarker) return
+  previewMarker.remove()
+  previewMarker = null
+  recentreLiveMap()
+}
+
 /** 滑翔回貨車身後（回正箭頭）：由瀏覽位置或北向上切回。 */
 export function recentreLiveMap() {
+  if (previewMarker) {
+    previewMarker.remove()
+    previewMarker = null
+  }
   if (!session || (session.cameraMode !== 'browse' && !session.northUpMode)) return
   session.northUpMode = false
   startReturnGlide(session)

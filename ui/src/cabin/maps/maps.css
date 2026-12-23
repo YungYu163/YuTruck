@@ -932,9 +932,9 @@
   --glass: rgb(10 38 50 / 0.92);
   color: #eef7fa;
   border: 1px solid rgb(125 211 252 / 0.35);
-  border-radius: 26px;
-  padding: 20px 26px;
-  max-width: min(560px, 58%);
+  border-radius: 30px;
+  padding: 24px 32px;
+  max-width: min(640px, 62%);
   box-shadow: 0 14px 36px rgb(0 0 0 / 0.4);
 }
 .yp-guidance .yp-guidance-arrow {
@@ -944,11 +944,11 @@
   place-items: center;
 }
 .yp-guidance .guidance-distance {
-  font-size: calc(60px * var(--text-scale, 1));
+  font-size: calc(72px * var(--text-scale, 1));
   color: #fff;
 }
 .yp-guidance .guidance-instruction {
-  font-size: calc(33px * var(--text-scale, 1));
+  font-size: calc(40px * var(--text-scale, 1));
   color: #cfeef8;
 }
 /* The white turn arrow on the route line at the next junction (liveMap.ts): flat on the road,
@@ -997,8 +997,8 @@
 }
 .yp-map-controls .map-control,
 .yp-search-button {
-  min-width: 76px;
-  min-height: 76px;
+  min-width: 88px;
+  min-height: 88px;
   border-radius: 20px;
   display: flex;
   flex-direction: column;
@@ -1020,7 +1020,7 @@
   display: none;
 }
 .yp-control-label {
-  font-size: calc(17px * var(--text-scale, 1));
+  font-size: calc(20px * var(--text-scale, 1));
   font-weight: 700;
   line-height: 1.1;
 }
@@ -1030,7 +1030,7 @@
   padding: 12px 10px;
 }
 .map-tile .map-search-button.guided {
-  top: 262px;
+  top: 276px;
 }
 .map-tile .map-search {
   --glass: rgb(10 38 50 / 0.94);
@@ -1051,6 +1051,13 @@
 }
 .destination-name {
   font-size: calc(26px * var(--text-scale, 1));
+}
+.yp-guidance .guidance-then {
+  font-size: calc(26px * var(--text-scale, 1));
+}
+.yp-map-controls .map-control svg {
+  width: 36px;
+  height: 36px;
 }
 @media (prefers-reduced-motion: reduce) {
   .yp-guidance,

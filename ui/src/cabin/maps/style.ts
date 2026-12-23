@@ -765,10 +765,9 @@ const TRANSIT_SHOW_ZOOM = 10
  * 名稱放不下時只留徽章：先排帶名稱者，再把其餘徽章填入空位。
  */
 function placeIconLayers(): LayerSpecification[] {
-  return [
-    singlePlaceLayer('places-badges', placeIconExpression([], false)),
-    singlePlaceLayer('places', placeIconExpression([], true)),
-  ]
+  // Yu 2026-12-23 設計原則：地圖上除城市名外一律圖標。設施／地點
+  // 只顯示徽章圖標，不再把名稱烘進圖示；名稱在點選與面板清單確認。
+  return [singlePlaceLayer('places-badges', placeIconExpression([], false))]
 }
 
 /**
@@ -789,10 +788,7 @@ function placeIconExpression(ownedGarages: string[], named: boolean): Expression
 
 /** 依玩家擁有的車庫更新地點圖示，供即時套用到已載入的地圖。 */
 export function placeImagesFor(ownedGarages: string[]): { layer: string; value: ExpressionSpecification }[] {
-  return [
-    { layer: 'places-badges', value: placeIconExpression(ownedGarages, false) },
-    { layer: 'places', value: placeIconExpression(ownedGarages, true) },
-  ]
+  return [{ layer: 'places-badges', value: placeIconExpression(ownedGarages, false) }]
 }
 
 /** 一層地點圖示，圖像名稱由上述表達式決定。 */
@@ -817,8 +813,13 @@ function singlePlaceLayer(id: string, image: ExpressionSpecification): LayerSpec
       // 徽章壓在地點上，名稱在其右。
       'icon-anchor': 'left',
       'icon-offset': [-(SHADOW_ROOM + PLACE_ICON_SIZE / 2), 0],
-      'icon-size': zoomCurve(TRANSIT_SHOW_ZOOM, 0.7, PLACE_SHOW_ZOOM, 0.8, 15, 1),
-      'icon-padding': 6,
+      // Yu 2026-12-23 駕駛室實機：圖標再大一級。徽章基準 50px，
+      // 縮放 10 約 43px、12 約 53px、15 約 68px、18 約 75px；
+      // 遠看仍收斂避免擠擁，近看夠大可辨。碰撞避讓沿用引擎
+      // 預設（不允許重疊＋sort-key 優先次序），放大後密集處
+      // 低優先徽章自動隱藏，不互相遮蓋。
+      'icon-size': zoomCurve(TRANSIT_SHOW_ZOOM, 0.85, PLACE_SHOW_ZOOM, 1.05, 15, 1.35, 18, 1.5),
+      'icon-padding': 5,
       'icon-pitch-alignment': 'viewport',
       'icon-rotation-alignment': 'viewport',
       'symbol-sort-key': [

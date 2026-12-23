@@ -20,6 +20,9 @@ export interface Strings {
   decimal: string
   /** The trip pill: "15:40 arrival · 12 min · 9.4 km". */
   arrival: string
+  /** Dual ETA labels: game-clock time vs real time (optional; older files fall back). */
+  gameTimeLabel?: string
+  realTimeLabel?: string
   /** A 12-hour time with its time of day ("2:22 PM", "ÖS 2:22"): `afternoon` from noon. */
   timeOfDay: (time: string, afternoon: boolean) => string
   minutes: (minutes: number) => string
@@ -67,12 +70,14 @@ export interface Strings {
     ownWay: string
     go: string
     addStop: string
+    /** 取消一個停靠站（未譯語言 fallback 英文）。 */
+    removeStop?: string
     endRoute: string
     back: string
     noResults: string
     loading: string
     noPlaces: string
-    done: Record<'go' | 'addStop' | 'end', string>
+    done: Record<'go' | 'addStop' | 'end', string> & { removeStop?: string }
     alreadyThere: string
     full: string
     onJob: string
