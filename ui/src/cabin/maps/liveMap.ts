@@ -48,7 +48,6 @@ import {
   alongPolyline,
   cropPolyline,
   laneBandLine,
-  laneGuideCoversApproach,
   polylineLength,
 } from './laneGuide'
 import { labelLines, placeLabels } from './labels'
@@ -73,7 +72,6 @@ import {
   routeSpans,
   snapToRoute,
   type Spans,
-  turnArrowPath,
 } from './route'
 import { addSeaProtocol } from './seaTiles'
 import {
@@ -91,7 +89,6 @@ import {
   mapStyle,
   paintFor,
   placeImagesFor,
-  routeWidth,
 } from './style'
 import { corridorOf, type TrafficStretch, trafficAlong } from './traffic'
 import {
@@ -214,15 +211,10 @@ interface MapSession {
   truckLiftM: number
   /** 路線終點旗標。 */
   finishMarker: maplibregl.Marker
-  /** 白箭頭上次顯示的內容鍵（''：無），停車時不重畫；及上次線寬縮放。 */
-  arrowKeyShown: string
   /** 行車線高亮上次顯示的內容鍵（''：無），停車時不重畫。 */
   laneGuideKeyShown: string
-  /** 綠帶上次實際產出的 features 是否非空（箭頭退場看真可見）。 */
+  /** 綠帶上次實際產出的 features 是否非空。 */
   laneGuideVisible: boolean
-  /** 箭頭退場的縮放遲滯狀態（zoom 14 附近不閃切）。 */
-  laneArrowStandDown: boolean
-  arrowZoomShown: number
   drawnRoute: DrawnRoute | null
   /** 本幀貨車在路線上的進度（null：無路線）。 */
   routeProgress: Progress | null
@@ -494,11 +486,8 @@ function buildSession(mapData: MapData, appearance: Appearance): MapSession {
     truckLiftM: 0,
     truckMarker,
     finishMarker,
-    arrowKeyShown: '',
     laneGuideKeyShown: '',
     laneGuideVisible: false,
-    laneArrowStandDown: false,
-    arrowZoomShown: -1,
     drawnRoute: null,
     routeProgress: null,
     routeLights: null,
@@ -1339,124 +1328,6 @@ function updateCanopyHiding(target: MapSession, now: number) {
   glMap.setFilter(BUILDING_LAYER, buildingFilter(hidden))
 }
 
-// ---------------------------------------------------------------------------
-// 白色轉彎箭頭（貼合地形，Yu 2026-12-21 定案款式，幾何與樣式不動）
-// ---------------------------------------------------------------------------
-
-/** 貼合地形箭頭的圖層／來源 id（自家命名，樣式重載後由 updateTurnArrow 重建）。 */
-const ARROW_SOURCE_ID = 'yp-turn-arrow'
-const ARROW_SHAFT_ID = 'yp-turn-arrow-shaft'
-const ARROW_HEAD_ID = 'yp-turn-arrow-head'
-/** 舊版深色描邊（casing）圖層 id：Yu 2026-12-21 要求箭頭裏面不要任何線條，
- * 純實心白箭頭，殘留圖層（開發熱更新）一律移除（見 ensureArrowLayers）。 */
-const ARROW_LEGACY_CASING_IDS = ['yp-turn-arrow-casing', 'yp-turn-arrow-head-casing']
-
-/** 確保箭頭來源與圖層存在（換外觀重載樣式後會消失，逐幀檢查、缺了重建）。 */
-function ensureArrowLayers(glMap: maplibregl.Map) {
-  if (!glMap.getSource(ARROW_SOURCE_ID)) {
-    glMap.addSource(ARROW_SOURCE_ID, { type: 'geojson', data: EMPTY_LINE_DATA })
-  }
-  // 純實心白箭頭（Yu 2026-12-21）：不要任何描邊線條，舊版 casing 圖層殘留先移除。
-  for (const legacyId of ARROW_LEGACY_CASING_IDS) {
-    if (glMap.getLayer(legacyId)) glMap.removeLayer(legacyId)
-  }
-  if (!glMap.getLayer(ARROW_SHAFT_ID)) {
-    glMap.addLayer({
-      id: ARROW_SHAFT_ID,
-      type: 'line',
-      source: ARROW_SOURCE_ID,
-      filter: ['==', ['get', 'part'], 'shaft'],
-      layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': '#ffffff', 'line-width': ['*', ['get', 'w'], 21] },
-    })
-  }
-  // 箭頭是實心三角（Yu 款式）：只有白色填色，無描邊。舊版 V 形筆畫同 id 殘留
-  // （開發熱更新）類型不同，先移除再以填色重建。
-  const oldHead = glMap.getLayer(ARROW_HEAD_ID)
-  if (oldHead && oldHead.type !== 'fill') glMap.removeLayer(ARROW_HEAD_ID)
-  if (!glMap.getLayer(ARROW_HEAD_ID)) {
-    glMap.addLayer({
-      id: ARROW_HEAD_ID,
-      type: 'fill',
-      source: ARROW_SOURCE_ID,
-      filter: ['==', ['get', 'part'], 'head'],
-      paint: { 'fill-color': '#ffffff' },
-    })
-  }
-}
-
-/**
- * 白色轉彎箭頭（貼合地形版）：箭身是路線折線本身的一段（route.ts turnArrowPath
- * 逐點取樣），以 GeoJSON 線圖層平貼路面繪製——路怎樣彎箭怎樣彎，隨地圖傾斜、
- * 旋轉、縮放，不再是浮在地圖上的固定圖標。樣式是 Yu 2026-12-21 選定的
- * 款式（他給的參考圖），與轉向卡 ManeuverGlyph 統一：實心粗箭身均勻
- * 不漸細、圓頭圓角，箭頭是實心大三角、圓角。純實心白箭頭，裏面不要任何
- * 線條（Yu 2026-12-21）：無描邊、無 casing，只有白色箭身加白色三角。
- * 無路線／即將到達不顯示。
- */
-function updateTurnArrow(
-  target: MapSession,
-  route: LiveState['route'],
-  routeNext: number,
-  distanceLeft: number,
-  laneVisible: boolean,
-) {
-  const drawn = target.drawnRoute
-  const guidance = route ? guidanceOf(route.distances, route.maneuvers, routeNext, distanceLeft) : null
-  // 縮放越遠箭頭地理尺寸越大（0.25 級量化，避免逐幀重畫），螢幕上保持明顯。
-  const arrowScale = Math.round(Math.min(4, Math.max(1, 2 ** (16.2 - target.glMap.getZoom()))) * 4) / 4
-  // 箭頭退場看綠帶實際可見：接近段已配對、綠帶 features 真非空、
-  // 縮放夠近（14 遲滯，樣式 minzoom 14 以下綠帶不畫、箭頭必須
-  // 在場）、未越過 maneuver、非圓環／掉頭。任一不成立箭頭照舊，
-  // 不出現綠帶與箭頭同時缺席的空窗。轉彎距離卡不受影響。
-  const zoomNow = target.glMap.getZoom()
-  if (zoomNow >= 14.4) target.laneArrowStandDown = true
-  else if (zoomNow < 14.15) target.laneArrowStandDown = false
-  const guided =
-    guidance?.step.kind === 'turn' &&
-    route &&
-    laneVisible &&
-    target.laneArrowStandDown &&
-    routeNext <= guidance.step.maneuver.node + 1 &&
-    guidance.step.maneuver.turn !== 'roundabout' &&
-    guidance.step.maneuver.turn !== 'u-turn'
-      ? laneGuideCoversApproach(route.laneGuides, guidance.step.maneuver.node)
-      : false
-  const path =
-    guidance?.step.kind === 'turn' && drawn && !guided
-      ? turnArrowPath(drawn.segments, guidance.step.maneuver.node, arrowScale)
-      : null
-  ensureArrowLayers(target.glMap)
-  const source = target.glMap.getSource<GeoJSONSource>(ARROW_SOURCE_ID)
-  if (!source) return
-  const key = path
-    ? `${path.line[0][0].toFixed(1)},${path.line[0][1].toFixed(1)},${path.line[path.line.length - 1][0].toFixed(1)},${path.line[path.line.length - 1][1].toFixed(1)},${path.line.length}`
-    : ''
-  if (key !== target.arrowKeyShown) {
-    target.arrowKeyShown = key
-    if (!path) {
-      source.setData(EMPTY_LINE_DATA)
-    } else {
-      // 純實心白箭頭：只有白色箭身加白色實心三角，無任何描邊線條。
-      const shaft = path.line.map(([x, z]) => toLngLat(x, z))
-      const ring = path.head.map(([x, z]) => toLngLat(x, z))
-      const closed = [...ring, ring[0]]
-      const features: object[] = [
-        { type: 'Feature', properties: { part: 'shaft', w: 1 }, geometry: { type: 'LineString', coordinates: shaft } },
-        { type: 'Feature', properties: { part: 'head', w: 1 }, geometry: { type: 'Polygon', coordinates: [closed] } },
-      ]
-      source.setData({ type: 'FeatureCollection', features } as RouteSourceData)
-    }
-  }
-  // 線寬跟路線寬度走（縮放變化 0.25 級才更新，避免逐幀改 paint）。
-  const zoom = Math.round(target.glMap.getZoom() * 4) / 4
-  if (path && zoom !== target.arrowZoomShown) {
-    target.arrowZoomShown = zoom
-    const width = Math.min(44, Math.max(20, routeWidth(zoom) * 1.6))
-    target.glMap.setPaintProperty(ARROW_SHAFT_ID, 'line-width', ['*', ['get', 'w'], width])
-  }
-}
-
 /**
  * 行車線高亮（laneGuide.ts）：只畫 guidance 下一個 maneuver 之前
  * 最早一組的可用車道帶，綠色光暈在藍線之下（style.ts 圖層）。
@@ -1464,7 +1335,7 @@ function updateTurnArrow(
  * 身後裁剪至貨車位置、首段裁至轉向前 LANE_GUIDE_AHEAD_M，
  * 不整段亮在身後或千米外。高架 span 的帶按路線同一高度邏輯
  * 切走平面部分，不平貼地面透出橋下。回傳綠帶 features 是否
- * 真非空，供箭頭退場判定（共用同一可見旗標）。
+ * 真非空，
  */
 function updateLaneGuide(
   target: MapSession,
@@ -1609,8 +1480,7 @@ function updateRouteDrawing(target: MapSession, now: number) {
   const capSpan =
     (guidance?.step as { maneuver?: { node: number } } | undefined)?.maneuver?.node ?? null
   const arrived = Boolean(route) && ((guidance?.step.kind as string | undefined) === 'arrive' || (distanceLeft > 0 && distanceLeft < 25))
-  const laneVisible = updateLaneGuide(target, route, routeNext, capSpan, arrived)
-  updateTurnArrow(target, route, routeNext, distanceLeft, laneVisible)
+  updateLaneGuide(target, route, routeNext, capSpan, arrived)
   if (!progress) return
   const { pointHeights } = drawn
   if (progress.span !== drawn.restDrawnAfter) {

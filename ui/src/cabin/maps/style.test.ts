@@ -89,6 +89,8 @@ describe('the map style', () => {
     const style = mapStyle('light', data)
     const near = style.layers.find((layer) => layer.id === 'traffic-lights')
     expect(style.layers.some((layer) => layer.id === 'traffic-lights-far')).toBe(false)
+    // 白色轉彎箭頭已退場（Yu 2026-12-25）：車道高亮為主引導，樣式不含箭頭圖層。
+    expect(style.layers.some((layer) => layer.id.includes('turn-arrow'))).toBe(false)
     expect(near).toMatchObject({ type: 'symbol', source: 'yestplay-traffic-lights' })
     const layout = (near as { layout?: Record<string, unknown> }).layout ?? {}
     expect(layout['icon-anchor']).toBe('center')
