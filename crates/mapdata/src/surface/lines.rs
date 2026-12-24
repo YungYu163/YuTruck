@@ -5,8 +5,9 @@ use std::collections::HashMap;
 
 use crate::area::to_mercator;
 use crate::geometry::{self, Point};
+use crate::lanes::GAME_LANE;
 use crate::tiles::{Feature, Geometry, Value};
-use crate::world::RoadClass;
+use crate::world::{RoadClass, RoadLook};
 
 /// 路口的線由哪個 zoom 起顯示：再遠便小得看不見，而且路口線數量很多。
 const JUNCTION_MIN_ZOOM: u8 = 11;
@@ -264,6 +265,125 @@ pub fn road_features(roads: Vec<RoadLine>) -> Vec<Feature> {
     features
 }
 
+// ── 近看的車道虛線 ──────────────────────────────────────────
+
+/// 車道虛線寫入圖磚的最低 zoom：主圖磚只建到 14，寫 15 永遠不會入磚；
+/// 實際顯示門檻由駕駛室樣式控制（15 起淡入，見 ui 的 style.ts），
+/// 14 的圖磚在更近時過度放大顯示，座標單位已細至約 0.15 米。
+const LANE_DASH_TILE_ZOOM: u8 = 14;
+/// 相鄰同向車道中心的可信間距（米）：遊戲車道寬 4.5，逐條橫移可令它
+/// 略有出入；超出此範圍者不是並排車道，不畫虛線。
+const LANE_SPACING_MIN: f32 = 2.8;
+const LANE_SPACING_MAX: f32 = 6.2;
+/// 虛線離路面邊緣至少這麼遠（米）才畫：落在邊線或路肩上的是假車道。
+const LANE_DASH_EDGE_MARGIN: f64 = 0.5;
+
+/// 一條車道虛線（相鄰同向車道之間的中線），尚未接成長線。
+pub struct LaneDash {
+    pub points: Vec<Point>,
+    pub class: RoadClass,
+    pub tunnel: bool,
+}
+
+/// 一種道路外觀的實際車道中心：左、右兩邊各自離節點線的右偏
+/// （左負右正，米），已做單邊外觀平移修正（見下）。佈局不自洽
+/// （中心數與左右車道數不符、鐵路、私人、不可見、非有限數）
+/// 時回傳 `None`，呼叫者不畫任何車道。虛線與行車線高亮共用
+/// 此函數，兩處公式不漂移。
+pub fn actual_lane_centres(look: &RoadLook) -> Option<(Vec<f32>, Vec<f32>)> {
+    if look.class == RoadClass::Rail || look.no_vehicles || look.invisible {
+        return None;
+    }
+    let left = look.left_lanes as usize;
+    let right = look.right_lanes as usize;
+    let count = look.lane_centre_count as usize;
+    if left + right != count || count > look.lane_centres.len() {
+        return None;
+    }
+    let centres = &look.lane_centres[..count];
+    if centres.iter().any(|centre| !centre.is_finite()) {
+        return None;
+    }
+    // 單邊外觀（高速公路一條車行道）：定義把車道全列在一邊，但遊戲
+    // 實際把車道橫跨節點線排，奇數條時左邊多一條（0-3 外觀的車道在
+    // 預製件節點上止於 +2.25、-2.25、-6.75；見 roads::undrawn_lane_reach）。
+    // 照定義中心直接用會把車道推到路肩甚至路面之外，故整組平移
+    // 回實際位置；屬左邊車道時鏡像。雙邊外觀的中心已是實際位置。
+    let shift = if left == 0 && right > 0 {
+        -(right.div_ceil(2) as f32) * GAME_LANE
+    } else if right == 0 && left > 0 {
+        (left.div_ceil(2) as f32) * GAME_LANE
+    } else {
+        0.0
+    };
+    let side = |centres: &[f32]| centres.iter().map(|centre| centre + shift).collect::<Vec<f32>>();
+    Some((side(&centres[..left]), side(&centres[left..])))
+}
+
+/// 一種道路外觀的車道虛線離節點線的右偏（米，左負右正，升序）。
+///
+/// 只取同側相鄰車道中心的中點：左右兩邊是相反方向，中間的對向分界
+/// 不在此列（1+1 道路因此無虛線，1+2 只畫兩條那邊的一條）。英國靠左
+/// 不影響位置——虛線在同向車道之間，與行駛方向無關；不對稱佈局亦然，
+/// 只按定義的左右分組，不推斷哪邊行車。
+///
+/// 佈局不自洽便回傳空：車道中心數目與左右車道數之和不符（例如混入
+/// 較低等級的路肩車道）、鐵路、私人路段、遊戲不繪出的外觀、或中心
+/// 不是有限數。`outer` 是該道路切面右、左兩側的路面終點（離中心
+/// 距離，米）；落在路面邊緣以外的虛線逐條略去。
+pub fn dash_offsets(look: &RoadLook, outer: [f64; 2]) -> Vec<f32> {
+    let Some((left, right)) = actual_lane_centres(look) else {
+        return Vec::new();
+    };
+    let mut offsets = Vec::new();
+    // 只在同一邊內取相鄰對，永不跨越對向分界。
+    for side in [&left, &right] {
+        for pair in side.windows(2) {
+            let spacing = (pair[1] - pair[0]).abs();
+            if !(LANE_SPACING_MIN..=LANE_SPACING_MAX).contains(&spacing) {
+                continue;
+            }
+            let at = f64::from((pair[0] + pair[1]) / 2.0);
+            if at > -outer[1] + LANE_DASH_EDGE_MARGIN && at < outer[0] - LANE_DASH_EDGE_MARGIN {
+                offsets.push(at as f32);
+            }
+        }
+    }
+    offsets.sort_by(|a, b| a.total_cmp(b));
+    offsets
+}
+
+/// 車道虛線作為圖磚 feature：同級別、同隧道狀態的段接成長線，
+/// 令虛線圖案沿路連續，不在每段道路起點重新起跳。
+pub fn lane_dash_features(dashes: Vec<LaneDash>) -> Vec<Feature> {
+    let mut groups: Vec<((RoadClass, bool), Vec<usize>)> = Vec::new();
+    for (index, dash) in dashes.iter().enumerate() {
+        let key = (dash.class, dash.tunnel);
+        match groups.iter_mut().find(|(group_key, _)| *group_key == key) {
+            Some((_, members)) => members.push(index),
+            None => groups.push((key, vec![index])),
+        }
+    }
+    let mut features = Vec::new();
+    for ((class, tunnel), members) in groups {
+        let lines: Vec<Vec<Point>> = members.iter().map(|&index| dashes[index].points.clone()).collect();
+        for line in geometry::join_lines(&lines, DETAILED_JOIN_GAP) {
+            let mut props = vec![("class", Value::Str(class.name().into()))];
+            if tunnel {
+                props.push(("tunnel", Value::Bool(true)));
+            }
+            features.push(Feature {
+                layer: "lane_dash",
+                minzoom: LANE_DASH_TILE_ZOOM,
+                maxzoom: u8::MAX,
+                props,
+                geometry: Geometry::Lines(vec![line.points.iter().map(|&point| to_mercator(point)).collect()]),
+            });
+        }
+    }
+    features
+}
+
 fn make_road_feature(line: &[Point], class: RoadClass, width: f32, minzoom: u8, maxzoom: u8, tunnel: bool) -> Feature {
     let mut props = vec![("class", Value::Str(class.name().into())), ("width", Value::Num(f64::from(width)))];
     if tunnel {
@@ -391,5 +511,80 @@ mod tests {
         assert!(tubes.steps_inside(&[[0.0, 0.0, 0.0]], 8.0).is_empty());
         assert_eq!(unit_direction([1.0, 1.0], [1.0, 1.0]), None);
         assert_eq!(unit_direction([0.0, 0.0], [3.0, 4.0]), Some([0.6, 0.8]));
+    }
+
+    fn dash_look(class: RoadClass, left: u32, right: u32, centres: &[f32]) -> RoadLook {
+        let mut lane_centres = [0.0f32; 8];
+        lane_centres[..centres.len()].copy_from_slice(centres);
+        RoadLook {
+            class,
+            lanes: left + right,
+            left_lanes: left,
+            right_lanes: right,
+            lane_centres,
+            lane_centre_count: centres.len() as u8,
+            offset: 0.0,
+            invisible: false,
+            no_vehicles: false,
+        }
+    }
+
+    #[test]
+    fn dashes_sit_between_same_direction_lanes() {
+        // 高速公路一條車行道（0+3）：定義中心全在右邊，實際車道橫跨
+        // 節點線（+2.25、-2.25、-6.75），虛線在 0 與 -4.5，不在路肩。
+        let motorway = dash_look(RoadClass::Motorway, 0, 3, &[2.25, 6.75, 11.25]);
+        assert_eq!(dash_offsets(&motorway, [4.5, 9.0]), [-4.5, 0.0]);
+        // 鏡像的另一條車行道（3+0）：虛線在 0 與 +4.5。
+        let mirrored = dash_look(RoadClass::Motorway, 3, 0, &[-2.25, -6.75, -11.25]);
+        assert_eq!(dash_offsets(&mirrored, [9.0, 4.5]), [0.0, 4.5]);
+        // 分隔式 3+3（road_offset 2）：每邊兩條，中央分隔帶無虛線。
+        let divided = dash_look(
+            RoadClass::Motorway,
+            3,
+            3,
+            &[-4.25, -8.75, -13.25, 4.25, 8.75, 13.25],
+        );
+        assert_eq!(dash_offsets(&divided, [15.5, 15.5]), [-11.0, -6.5, 6.5, 11.0]);
+        // 1+1：相鄰的是對向車道，不畫；1+2 只畫兩條那邊。
+        let local = dash_look(RoadClass::Local, 1, 1, &[-2.25, 2.25]);
+        assert!(dash_offsets(&local, [4.5, 4.5]).is_empty());
+        let uneven = dash_look(RoadClass::Local, 1, 2, &[-2.25, 2.25, 6.75]);
+        assert_eq!(dash_offsets(&uneven, [9.0, 4.5]), [4.5]);
+    }
+
+    #[test]
+    fn incoherent_layouts_get_no_dashes() {
+        // 中心數目與左右車道數不符（混入低等級路肩車道）：不畫。
+        let mixed = dash_look(RoadClass::Motorway, 0, 3, &[2.25, 6.75, 11.25, 15.75]);
+        assert!(dash_offsets(&mixed, [9.0, 9.0]).is_empty());
+        // 鐵路、私人路段、遊戲不繪出的外觀：不畫。
+        let mut rail = dash_look(RoadClass::Rail, 0, 2, &[2.25, 6.75]);
+        assert!(dash_offsets(&rail, [4.5, 4.5]).is_empty());
+        rail.class = RoadClass::Minor;
+        rail.no_vehicles = true;
+        assert!(dash_offsets(&rail, [4.5, 4.5]).is_empty());
+        rail.no_vehicles = false;
+        rail.invisible = true;
+        assert!(dash_offsets(&rail, [4.5, 4.5]).is_empty());
+        // 間距不像並排車道（例如兩條分開的路）：不畫。
+        let apart = dash_look(RoadClass::Trunk, 0, 2, &[2.25, 12.25]);
+        assert!(dash_offsets(&apart, [20.0, 20.0]).is_empty());
+        // 虛線落在路面邊緣之外：逐條略去，不畫假車道。
+        let narrow = dash_look(RoadClass::Motorway, 0, 3, &[2.25, 6.75, 11.25]);
+        assert_eq!(dash_offsets(&narrow, [4.5, 4.0]), [0.0]);
+    }
+
+    #[test]
+    fn actual_centres_match_dash_midpoints() {
+        // 0+3 單邊外觀：實際中心橫跨節點線，虛線在其相鄰中點。
+        let motorway = dash_look(RoadClass::Motorway, 0, 3, &[2.25, 6.75, 11.25]);
+        assert_eq!(actual_lane_centres(&motorway), Some((Vec::new(), vec![-6.75, -2.25, 2.25])));
+        // 1+1：左右各一條，中心即對向兩車道（高亮層據此判定不亮）。
+        let local = dash_look(RoadClass::Local, 1, 1, &[-2.25, 2.25]);
+        assert_eq!(actual_lane_centres(&local), Some((vec![-2.25], vec![2.25])));
+        // 不自洽佈局：無中心可信。
+        let mixed = dash_look(RoadClass::Motorway, 0, 3, &[2.25, 6.75, 11.25, 15.75]);
+        assert_eq!(actual_lane_centres(&mixed), None);
     }
 }

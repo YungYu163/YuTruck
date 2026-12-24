@@ -27,6 +27,7 @@ export const PLACE_KINDS = [
   'train',
   'toll',
   'border',
+  'traffic-light',
 ] as const
 export type PlaceKind = (typeof PLACE_KINDS)[number]
 
@@ -55,6 +56,14 @@ export function parsePlaceIcon(imageId: string): { kind: PlaceKind; name: string
 /** 徽章直徑，以及四周留給陰影的空間（CSS 像素）。 */
 export const PLACE_ICON_SIZE = 50
 export const SHADOW_ROOM = 3
+/** 紅綠燈橫膠囊尺寸（CSS 像素）與含陰影留白的影像尺寸；影像為
+ * 78×40、膠囊置中，碰撞盒貼合膠囊形狀（不再是 78×78 正方形
+ * 令上下空白也參與避讓、密集路口互相擠掉），style.ts 以中心
+ * 錨點令膠囊中心正壓燈柱，中心不因影像變矮而漂移。 */
+export const TRAFFIC_LIGHT_WIDTH = 72
+export const TRAFFIC_LIGHT_HEIGHT = 34
+export const TRAFFIC_LIGHT_SPAN = TRAFFIC_LIGHT_WIDTH + SHADOW_ROOM * 2
+export const TRAFFIC_LIGHT_IMAGE_HEIGHT = TRAFFIC_LIGHT_HEIGHT + SHADOW_ROOM * 2
 /** 名字：字體大小、與徽章的間距、光暈寬度、一行最寬多少才換行（像素），以及最多行數。 */
 const NAME_FONT_PX = 24
 const NAME_OFFSET_PX = 6
@@ -91,6 +100,9 @@ const BADGE_COLOURS: Record<PlaceKind, string> = {
   // Apple 的綠與紅：付費，與在邊境停下。
   toll: '#2fa84f',
   border: '#e5483e',
+  // 紅綠燈徽章用深色底：淺灰底在淺色地圖上幾乎隱形（2026-12-24 Malmö
+  // 實機只剩紅燈小點），深底配三色燈點在深淺地圖都一眼可辨。
+  'traffic-light': '#2c2c2e',
 }
 
 /** 以外框方式繪製的種類：在素色徽章（白色，或深色地圖的灰）上描其顏色外框，
@@ -280,6 +292,24 @@ const GLYPH_PAINTERS: Record<PlaceKind, (pen: CanvasRenderingContext2D) => void>
     pen.fillRect(5, 3.5, 2, 17)
     fillShape(pen, new Path2D('M7 4.5h11.5l-2.6 4 2.6 4H7Z'))
   },
+  // 紅綠燈：深色徽章上紅黃綠三點由上而下，燈點放大至小螢幕可辨
+  // （只標位置，不代表即時燈色）。
+  'traffic-light'(pen) {
+    pen.strokeStyle = 'rgb(255 255 255 / 0.35)'
+    pen.lineWidth = 1.6
+    pen.beginPath()
+    pen.roundRect(6.8, 1.8, 10.4, 20.4, 3)
+    pen.stroke()
+    const lamps: Array<[number, string]> = [
+      [6.2, '#ff453a'],
+      [12, '#ffd60a'],
+      [17.8, '#30d158'],
+    ]
+    for (const [y, colour] of lamps) {
+      pen.fillStyle = colour
+      fillCircle(pen, 12, y, 2.9)
+    }
+  },
   // 正面的火車：車身連擋風玻璃與兩盞燈，站在路軌上。
   train(pen) {
     fillShape(pen, new Path2D('M7 3h10a3 3 0 0 1 3 3v9.5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3Z'))
@@ -338,6 +368,54 @@ function paintBadge(pen: CanvasRenderingContext2D, kind: PlaceKind, appearance: 
     pen.lineWidth = 1
   }
   pen.stroke()
+}
+
+/**
+ * 紅綠燈專用圖標：深色圓角橫膠囊、紅黃綠三圓橫排（Yu 2026-12-24
+ * 指定樣式，自家繪製）。不用圓形徽章加小圖騰——實機教訓是燈點縮到
+ * 只剩紅點、更與「禁止駛入」紅圓白槓混淆。膠囊 72×34px、白邊 3px
+ * 保證淺色地圖可見，三圓直徑 20px 橫排加左上高光，駕駛縮放一眼
+ * 可辨。只標位置，不代表即時燈色。
+ */
+function paintTrafficLight(pen: CanvasRenderingContext2D, geometry: BadgeGeometry) {
+  const { centreX, centreY } = geometry
+  const boxX = centreX - TRAFFIC_LIGHT_WIDTH / 2
+  const boxY = centreY - TRAFFIC_LIGHT_HEIGHT / 2
+  pen.save()
+  applySoftShadow(pen)
+  pen.fillStyle = '#ffffff'
+  pen.beginPath()
+  pen.roundRect(boxX, boxY, TRAFFIC_LIGHT_WIDTH, TRAFFIC_LIGHT_HEIGHT, TRAFFIC_LIGHT_HEIGHT / 2)
+  pen.fill()
+  pen.restore()
+  pen.fillStyle = '#1c1c1e'
+  pen.beginPath()
+  pen.roundRect(
+    boxX + 3,
+    boxY + 3,
+    TRAFFIC_LIGHT_WIDTH - 6,
+    TRAFFIC_LIGHT_HEIGHT - 6,
+    (TRAFFIC_LIGHT_HEIGHT - 6) / 2,
+  )
+  pen.fill()
+  const lamps: Array<[number, string]> = [
+    [-22, '#ff3b30'],
+    [0, '#ffd60a'],
+    [22, '#30d158'],
+  ]
+  for (const [offsetX, colour] of lamps) {
+    pen.fillStyle = colour
+    fillCircle(pen, centreX + offsetX, centreY, 10)
+    // 左上高光：小橢圓白光，令三圓有玻璃質感而非平面色點。
+    pen.save()
+    pen.translate(centreX + offsetX - 3.6, centreY - 4.2)
+    pen.rotate(-0.6)
+    pen.fillStyle = 'rgb(255 255 255 / 0.55)'
+    pen.beginPath()
+    pen.ellipse(0, 0, 3.4, 1.9, 0, 0, Math.PI * 2)
+    pen.fill()
+    pen.restore()
+  }
 }
 
 /** 畫圖騰：在徽章中心一幅 24 單位格網上，先分開畫再貼上，令它挖走自身的
@@ -402,7 +480,7 @@ export function drawPlaceIcon(
   fontFamily: string,
   textScale = 1,
 ): { width: number; height: number; data: Uint8Array } {
-  const badgeSpan = PLACE_ICON_SIZE + SHADOW_ROOM * 2
+  const badgeSpan = kind === 'traffic-light' ? TRAFFIC_LIGHT_SPAN : PLACE_ICON_SIZE + SHADOW_ROOM * 2
   const nameSize = NAME_FONT_PX * textScale
   const font = `600 ${nameSize}px ${fontFamily}`
   const measuringPen = document.createElement('canvas').getContext('2d')
@@ -413,7 +491,13 @@ export function drawPlaceIcon(
   const lineHeight = nameSize * 1.15
   const textWidth = Math.max(0, ...lines.map(measure))
   const width = Math.ceil(lines.length ? badgeSpan + NAME_OFFSET_PX + textWidth + NAME_HALO_PX : badgeSpan)
-  const height = Math.ceil(Math.max(badgeSpan, lines.length * lineHeight + NAME_HALO_PX * 2))
+  // 紅綠燈無名字時影像高貼合膠囊（78×40）；有名字（不應發生）
+  // 才按名字行高撐開。其餘徽章維持正方形影像。
+  const height = Math.ceil(
+    kind === 'traffic-light' && lines.length === 0
+      ? TRAFFIC_LIGHT_IMAGE_HEIGHT
+      : Math.max(badgeSpan, lines.length * lineHeight + NAME_HALO_PX * 2),
+  )
 
   const canvas = makeCanvas(Math.ceil(width * pixelRatio), Math.ceil(height * pixelRatio))
   const pen = canvas.getContext('2d')
@@ -421,14 +505,18 @@ export function drawPlaceIcon(
   if (!pen) return empty
   pen.scale(pixelRatio, pixelRatio)
   const geometry: BadgeGeometry = {
-    centreX: SHADOW_ROOM + PLACE_ICON_SIZE / 2,
+    centreX: badgeSpan / 2,
     centreY: height / 2,
     radius: PLACE_ICON_SIZE / 2 - 1,
     outlined: OUTLINE_KINDS.has(kind),
   }
 
-  paintBadge(pen, kind, appearance, geometry)
-  paintGlyph(pen, canvas, kind, pixelRatio, geometry)
+  if (kind === 'traffic-light') {
+    paintTrafficLight(pen, geometry)
+  } else {
+    paintBadge(pen, kind, appearance, geometry)
+    paintGlyph(pen, canvas, kind, pixelRatio, geometry)
+  }
   if (lines.length) paintName(pen, kind, appearance, font, lines, lineHeight, badgeSpan, geometry.centreY)
 
   const pixels = pen.getImageData(0, 0, canvas.width, canvas.height)

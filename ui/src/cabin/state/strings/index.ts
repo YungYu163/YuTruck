@@ -23,6 +23,13 @@ export interface Strings {
   /** Dual ETA labels: game-clock time vs real time (optional; older files fall back). */
   gameTimeLabel?: string
   realTimeLabel?: string
+  /** 紅綠燈顯示自檢（選填；未譯語言 fallback 英文）。 */
+  trafficLightCheck?: {
+    ok: (count: string) => string
+    faults: Record<string, string>
+    /** builder 版本詳情（實際／期望），故障文案後附上。 */
+    builderVersions?: (actual: string, expected: string) => string
+  }
   /** A 12-hour time with its time of day ("2:22 PM", "ÖS 2:22"): `afternoon` from noon. */
   timeOfDay: (time: string, afternoon: boolean) => string
   minutes: (minutes: number) => string

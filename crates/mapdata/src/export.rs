@@ -810,6 +810,90 @@ pub fn export(
     let no_entry_signs = no_entry::signs(&game_map, &definitions, &mut prefabs, &reached);
     drawn.features.extend(no_entry_signs.iter().map(|&at| area::no_entry_feature(at)));
     let counts = drawn.counts;
+    let traffic_lights = drawn.traffic_lights;
+    // 紅綠燈診斷計數：設定檔分類分佈與逐車道排除數，寫在清單旁邊，
+    // 實機對照覆蓋率時傳回此檔即可，不必翻磚塊資料夾。
+    let semaphore = &definitions.semaphore_diagnostics;
+    let traffic_light_diagnostics = json!({
+        "profiles": semaphore.profiles,
+        "baseProfiles": semaphore.base_profiles,
+        "variantOnlyProfiles": semaphore.variant_only_profiles,
+        "ambiguousProfiles": semaphore.ambiguous_profiles,
+        "inheritedTypeProfiles": semaphore.inherited_type_profiles,
+        "typeCounts": semaphore.type_counts,
+        "semaphoreCurves": counts.semaphore_curves,
+        "includedModelOnly": counts.semaphore_model_only,
+        "includedPhase": counts.semaphore_phase,
+        "phaseProfiles": counts.semaphore_phase_profiles,
+        "phaseProfileDetails": semaphore.phase_profile_details,
+        "phaseIsolatedDropped": counts.semaphore_phase_isolated,
+        "phasePrefabs": counts.semaphore_phase_prefabs,
+        "typedPrefabs": counts.semaphore_typed_prefabs,
+        "phaseUnsignedRetained": counts.semaphore_phase_unsigned,
+        "phaseSignCounts": counts.semaphore_phase_sign_counts,
+        "typedSignCounts": counts.semaphore_typed_sign_counts,
+        "phaseSignalModel": {"false": counts.semaphore_phase_signal_model[0], "true": counts.semaphore_phase_signal_model[1]},
+        "typedSignalModel": {"false": counts.semaphore_typed_signal_model[0], "true": counts.semaphore_typed_signal_model[1]},
+        "phaseOffsetMedianM": counts.phase_offset_median,
+        "snappedToRoadside": counts.traffic_light_snapped,
+        "fallbackRoadside": counts.traffic_light_fallback,
+        "typedOffsetMedianM": counts.typed_offset_median,
+        "excludedBarrier": counts.semaphore_barrier,
+        "excludedOther": counts.semaphore_other,
+        "excludedMissingProfile": counts.semaphore_missing,
+        "otherProfiles": counts.semaphore_other_profiles,
+        "otherProfileDetails": semaphore.other_profile_details,
+        "missingProfiles": counts.semaphore_missing_profiles,
+        "phaseVariants": counts.semaphore_phase_variants,
+        "typedVariants": counts.semaphore_typed_variants,
+        "phaseParts": counts.semaphore_phase_parts,
+        "phaseClassRetained": counts.semaphore_phase_class_retained,
+        "phaseClassDropped": counts.semaphore_phase_class_dropped,
+        "phasePrefabParts": counts.semaphore_phase_prefab_parts,
+        "typedParts": counts.semaphore_typed_parts,
+        "materialSamples": counts.semaphore_materials,
+        "exitDuplicatesDropped": counts.semaphore_exit_duplicates,
+        "laneOffsetKnown": counts.traffic_light_lane_offset,
+        "trafficLights": counts.traffic_lights,
+    });
+    // 行車線探針診斷：道路外觀的左右車道數與逐條車道中心分佈，
+    // 加每種佈局的路段數與樣本中點（經緯度），供實機對照語意
+    // （單向/雙向、分隔、英國靠左、ProMods 一致性）。證明前不畫虛線。
+    let lane_diagnostics = {
+        use std::collections::BTreeMap;
+        let mut looks: BTreeMap<String, usize> = BTreeMap::new();
+        for look in definitions.road_looks.values() {
+            *looks
+                .entry(format!(
+                    "{} L{} R{} offset{} centres{:?}",
+                    look.class.name(),
+                    look.left_lanes,
+                    look.right_lanes,
+                    look.offset,
+                    &look.lane_centres[..look.lane_centre_count as usize]
+                ))
+                .or_default() += 1;
+        }
+        let mut segments: BTreeMap<String, usize> = BTreeMap::new();
+        let mut samples: BTreeMap<String, Vec<serde_json::Value>> = BTreeMap::new();
+        for item in &game_map.items {
+            let ItemData::Road { look, start_node, end_node, .. } = &item.data else { continue };
+            let Some(look) = definitions.road_looks.get(look) else { continue };
+            let key = format!("{} L{} R{}", look.class.name(), look.left_lanes, look.right_lanes);
+            *segments.entry(key.clone()).or_default() += 1;
+            let bucket = samples.entry(key).or_default();
+            if bucket.len() < 5 {
+                if let (Some(start), Some(end)) = (game_map.nodes.get(start_node), game_map.nodes.get(end_node)) {
+                    let mid = [
+                        (start.position[0] + end.position[0]) / 2.0,
+                        (start.position[2] + end.position[2]) / 2.0,
+                    ];
+                    bucket.push(json!(area::to_lng_lat(mid)));
+                }
+            }
+        }
+        json!({ "looks": looks, "segments": segments, "samples": samples })
+    };
     drop(game_map);
     reporter.tell(Stage::Tiles, bar_place(redrawn, share::TILES));
 
@@ -892,6 +976,7 @@ pub fn export(
         "language": options.language,
         "labels": labels,
         "places": format!("{tiles_folder}/places.json"),
+        "trafficLights": format!("{tiles_folder}/traffic-lights.json"),
         "countries": format!("{tiles_folder}/countries.json"),
         // 世界圖：其檔案（海面）、位置與陸地截斷處；沒有時為 `null`，
         // 駕駛室便在地圖四周都畫海。
@@ -901,6 +986,38 @@ pub fn export(
         "leftOut": options.left_out,
     });
     std::fs::write(tiles_dir.join("places.json"), serde_json::to_vec(&places).map_err(std::io::Error::other)?)?;
+    // 紅綠燈位置：燈柱座標（經緯度，圖標位置）、停車線座標、行車
+    // 方向（地面單位向量，沿路線距離提醒分方向用），以及車道綁定
+    // laneDir（受管曲線精確方向，聚合不平均）與 laneOffset（停車線
+    // 相對入口節點線的橫向偏移、右正，量不到為 null；符號即行車側，
+    // 英國靠左為負）。車道索引拿不到，不匯出假值。
+    // GeoJSON FeatureCollection：地圖圖層直供此檔（不經瓦片入磚），
+    // 沿路線膠囊讀同一檔還原停車線與方向。
+    let lights = json!({
+        "type": "FeatureCollection",
+        "features": traffic_lights.iter().map(|light| json!({
+            "type": "Feature",
+            "geometry": { "type": "Point", "coordinates": area::to_lng_lat(light.at) },
+            "properties": {
+                "dir": light.direction,
+                "stop": area::to_lng_lat(light.stop),
+                "laneDir": light.lane_dir,
+                "laneOffset": light.lane_offset,
+            },
+        })).collect::<Vec<_>>(),
+    });
+    std::fs::write(
+        tiles_dir.join("traffic-lights.json"),
+        serde_json::to_vec(&lights).map_err(std::io::Error::other)?,
+    )?;
+    std::fs::write(
+        out.join("lane-diagnostics.json"),
+        serde_json::to_vec_pretty(&lane_diagnostics).map_err(std::io::Error::other)?,
+    )?;
+    std::fs::write(
+        out.join("traffic-light-diagnostics.json"),
+        serde_json::to_vec_pretty(&traffic_light_diagnostics).map_err(std::io::Error::other)?,
+    )?;
     if let Some(world) = &world {
         std::fs::write(tiles_dir.join(WORLD_FILE), world_json(world).to_string())?;
     }

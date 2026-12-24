@@ -1,12 +1,12 @@
 import type { Appearance } from '../state/appearance'
 import { useLook } from '../state/hooks'
 import type { DestinationKind } from './places'
-import { drawPlaceIcon } from './placeIcons'
+import { drawPlaceIcon, type PlaceKind } from './placeIcons'
 
 /** Each kind's badge as an image, by kind and appearance: drawn once, as the map draws its icons. */
 const drawn = new Map<string, string>()
 
-function badgeImage(kind: Exclude<DestinationKind, 'city'>, appearance: Appearance): string {
+function badgeImage(kind: PlaceKind, appearance: Appearance): string {
   const key = `${kind}:${appearance}`
   let url = drawn.get(key)
   if (url === undefined) {
@@ -25,7 +25,7 @@ function badgeImage(kind: Exclude<DestinationKind, 'city'>, appearance: Appearan
  * A place's badge in Destinations' lists, the same as on the map (placeIcons.ts); a city's, which the map
  * names rather than marks, a slate square with a skyline.
  */
-export function PlaceBadge({ kind }: { kind: DestinationKind }) {
+export function PlaceBadge({ kind }: { kind: DestinationKind | 'traffic-light' }) {
   const { appearance } = useLook()
   if (kind === 'city') {
     return (

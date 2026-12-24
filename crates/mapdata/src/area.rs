@@ -16,7 +16,7 @@ use crate::surface::{self, Surfaces};
 use crate::terrain::{self, QuadGrid};
 use crate::tiles::{Feature, Geometry, Mercator, Value};
 use crate::token::{self, token_to_string};
-use crate::world::{City, Definitions, Map, Prefabs, RoadClass};
+use crate::world::{City, Definitions, Map, Prefabs, RoadClass, SemaphoreKind};
 
 // ── 公開介面 ──
 
@@ -63,6 +63,71 @@ pub struct Counts {
 
     pub signs: usize,
     pub labels: usize,
+    /// 聚合後的紅綠燈位置數目（地圖圖標與沿路線提醒共用）。
+    pub traffic_lights: usize,
+    /// 受號誌管的車道數目，及按種類排除的數目（診斷檔用）：
+    /// 裝飾燈、閘口、未識別、設定檔未分類（缺失或國家變體不一致）。
+    pub semaphore_curves: usize,
+    pub semaphore_model_only: usize,
+    pub semaphore_barrier: usize,
+    pub semaphore_other: usize,
+    pub semaphore_missing: usize,
+    /// 未識別／缺失設定檔的逐 profile 計數（token 十六進位），
+    /// 供診斷檔定位覆蓋缺口屬於哪些設定檔。
+    pub semaphore_other_profiles: BTreeMap<String, usize>,
+    pub semaphore_missing_profiles: BTreeMap<String, usize>,
+    /// 相位交通燈（2ph／3ph 等）受管車道數，及位置被吸附到路邊、
+    /// 異常紀錄退回停車線吸附的數目（診斷檔用）。
+    pub semaphore_phase: usize,
+    /// 逐 profile 名的相位受管車道數，及孤立相位候選被成組篩選
+    /// 剔除的數目（診斷檔用）。
+    pub semaphore_phase_profiles: BTreeMap<String, usize>,
+    pub semaphore_phase_isolated: usize,
+    /// 相位／typed 候選逐 prefab 路徑計數（診斷檔用）：重複資產分類
+    /// 證據——帶燈 prefab 與讓行 prefab 路徑分佈不同，下輪據此定篩選。
+    pub semaphore_phase_prefabs: BTreeMap<String, usize>,
+    pub semaphore_typed_prefabs: BTreeMap<String, usize>,
+    /// 無標誌紀錄且無帶燈模型材質的相位候選數（診斷檔用）：
+    /// 56 的資產 gate 實機誤殺真燈路口，57 起只計數不剔除，
+    /// 待分佈證據定版資產分類後才可再作篩選條件。
+    pub semaphore_phase_unsigned: usize,
+    /// 相位／typed 候選所在 prefab 的 sign_count 分佈與 signal_model
+    /// 真假計數（診斷檔用）：查證據為何在真路口全假——材質命名
+    /// 不含關鍵字，還是 sign 表欄位讀錯位置。
+    pub semaphore_phase_sign_counts: BTreeMap<String, usize>,
+    pub semaphore_typed_sign_counts: BTreeMap<String, usize>,
+    pub semaphore_phase_signal_model: [usize; 2],
+    pub semaphore_typed_signal_model: [usize; 2],
+    /// 相位／typed 候選所在 prefab 實例的 variant token 名與附加部件
+    /// token 名計數（診斷檔用）：同款 un_cross 模板既有真燈又有無燈
+    /// 路口，區別必在實例層——variant／parts 是首要嫌疑，逐名計數
+    /// 後與 typed 分佈對照即可定資產分類（Yu 2026-12-24 馬爾摩實機）。
+    pub semaphore_phase_variants: BTreeMap<String, usize>,
+    pub semaphore_typed_variants: BTreeMap<String, usize>,
+    pub semaphore_phase_parts: BTreeMap<String, usize>,
+    pub semaphore_typed_parts: BTreeMap<String, usize>,
+    /// 資產分類（builder 61）保留／剔除相位候選數，及逐 prefab
+    /// 路徑×parts 組合計數（診斷檔用）：分類後仍可核對哪類資產
+    /// 被剔、馬爾摩真燈屬哪組，不靠總數猜。
+    pub semaphore_phase_class_retained: usize,
+    pub semaphore_phase_class_dropped: usize,
+    pub semaphore_phase_prefab_parts: BTreeMap<String, usize>,
+    /// 帶號誌 prefab 模型的材質路徑樣本計數（每種模型計一次）：
+    /// signal_model 關鍵字全假，枚舉實際命名供下輪改關鍵字。
+    pub semaphore_materials: BTreeMap<String, usize>,
+    /// 同一號誌紀錄掛在入口與出口兩段曲線、出口段候選被去重剔除數。
+    pub semaphore_exit_duplicates: usize,
+    pub traffic_light_snapped: usize,
+    pub traffic_light_fallback: usize,
+    /// 聚合後帶車道橫向偏移（`lane_offset`）的紅綠燈數目（診斷檔用）：
+    /// 偏移只在受管曲線於 prefab 入口節點起始時量得到，覆蓋率據此
+    /// 判斷顯示層偏移守衛實際能覆蓋多少顆燈，不憑估計。
+    pub traffic_light_lane_offset: usize,
+    /// 燈柱相對停車線的縱向／橫向（右正）中位偏移（米）：相位燈與
+    /// 有 model 的真燈分開計，診斷檔據此證明相位燈首三浮點是否
+    /// 同樣是燈柱位置（探針樣本不含相位燈）。
+    pub phase_offset_median: [f32; 2],
+    pub typed_offset_median: [f32; 2],
     pub missing_prefabs: usize,
     pub water: usize,
 
@@ -102,11 +167,51 @@ pub struct Destination {
     pub also: Option<u64>,
 }
 
-/// 匯出結果：磚要素、地名、目的地、統計、水面面積與海面格網。
+/// 一處紅綠燈位置：燈柱真座標與行車方向。
+///
+/// 燈柱位置取號誌紀錄首三個浮點（本地 x/y/z）：2026-12-24 探針
+/// 61,300 筆有 model 的真燈樣本證明——99.9% 量級合理、距停車線
+/// 中位 4.2 米、97.8% 在 20 米內、橫向中位偏右 4 米（路口角落），
+/// 其後四個浮點為單位四元數朝向，欄位佈局自洽。相位燈（2ph 等）
+/// 不在探針樣本內：其位置形似角落才採用，不似者吸附到停車線
+/// 路邊；異常紀錄同樣吸附，不把圖標放在車道中央。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrafficLight {
+    /// 燈柱世界地面座標（x 向東、z 向南，米）：地圖圖標位置。
+    pub at: Point,
+    /// 行車方向（單位向量，地面座標）：沿路線提醒靠它分方向，
+    /// 對向與橫向的燈不會誤報。
+    pub direction: [f32; 2],
+    /// 受管車道起點（停車線）世界座標：沿路線距離以此量度，
+    /// 不用燈柱位置（燈柱可能在路口對面）。
+    pub stop: Point,
+    /// 位置可信度：2 typed 真燈／裝飾燈燈柱（探針已證明），
+    /// 1 相位燈燈柱（實機證明含真燈，形似角落才採用），
+    /// 0 吸附到路邊的推算位置。虛擬燈不生成候選。
+    /// 聚合時高可信度者作錨優先取其位置。
+    pub quality: u8,
+    /// 受管車道本身的方向（單位向量，地面座標）：號誌所掛導航曲線
+    /// 起點方向，逐車道精確值，聚合時不平均——`direction` 聚合後是
+    /// 同一接近方向多條車道的平均，轉彎車道混入時可偏離真車道方向，
+    /// 沿路線順逆判定以本欄為準，`direction` 只作舊數據相容。
+    pub lane_dir: [f32; 2],
+    /// 停車線相對入口節點線（道路中心近似）的橫向偏移（米，沿
+    /// `lane_dir` 右方為正）：靠右行駛地區入口車道在中心右邊為正，
+    /// 英國靠左為負，符號即行車側。只在受管曲線於 prefab 入口節點
+    /// 起始、且起點離節點不遠時量得到；路口內部曲線無節點線可量，
+    /// 為 `None`，顯示層不以偏移作判定。車道索引與車道數拿不到：
+    /// 導航曲線紀錄沒有這兩個欄位，節點的曲線清單是行駛方向
+    /// （movement）清單、同一車道可重複出現、次序亦非車道次序，
+    /// 由它推算索引未經證明，不假造。
+    pub lane_offset: Option<f32>,
+}
+
+/// 匯出結果：磚要素、地名、目的地、紅綠燈位置、統計、水面面積與海面格網。
 pub struct Export {
     pub features: Vec<Feature>,
     pub labels: Vec<Label>,
     pub destinations: Vec<Destination>,
+    pub traffic_lights: Vec<TrafficLight>,
     pub counts: Counts,
 
     pub water_area: [f32; 2],
@@ -161,6 +266,17 @@ const DEALER_FOLDER_NAMES: [(&str, &str); 7] = [
 ];
 
 const PLACE_FIRST_ZOOM: u8 = 11;
+
+/// 同一接近方向的燈柱相距不超過此距離（米）視為同一處紅綠燈。
+/// 2026-12-24 探針數據模擬：舊值 18 米會把 1,472 支相異燈柱吞進
+/// 鄰近圖標（路口各角落的燈不見了）；6 米只吞 145 支，逐車道重複
+/// 指向同一燈柱者仍合併，每個方向／角落的燈各自重現。
+const SAME_TRAFFIC_LIGHT_M: f32 = 6.0;
+
+/// 燈柱真位置距受管車道起點（停車線）的合理上限（米）：探針
+/// 61,300 筆樣本中 97.8% 在 20 米內；超出此上限者視為異常紀錄，
+/// 退回停車線座標，不把圖標放到荒野。
+const TRAFFIC_LIGHT_POLE_MAX_M: f32 = 60.0;
 
 const TRANSIT_FIRST_ZOOM: u8 = 9;
 
@@ -431,6 +547,282 @@ impl MarkerKind {
             _ => PLACE_FIRST_ZOOM,
         }
     }
+}
+
+/// 把逐車道的紅綠燈候選聚合為逐處位置：相距不超過
+/// [`SAME_TRAFFIC_LIGHT_M`] 且方向相近（點積大於 0.7，約 45 度內）者
+/// 合併，方向取平均、位置取最接近群中心的一員（真燈柱座標）。同一路口每個接近方向各留一處，
+/// 對向與橫向不合併。空間格網分桶，候選再多也不逐對比較。
+fn aggregate_traffic_lights(mut candidates: Vec<TrafficLight>) -> Vec<TrafficLight> {
+    // 高可信度位置先作錨：相位燈或吸附位置在真燈柱 18 米內、同方向
+    // 者併入真燈柱，不另留一顆偏離角落的圖標；同級之間仍用 6 米，
+    // 路口各角落的燈不互相吞掉。
+    candidates.sort_by_key(|candidate| std::cmp::Reverse(candidate.quality));
+    let cell = SAME_TRAFFIC_LIGHT_M;
+    let key_of = |at: Point| ((at[0] / cell).floor() as i32, (at[1] / cell).floor() as i32);
+    // 每處保留全部成員：位置最後取最高可信度成員中最接近群中心的一員
+    // （medoid），不取平均——平均會把圖標拉離任何一支真燈柱，落在
+    // 路口外看似偏移。成員亦須與首員相距不超過上限，防止群中心
+    // 漂移把相鄰路口鏈式合併。
+    let mut places: Vec<Vec<TrafficLight>> = Vec::new();
+    let mut buckets: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+    for candidate in candidates {
+        let (cx, cz) = key_of(candidate.at);
+        let mut joined = None;
+        // 搜尋範圍須蓋過 18 米合併半徑：格寬 6 米，查左右各三格。
+        'search: for dx in -3..=3 {
+            for dz in -3..=3 {
+                for &index in buckets.get(&(cx + dx, cz + dz)).map_or(&[][..], Vec::as_slice) {
+                    let members = &places[index];
+                    let anchor = members[0];
+                    let same_way = anchor.lane_dir[0] * candidate.lane_dir[0]
+                        + anchor.lane_dir[1] * candidate.lane_dir[1]
+                        > 0.7;
+                    let reach = if anchor.quality > candidate.quality {
+                        SAME_TRAFFIC_LIGHT_M * 3.0
+                    } else {
+                        SAME_TRAFFIC_LIGHT_M
+                    };
+                    if same_way && distance(anchor.at, candidate.at) <= reach {
+                        joined = Some(index);
+                        break 'search;
+                    }
+                }
+            }
+        }
+        match joined {
+            Some(index) => places[index].push(candidate),
+            None => {
+                buckets.entry((cx, cz)).or_default().push(places.len());
+                places.push(vec![candidate]);
+            }
+        }
+    }
+    places
+        .into_iter()
+        .map(|members| {
+            let count = members.len() as f32;
+            let centre = [
+                members.iter().map(|m| m.at[0]).sum::<f32>() / count,
+                members.iter().map(|m| m.at[1]).sum::<f32>() / count,
+            ];
+            let facing = [
+                members.iter().map(|m| m.direction[0]).sum::<f32>(),
+                members.iter().map(|m| m.direction[1]).sum::<f32>(),
+            ];
+            let length = facing[0].hypot(facing[1]).max(f32::EPSILON);
+            let direction = [facing[0] / length, facing[1] / length];
+            let best = members.iter().map(|m| m.quality).max().unwrap_or(0);
+            let medoid = members
+                .iter()
+                .filter(|m| m.quality == best)
+                .min_by(|a, b| distance(a.at, centre).total_cmp(&distance(b.at, centre)))
+                .copied()
+                .unwrap_or(members[0]);
+            // 停車線取最上游成員，不取 medoid 的：同一燈柱可由入口段
+            // 與路口內／出口段曲線各生成一顆候選（號誌 id 不同時逐
+            // 紀錄去重救不了），medoid 以燈柱位置挑選、停車線取捨隨
+            // 曲線次序而異——一個接近方向取到入口停車線、對向取到
+            // 路口對面段的停車線，實機即「換方向順逆同步出現」
+            // （Yu 2026-12-25 馬爾摩南北向）。最上游（沿行車方向
+            // 投影最小）恆為入口停車線，兩方向對稱。
+            let representative = members
+                .iter()
+                .min_by(|a, b| {
+                    let upstream = |m: &TrafficLight| {
+                        m.stop[0] * direction[0] + m.stop[1] * direction[1]
+                    };
+                    upstream(a).total_cmp(&upstream(b))
+                })
+                .copied()
+                .unwrap_or(medoid);
+            // 車道綁定資訊取停車線代表成員的原值，不平均、不借用其他
+            // 車道成員：lane_dir 與 lane_offset 必須與匯出的停車線同屬
+            // 一條車道，顯示層才可拿它判順逆與對向側。代表成員量不到
+            // 偏移時寧可留 None，不拿鄰車道的偏移充數（符號雖同側，
+            // 量值差一條車道寬，守衛門檻會被誤導）。
+            TrafficLight {
+                at: medoid.at,
+                direction,
+                stop: representative.stop,
+                quality: best,
+                lane_dir: representative.lane_dir,
+                lane_offset: representative.lane_offset,
+            }
+        })
+        .collect()
+}
+
+/// 燈柱相對停車線的縱向（前方正）與橫向（右方正）偏移（米）。
+fn pole_offset(pole: Point, stop: Point, direction: [f32; 2]) -> [f32; 2] {
+    let delta = [pole[0] - stop[0], pole[1] - stop[1]];
+    [
+        delta[0] * direction[0] + delta[1] * direction[1],
+        delta[0] * -direction[1] + delta[1] * direction[0],
+    ]
+}
+
+/// 停車線相對入口節點線的橫向偏移（米，沿車道方向右方為正）。
+///
+/// 只在曲線起點離節點不遠時成立：入口車道起點在節點橫線上或其
+/// 前後數米，路口內部曲線起點深入路口、離節點數十米，拿它量
+/// 「離道路中心多遠」沒有意義。縱向距離逾 40 米或橫向逾 30 米
+/// （分隔道路寬度量級以外）回 `None`，不把異常幾何當車道偏移。
+fn lane_offset_at(node_at: Point, lane_start: Point, lane_dir: [f32; 2]) -> Option<f32> {
+    let delta = [lane_start[0] - node_at[0], lane_start[1] - node_at[1]];
+    let along = delta[0] * lane_dir[0] + delta[1] * lane_dir[1];
+    let across = delta[0] * -lane_dir[1] + delta[1] * lane_dir[0];
+    (along.abs() <= 40.0 && across.abs() <= 30.0).then_some(across)
+}
+
+/// 位置是否形似路口角落燈柱：橫向離車道中心 1.5 至 16 米（路邊至
+/// 對面角落）、縱向不落後停車線超過 10 米。
+fn corner_like(offset: [f32; 2]) -> bool {
+    (1.5..=16.0).contains(&offset[1].abs()) && offset[0] >= -10.0
+}
+
+/// 同一號誌紀錄（同一 prefab 實例同一 semaphore id）可掛在入口與
+/// 出口兩段導航曲線：出口段起點在路口對面，方向仍順向，停車線卻
+/// 落在對向接近處——沿路線顯示即成「逆向位置」標記（Yu 2026-12-24
+/// 馬爾摩直行實機，順向 5 米與對面 65 米同時出現）。逐紀錄只留
+/// 停車線最上游（沿行車方向投影最小）的一顆，即入口段；同燈柱
+/// 不同 id 者同理合併，對向接近不互相吞。回傳（保留清單，剔除數）。
+fn dedupe_semaphore_records(
+    candidates: Vec<(TrafficLight, bool, (u64, u32))>,
+) -> (Vec<(TrafficLight, bool)>, usize) {
+    // 兩重去重，皆只留停車線最上游（沿行車方向投影最小）的一顆：
+    // (a) 同一號誌紀錄（同一 prefab 實例同一 semaphore id）同方向；
+    // (b) 同一 prefab 實例、同一燈柱位置（2 米內）、同方向——入口段
+    // 與路口內段曲線的號誌 id 可以不同，(a) 救不了，(b) 以實體
+    // 燈柱身份合併。方向必須同向（點積大於 0.7）才算重複：同一
+    // 紀錄／燈柱若同時管對向接近，對向那顆是另一接近方向的真燈，
+    // 不可被本方向吞掉——舊版不分方向，誰先出現誰勝出，是方向
+    // 不對稱的來源之一（Yu 2026-12-25 馬爾摩換方向順逆同步）。
+    let upstream = |candidate: &TrafficLight| {
+        candidate.stop[0] * candidate.lane_dir[0]
+            + candidate.stop[1] * candidate.lane_dir[1]
+    };
+    let mut kept: Vec<(TrafficLight, bool, (u64, u32))> = Vec::new();
+    let mut dropped = 0;
+    for (candidate, typed, key) in candidates {
+        let duplicate = kept.iter().position(|(existing, _, existing_key)| {
+            let same_way = existing.lane_dir[0] * candidate.lane_dir[0]
+                + existing.lane_dir[1] * candidate.lane_dir[1]
+                > 0.7;
+            same_way
+                && existing_key.0 == key.0
+                && (existing_key.1 == key.1 || distance(existing.at, candidate.at) <= 2.0)
+        });
+        match duplicate {
+            None => kept.push((candidate, typed, key)),
+            Some(index) => {
+                dropped += 1;
+                if upstream(&candidate) < upstream(&kept[index].0) - 1.0 {
+                    kept[index] = (candidate, typed, key);
+                }
+            }
+        }
+    }
+    (
+        kept.into_iter().map(|(candidate, typed, _)| (candidate, typed)).collect(),
+        dropped,
+    )
+}
+
+/// 相位候選資產分類：實例附加部件（parts）是否有實體號誌證據。
+///
+/// 數據依據（Yu 2026-12-25 兩份 builder 60 診斷，原版 42,496 燈／
+/// ProMods 28,125 燈）：phase variant 只有 default/no_lines/sh_asp
+/// 等路面變體，typed 亦大量 default，variant 不分真假；parts 才分：
+/// typed 真燈帶 _semaphores 4,363／3,591，phase 帶 _smp
+/// 1,405／1,463（un_cross 模板的 semaphore 部件縮寫）與
+/// _semaphores 36／33；phase 大宗是 _crs/_cross（斑馬線）、
+/// _prk/_parking（停車）、_gvr/_giveroad（讓行，1,798+1,563）、
+/// _sng/_snga（標誌）、_stl（停車線）——讓行路口同樣有標誌與
+/// 斑馬線，單憑 _sng 或 _cross 不算有燈證據。
+/// 分類表：強證據＝semaphore 部件（_smp、_semaphore*、_smph*、
+/// _trlights、_tr_light、_hang_light）；中證據＝標誌部件（_sng*）
+/// 與停車線部件（_stl*／_stopline*）同時存在。無證據相位候選
+/// 剔除（寧缺勿假）；typed 真燈不經此分類，一律保留。
+/// 馬爾摩真燈為 phase 且實機存在（2026-12-24），其 prefab 帶
+/// semaphore 部件屬強證據保留；逐 prefab×parts 組合入診斷，
+/// 若實機真燈被剔，組合計數可定位誤殺資產類再修正分類表。
+fn phase_signal_evidence(part_names: &[String]) -> bool {
+    let strong = part_names.iter().any(|name| {
+        name == "_smp"
+            || name.starts_with("_smp_")
+            || name.contains("semaphor")
+            || name.contains("smph")
+            || name.contains("trlights")
+            || name.contains("tr_light")
+            || name.contains("hang_light")
+    });
+    if strong {
+        return true;
+    }
+    let sign = part_names.iter().any(|name| name.starts_with("_sng"));
+    let stop_line = part_names
+        .iter()
+        .any(|name| name.starts_with("_stl") || name.contains("stopline") || name.contains("stop_line"));
+    sign && stop_line
+}
+
+/// 相位候選的路口成組次級篩選：真路口紅綠燈多方向成組出現，
+/// 孤立單方向相位多為讓行／優先控制（無實體燈）。保留條件：
+/// 50 米內有橫向（點積絕對值不逾 0.7）候選，或 30 米內有
+/// typed 真燈同向佐證。非相位候選（quality 2，或 typed 退路
+/// quality 0 但經 `typed` 標記）一律保留——真燈不可漏。
+/// 回傳（保留清單，孤立剔除數）。
+fn filter_isolated_phase(candidates: Vec<(TrafficLight, bool)>) -> (Vec<TrafficLight>, usize) {
+    let mut kept = Vec::new();
+    let mut dropped = 0;
+    for (index, (candidate, typed)) in candidates.iter().enumerate() {
+        if *typed || candidate.quality == 2 {
+            kept.push(*candidate);
+            continue;
+        }
+        let supported = candidates.iter().enumerate().any(|(other_index, (other, other_typed))| {
+            if other_index == index {
+                return false;
+            }
+            let dot = candidate.lane_dir[0] * other.lane_dir[0]
+                + candidate.lane_dir[1] * other.lane_dir[1];
+            let gap = distance(candidate.stop, other.stop);
+            (gap <= 50.0 && dot.abs() <= 0.7) || (gap <= 30.0 && *other_typed && dot > 0.7)
+        });
+        if supported {
+            kept.push(*candidate);
+        } else {
+            dropped += 1;
+        }
+    }
+    (kept, dropped)
+}
+
+/// 把不似燈柱的位置吸附到停車線路邊：縱向夾在停車線前後小範圍，
+/// 橫向移到路邊 4.5 米（探針中位右偏量級），左右取原偏移的符號
+/// （英國靠左的燈在左邊），無符號時取右邊。
+fn snap_to_roadside(stop: Point, direction: [f32; 2], offset: [f32; 2]) -> Point {
+    let side = if offset[1] < -0.5 { -1.0 } else { 1.0 };
+    let along = offset[0].clamp(-2.0, 6.0);
+    let across = side * 4.5;
+    [
+        stop[0] + direction[0] * along - direction[1] * across,
+        stop[1] + direction[1] * along + direction[0] * across,
+    ]
+}
+
+/// 一組偏移的中位縱向／橫向（診斷用）；空組回零。
+fn median_offset(offsets: &[[f32; 2]]) -> [f32; 2] {
+    let median = |axis: usize| {
+        if offsets.is_empty() {
+            return 0.0;
+        }
+        let mut values: Vec<f32> = offsets.iter().map(|offset| offset[axis]).collect();
+        values.sort_by(|a, b| a.total_cmp(b));
+        values[values.len() / 2]
+    };
+    [median(0), median(1)]
 }
 
 /// prefab 提供的標記地點：同類合併至其生成點或休息觸發點中心，次序按首次出現。
@@ -1701,6 +2093,11 @@ pub fn export(
     let mut ferry_docks: BTreeMap<u64, (bool, Vec<Point>)> = BTreeMap::new();
 
     let mut overlay_markers: Vec<(MarkerKind, Point)> = Vec::new();
+    let mut traffic_light_candidates: Vec<(TrafficLight, bool, (u64, u32))> = Vec::new();
+    let mut semaphore_material_models: std::collections::HashSet<u64> = std::collections::HashSet::new();
+    // 燈柱偏移樣本（診斷中位數用）：相位燈與 typed 真燈分開。
+    let mut phase_offsets: Vec<[f32; 2]> = Vec::new();
+    let mut typed_offsets: Vec<[f32; 2]> = Vec::new();
     let mut prefab_markers_at: Vec<(MarkerKind, Point)> = Vec::new();
 
     let mut rest_trigger_centres: Vec<Point> = Vec::new();
@@ -1750,6 +2147,7 @@ pub fn export(
         painted_state.note_junction_ground(hull);
     }
     tile_features.extend(surfaces.road_lines.iter().cloned());
+    tile_features.extend(surfaces.lane_dashes.iter().cloned());
     progress(footprints_done);
     // 計算每片水面最後可能被覆蓋的時機。
     crate::phases::mark("area: water reach");
@@ -1821,7 +2219,7 @@ pub fn export(
                         }
                         tally.roads += 1;
                     }
-                    ItemData::Prefab { flags, model, nodes, origin, .. } => {
+                    ItemData::Prefab { flags, model, variant, nodes, origin, parts, .. } => {
                         let Some(prefab) = prefabs.get(*model) else {
                             tally.missing_prefabs += 1;
                             continue;
@@ -1862,6 +2260,190 @@ pub fn export(
                                 }
                                 tile_features.push(feature);
                                 tally.places += 1;
+                            }
+                            // 紅綠燈位置：typed 真燈、model_only 視覺燈柱
+                            // 與相位燈（實機證明含真燈，恢復顯示，假陽性
+                            // 靠成組篩選壓制）；虛擬燈、閘口、未識別與
+                            // 未分類者排除並逐類計數。
+                            // 隱藏／秘密 prefab 的燈不匯出：遊戲地圖不顯示
+                            // 的路口不可有幽靈燈（顯式閘門，不靠外層
+                            // shown_water_shapes 的間接條件，免日後重構
+                            // 拆掉外層時靜默漏出）。
+                            if !flags.hidden && !flags.secret {
+                                for (curve_index, curve) in prefab.curves.iter().enumerate() {
+                                    let (Some(profile), Some(id)) = (curve.semaphore, curve.semaphore_id) else {
+                                        continue;
+                                    };
+                                    tally.semaphore_curves += 1;
+                                    let kind = definitions.semaphore_kind(profile, id);
+                                    if kind == Some(SemaphoreKind::ModelOnly) {
+                                        tally.semaphore_model_only += 1;
+                                    }
+                                    if kind == Some(SemaphoreKind::PhaseLight) {
+                                        tally.semaphore_phase += 1;
+                                        *tally.semaphore_phase_prefabs.entry(path.to_owned()).or_default() += 1;
+                                        *tally.semaphore_phase_profiles.entry(token_to_string(profile).filter(|name| !name.is_empty()).unwrap_or_else(|| format!("(none:{profile:x})"))).or_default() += 1;
+                                    }
+                                    match kind {
+                                        Some(
+                                            SemaphoreKind::TrafficLight
+                                            | SemaphoreKind::ModelOnly
+                                            | SemaphoreKind::PhaseLight,
+                                        ) => {
+                                            let lane_start = placement.place(curve.start);
+                                            let ahead = placement
+                                                .place([curve.start[0] + curve.start_direction[0], curve.start[1] + curve.start_direction[1]]);
+                                            let facing = [ahead[0] - lane_start[0], ahead[1] - lane_start[1]];
+                                            let length = facing[0].hypot(facing[1]);
+                                            if length <= 0.0 {
+                                                continue;
+                                            }
+                                            let direction = [facing[0] / length, facing[1] / length];
+                                            let phase = kind == Some(SemaphoreKind::PhaseLight);
+                                            // 燈柱位置：號誌紀錄首三浮點為本地座標，
+                                            // 經預製件擺放換算；異常者不採用。
+                                            let pole = curve.semaphore_words.as_ref().and_then(|words| {
+                                                let local = [
+                                                    f32::from_bits(words[0]),
+                                                    f32::from_bits(words[1]),
+                                                    f32::from_bits(words[2]),
+                                                ];
+                                                if !local.iter().all(|v| v.is_finite())
+                                                    || local[0].abs() > 500.0
+                                                    || local[2].abs() > 500.0
+                                                    || local[1].abs() > 50.0
+                                                {
+                                                    return None;
+                                                }
+                                                let pole = placement.place([local[0], local[2]]);
+                                                (distance(pole, lane_start) <= TRAFFIC_LIGHT_POLE_MAX_M).then_some(pole)
+                                            });
+                                            let (at, quality) = match pole {
+                                                Some(pole) => {
+                                                    let offset = pole_offset(pole, lane_start, direction);
+                                                    if phase {
+                                                        phase_offsets.push(offset);
+                                                    } else {
+                                                        typed_offsets.push(offset);
+                                                    }
+                                                    if phase && !corner_like(offset) {
+                                                        tally.traffic_light_snapped += 1;
+                                                        (snap_to_roadside(lane_start, direction, offset), 0)
+                                                    } else if phase {
+                                                        (pole, 1)
+                                                    } else {
+                                                        (pole, 2)
+                                                    }
+                                                }
+                                                None => {
+                                                    tally.traffic_light_fallback += 1;
+                                                    (snap_to_roadside(lane_start, direction, [0.0, 0.0]), 0)
+                                                }
+                                            };
+                                            // 資產證據只計數不 gate：56 以 sign_count
+                                            // 與 signal_model 材質布林剔除相位燈，
+                                            // 實機真燈路口兩證據皆假被誤殺（圖標
+                                            // 未與模型識別碼逐顆綁定，布林佐證
+                                            // 不足以剔除）。57 起恢復顯示底線，
+                                            // 分佈入診斷供資產分類定版。
+                                            if phase {
+                                                *tally.semaphore_phase_sign_counts.entry(prefab.sign_count.to_string()).or_default() += 1;
+                                                tally.semaphore_phase_signal_model[usize::from(prefab.signal_model)] += 1;
+                                                if prefab.sign_count == 0 && !prefab.signal_model {
+                                                    tally.semaphore_phase_unsigned += 1;
+                                                }
+                                            } else {
+                                                *tally.semaphore_typed_sign_counts.entry(prefab.sign_count.to_string()).or_default() += 1;
+                                                tally.semaphore_typed_signal_model[usize::from(prefab.signal_model)] += 1;
+                                            }
+                                            if !phase {
+                                                *tally.semaphore_typed_prefabs.entry(path.to_owned()).or_default() += 1;
+                                            }
+                                            // 實例層區別證據入診斷：variant 與附加部件
+                                            // token 名逐名計數，材質樣本每種模型計一次。
+                                            let variant_name = token_to_string(*variant)
+                                                .filter(|name| !name.is_empty())
+                                                .unwrap_or_else(|| format!("(none:{variant:x})"));
+                                            let (variants, part_counts) = if phase {
+                                                (&mut tally.semaphore_phase_variants, &mut tally.semaphore_phase_parts)
+                                            } else {
+                                                (&mut tally.semaphore_typed_variants, &mut tally.semaphore_typed_parts)
+                                            };
+                                            *variants.entry(variant_name).or_default() += 1;
+                                            if parts.is_empty() {
+                                                *part_counts.entry("(none)".to_owned()).or_default() += 1;
+                                            }
+                                            let mut part_names: Vec<String> = Vec::new();
+                                            for part in parts {
+                                                let part_name = token_to_string(*part)
+                                                    .filter(|name| !name.is_empty())
+                                                    .unwrap_or_else(|| format!("(none:{part:x})"));
+                                                *part_counts.entry(part_name.clone()).or_default() += 1;
+                                                part_names.push(part_name);
+                                            }
+                                            if phase {
+                                                let mut signature = part_names.clone();
+                                                signature.sort();
+                                                *tally
+                                                    .semaphore_phase_prefab_parts
+                                                    .entry(format!("{path}|{}", signature.join(",")))
+                                                    .or_default() += 1;
+                                            }
+                                            if semaphore_material_models.insert(*model) {
+                                                for material in &prefab.material_sample {
+                                                    *tally.semaphore_materials.entry(material.clone()).or_default() += 1;
+                                                }
+                                            }
+                                            // 車道綁定：lane_dir 是本曲線起點方向
+                                            // （direction 候選階段同值，聚合平均後
+                                            // 分家）；lane_offset 只在曲線於入口
+                                            // 節點起始時量得到，節點線即道路中心
+                                            // 近似，符號分靠右／靠左行駛。
+                                            let lane_offset = prefab
+                                                .nodes
+                                                .iter()
+                                                .find(|node| node.curves_in.contains(&curve_index))
+                                                .and_then(|node| {
+                                                    lane_offset_at(
+                                                        placement.place(node.position),
+                                                        lane_start,
+                                                        direction,
+                                                    )
+                                                });
+                                            // 資產分類 gate：相位候選無實體
+                                            // 號誌部件證據者剔除（無燈路口
+                                            // 假 logo 來源）；typed 不 gate。
+                                            if phase && !phase_signal_evidence(&part_names) {
+                                                tally.semaphore_phase_class_dropped += 1;
+                                                continue;
+                                            }
+                                            if phase {
+                                                tally.semaphore_phase_class_retained += 1;
+                                            }
+                                            traffic_light_candidates.push((
+                                                TrafficLight {
+                                                    at,
+                                                    direction,
+                                                    stop: lane_start,
+                                                    quality,
+                                                    lane_dir: direction,
+                                                    lane_offset,
+                                                },
+                                                !phase,
+                                                (item.uid, id),
+                                            ));
+                                        }
+                                        Some(SemaphoreKind::Barrier) => tally.semaphore_barrier += 1,
+                                        Some(SemaphoreKind::Other) => {
+                                            tally.semaphore_other += 1;
+                                            *tally.semaphore_other_profiles.entry(token_to_string(profile).filter(|name| !name.is_empty()).unwrap_or_else(|| format!("(none:{profile:x})"))).or_default() += 1;
+                                        }
+                                        None => {
+                                            tally.semaphore_missing += 1;
+                                            *tally.semaphore_missing_profiles.entry(token_to_string(profile).filter(|name| !name.is_empty()).unwrap_or_else(|| format!("(none:{profile:x})"))).or_default() += 1;
+                                        }
+                                    }
+                                }
                             }
                         }
                         if !ends.is_empty() {
@@ -2006,6 +2588,18 @@ pub fn export(
 
     // 補上覆蓋層地點、休息區、港口與城市標籤。
     crate::phases::mark("area: places, labels");
+    tally.phase_offset_median = median_offset(&phase_offsets);
+    tally.typed_offset_median = median_offset(&typed_offsets);
+    let (traffic_light_candidates, exit_duplicates) = dedupe_semaphore_records(traffic_light_candidates);
+    tally.semaphore_exit_duplicates = exit_duplicates;
+    let (traffic_light_candidates, isolated) = filter_isolated_phase(traffic_light_candidates);
+    tally.semaphore_phase_isolated = isolated;
+    let traffic_lights = aggregate_traffic_lights(traffic_light_candidates);
+    tally.traffic_lights = traffic_lights.len();
+    tally.traffic_light_lane_offset =
+        traffic_lights.iter().filter(|light| light.lane_offset.is_some()).count();
+    // 圖標只經 traffic-lights.json GeoJSON 直供，不再入瓦片，
+    // 免舊磚與直供兩份位置互相打架。
     for (place, at) in overlay_markers {
         let known = prefab_markers_at.iter().any(|&(other, there)| other == place && distance(at, there) < SAME_MARKER_M);
         if !known {
@@ -2107,7 +2701,15 @@ pub fn export(
     let routed_destinations = dedupe_destinations(routed_destinations);
     progress(1.0);
     tally.destinations = routed_destinations.len();
-    Some(Export { features: tile_features, labels: place_labels, destinations: routed_destinations, counts: tally, water_area, sea: sea_grid })
+    Some(Export {
+        features: tile_features,
+        labels: place_labels,
+        destinations: routed_destinations,
+        traffic_lights,
+        counts: tally,
+        water_area,
+        sea: sea_grid,
+    })
 }
 
 // ── 測試 ──
@@ -2347,6 +2949,9 @@ mod tests {
             ],
             triggers: Vec::new(),
             curves: Vec::new(),
+            sign_count: 0,
+            signal_model: false,
+            material_sample: Vec::new(),
         };
         assert_eq!(collect_prefab_markers(&filling_station, false), [(MarkerKind::FuelStation, [20.0, 0.0]), (MarkerKind::OwnedGarage, [52.0, 0.0])]);
     }
@@ -2495,6 +3100,9 @@ mod tests {
             spawn_points,
             triggers,
             curves: Vec::new(),
+            sign_count: 0,
+            signal_model: false,
+            material_sample: Vec::new(),
         };
 
         let station = prefab(vec![spawn(30.0, SpawnKind::Fuel)], vec![rest(0.0), rest(10.0)]);
@@ -2669,8 +3277,213 @@ mod tests {
 
     #[test]
     fn prefab_marker_presence_boundaries() {
-        let empty = Prefab { nodes: Vec::new(), map_points: Vec::new(), spawn_points: Vec::new(), triggers: Vec::new(), curves: Vec::new() };
+        let empty = Prefab { nodes: Vec::new(), map_points: Vec::new(), spawn_points: Vec::new(), triggers: Vec::new(), curves: Vec::new(), sign_count: 0, signal_model: false, material_sample: Vec::new() };
         assert!(!has_places(&empty));
         assert!(collect_prefab_markers(&empty, true).is_empty());
+    }
+
+    #[test]
+    fn traffic_lights_merge_by_approach_not_by_junction() {
+        let light = |at: Point, direction: [f32; 2]| TrafficLight {
+            at,
+            direction,
+            stop: at,
+            quality: 2,
+            lane_dir: direction,
+            lane_offset: None,
+        };
+        let merged = aggregate_traffic_lights(vec![
+            // 同一接近方向逐車道指向同一燈柱（重複座標）與 4 米內的
+            // 鄰近燈：合併為一處，位置取最接近群中心的一員（重複的
+            // 真燈柱座標勝出，不被鄰近燈拉走）。
+            light([0.0, 0.0], [0.0, -1.0]),
+            light([0.0, 0.0], [0.0, -1.0]),
+            light([4.0, 0.0], [0.0, -1.0]),
+            // 同方向但相隔 12 米的另一角落燈柱：各自重現，不被吞。
+            light([12.0, 1.0], [0.0, -1.0]),
+            // 對向與橫向：各自一處，不與上面誤合。
+            light([4.0, -40.0], [0.0, 1.0]),
+            light([-40.0, -20.0], [1.0, 0.0]),
+            // 同方向但相距太遠（另一路口）：分開。
+            light([4.0, -200.0], [0.0, -1.0]),
+        ]);
+        assert_eq!(merged.len(), 5);
+        assert_eq!(merged[0].at, [0.0, 0.0]);
+        assert_eq!(merged[0].direction, [0.0, -1.0]);
+    }
+
+    #[test]
+    fn traffic_light_quality_and_roadside_snap() {
+        // 相位燈吸附位置在真燈柱 18 米內、同方向：併入真燈柱，
+        // 不另留一顆偏離角落的圖標；同級相隔 10 米則分開。
+        let typed = TrafficLight { at: [0.0, 0.0], direction: [0.0, -1.0], stop: [0.0, 4.0], quality: 2, lane_dir: [0.0, -1.0], lane_offset: None };
+        let snapped = TrafficLight { at: [10.0, 0.0], direction: [0.0, -1.0], stop: [10.0, 4.0], quality: 0, lane_dir: [0.0, -1.0], lane_offset: None };
+        let merged = aggregate_traffic_lights(vec![snapped, typed]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].at, [0.0, 0.0]);
+        assert_eq!(merged[0].stop, [0.0, 4.0]);
+        let apart = aggregate_traffic_lights(vec![
+            snapped,
+            TrafficLight { at: [20.0, 0.0], ..snapped },
+        ]);
+        assert_eq!(apart.len(), 2);
+
+        assert!(corner_like([0.0, 4.0]));
+        assert!(corner_like([30.0, -4.0]));
+        assert!(!corner_like([0.0, 0.0]));
+        assert!(!corner_like([-20.0, 4.0]));
+        // 路邊吸附（向東行駛，右邊是南）。
+        assert_eq!(snap_to_roadside([100.0, 100.0], [1.0, 0.0], [0.0, 0.0]), [100.0, 104.5]);
+        assert_eq!(snap_to_roadside([100.0, 100.0], [1.0, 0.0], [-20.0, -3.0]), [98.0, 95.5]);
+        assert_eq!(pole_offset([104.0, 96.0], [100.0, 100.0], [1.0, 0.0]), [4.0, -4.0]);
+    }
+
+    #[test]
+    fn phase_asset_classification_by_parts() {
+        let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        // 馬爾摩真燈場景：un_cross 帶 semaphore 部件，保留。
+        assert!(phase_signal_evidence(&names(&["_smp", "_sng", "_cross", "_prk"])));
+        assert!(phase_signal_evidence(&names(&["_semaphores", "_giveroad"])));
+        // 無燈讓行路口：讓行＋標誌＋斑馬線，無號誌部件，剔除。
+        assert!(!phase_signal_evidence(&names(&["_giveroad", "_gvr", "_snga", "_crs"])));
+        assert!(!phase_signal_evidence(&names(&["_cross", "_prk", "_city"])));
+        assert!(!phase_signal_evidence(&names(&[])));
+        // 中證據：標誌＋停車線部件同時存在才保留，單一不算。
+        assert!(phase_signal_evidence(&names(&["_sngb", "_stl"])));
+        assert!(!phase_signal_evidence(&names(&["_sngb"])));
+        assert!(!phase_signal_evidence(&names(&["_stl"])));
+    }
+
+    #[test]
+    fn isolated_phase_dropped_grouped_phase_kept() {
+        let phase = |stop: Point, direction: [f32; 2]| {
+            (TrafficLight { at: stop, direction, stop, quality: 1, lane_dir: direction, lane_offset: None }, false)
+        };
+        // 孤立單方向相位（讓行控制）：剔除。
+        let (kept, dropped) = filter_isolated_phase(vec![phase([0.0, 0.0], [0.0, -1.0])]);
+        assert_eq!((kept.len(), dropped), (0, 1));
+        // 路口成組：橫向相位互相佐證，全部保留（瑞典真燈場景）。
+        let (kept, dropped) = filter_isolated_phase(vec![
+            phase([0.0, 0.0], [0.0, -1.0]),
+            phase([20.0, -20.0], [1.0, 0.0]),
+            phase([0.0, -40.0], [0.0, 1.0]),
+        ]);
+        assert_eq!((kept.len(), dropped), (3, 0));
+        // typed 真燈同向佐證相位；typed 本身孤立亦保留（真燈不可漏）。
+        let typed = (TrafficLight { at: [5.0, 0.0], direction: [0.0, -1.0], stop: [5.0, 0.0], quality: 2, lane_dir: [0.0, -1.0], lane_offset: None }, true);
+        let (kept, dropped) = filter_isolated_phase(vec![phase([0.0, 0.0], [0.0, -1.0]), typed]);
+        assert_eq!((kept.len(), dropped), (2, 0));
+        let (kept, dropped) = filter_isolated_phase(vec![typed]);
+        assert_eq!((kept.len(), dropped), (1, 0));
+        // 對向相位不算成組佐證（次要道路兩端讓行）：兩顆都剔除。
+        let (kept, dropped) = filter_isolated_phase(vec![
+            phase([0.0, 0.0], [0.0, -1.0]),
+            phase([0.0, -30.0], [0.0, 1.0]),
+        ]);
+        assert_eq!((kept.len(), dropped), (0, 2));
+    }
+
+    #[test]
+    fn exit_segment_duplicate_of_same_semaphore_record_dropped() {
+        // 馬爾摩直行場景：北行（dir [0,-1]）入口停車線 z=0、同一號誌
+        // 紀錄出口段停車線在路口對面 z=-60，兩者方向皆北行。只留入口
+        // 一顆，對面「逆向位置」標記不再出現；不同紀錄不受影響。
+        let entry = TrafficLight { at: [4.0, -2.0], direction: [0.0, -1.0], stop: [0.0, 0.0], quality: 1, lane_dir: [0.0, -1.0], lane_offset: None };
+        let exit = TrafficLight { at: [4.0, -2.0], direction: [0.0, -1.0], stop: [0.0, -60.0], quality: 1, lane_dir: [0.0, -1.0], lane_offset: None };
+        let other = TrafficLight { at: [-4.0, -62.0], direction: [0.0, 1.0], stop: [0.0, -60.0], quality: 1, lane_dir: [0.0, 1.0], lane_offset: None };
+        let (kept, dropped) = dedupe_semaphore_records(vec![
+            (exit, false, (7, 3)),
+            (entry, false, (7, 3)),
+            (other, false, (7, 4)),
+        ]);
+        assert_eq!(dropped, 1);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].0.stop, [0.0, 0.0]);
+
+        // 南北向雙向對稱（Yu 2026-12-25 馬爾摩換方向順逆同步）：
+        // 北行與南行各有入口段與路口對面段，號誌 id 各段不同、
+        // 燈柱相同者以燈柱身份合併；同一 id 同時掛對向接近者
+        // 不互相吞。結果每方向只留入口停車線一顆。
+        let north_entry = TrafficLight { at: [4.0, -2.0], direction: [0.0, -1.0], stop: [4.0, 0.0], quality: 1, lane_dir: [0.0, -1.0], lane_offset: None };
+        let north_exit = TrafficLight { at: [4.0, -2.0], direction: [0.0, -1.0], stop: [4.0, -60.0], quality: 1, lane_dir: [0.0, -1.0], lane_offset: None };
+        let south_entry = TrafficLight { at: [-4.0, -58.0], direction: [0.0, 1.0], stop: [-4.0, -60.0], quality: 1, lane_dir: [0.0, 1.0], lane_offset: None };
+        let south_exit = TrafficLight { at: [-4.0, -58.0], direction: [0.0, 1.0], stop: [-4.0, 0.0], quality: 1, lane_dir: [0.0, 1.0], lane_offset: None };
+        let (kept, dropped) = dedupe_semaphore_records(vec![
+            (north_exit, false, (7, 10)),
+            (south_exit, false, (7, 20)),
+            (north_entry, false, (7, 11)),
+            (south_entry, false, (7, 21)),
+            // 同一 id 掛對向接近（相位共用）：兩顆都保留。
+            (TrafficLight { at: [8.0, 0.0], direction: [0.0, -1.0], stop: [8.0, 0.0], quality: 1, lane_dir: [0.0, -1.0], lane_offset: None }, false, (7, 30)),
+            (TrafficLight { at: [-8.0, -60.0], direction: [0.0, 1.0], stop: [-8.0, -60.0], quality: 1, lane_dir: [0.0, 1.0], lane_offset: None }, false, (7, 30)),
+        ]);
+        assert_eq!(dropped, 2);
+        assert_eq!(kept.len(), 4);
+        assert!(kept.iter().any(|(light, _)| light.direction == [0.0, -1.0] && light.stop == [4.0, 0.0]));
+        assert!(kept.iter().any(|(light, _)| light.direction == [0.0, 1.0] && light.stop == [-4.0, -60.0]));
+        // 聚合停車線取最上游：入口與對面段同燈柱聚合後，兩方向
+        // 停車線都在各自入口，不隨成員次序漂移。
+        for members in [
+            vec![north_entry, north_exit],
+            vec![north_exit, north_entry],
+            vec![south_entry, south_exit],
+            vec![south_exit, south_entry],
+        ] {
+            let merged = aggregate_traffic_lights(members);
+            assert_eq!(merged.len(), 1);
+            let expected = if merged[0].direction[1] < 0.0 { [4.0, 0.0] } else { [-4.0, -60.0] };
+            assert_eq!(merged[0].stop, expected);
+        }
+    }
+
+    #[test]
+    fn lane_binding_preserved_through_aggregation() {
+        // 同一接近方向兩條車道：直行車道停車線最上游、轉彎車道方向
+        // 偏 30 度。聚合 direction 是平均（偏離直行），lane_dir 與
+        // lane_offset 必須保留代表（最上游）成員的原值，不被平均
+        // 或鄰車道借用污染——顯示層順逆判定靠它。
+        let straight = TrafficLight {
+            at: [4.0, -2.0],
+            direction: [0.0, -1.0],
+            stop: [4.0, 0.0],
+            quality: 1,
+            lane_dir: [0.0, -1.0],
+            lane_offset: Some(2.25),
+        };
+        let turning = TrafficLight {
+            at: [4.0, -2.0],
+            direction: [0.5, -0.866],
+            stop: [4.0, -6.0],
+            quality: 1,
+            lane_dir: [0.5, -0.866],
+            lane_offset: Some(6.75),
+        };
+        for members in [vec![straight, turning], vec![turning, straight]] {
+            let merged = aggregate_traffic_lights(members);
+            assert_eq!(merged.len(), 1);
+            assert_eq!(merged[0].stop, [4.0, 0.0]);
+            assert_eq!(merged[0].lane_dir, [0.0, -1.0]);
+            assert_eq!(merged[0].lane_offset, Some(2.25));
+            // direction 仍是平均值（舊欄位相容），與 lane_dir 分家。
+            assert!(merged[0].direction[0] > 0.1);
+        }
+        // 代表成員量不到偏移時留 None，不借鄰車道的。
+        let unknown = TrafficLight { lane_offset: None, ..straight };
+        let merged = aggregate_traffic_lights(vec![unknown, turning]);
+        assert_eq!(merged[0].lane_offset, None);
+    }
+
+    #[test]
+    fn lane_offset_sign_is_driving_side() {
+        // 靠右行駛（馬爾摩南北向）：北行入口車道在中心東邊、南行在
+        // 西邊，兩者偏移皆正（各自車道方向右方）。
+        assert_eq!(lane_offset_at([0.0, 0.0], [2.25, 0.0], [0.0, -1.0]), Some(2.25));
+        assert_eq!(lane_offset_at([0.0, -60.0], [-2.25, -60.0], [0.0, 1.0]), Some(2.25));
+        // 英國靠左：北行車道在中心西邊，偏移為負。
+        assert_eq!(lane_offset_at([0.0, 0.0], [-2.25, 0.0], [0.0, -1.0]), Some(-2.25));
+        // 路口內部曲線起點深入路口（縱向逾 40 米）：量不到，回 None。
+        assert_eq!(lane_offset_at([0.0, 0.0], [2.25, -60.0], [0.0, -1.0]), None);
+        // 橫向異常（逾分隔道路量級）：回 None，不當車道偏移。
+        assert_eq!(lane_offset_at([0.0, 0.0], [40.0, 0.0], [0.0, -1.0]), None);
     }
 }

@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 
 use crate::maps::PlayedMap;
 
-use yestplay_mapdata::junctions::{self, Junctions, Maneuver};
+use yestplay_mapdata::junctions::{self, Junctions, LaneGuide, Maneuver};
 use yestplay_setup::map;
 use yestplay_shared::BridgeMapping;
 use yestplay_shared::navigator::{
@@ -113,6 +113,8 @@ pub enum RouteUpdate {
         paths: Vec<(usize, Vec<[f32; 2]>)>,
         maneuvers: Vec<(usize, Maneuver)>,
         shifts: Vec<(usize, f32)>,
+        /// 行車線高亮：可用車道集合（未證明路段不給，頁面以箭頭接手）。
+        lane_guides: Vec<LaneGuide>,
     },
     /// 頁面請求 `id` 所提供路線中第 `index` 條的走向，逐條讀好逐條送出：
     /// 跨地圖路線需時數秒。
@@ -539,7 +541,9 @@ fn send_game_paths(
                 }
             }
             let paths = found.junctions.into_iter().map(|junction| (junction.span, junction.path)).collect();
-            sender.send(RouteUpdate::Paths { id, paths, maneuvers, shifts: found.shifts }).is_ok()
+            sender
+                .send(RouteUpdate::Paths { id, paths, maneuvers, shifts: found.shifts, lane_guides: found.lane_guides })
+                .is_ok()
         }
         Err(error) => {
             log!("route: the route's junctions couldn't be read: {error}");
@@ -563,7 +567,8 @@ fn send_offered_ways(
         if !newer.is_empty() {
             break;
         }
-        match junctions.junctions(route) {
+        // 候選路線不顯示行車線高亮，跳過綠帶生成。
+        match junctions.junctions_with_guides(route, false) {
             Ok(ways) => {
                 let route = OfferedWays { nodes: route.iter().map(|node| node.position).collect(), ways };
                 if sender.send(RouteUpdate::Offered { id, index, route }).is_err() {

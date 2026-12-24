@@ -7,6 +7,7 @@ import { MapSearch } from '../maps/MapSearch'
 import { nextStop } from '../maps/nextStop'
 import { QuickStop } from '../maps/QuickStop'
 import { RouteAlerts } from '../maps/RouteAlerts'
+import { TrafficLightSelfCheck } from '../maps/TrafficLightSelfCheck'
 import { useMapData, useMapScale } from '../maps/mapData'
 import { RoadMap } from '../maps/RoadMap'
 import { useClockStyle } from '../state/hooks'
@@ -99,6 +100,7 @@ export function MapView({ interactive = false }: { interactive?: boolean }) {
           {data && interactive && <MapSearch />}
           {data && interactive && <RouteAlerts />}
           {data && interactive && <QuickStop />}
+          {data && interactive && <TrafficLightSelfCheck />}
         </div>
       </div>
     </div>

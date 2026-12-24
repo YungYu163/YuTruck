@@ -43,7 +43,9 @@ use crate::world::{Definitions, Map, RoadClass};
 use faces::Materials;
 use ground::{Paints, Painted, Quad};
 use levels::Face;
-use lines::{RoadLine, Tubes, road_features, road_zoom};
+use lines::{LaneDash, RoadLine, Tubes, dash_offsets, lane_dash_features, road_features, road_zoom};
+/// 車道實際中心（虛線與行車線高亮共用，見 lines::actual_lane_centres）。
+pub use lines::actual_lane_centres;
 use prefabs::{CornerModels, Drawing, ModelKey, Sorted, SortedFrom};
 use roads::{Looks, Network};
 use sort::{FaceKind, Rules};
@@ -1373,6 +1375,8 @@ pub struct Surfaces {
     pub summary: Summary,
     /// 遠景路網線（地圖其他圖磚的 `road` 圖層）。
     pub road_lines: Vec<Feature>,
+    /// 近看的車道虛線（地圖其他圖磚的 `lane_dash` 圖層）。
+    pub lane_dashes: Vec<Feature>,
     /// 每個路口的地面：其面 hull 連同高度。
     pub footprints: Vec<Vec<[f32; 3]>>,
     /// 每條已顯示道路的地形起點（中心右、左），以 uid 為鍵。
@@ -1398,48 +1402,71 @@ fn carriageway_bands(section: &roads::Section) -> Vec<(f64, f64)> {
     }
 }
 
-/// 遠景的道路線：每條道路的車行道，隧道內外分段。軌道只以表面呈現：
-/// 遊戲地圖略去多數軌道，畫成線只會是碎片。
-fn far_road_lines(scene: &Scene, road_indexes: &[usize]) -> Vec<RoadLine> {
+/// 一條沿路的線按隧道內外切成的段：每段（起點序號、終點序號、是否在
+/// 隧道內），點序號對應 `line` 的點。`width` 是這條線代表的闊度（米），
+/// 判管子是否罩著它時用。
+fn tunnel_spans(scene: &Scene, line: &[[f64; 3]], width: f32, tunnel_all: bool) -> Vec<(usize, usize, bool)> {
+    let steps = line.len().saturating_sub(1);
+    let inside = if tunnel_all { vec![true; steps] } else { scene.tubes.steps_inside(line, width) };
+    let mut spans = Vec::new();
+    let mut start = 0;
+    for step in 1..=inside.len() {
+        if step == inside.len() || inside[step] != inside[start] {
+            spans.push((start, step, inside[start]));
+            start = step;
+        }
+    }
+    spans
+}
+
+/// 遠景的道路線與近看的車道虛線：每條道路的車行道，隧道內外分段；
+/// 虛線在同向車道之間（見 [`dash_offsets`]），與道路線共用同一批
+/// 取樣點。軌道只以表面呈現：遊戲地圖略去多數軌道，畫成線只會是碎片。
+fn far_road_lines(scene: &Scene, road_indexes: &[usize]) -> (Vec<RoadLine>, Vec<LaneDash>) {
     let map = scene.map;
     let definitions = scene.tables.definitions;
     let per_road = crate::threads::in_order_telling(road_indexes, 64, |&index| {
         let mut lines = Vec::new();
+        let mut dashes = Vec::new();
         let (section, _) = &scene.network.roads[&index];
-        let ItemData::Road { look, start_node, end_node, length, .. } = &map.items[index].data else { return lines };
+        let ItemData::Road { look, start_node, end_node, length, .. } = &map.items[index].data else { return (lines, dashes) };
         let (Some(a), Some(b), Some(road)) = (map.nodes.get(start_node), map.nodes.get(end_node), definitions.road_looks.get(look)) else {
-            return lines;
+            return (lines, dashes);
         };
         if road.class == RoadClass::Rail {
-            return lines;
+            return (lines, dashes);
         }
         let length = f64::from(*length);
         let steps = ((length / LINE_STEP_M).ceil() as usize).clamp(2, 200);
         let stations: Vec<([f64; 3], [f64; 2])> = (0..=steps).map(|i| frame(a, b, length, i as f64 / steps as f64, true)).collect();
         let tunnel_all = scene.tunnels.contains(&index);
+        let offset_line = |across: f64| -> Vec<[f64; 3]> {
+            stations.iter().map(|(p, n)| [p[0] + n[0] * across, p[1], p[2] + n[1] * across]).collect()
+        };
         for (across, width) in carriageway_bands(section) {
-            let line: Vec<[f64; 3]> = stations.iter().map(|(p, n)| [p[0] + n[0] * across, p[1], p[2] + n[1] * across]).collect();
-            let inside = if tunnel_all { vec![true; steps] } else { scene.tubes.steps_inside(&line, width as f32) };
-            let mut start = 0;
-            for step in 1..=inside.len() {
-                if step == inside.len() || inside[step] != inside[start] {
-                    let points = line[start..=step].iter().map(|p| [p[0] as f32, p[2] as f32]).collect();
-                    lines.push(RoadLine {
-                        points,
-                        class: road.class,
-                        width: width as f32,
-                        minzoom: road_zoom(road.class),
-                        tunnel: inside[start],
-                    });
-                    start = step;
-                }
+            let line = offset_line(across);
+            for (start, end, tunnel) in tunnel_spans(scene, &line, width as f32, tunnel_all) {
+                let points = line[start..=end].iter().map(|p| [p[0] as f32, p[2] as f32]).collect();
+                lines.push(RoadLine { points, class: road.class, width: width as f32, minzoom: road_zoom(road.class), tunnel });
             }
         }
-        lines
+        for across in dash_offsets(road, section.outer) {
+            let line = offset_line(f64::from(across));
+            // 虛線代表一條車道的闊度，判隧道時以此計。
+            for (start, end, tunnel) in tunnel_spans(scene, &line, 4.5, tunnel_all) {
+                let points = line[start..=end].iter().map(|p| [p[0] as f32, p[2] as f32]).collect();
+                dashes.push(LaneDash { points, class: road.class, tunnel });
+            }
+        }
+        (lines, dashes)
     }, &mut |_| {});
     let mut lines = Vec::new();
-    for part in per_road { lines.extend(part); }
-    lines
+    let mut dashes = Vec::new();
+    for (part_lines, part_dashes) in per_road {
+        lines.extend(part_lines);
+        dashes.extend(part_dashes);
+    }
+    (lines, dashes)
 }
 
 /// 遠景的路口線：穿過路口、連接有道路節點的走向。雙向同一線只畫一次：
@@ -1484,12 +1511,13 @@ fn far_junction_lines(scene: &Scene, indexes: &[usize]) -> Vec<RoadLine> {
     lines
 }
 
-/// 遠景路網線全集：道路線按地圖次序（起點排序保證可重現），其後路口線。
-fn build_road_lines(scene: &Scene) -> Vec<RoadLine> {
+/// 遠景路網線全集與車道虛線：道路線按地圖次序（起點排序保證可重現），
+/// 其後路口線；虛線按地圖次序，不入路口（路口內不畫假車道）。
+fn build_road_lines(scene: &Scene) -> (Vec<RoadLine>, Vec<LaneDash>) {
     let mut road_indexes: Vec<usize> = scene.network.roads.keys().copied().collect();
     road_indexes.sort_unstable();
     // 道路線按起點排序：同起點者保持地圖次序，輸出可重現。
-    let mut lines = far_road_lines(scene, &road_indexes);
+    let (mut lines, dashes) = far_road_lines(scene, &road_indexes);
     lines.sort_by(|a, b| {
         let key = |line: &RoadLine| line.points.first().map_or((0.0, 0.0), |p| (p[0], p[1]));
         let (ka, kb) = (key(a), key(b));
@@ -1498,7 +1526,7 @@ fn build_road_lines(scene: &Scene) -> Vec<RoadLine> {
     let mut indexes: Vec<usize> = scene.keys.keys().copied().collect();
     indexes.sort_unstable();
     lines.extend(far_junction_lines(scene, &indexes));
-    lines
+    (lines, dashes)
 }
 
 /// 路口兩走向的中點近於此距離視為同一條路，單位米：約一條路寬。
@@ -1986,7 +2014,9 @@ pub fn write(
     };
     crate::phases::mark("surfaces: road lines");
     progress(progress_share::ROAD_LINES);
-    let road_lines = road_features(build_road_lines(&scene));
+    let (road_line_set, lane_dash_set) = build_road_lines(&scene);
+    let road_lines = road_features(road_line_set);
+    let lane_dashes = lane_dash_features(lane_dash_set);
     crate::phases::mark("surfaces: footprints, edge water");
     progress(progress_share::FOOTPRINTS);
     let (footprints, edge_water) = junction_footprints(&scene);
@@ -2139,7 +2169,7 @@ pub fn write(
         summary.bytes += bytes;
     }
     progress(1.0);
-    Ok(Surfaces { summary, road_lines, footprints, ground_from, edge_water, service, decks })
+    Ok(Surfaces { summary, road_lines, lane_dashes, footprints, ground_from, edge_water, service, decks })
 }
 
 /// 塗裝地面四邊形是否在 `p` 的 `reach` 距離內，且高度相近。

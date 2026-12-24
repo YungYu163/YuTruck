@@ -55,11 +55,16 @@ export interface MapData {
   labels: MapLabel[]
   /** 可導航前往的地點檔案位址，沒有時為 `null`。 */
   places: string | null
+  /** 紅綠燈位置檔案位址，沒有時為 `null`（舊地圖未匯出此層）。 */
+  trafficLights: string | null
   /** 各地區所屬國家與時區的檔案位址，沒有時為 `null`（舊地圖未讀取）。 */
   countries: string | null
   /** 城市之間的地圖比例（遊戲世界比 GPS 距離小多少倍）：用地圖自帶的值，
    * 舊地圖未讀取時用 ETS2 的值。 */
   scale: number
+  /** 地圖數據的 builder 版本（清單 source.builder）；舊清單未記時為 `null`。
+   * 紅綠燈自檢以此與 UI 期望版本握手，對不上提示重建，不靜默消失。 */
+  builder?: number | null
 }
 
 /** 鏡頭可越出地圖邊界的度數（每度約 111 公里，約最寬縮放的一屏半）：
@@ -178,7 +183,7 @@ export function validManifest(manifest: any): boolean {
     (manifest.labels === undefined || Array.isArray(manifest.labels)) &&
     (manifest.scale === undefined || (Number.isFinite(manifest.scale) && manifest.scale > 0))
 
-  const namesOk = ['tiles', 'surfaces', 'meshes', 'signs', 'places', 'countries', 'seaTiles'].every((field) =>
+  const namesOk = ['tiles', 'surfaces', 'meshes', 'signs', 'places', 'trafficLights', 'countries', 'seaTiles'].every((field) =>
     optionalName(manifest[field]),
   )
 
@@ -211,8 +216,10 @@ function toMapData(base: string, manifest: any, folder: string, sea: boolean): M
         label && typeof label.name === 'string' && typeof label.kind === 'string' && finitePair(label.at),
     ),
     places: under(manifest.places),
+    trafficLights: under(manifest.trafficLights),
     countries: under(manifest.countries),
     scale: manifest.scale ?? ETS2_SCALE,
+    builder: Number.isFinite(manifest.source?.builder) ? manifest.source.builder : null,
   }
 }
 

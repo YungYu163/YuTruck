@@ -898,13 +898,19 @@ export type HostMessage =
    * 無路線時 nodes 為 null。
    */
   | { type: 'route'; id: number | null; nodes: [number, number, number, number, number, number][] | null }
-  /** 路線各路口的走法、轉向（種類、角度、圓環出口）與偏右距離，均以節點索引標記。 */
+  /**
+   * 路線各路口的走法、轉向（種類、角度、圓環出口）與偏右距離，均以
+   * 節點索引標記。lanes 是行車線高亮的可用車道集合
+   * [span, 轉向 span, 證據, [[起偏差, 訖偏差, 首選, 專用], …]]，
+   * 未證明的路段不給；舊主機不送此欄位。
+   */
   | {
       type: 'routePaths'
       id: number
       paths: [number, [number, number][]][]
       maneuvers: [number, string, number, number | null][]
       shifts: [number, number][]
+      lanes?: [number, number, string, [number, number, boolean, boolean][]][]
     }
   /** 貨車在路線上的進度：前方節點的索引。 */
   | { type: 'routeNext'; next: number }

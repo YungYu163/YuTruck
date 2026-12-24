@@ -355,3 +355,32 @@
   font-size: calc(26px * var(--text-scale, 1));
   white-space: nowrap;
 }
+
+/* 紅綠燈顯示自檢：正常低調半透明一行；異常醒目琥珀底寫明哪一環。 */
+.yp-tl-check {
+  position: absolute;
+  left: 26px;
+  bottom: 26px;
+  z-index: 5;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: rgb(10 38 50 / 0.55);
+  color: rgb(255 255 255 / 0.85);
+  font-size: calc(22px * var(--text-scale, 1));
+  font-weight: 600;
+  pointer-events: none;
+  white-space: nowrap;
+  transition: opacity 0.8s ease;
+}
+.yp-tl-check-fading {
+  opacity: 0;
+}
+.yp-tl-check-fault {
+  background: #f5a623;
+  color: #241a02;
+  font-weight: 800;
+  white-space: normal;
+  max-width: 72%;
+  border-radius: 16px;
+  padding: 14px 20px;
+}

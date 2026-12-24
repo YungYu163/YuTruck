@@ -16,8 +16,10 @@ const data: MapData = {
   centre: [0, 0],
   labels: [],
   places: null,
+  trafficLights: null,
   countries: null,
   scale: 19,
+  builder: 61,
 }
 
 describe('the map style', () => {
@@ -46,6 +48,62 @@ describe('the map style', () => {
     expect(beyond(ats)).toMatchObject({ geometry: { coordinates: { 1: { 0: [-9, -9] } } } })
     expect(beyond(data)).toMatchObject({ geometry: { coordinates: { 1: { 0: [-1, -1] } } } })
     expect(mapStyle('light', data).layers.some((layer) => layer.id.startsWith('world'))).toBe(false)
+  })
+
+  // Lane dashes only make sense close up, over the road surfaces and under the route.
+  // Motorway/trunk from zoom 15, city local/minor delayed to 15.5 so dense
+  // streets stay readable; tunnel dashes are filtered out (they would show
+  // through the road above the tunnel).
+  it('draws lane dashes close up, above surfaces and below the route', () => {
+    const style = mapStyle('light', data)
+    const dash = style.layers.find((layer) => layer.id === 'lane-dash')
+    expect(dash).toMatchObject({ type: 'line', 'source-layer': 'lane_dash', minzoom: 15 })
+    const local = style.layers.find((layer) => layer.id === 'lane-dash-local')
+    expect(local).toMatchObject({ type: 'line', 'source-layer': 'lane_dash', minzoom: 15.5 })
+    for (const layer of [dash, local]) {
+      expect(JSON.stringify((layer as { filter?: unknown }).filter)).toContain('tunnel')
+    }
+    const ids = style.layers.map((layer) => layer.id)
+    expect(ids.indexOf('lane-dash')).toBeGreaterThan(ids.indexOf('surface-road'))
+    expect(ids.indexOf('lane-dash-local')).toBeLessThan(ids.indexOf('route-casing'))
+  })
+
+  // Lane guidance: green usable-lane halo over the dashes, under the blue
+  // route; preferred/dedicated bands deepen. Source is live GeoJSON.
+  it('draws lane guidance between dashes and route', () => {
+    const style = mapStyle('dark', data)
+    expect(validateStyleMin(style).map((error) => error.message)).toEqual([])
+    const ids = style.layers.map((layer) => layer.id)
+    expect(ids.indexOf('lane-guide')).toBeGreaterThan(ids.indexOf('lane-dash-local'))
+    expect(ids.indexOf('lane-guide-deep')).toBeGreaterThan(ids.indexOf('lane-guide'))
+    expect(ids.indexOf('lane-guide-deep')).toBeLessThan(ids.indexOf('route-casing'))
+    expect(style.sources['yestplay-lane-guide']).toMatchObject({ type: 'geojson' })
+    const deep = style.layers.find((layer) => layer.id === 'lane-guide-deep')
+    expect(JSON.stringify((deep as { filter?: unknown }).filter)).toContain('dedicated')
+  })
+
+  // Route-only traffic lights (Gaode-style): capsule on the route, leader
+  // line and distance badge, all from the dynamic source; no far layer,
+  // no whole-map capsules.
+  it('draws only route traffic lights with leader and badge', () => {
+    const style = mapStyle('light', data)
+    const near = style.layers.find((layer) => layer.id === 'traffic-lights')
+    expect(style.layers.some((layer) => layer.id === 'traffic-lights-far')).toBe(false)
+    expect(near).toMatchObject({ type: 'symbol', source: 'yestplay-traffic-lights' })
+    const layout = (near as { layout?: Record<string, unknown> }).layout ?? {}
+    expect(layout['icon-anchor']).toBe('center')
+    expect(layout['icon-allow-overlap']).toBe(true)
+    expect(style.layers.find((layer) => layer.id === 'traffic-light-leaders')).toMatchObject({
+      type: 'line',
+      source: 'yestplay-traffic-lights',
+    })
+    expect(style.layers.find((layer) => layer.id === 'traffic-light-badges')).toMatchObject({
+      type: 'symbol',
+      source: 'yestplay-traffic-lights',
+    })
+    // Dynamic source starts empty: no route, no lights shown.
+    const source = style.sources['yestplay-traffic-lights'] as { data: { features: unknown[] } }
+    expect(source.data.features).toEqual([])
   })
 
   // The camera goes a degree past the map's edges, but never past where the game's picture cuts its land off.

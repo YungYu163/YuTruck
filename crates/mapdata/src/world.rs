@@ -4,12 +4,13 @@
 //! 全部以 token 為鍵）；後半是「地圖本體」（逐扇區讀入的物件與節點）。
 //! 兩半之間只靠 token 互相引用，不保存原始檔案內容。
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::data::{self, DataOwner, PrefabData, RoadTerrain};
 use crate::files::{FileError, GameFiles};
+use crate::pmd::Pmd;
 use crate::prefab::{self, Prefab};
 use crate::sector::{self, Item, ItemData, Node, SectorError};
 use crate::sii;
@@ -62,6 +63,15 @@ pub struct RoadLook {
     pub class: RoadClass,
     /// 雙向合計的車道數。
     pub lanes: u32,
+    /// 節點線左邊的車道數（定義 `lanes_left`，只計本等級；舊式外觀為 0）。
+    pub left_lanes: u32,
+    /// 節點線右邊的車道數（定義 `lanes_right`，只計本等級；舊式外觀為 0）。
+    pub right_lanes: u32,
+    /// 逐條車道中心離節點線的右偏（米，左負右正，含 `road_offset`
+    /// 與逐條橫移；最多八條，`lane_centre_count` 為有效條數）。
+    /// 行車線探針用：證明左右語意後，虛線位置由此推。
+    pub lane_centres: [f32; 8],
+    pub lane_centre_count: u8,
     /// 雙向之間的間隔（中央分隔帶）闊度，米。
     pub offset: f32,
     /// 遊戲本身不顯示的道路（定義裏 `invisible: true`，例如 `road.blke_40`）：
@@ -96,6 +106,74 @@ pub struct City {
     pub population: u32,
     /// 玩家語言的城市名，是指向遊戲文本的參照（形如 `@@varna@@`，見 [`crate::locale`]）。
     pub localized: Option<String>,
+}
+
+/// 號誌設定檔（`tr_sem_prof.*`）一個編號的種類，取自其 `type` 陣列
+/// （SCS 官方文件列出的值）：真交通燈、只作視覺模型的裝飾燈、相位
+/// 交通燈、閘口欄杆，以及其餘未識別者。紅綠燈位置收真燈、裝飾燈與
+/// 相位燈，閘口與未識別者排除並計數。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SemaphoreKind {
+    /// `traffic_light`、`traffic_light_blockable`（道路工程單線）、
+    /// `traffic_light_major`、`traffic_light_minor`。
+    TrafficLight,
+    /// `model_only`：只是真號誌的視覺模型，本身不管車道。
+    ModelOnly,
+    /// 相位號誌（`2ph`／`3ph` 等）：定義只有時序、無 `type`、無
+    /// model，靠名稱相位模式辨認。2026-12-24 晚實機兩面證據：
+    /// 納入顯示會在無燈路口出假標記，但整批剔除後瑞典真燈路口
+    /// 亦消失——phase 在至少瑞典是真車輛紅綠燈，實體燈柱模型
+    /// 由 prefab 放置、profile 只管時序，「無 model 即無實體」
+    /// 結論已被實機推翻。故恢復顯示為底線，假陽性靠 area.rs
+    /// 的路口成組次級篩選壓制。
+    PhaseLight,
+    /// `barrier_distance`、`barrier_manual`：收費亭、邊境閘等欄杆。
+    Barrier,
+    /// 未識別的 `type` 值，或設定檔沒有給 `type`。
+    Other,
+}
+
+impl SemaphoreKind {
+    fn of_type(value: &str) -> Self {
+        let value = value.trim();
+        // traffic_light_virtual 是虛擬號誌：只管 AI、無實體燈柱，
+        // 顯示出來即假陽性，歸 Other 排除（不可被 starts_with 吞入）。
+        if value == "traffic_light_virtual" {
+            Self::Other
+        } else if value.starts_with("traffic_light") {
+            Self::TrafficLight
+        } else if value == "model_only" {
+            Self::ModelOnly
+        } else if value.starts_with("barrier") {
+            Self::Barrier
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// 號誌設定檔分類的診斷計數：地圖匯出時寫進診斷檔，實機對照覆蓋率用。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SemaphoreDiagnostics {
+    /// 見到的設定檔名稱（不含國家後綴）數目。
+    pub profiles: usize,
+    /// 有不帶國家後綴的基礎定義者。
+    pub base_profiles: usize,
+    /// 只有國家變體（`tr_sem_prof.<名>.<國家>`）、靠變體分類者。
+    pub variant_only_profiles: usize,
+    /// 國家變體之間 `type` 不一致、無法確定種類而整份排除者。
+    pub ambiguous_profiles: usize,
+    /// `type` 靠 `inherited` 父設定檔取得者。
+    pub inherited_type_profiles: usize,
+    /// 已分類設定檔的 `type` 值分佈（每個編號計一次）。
+    pub type_counts: BTreeMap<String, usize>,
+    /// `type` 為空（歸 Other）的設定檔詳情：名稱、inherited 原文、屬性鍵，
+    /// 供診斷檔定位是繼承斷鏈、部分覆寫還是本來無 type。
+    pub other_profile_details: Vec<String>,
+    /// 相位設定檔詳情：名稱、cycle／interval／stop_distance 原文，
+    /// 供診斷檔分列 phase 數量與時序值分佈，定位真燈與假陽性
+    /// 是否可由時序值區別。
+    pub phase_profile_details: Vec<String>,
 }
 
 /// 全部定義表。鍵一律是 token；查不到即代表該定義不存在，呼叫方自行決定如何降級。
@@ -133,6 +211,12 @@ pub struct Definitions {
     /// 類型為 `barrier_*` 者（收費站、邊境閘、距離／加油站閘，含繼承而來者）。
     /// 路線穿過它即代表要駛過該收費亭或閘口（[`crate::prefab::Prefab::passes_barrier`]）。
     pub barriers: HashSet<u64>,
+    /// 號誌設定檔 token → 各編號的種類（`type` 陣列，編號作索引；
+    /// 編號超出陣列時用最後一個值，SCS 官方文件的規則）。
+    /// 國家變體的處理見 [`load_semaphores`]。
+    pub semaphore_kinds: HashMap<u64, Vec<SemaphoreKind>>,
+    /// 上述分類的診斷計數（見 [`SemaphoreDiagnostics`]）。
+    pub semaphore_diagnostics: SemaphoreDiagnostics,
     /// 屬於隧道的曲線模型 token（`curve.*`，見 [`tunnel_curve`]）：
     /// 新版地圖（伊比利亞、巴爾幹、希臘、北歐）用這種管狀模型沿路鋪成隧道。
     pub tunnel_curves: HashSet<u64>,
@@ -288,7 +372,7 @@ fn parse_curve_variations(unit: &sii::Unit) -> HashMap<u64, Vec<u64>> {
 pub fn load_definitions(files: &GameFiles) -> Result<Definitions, FileError> {
     let mut defs = Definitions::default();
     load_road_looks(files, &mut defs)?;
-    load_barriers(files, &mut defs)?;
+    load_semaphores(files, &mut defs)?;
     load_prefab_paths(files, &mut defs)?;
     load_water_materials(files, &mut defs)?;
     load_terrain_profiles(files, &mut defs)?;
@@ -320,27 +404,209 @@ fn load_road_looks(files: &GameFiles, defs: &mut Definitions) -> Result<(), File
     Ok(())
 }
 
-/// 閘口剖面，以及繼承自閘口剖面的剖面：先收直接點名的，再反覆補上
-/// 「父剖面已是閘口」的，直到不再增加為止。
-fn load_barriers(files: &GameFiles, defs: &mut Definitions) -> Result<(), FileError> {
+/// 號誌設定檔分類：閘口集合與各設定檔各編號的種類，一併由
+/// `semaphore_profile` 家族讀出。
+///
+/// 遊戲找設定檔時先找國家變體 `tr_sem_prof.<名>.<國家>`，找不到才用
+/// 不帶後綴的基礎定義（SCS 官方文件）。預製件只記設定檔名、不記國家，
+/// 而地圖節點的國家 id 與後綴代碼之間沒有自家可核實的對照表，因此：
+/// 有基礎定義便用基礎定義（與遊戲 fallback 一致）；只有國家變體時，
+/// 全部變體 `type` 一致才採用其分類，不一致便整份排除並計入診斷，
+/// 不猜哪個國家。`type` 缺席時沿 `inherited` 父設定檔追溯。
+fn load_semaphores(files: &GameFiles, defs: &mut Definitions) -> Result<(), FileError> {
     let profiles = sii::read_family(files, "/def/world", "semaphore_profile")?;
-    let declares_barrier = |unit: &sii::Unit| unit.all("type").any(|kind| kind.trim().starts_with("barrier"));
-    let mut barriers: HashSet<&str> =
-        profiles.iter().filter(|unit| declares_barrier(unit)).map(|unit| unit.name.as_str()).collect();
-    loop {
-        let more: Vec<&str> = profiles
-            .iter()
-            .filter(|unit| !barriers.contains(unit.name.as_str()))
-            .filter(|unit| unit.get("inherited").is_some_and(|parent| barriers.contains(parent.trim())))
-            .map(|unit| unit.name.as_str())
-            .collect();
-        if more.is_empty() {
-            break;
-        }
-        barriers.extend(more);
-    }
-    defs.barriers = barriers.into_iter().filter_map(|name| token_suffix(name, "tr_sem_prof.")).collect();
+    let (kinds, barriers, diagnostics) = classify_semaphores(&profiles);
+    defs.semaphore_kinds = kinds;
+    defs.barriers = barriers;
+    defs.semaphore_diagnostics = diagnostics;
     Ok(())
+}
+
+/// [`load_semaphores`] 的純分類部分：輸入設定檔 unit 清單，輸出
+/// （設定檔 token → 各編號種類、閘口設定檔集合、診斷計數）。
+/// 同名 unit 後讀的覆蓋先讀的（DLC／MOD 擴充檔的次序由 `read_family` 保證）。
+/// 相位交通燈設定檔名：數字＋`ph` 開頭（2ph、3ph、2phm、2ph5o…）。
+fn is_phase_profile_name(profile: &str) -> bool {
+    let digits = profile.chars().take_while(|c| c.is_ascii_digit()).count();
+    digits > 0 && profile[digits..].starts_with("ph")
+}
+
+fn classify_semaphores(
+    profiles: &[sii::Unit],
+) -> (HashMap<u64, Vec<SemaphoreKind>>, HashSet<u64>, SemaphoreDiagnostics) {
+    // 全名 → unit（後者覆蓋前者）。
+    let mut by_full_name: HashMap<&str, &sii::Unit> = HashMap::new();
+    for unit in profiles {
+        by_full_name.insert(unit.name.as_str(), unit);
+    }
+    // 設定檔名 → (基礎 unit, 國家變體 unit 清單)。
+    let mut grouped: BTreeMap<&str, (Option<&sii::Unit>, Vec<&sii::Unit>)> = BTreeMap::new();
+    for unit in by_full_name.values() {
+        let Some(rest) = unit.name.strip_prefix("tr_sem_prof.") else { continue };
+        // 車道引用的設定檔是單一 token（token 不能含點），故名稱第一段
+        // 才是設定檔名，其後整段是變體後綴（國家代碼或 MOD 長後綴皆然）。
+        // builder 50 曾改以最後一段兩字母判國家、其餘當含點完整名，
+        // 結果長後綴變體（rb_2x2.*、belfast_3.* 等）整份對不上 token，
+        // excludedMissingProfile 反升 101 條；現回復第一段分組。
+        match rest.split_once('.') {
+            None => grouped.entry(rest).or_default().0 = Some(unit),
+            Some((profile, _suffix)) => grouped.entry(profile).or_default().1.push(unit),
+        }
+    }
+
+    // 一個 unit 的 `type` 值清單：自己沒有便沿 inherited 追溯（防循環，上限八層）。
+    let type_values = |unit: &sii::Unit| -> (Vec<String>, bool) {
+        let mut current = unit;
+        for depth in 0..8 {
+            let values: Vec<String> = current.all("type").map(|value| value.trim().to_owned()).collect();
+            if !values.is_empty() {
+                return (values, depth > 0);
+            }
+            // inherited 原文可能是全名、短名或帶引號，逐一嘗試對照。
+            let parent = current.get("inherited").and_then(|name| {
+                let name = name.trim().trim_matches('"');
+                by_full_name
+                    .get(name)
+                    .or_else(|| by_full_name.get(format!("tr_sem_prof.{name}").as_str()))
+                    .or_else(|| {
+                        name.rsplit_once('.')
+                            .and_then(|(_, last)| by_full_name.get(format!("tr_sem_prof.{last}").as_str()))
+                    })
+            });
+            let Some(parent) = parent else {
+                return (Vec::new(), depth > 0);
+            };
+            current = parent;
+        }
+        (Vec::new(), true)
+    };
+
+    let mut kinds: HashMap<u64, Vec<SemaphoreKind>> = HashMap::new();
+    let mut barriers: HashSet<u64> = HashSet::new();
+    let mut diagnostics = SemaphoreDiagnostics::default();
+    for (profile, (base, variants)) in &grouped {
+        diagnostics.profiles += 1;
+        let chosen: Option<(Vec<String>, bool)> = if let Some(unit) = base {
+            diagnostics.base_profiles += 1;
+            Some(type_values(unit))
+        } else if variants.is_empty() {
+            None
+        } else {
+            let mut resolved = variants.iter().map(|unit| type_values(unit));
+            let first = resolved.next().unwrap_or_default();
+            if resolved.all(|values| values.0 == first.0) {
+                diagnostics.variant_only_profiles += 1;
+                Some(first)
+            } else {
+                diagnostics.ambiguous_profiles += 1;
+                None
+            }
+        };
+        let Some(token) = string_to_token(profile) else { continue };
+        let Some((values, inherited)) = chosen else {
+            // 國家變體整體不一致時逐編號取共識：全部變體在該編號
+            // 一致才採用，否則該編號歸 Other，不猜國家、亦不整份
+            // 吞掉各國都認同的真燈。
+            let variant_values: Vec<Vec<String>> =
+                variants.iter().map(|unit| type_values(unit).0).collect();
+            let width = variant_values.iter().map(Vec::len).max().unwrap_or(0);
+            let consensus: Vec<SemaphoreKind> = (0..width)
+                .map(|id| {
+                    let mut agreed: Option<SemaphoreKind> = None;
+                    for values in &variant_values {
+                        let kind = values
+                            .get(id)
+                            .or_else(|| values.last())
+                            .map(|value| SemaphoreKind::of_type(value))
+                            .unwrap_or(SemaphoreKind::Other);
+                        match agreed {
+                            None => agreed = Some(kind),
+                            Some(seen) if seen == kind => {}
+                            Some(_) => return SemaphoreKind::Other,
+                        }
+                    }
+                    agreed.unwrap_or(SemaphoreKind::Other)
+                })
+                .collect();
+            if !consensus.is_empty() {
+                if consensus.contains(&SemaphoreKind::Barrier) {
+                    barriers.insert(token);
+                }
+                kinds.insert(token, consensus);
+            }
+            continue;
+        };
+        if inherited {
+            diagnostics.inherited_type_profiles += 1;
+        }
+        for value in &values {
+            *diagnostics.type_counts.entry(value.clone()).or_default() += 1;
+        }
+        if values.is_empty() {
+            // 歸 Other 的設定檔（實機 2ph/3ph/2phm 佔九成以上）：記錄
+            // 來源 unit 的 inherited 原文與屬性鍵，下一輪診斷即可判
+            // 是繼承斷鏈、MOD 部分覆寫失去 type，還是本來只有時序。
+            let source = base.or_else(|| variants.first().copied());
+            if let Some(unit) = source {
+                let mut keys: Vec<&str> = unit.attributes.iter().map(|(key, _)| key.as_str()).collect();
+                keys.sort_unstable();
+                keys.dedup();
+                diagnostics.other_profile_details.push(format!(
+                    "{} unit={} inherited={:?} keys={:?} model={:?}",
+                    profile,
+                    unit.name,
+                    unit.get("inherited"),
+                    keys,
+                    unit.all("model").collect::<Vec<_>>(),
+                ));
+            }
+        }
+        // 相位號誌（2ph/3ph/2phm/2ph5o 等）：定義只有 cycle/interval
+        // 時序、無 type、無 model，被逾萬條受管車道引用（2026-12-24
+        // 診斷 12,660 條）。實機證明 phase 含真車輛紅綠燈（瑞典），
+        // 恢復匯出顯示；var_event 帶 model，不合此式，維持 Other。
+        let phase_light = values.is_empty()
+            && is_phase_profile_name(profile)
+            && base.or_else(|| variants.first().copied()).is_some_and(|unit| {
+                unit.get("cycle").is_some()
+                    && unit.get("interval").is_some()
+                    && unit.all("model").next().is_none()
+            });
+        if phase_light {
+            if let Some(unit) = base.or_else(|| variants.first().copied()) {
+                diagnostics.phase_profile_details.push(format!(
+                    "{} unit={} cycle={:?} interval={:?} stop_distance={:?} variants={}",
+                    profile,
+                    unit.name,
+                    unit.all("cycle").collect::<Vec<_>>(),
+                    unit.all("interval").collect::<Vec<_>>(),
+                    unit.all("stop_distance").collect::<Vec<_>>(),
+                    variants.len(),
+                ));
+            }
+        }
+        let profile_kinds: Vec<SemaphoreKind> = if phase_light {
+            vec![SemaphoreKind::PhaseLight]
+        } else if values.is_empty() {
+            vec![SemaphoreKind::Other]
+        } else {
+            values.iter().map(|value| SemaphoreKind::of_type(value)).collect()
+        };
+        if profile_kinds.contains(&SemaphoreKind::Barrier) {
+            barriers.insert(token);
+        }
+        kinds.insert(token, profile_kinds);
+    }
+    (kinds, barriers, diagnostics)
+}
+
+impl Definitions {
+    /// 設定檔 `profile` 第 `id` 號號誌的種類：編號作 `type` 陣列索引，
+    /// 超出陣列用最後一個值（SCS 官方文件）；設定檔未分類回 `None`。
+    pub fn semaphore_kind(&self, profile: u64, id: u32) -> Option<SemaphoreKind> {
+        let kinds = self.semaphore_kinds.get(&profile)?;
+        kinds.get(id as usize).or_else(|| kinds.last()).copied()
+    }
 }
 
 fn load_prefab_paths(files: &GameFiles, defs: &mut Definitions) -> Result<(), FileError> {
@@ -461,10 +727,19 @@ fn parse_road_look(unit: &sii::Unit) -> RoadLook {
     let class = lanes.iter().map(|lane| classify_lane(lane)).max();
     let invisible = unit.get("invisible") == Some("true");
     let no_vehicles = !lanes.is_empty() && lanes.iter().all(|lane| lane.starts_with("traffic_lane.no_vehicles"));
+    let centres = crate::lanes::look_lanes(unit);
+    let mut lane_centres = [0.0f32; 8];
+    for (slot, centre) in lane_centres.iter_mut().zip(&centres) {
+        *slot = *centre;
+    }
     match class {
         Some(class) => RoadLook {
             class,
             lanes: lanes.iter().filter(|lane| classify_lane(lane) == class).count() as u32,
+            left_lanes: unit.all("lanes_left").filter(|lane| classify_lane(lane) == class).count() as u32,
+            right_lanes: unit.all("lanes_right").filter(|lane| classify_lane(lane) == class).count() as u32,
+            lane_centres,
+            lane_centre_count: centres.len().min(8) as u8,
             offset: unit.number("road_offset").unwrap_or(0.0),
             invisible,
             no_vehicles,
@@ -475,6 +750,10 @@ fn parse_road_look(unit: &sii::Unit) -> RoadLook {
             RoadLook {
                 class: RoadClass::Local,
                 lanes: (size / 4.5).round().max(1.0) as u32,
+                left_lanes: 0,
+                right_lanes: 0,
+                lane_centres,
+                lane_centre_count: centres.len().min(8) as u8,
                 offset: unit.number("road_offset").unwrap_or(0.0),
                 invisible,
                 no_vehicles,
@@ -975,7 +1254,29 @@ fn read_prefab_descriptor(files: &GameFiles, definitions: &Definitions, model: u
             return None;
         }
     };
-    prefab::parse(&read).inspect_err(|error| files.note_unread(path, error)).ok()
+    let mut prefab = prefab::parse(&read).inspect_err(|error| files.note_unread(path, error)).ok()?;
+    // 帶燈資產佐證（Yu 2026-12-24）：掃 model_desc 的 .pmd 材質路徑，
+    // 含 traffic_light／semaphore 者標記。只留布林，材質清單即棄；
+    // Prefabs 快取令每種 prefab 模型只掃一次，記憶與耗時有界。
+    if let Some(model_path) = definitions.prefab_models.get(&model)
+        && let Ok(Some(bytes)) = files.read(model_path)
+        && let Some(pmd) = Pmd::read(&bytes)
+    {
+        let mut sample: Vec<String> = Vec::new();
+        let mut signal = false;
+        for look in 0..pmd.looks() {
+            for material in pmd.look_materials(look) {
+                let lower = material.to_ascii_lowercase();
+                signal |= lower.contains("traffic_light") || lower.contains("semaphore");
+                if sample.len() < 12 && !sample.contains(&material) {
+                    sample.push(material.clone());
+                }
+            }
+        }
+        prefab.signal_model = signal;
+        prefab.material_sample = sample;
+    }
+    Some(prefab)
 }
 
 #[cfg(test)]
@@ -1254,5 +1555,82 @@ mod tests {
         assert_eq!(look.width(), LANE_WIDTH);
         assert_eq!(classify_lane("traffic_lane.slow_road"), RoadClass::Minor);
         assert_eq!(classify_lane("something_else"), RoadClass::Minor);
+    }
+
+    #[test]
+    fn semaphore_profiles_classify_by_type_id_country_and_inheritance() {
+        let profile = |name: &str, types: &[&str]| sii::Unit {
+            class: "traffic_semaphore_profile".into(),
+            name: name.into(),
+            attributes: types.iter().map(|kind| ("type".to_owned(), kind.to_string())).collect(),
+        };
+        let mut inheriting = profile("tr_sem_prof.child", &[]);
+        inheriting.attributes.push(("inherited".into(), "tr_sem_prof.parent".into()));
+        let profiles = vec![
+            // 基礎定義：0 號真燈、1 號裝飾燈，編號分開判定。
+            profile("tr_sem_prof.cross", &["traffic_light", "model_only"]),
+            // 只有國家變體且一致：靠變體分類。
+            profile("tr_sem_prof.works.de", &["traffic_light_blockable"]),
+            profile("tr_sem_prof.works.fr", &["traffic_light_blockable"]),
+            // 國家變體不一致：逐編號共識，不一致的編號歸 Other。
+            profile("tr_sem_prof.mixed.de", &["traffic_light"]),
+            profile("tr_sem_prof.mixed.fr", &["barrier_manual"]),
+            // 變體只在尾段不一致：共識的真燈編號保留。
+            profile("tr_sem_prof.partly.de", &["traffic_light", "model_only"]),
+            profile("tr_sem_prof.partly.fr", &["traffic_light", "barrier_manual"]),
+            // 長後綴變體：第一段是設定檔名，後綴不論長短都是變體。
+            profile("tr_sem_prof.rb_2x2.promods", &["traffic_light"]),
+            // 閘口與繼承。
+            profile("tr_sem_prof.parent", &["barrier_distance"]),
+            inheriting,
+            // 虛擬號誌：只管 AI、無實體燈柱，歸 Other 不顯示。
+            profile("tr_sem_prof.virtual", &["traffic_light_virtual"]),
+            // 相位號誌：只有時序、無 type、無 model，分類計數但不顯示。
+            sii::Unit {
+                class: "traffic_semaphore_profile".into(),
+                name: "tr_sem_prof.2ph".into(),
+                attributes: vec![
+                    ("cycle".into(), "60".into()),
+                    ("interval".into(), "30".into()),
+                ],
+            },
+            // 帶 model 的事件號誌不合相位式，維持 Other。
+            sii::Unit {
+                class: "traffic_semaphore_profile".into(),
+                name: "tr_sem_prof.var_event".into(),
+                attributes: vec![
+                    ("cycle".into(), "60".into()),
+                    ("interval".into(), "30".into()),
+                    ("model".into(), "var_re".into()),
+                ],
+            },
+        ];
+        let (kinds, barriers, diagnostics) = classify_semaphores(&profiles);
+        let token = |name: &str| string_to_token(name).unwrap();
+        assert_eq!(kinds[&token("cross")], [SemaphoreKind::TrafficLight, SemaphoreKind::ModelOnly]);
+        assert_eq!(kinds[&token("works")], [SemaphoreKind::TrafficLight]);
+        assert_eq!(kinds[&token("mixed")], [SemaphoreKind::Other]);
+        assert_eq!(
+            kinds[&token("partly")],
+            [SemaphoreKind::TrafficLight, SemaphoreKind::Other]
+        );
+        assert_eq!(kinds[&token("rb_2x2")], [SemaphoreKind::TrafficLight]);
+        assert_eq!(kinds[&token("virtual")], [SemaphoreKind::Other]);
+        assert_eq!(kinds[&token("2ph")], [SemaphoreKind::PhaseLight]);
+        assert_eq!(kinds[&token("var_event")], [SemaphoreKind::Other]);
+        assert!(barriers.contains(&token("parent")) && barriers.contains(&token("child")));
+        assert_eq!(diagnostics.profiles, 10);
+        assert_eq!(diagnostics.base_profiles, 6);
+        assert_eq!(diagnostics.variant_only_profiles, 2);
+        assert_eq!(diagnostics.ambiguous_profiles, 2);
+        assert_eq!(diagnostics.inherited_type_profiles, 1);
+        assert_eq!(diagnostics.type_counts["traffic_light"], 1);
+        assert_eq!(diagnostics.type_counts["model_only"], 1);
+
+        // 編號超出 type 陣列時用最後一個值。
+        let mut defs = Definitions::default();
+        defs.semaphore_kinds = kinds;
+        assert_eq!(defs.semaphore_kind(token("cross"), 9), Some(SemaphoreKind::ModelOnly));
+        assert_eq!(defs.semaphore_kind(token("mixed"), 0), Some(SemaphoreKind::Other));
     }
 }

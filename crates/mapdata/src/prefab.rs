@@ -89,6 +89,15 @@ pub struct Prefab {
     pub spawn_points: Vec<SpawnPoint>,
     pub triggers: Vec<Trigger>,
     pub curves: Vec<NavCurve>,
+    /// 描述檔標誌表紀錄數（路牌／號誌模型放置數）：路口資產分類佐證，
+    /// 帶燈路口與讓行路口的標誌組成不同（Yu 2026-12-24 洞見）。
+    pub sign_count: u32,
+    /// 模型材質含號誌相關路徑（traffic_light／semaphore）：帶燈資產佐證，
+    /// 由讀取方掃 model_desc 的 .pmd 材質表填入，只留布林不留清單。
+    pub signal_model: bool,
+    /// 模型材質路徑樣本（去重後首 12 條）：signal_model 關鍵字
+    /// 全假時枚舉實際命名入診斷，由讀取方填入。
+    pub material_sample: Vec<String>,
 }
 
 /// 穿過預製件的一條單向車道，由 `start` 行至 `end`，出入方向分別沿
@@ -113,6 +122,11 @@ pub struct NavCurve {
     /// 本車道上號誌的設定檔代號（`tr_sem_prof.*` 去掉前綴後的代號），如有：
     /// 收費亭或邊境閘口的欄杆、平交道的燈號（見 [`Prefab::passes_barrier`]）。
     pub semaphore: Option<u64>,
+    /// 本車道號誌紀錄的編號（號誌表內的 id），如有：查其種類
+    /// （真燈／相位燈／閘口）時以編號對照設定檔的種類表。
+    pub semaphore_id: Option<u32>,
+    /// 號誌紀錄首三個字（燈柱本地座標 x、y、z 的浮點位元），如有。
+    pub semaphore_words: Option<[u32; 3]>,
 }
 
 /// 預製件與外界道路接駁的節點。
@@ -279,6 +293,7 @@ struct Header {
     trigger_count: u32,
     node_at: usize,
     curve_at: usize,
+    sign_count: u32,
     sign_at: usize,
     semaphore_at: usize,
     spawn_at: usize,
@@ -305,7 +320,7 @@ fn read_header(data: &[u8]) -> Result<Header, PrefabError> {
     }
     let node_count = r.u32()?;
     let curve_count = r.u32()?;
-    r.skip(4)?; // 標誌計數，不讀
+    let sign_count = r.u32()?; // 標誌計數：路口資產分類佐證
     let semaphore_count = r.u32()?;
     let spawn_count = r.u32()?;
     let terrain_point_count = r.u32()?;
@@ -336,6 +351,7 @@ fn read_header(data: &[u8]) -> Result<Header, PrefabError> {
         trigger_count,
         node_at,
         curve_at,
+        sign_count,
         sign_at,
         semaphore_at,
         spawn_at,
@@ -396,7 +412,7 @@ fn parse_inner(data: &[u8]) -> Result<Prefab, PrefabError> {
     let triggers = read_triggers(data, &head)?;
     let semaphores = read_semaphores(data, &head)?;
     let curves = read_curves(data, &head, &semaphores)?;
-    Ok(Prefab { nodes, map_points, spawn_points, triggers, curves })
+    Ok(Prefab { nodes, map_points, spawn_points, triggers, curves, sign_count: head.sign_count, signal_model: false, material_sample: Vec::new() })
 }
 
 /// 地形點表或法線表中的一個三維向量。
@@ -600,7 +616,7 @@ fn read_triggers(data: &[u8], head: &Header) -> Result<Vec<Trigger>, PrefabError
 
 /// 號誌表：以編號查其設定檔代號。只在表格大小恰與紀錄大小吻合時才讀
 /// （表格延伸至生成點表起點）；不吻合時視作沒有號誌。
-fn read_semaphores(data: &[u8], head: &Header) -> Result<HashMap<u32, u64>, PrefabError> {
+fn read_semaphores(data: &[u8], head: &Header) -> Result<HashMap<u32, (u64, [u32; 3])>, PrefabError> {
     let mut by_id = HashMap::new();
     let table_fits = head.spawn_at.checked_sub(head.semaphore_at)
         == Some(head.semaphore_count as usize * SEMAPHORE_REC);
@@ -608,7 +624,12 @@ fn read_semaphores(data: &[u8], head: &Header) -> Result<HashMap<u32, u64>, Pref
         for i in 0..head.semaphore_count as usize {
             let rec_at = head.semaphore_at + i * SEMAPHORE_REC;
             let id = Reader::at(data, rec_at + SEMAPHORE_ID).u32()?;
-            by_id.insert(id, Reader::at(data, rec_at + SEMAPHORE_PROFILE).u64()?);
+            let profile = Reader::at(data, rec_at + SEMAPHORE_PROFILE).u64()?;
+            let mut words = [0u32; 3];
+            for (i, word) in words.iter_mut().enumerate() {
+                *word = Reader::at(data, rec_at + i * 4).u32()?;
+            }
+            by_id.insert(id, (profile, words));
         }
     }
     Ok(by_id)
@@ -625,7 +646,7 @@ fn facing_on_ground([w, x, y, z]: [f32; 4]) -> [f32; 2] {
 fn read_curves(
     data: &[u8],
     head: &Header,
-    semaphores: &HashMap<u32, u64>,
+    semaphores: &HashMap<u32, (u64, [u32; 3])>,
 ) -> Result<Vec<NavCurve>, PrefabError> {
     let mut curves = Vec::with_capacity(reserve_cap(head.curve_count, data, CURVE_REC));
     for i in 0..head.curve_count as usize {
@@ -658,7 +679,11 @@ fn read_curves(
         let next = valid_curve_ids(&slots[..count], head.curve_count);
 
         let named = Reader::at(data, rec_at + CURVE_SEMAPHORE_ID).i32()?;
-        let semaphore = u32::try_from(named).ok().and_then(|id| semaphores.get(&id).copied());
+        let semaphore_id = u32::try_from(named).ok().filter(|id| semaphores.contains_key(id));
+        let (semaphore, semaphore_words) = match semaphore_id.and_then(|id| semaphores.get(&id)) {
+            Some(&(profile, words)) => (Some(profile), Some(words)),
+            None => (None, None),
+        };
 
         curves.push(NavCurve {
             start,
@@ -671,6 +696,8 @@ fn read_curves(
             next,
             trucks,
             semaphore,
+            semaphore_id,
+            semaphore_words,
         });
     }
     Ok(curves)
@@ -1000,6 +1027,8 @@ mod tests {
             next,
             trucks: true,
             semaphore: None,
+            semaphore_id: None,
+            semaphore_words: None,
         }
     }
 
@@ -1013,8 +1042,7 @@ mod tests {
             map_points: Vec::new(),
             spawn_points: Vec::new(),
             triggers: Vec::new(),
-            curves,
-        };
+            curves, sign_count: 0, signal_model: false, material_sample: Vec::new() };
         let plaza = prefab(
             vec![
                 cars(),                                      // 0：小型車通道
@@ -1047,8 +1075,7 @@ mod tests {
                 curve([0.0, 50.0], [20.0, 20.0], vec![2]),   // 1：出到貨車車道
                 curve([20.0, 20.0], [20.0, -20.0], vec![3]), // 2：過地磅
                 curve([20.0, -20.0], [0.0, -50.0], vec![]),  // 3：回正
-            ],
-        };
+            ], sign_count: 0, signal_model: false, material_sample: Vec::new() };
         let weighed = plaza(vec![scale]);
         assert_eq!(weighed.scales(), [2]);
         assert_eq!(weighed.lanes(0, 1).map(|(chain, _)| chain), Some(vec![0]));
@@ -1075,8 +1102,7 @@ mod tests {
                 curve([4.0, 40.0], [4.0, 100.0], vec![]),
                 curve([4.0, 40.0], [30.0, 60.0], vec![4]),
                 curve([30.0, 60.0], [4.0, 100.0], vec![]),
-            ],
-        };
+            ], sign_count: 0, signal_model: false, material_sample: Vec::new() };
         assert_eq!(prefab.road(0, 1), [0, 1, 2]);
         assert_eq!(prefab.road(1, 0), [0usize; 0]);
         // 在節點處即分岔的車道只算一條駛入：其後繞油泵的路不是第二條道路。
@@ -1089,8 +1115,7 @@ mod tests {
                 curve([0.0, 0.0], [0.0, 100.0], vec![]),
                 curve([0.0, 0.0], [30.0, 50.0], vec![2]),
                 curve([30.0, 50.0], [0.0, 100.0], vec![]),
-            ],
-        };
+            ], sign_count: 0, signal_model: false, material_sample: Vec::new() };
         assert_eq!(parting.road(0, 1), [0]);
     }
 
@@ -1113,8 +1138,7 @@ mod tests {
             map_points: Vec::new(),
             spawn_points: Vec::new(),
             triggers: Vec::new(),
-            curves,
-        };
+            curves, sign_count: 0, signal_model: false, material_sample: Vec::new() };
         let path = prefab.path(0, 1).expect("應有通路");
         assert_eq!(path.first(), Some(&[0.0, 30.0]));
         assert_eq!(path.last(), Some(&[-30.0, 0.0]));
@@ -1182,8 +1206,7 @@ mod tests {
             map_points: Vec::new(),
             spawn_points: Vec::new(),
             triggers: Vec::new(),
-            curves: Vec::new(),
-        };
+            curves: Vec::new(), sign_count: 0, signal_model: false, material_sample: Vec::new() };
         assert!(!empty.has_ring());
         let mut gated = curve([0.0, 0.0], [10.0, 0.0], vec![0]);
         gated.semaphore = Some(7);

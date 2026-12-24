@@ -35,6 +35,7 @@ import {
 import { useKeyboard } from '../keyboard/store'
 import { receiveMapFolder } from '../maps/mapData'
 import { receiveDetours, receiveFollowed, receiveRouteAnswer, receiveRoutes } from '../maps/routeChange'
+import { type LaneGuide, laneGuidesOf, laneStackFault } from '../maps/laneGuide'
 import { type Point, restLine, type RouteNode, routeSpans } from '../maps/route'
 import { DEFAULT_WALLPAPER_ID } from '../wallpapers'
 import { isReleasedApp } from './apps'
@@ -346,6 +347,8 @@ export interface LiveState {
     paths: ReadonlyMap<number, Point[]>
     maneuvers: Maneuver[]
     shifts: ReadonlyMap<number, number>
+    /** 行車線高亮的可用車道集合（主機判定，未證明路段不給）。 */
+    laneGuides: LaneGuide[]
   } | null
   /** 路線上下一個在貨車前方的節點。 */
   routeNext: number
@@ -537,7 +540,13 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
       case 'units':
         if (message.mph !== null) useLive.setState({ mph: message.mph })
         break
-      case 'route':
+      case 'route': {
+        // 重算保留舊引導至新 routePaths 到達：不先清 maneuvers／
+        // laneGuides／paths／shifts，routeNext 不歸零（夾在新節點
+        // 範圍內），免重算瞬間箭頭、綠帶與轉向卡一齊消失跳變。
+        // 路線取消（id／nodes 為 null）才全清。
+        const previous = useLive.getState()
+        const keep = message.id !== null && message.nodes !== null ? previous.route : null
         useLive.setState({
           route:
             message.id === null || message.nodes === null
@@ -547,14 +556,19 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
                   nodes: message.nodes.map(toRouteNode),
                   distances: message.nodes.map((node) => node[4]),
                   heights: message.nodes.map((node) => node[5]),
-                  paths: new Map(),
-                  maneuvers: [],
-                  shifts: new Map(),
+                  paths: keep?.paths ?? new Map(),
+                  maneuvers: keep?.maneuvers ?? [],
+                  shifts: keep?.shifts ?? new Map(),
+                  laneGuides: keep?.laneGuides ?? [],
                 },
-          routeNext: 0,
-          routeStops: [],
+          routeNext:
+            message.id === null || message.nodes === null
+              ? 0
+              : Math.min(previous.routeNext, Math.max(message.nodes.length - 1, 0)),
+          routeStops: keep ? previous.routeStops : [],
         })
         break
+      }
       case 'routeStops':
         if (useLive.getState().route?.id === message.id) useLive.setState({ routeStops: message.stops })
         break
@@ -568,7 +582,9 @@ function receiveHostMessage(now: () => number): (message: HostMessage) => void {
           exit,
         }))
         const shifts = new Map(message.shifts ?? [])
-        useLive.setState({ route: { ...route, paths: new Map(message.paths), maneuvers, shifts } })
+        useLive.setState({
+          route: { ...route, paths: new Map(message.paths), maneuvers, shifts, laneGuides: laneGuidesOf(message.lanes) },
+        })
         break
       }
       case 'routeNext':
@@ -722,3 +738,42 @@ export function go(action: NavigationAction, origin: LaunchOrigin | null = null)
     animateNavigation(launchFor(before, after, origin), () => useCabin.getState().navigate(action))
   })
 }
+
+/**
+ * 疊包次序自檢：行車線包須疊在紅綠燈包之後（其 liveMap／style
+ * 是紅綠燈版的超集）。疊錯時 liveMap／style 被紅綠燈版覆蓋，
+ * 行車線圖層靜默消失——本檔（store.ts）不被紅綠燈包覆蓋，
+ * 故檢查與提示放在這裏：地圖已被紅綠燈自檢查過（liveMap 設
+ * __yuhelmTrafficMapSeen）但行車線來源／圖層遲遲未出現
+ * （__yuhelmLaneMapSeen 未真），便在畫面下方常駐提示，不靜默
+ * 降級。地圖未建立時不判定，免未開地圖便誤報。
+ */
+function watchLaneStack(): void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return
+  let trafficSeenAt: number | null = null
+  let pill: HTMLDivElement | null = null
+  window.setInterval(() => {
+    const flags = window as unknown as Record<string, unknown>
+    if (flags.__yuhelmTrafficMapSeen === true && trafficSeenAt === null) trafficSeenAt = Date.now()
+    const fault = laneStackFault({
+      trafficSeenAt,
+      laneSeen: flags.__yuhelmLaneMapSeen === true,
+      now: Date.now(),
+    })
+    if (fault && !pill) {
+      const language = useLive.getState().chosenLanguage ?? useLive.getState().gameLanguage ?? ''
+      pill = document.createElement('div')
+      pill.setAttribute('role', 'alert')
+      pill.textContent = language.startsWith('zh')
+        ? '行車線圖層缺失，可能疊包次序錯誤：請先疊紅綠燈包，再疊行車線包，然後完全重開 companion'
+        : 'Lane guidance layer missing — the packs may have been applied in the wrong order: apply the traffic-light pack first, then the lane pack, and fully restart the companion'
+      pill.style.cssText =
+        'position:fixed;left:26px;bottom:86px;z-index:9999;max-width:72%;padding:14px 20px;border-radius:16px;background:#f5a623;color:#241a02;font-weight:800;font-size:22px;pointer-events:none'
+      document.body.appendChild(pill)
+    } else if (!fault && pill) {
+      pill.remove()
+      pill = null
+    }
+  }, 2000)
+}
+watchLaneStack()

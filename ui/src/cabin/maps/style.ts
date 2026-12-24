@@ -31,6 +31,10 @@ import { pixelsPerMetre } from './projection'
 
 /** 主地圖瓦片來源。 */
 export const MAP_SOURCE = 'yestplay-map'
+/** 沿途紅綠燈來源（高德式，Yu 2026-12-24 拍板）：只畫導航路線前方
+ * 最近幾顆，liveMap 逐幀把投影到路線上標記＋引線＋距離徽章寫入此
+ * 動態 GeoJSON 來源；全圖膠囊已取消，無路線時來源為空、不顯示。 */
+export const TRAFFIC_LIGHT_SOURCE = 'yestplay-traffic-lights'
 /** 道路表面瓦片來源：近距離時以道路真實形狀取代線條。 */
 export const SURFACE_SOURCE = 'yestplay-surface'
 
@@ -157,6 +161,14 @@ interface ThemeColors {
   routeTone: { fill: string; casing: string }
   /** 未選取的候選路線及其邊框。 */
   offeredTone: { fill: string; casing: string }
+  /** 車道虛線色（灰色或深色路面之上）。 */
+  laneDashTone: string
+  /** 車道虛線色（淺色街道路面之上：白色會消失，改用灰米色）。 */
+  laneDashPaleTone: string
+  /** 行車線高亮可用帶色（綠色光暈，壓在藍線之下）。 */
+  laneGuideTone: string
+  /** 行車線高亮首選／專用帶色（加深一級）。 */
+  laneGuideDeepTone: string
 }
 
 const THEMES: Record<Appearance, ThemeColors> = {
@@ -183,6 +195,10 @@ const THEMES: Record<Appearance, ThemeColors> = {
     tunnelTone: '#cfc8b8',
     routeTone: { fill: '#1f6fe8', casing: '#124fae' },
     offeredTone: { fill: '#8fb4ec', casing: '#5f83bd' },
+    laneDashTone: '#ffffff',
+    laneDashPaleTone: '#a89f88',
+    laneGuideTone: '#2fbf5a',
+    laneGuideDeepTone: '#128a3e',
   },
   // 深色主題：石板藍地面、較淺的石板色建築、深藍水體、青綠公園；
   // 道路遠處為淺色線條、近處為比地面更深的帶狀，不帶陰影。
@@ -211,6 +227,10 @@ const THEMES: Record<Appearance, ThemeColors> = {
     tunnelTone: '#334457',
     tunnelFarTone: '#56667e',
     routeTone: { fill: '#3d8bff', casing: '#1b4a96' },
+    laneDashTone: '#e9eef6',
+    laneDashPaleTone: '#e9eef6',
+    laneGuideTone: '#34d399',
+    laneGuideDeepTone: '#17a862',
     // 比地面亮，舊的灰藍色在石板色地面上會消失。
     offeredTone: { fill: '#7f9bcb', casing: '#45608f' },
   },
@@ -628,6 +648,71 @@ function surfaceLevelLayers(theme: ThemeColors, level: number): LayerSpecificati
 }
 
 /**
+ * 車道虛線開始顯示的縮放點：再遠時相鄰車道相隔不足兩像素，虛線只會
+ * 糊成噪點。圖磚裏的虛線在 14 已寫入（主圖磚上限），樣式在此淡入。
+ * 高速／幹線 15 起、市區 local／minor 推遲至 15.5，密集市區不糊；
+ * 淡入與表面接手（15）錯開，避免四重轉場同刻閃爍。
+ */
+const LANE_DASH_MIN_ZOOM = 15
+const LANE_DASH_LOCAL_MIN_ZOOM = 15.5
+
+/**
+ * 近看的車道虛線：同向車道之間的中線，位置由地圖建置時按車道中心
+ * 推導（`lane_dash` 圖層），此處只定外觀。灰色與深色路面上用白色，
+ * 淺色街道上改用灰米色，否則白線在近白路面消失。
+ *
+ * 虛線排在全部道路表面層次之上、路線之下：橋面上的虛線因此可見；
+ * 代價是橋下道路的虛線在橋面範圍內亦會透出。圖磚的虛線不帶
+ * 高架層次（level 只在表面圖磚），分層須改生成並遞增 builder，
+ * 本版不做，列為已知限制。隧道虛線直接不畫：隧道上方道路透出
+ * 最誤導，隧道內改靠路線與行車線高亮引導。
+ */
+function laneDashLayers(theme: ThemeColors): LayerSpecification[] {
+  const notTunnel: ExpressionSpecification = ['!=', ['coalesce', ['get', 'tunnel'], false], true]
+  const dash = (
+    id: string,
+    classes: string[],
+    minzoom: number,
+    color: string,
+    width: ExpressionSpecification,
+    opacity: ExpressionSpecification,
+  ): LayerSpecification =>
+    ({
+      id,
+      type: 'line',
+      source: MAP_SOURCE,
+      'source-layer': 'lane_dash',
+      minzoom,
+      filter: ['all', ['match', ['get', 'class'], classes, true, false], notTunnel],
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      paint: {
+        'line-color': color,
+        'line-width': width,
+        'line-dasharray': [2.6, 2.2],
+        'line-opacity': opacity,
+      },
+    }) as LayerSpecification
+  return [
+    dash(
+      'lane-dash',
+      ['motorway', 'trunk'],
+      LANE_DASH_MIN_ZOOM,
+      theme.laneDashTone,
+      zoomCurve(15, 1.2, 16, 1.8, 17, 2.8, 18, 4.2),
+      zoomCurve(LANE_DASH_MIN_ZOOM + 0.25, 0, LANE_DASH_MIN_ZOOM + 0.75, 0.95),
+    ),
+    dash(
+      'lane-dash-local',
+      ['local', 'minor'],
+      LANE_DASH_LOCAL_MIN_ZOOM,
+      theme.laneDashPaleTone,
+      zoomCurve(15.5, 1.0, 16, 1.4, 17, 2.2, 18, 3.4),
+      zoomCurve(LANE_DASH_LOCAL_MIN_ZOOM, 0, LANE_DASH_LOCAL_MIN_ZOOM + 0.5, 0.7),
+    ),
+  ]
+}
+
+/**
  * 遊戲的區域色塊。鋪裝與淺色區域只是場地或服務區的粗略輪廓（草地亦在
  * 其中）；有道路表面時，它們在精確表面接手之處淡出。
  */
@@ -767,7 +852,10 @@ const TRANSIT_SHOW_ZOOM = 10
 function placeIconLayers(): LayerSpecification[] {
   // Yu 2026-12-23 設計原則：地圖上除城市名外一律圖標。設施／地點
   // 只顯示徽章圖標，不再把名稱烘進圖示；名稱在點選與面板清單確認。
-  return [singlePlaceLayer('places-badges', placeIconExpression([], false))]
+  return [
+    singlePlaceLayer('places-badges', placeIconExpression([], false)),
+    ...routeTrafficLightLayers(),
+  ]
 }
 
 /**
@@ -800,13 +888,17 @@ function singlePlaceLayer(id: string, image: ExpressionSpecification): LayerSpec
     'source-layer': 'place',
     minzoom: TRANSIT_SHOW_ZOOM,
     filter: [
-      'match',
-      ['get', 'kind'],
-      ['ferry', 'train', 'border'],
-      true,
-      'company',
-      ['>=', ['zoom'], COMPANY_SHOW_ZOOM],
-      ['>=', ['zoom'], PLACE_SHOW_ZOOM],
+      'all',
+      ['!=', ['get', 'kind'], 'traffic-light'],
+      [
+        'match',
+        ['get', 'kind'],
+        ['ferry', 'train', 'border'],
+        true,
+        'company',
+        ['>=', ['zoom'], COMPANY_SHOW_ZOOM],
+        ['>=', ['zoom'], PLACE_SHOW_ZOOM],
+      ],
     ],
     layout: {
       'icon-image': image,
@@ -841,10 +933,65 @@ function singlePlaceLayer(id: string, image: ExpressionSpecification): LayerSpec
         6,
         'parking',
         8,
+        // 紅綠燈最不優先：密集路口先讓設施徽章，燈圖標填空位。
+        'traffic-light',
+        9,
         7,
       ],
     },
   }
+}
+
+/**
+ * 沿途紅綠燈（高德式）：膠囊釘在藍色路線穿過停車線處，引線連到
+ * 側邊距離徽章。數據由 liveMap 寫入 TRAFFIC_LIGHT_SOURCE（feature
+ * kind 分 leader／light／badge），無路線時來源為空、全不顯示。
+ * 膠囊沿用自家橫膠囊圖標，中心錨點正壓路線；徽章圖像由 liveMap
+ * 按距離文字即時繪製（image 屬性），字體夠大供車機小屏幕。
+ */
+function routeTrafficLightLayers(): LayerSpecification[] {
+  return [
+    {
+      id: 'traffic-light-leaders',
+      type: 'line',
+      source: TRAFFIC_LIGHT_SOURCE,
+      filter: ['==', ['get', 'kind'], 'leader'],
+      layout: { 'line-cap': 'round' },
+      paint: { 'line-color': '#5a6b72', 'line-width': 3, 'line-opacity': 0.9 },
+    },
+    {
+      id: 'traffic-lights',
+      type: 'symbol',
+      source: TRAFFIC_LIGHT_SOURCE,
+      filter: ['==', ['get', 'kind'], 'light'],
+      layout: {
+        'icon-image': `${PLACE_ICON_PREFIX}traffic-light`,
+        'icon-anchor': 'center',
+        // 膠囊基準 72×34px；沿途只畫前方幾顆，不必收細避讓，
+        // 駕駛縮放下約 59–76px 寬、三圓可讀。
+        'icon-size': zoomCurve(PLACE_SHOW_ZOOM, 0.72, 14, 0.9, 15, 1.05, 18, 1.2),
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+        'icon-pitch-alignment': 'viewport',
+        'icon-rotation-alignment': 'viewport',
+      },
+    },
+    {
+      id: 'traffic-light-badges',
+      type: 'symbol',
+      source: TRAFFIC_LIGHT_SOURCE,
+      filter: ['==', ['get', 'kind'], 'badge'],
+      layout: {
+        'icon-image': ['get', 'image'],
+        'icon-anchor': 'center',
+        'icon-size': 1,
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+        'icon-pitch-alignment': 'viewport',
+        'icon-rotation-alignment': 'viewport',
+      },
+    },
+  ]
 }
 
 /** 道路編號牌的圖集識別，以及開始顯示的縮放點（瓦片中略早出現）。 */
@@ -905,6 +1052,8 @@ function noEntrySignLayer(): LayerSpecification {
  * 均為即時填入的 GeoJSON 線條。
  */
 export const ROUTE_SOURCE = 'yestplay-route'
+/** 行車線高亮來源：可用車道帶中心線，即時填入的 GeoJSON。 */
+export const LANE_GUIDE_SOURCE = 'yestplay-lane-guide'
 export const ROUTE_HEAD_SOURCE = 'yestplay-route-head'
 /** 出發前提供的候選路線來源，線條帶是否已選取的標記。 */
 export const OFFERED_SOURCE = 'yestplay-offered'
@@ -947,6 +1096,64 @@ function playerDotLayers(): LayerSpecification[] {
         'circle-stroke-width': zoomCurve(9, 1, 16, 2),
       },
     },
+  ]
+}
+
+/**
+ * 行車線高亮：可用車道帶以綠色光暈壓在藍線之下、虛線之上，首選／
+ * 專用帶加深。帶寬按螢幕像素訂（比路線寬一截）：真實車道寬在
+ * 跟隨縮放下只有數像素，照真寬畫會被藍線完全蓋住；多條可用帶的
+ * 光暈自然併成一條綠色走廊，出口側／直行側一眼可分。
+ */
+function laneGuideLayers(theme: ThemeColors): LayerSpecification[] {
+  // 光暈額外寬度隨 zoom 收窄：遠看要寬才認得出走廊，近看車道
+  // 本身已分得開，太寬會蓋住相鄰車道與虛線。14 起淡入，不在
+  // minzoom 邊界整條彈出（箭頭退場遲滯與此配合，見 liveMap）。
+  const haloWidth = (extraFar: number, extraNear: number): ExpressionSpecification =>
+    zoomCurveExponential(
+      14,
+      routeWidth(14) + extraFar,
+      15,
+      routeWidth(15) + extraFar * 0.8,
+      16,
+      routeWidth(16) + extraNear * 1.4,
+      17,
+      routeWidth(17) + extraNear,
+      18,
+      routeWidth(18) + extraNear * 0.8,
+    )
+  const guide = (
+    id: string,
+    color: string,
+    extraFar: number,
+    extraNear: number,
+    opacity: number,
+    deep: boolean,
+  ): LayerSpecification =>
+    ({
+      id,
+      type: 'line',
+      source: LANE_GUIDE_SOURCE,
+      minzoom: 14,
+      ...(deep
+        ? {
+            filter: [
+              'any',
+              ['==', ['get', 'preferred'], true],
+              ['==', ['get', 'dedicated'], true],
+            ] as ExpressionSpecification,
+          }
+        : {}),
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: {
+        'line-color': color,
+        'line-width': haloWidth(extraFar, extraNear),
+        'line-opacity': zoomCurve(14, 0, 14.6, opacity),
+      },
+    }) as LayerSpecification
+  return [
+    guide('lane-guide', theme.laneGuideTone, 12, 5, 0.55, false),
+    guide('lane-guide-deep', theme.laneGuideDeepTone, 6, 3, 0.85, true),
   ]
 }
 
@@ -1007,10 +1214,13 @@ function buildSources(data: MapData): StyleSpecification['sources'] {
     [OUTSIDE_SEA_SOURCE]: { type: 'geojson', data: outsideSeaFrame(data.world?.bounds ?? data.bounds) },
     ...(data.world ? { [WORLD_PICTURE_SOURCE]: { type: 'geojson' as const, data: data.world.url } } : {}),
     [ROUTE_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
+    [LANE_GUIDE_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
     [ROUTE_HEAD_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
     [OFFERED_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
     [TRAFFIC_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
     [PLAYERS_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
+    // 沿途紅綠燈動態來源：初始為空，liveMap 有路線時逐幀寫入。
+    [TRAFFIC_LIGHT_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
   }
 }
 
@@ -1078,9 +1288,11 @@ export function mapStyle(
         ...level,
         ...(data?.surfaces ? surfaceLevelLayers(theme, index + 1) : []),
       ]),
+      ...laneDashLayers(theme),
       // 其上：平面道路藏在跨越它的結構之下，路下結構亦止於路邊。
       flatBuildingLayer(theme),
       raisedBuildingLayer(theme),
+      ...laneGuideLayers(theme),
       ...routeLineLayers(theme),
       ...(data ? [...offeredRouteLayers(theme), ...trafficLineLayers(), ...playerDotLayers()] : []),
       noEntrySignLayer(),

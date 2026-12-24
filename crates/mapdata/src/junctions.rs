@@ -84,12 +84,51 @@ pub struct Junction {
     pub maneuver: Option<Maneuver>,
 }
 
+/// 行車線高亮的證據等級：prefab 內車道鏈，或接近段車道中心與
+/// 入口可用車道配對成功。無證據的路段不產生高亮，箭頭接手。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaneProof {
+    Prefab,
+    Matched,
+}
+
+impl LaneProof {
+    /// 頁面認識的名稱字串。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Prefab => "prefab",
+            Self::Matched => "matched",
+        }
+    }
+}
+
+/// 一條可用車道帶：中心相對路線已偏移位置的右偏差（米，行駛
+/// 方向右正），起訖各一值；專用道與首選道在頁面加深顯示。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LaneBand {
+    pub from_delta: f32,
+    pub to_delta: f32,
+    pub preferred: bool,
+    pub dedicated: bool,
+}
+
+/// 一段路線的行車線高亮：所在 span、所屬轉向 span、證據與可用帶。
+#[derive(Clone, Debug, PartialEq)]
+pub struct LaneGuide {
+    pub span: usize,
+    pub maneuver_span: usize,
+    pub proof: LaneProof,
+    pub bands: Vec<LaneBand>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
-/// 由遊戲檔案解析出的路線資料：各路口走法、橫向偏移、道路走向。
+/// 由遊戲檔案解析出的路線資料：各路口走法、橫向偏移、道路走向、
+/// 行車線高亮（可用車道集合，未證明者不給）。
 pub struct Ways {
     pub junctions: Vec<Junction>,
     pub shifts: Vec<(usize, f32)>,
     pub forward: Vec<Point>,
+    pub lane_guides: Vec<LaneGuide>,
 }
 
 /// 轉向判定門檻（度）：直行、匝道分岔、微轉、一般轉彎、急轉。
@@ -219,6 +258,12 @@ impl Junctions {
     }
 
     pub fn junctions(&self, nodes: &[RouteNode]) -> Result<Ways, MapError> {
+        self.junctions_with_guides(nodes, true)
+    }
+
+    /// 同 [`Self::junctions`]，`with_guides` 為假時跳過行車線候選
+    /// 與高亮生成（候選路線 offered 不顯示綠帶，不做無謂計算）。
+    pub fn junctions_with_guides(&self, nodes: &[RouteNode], with_guides: bool) -> Result<Ways, MapError> {
         let sectors: BTreeSet<(i32, i32)> = nodes
             .iter()
             .flat_map(|node| {
@@ -236,8 +281,28 @@ impl Junctions {
             }
         }
         let mut prefabs = Prefabs::new(&self.game_files, &self.defs);
-        let shifted = resolve_offsets(&map, &self.defs, &self.road_looks, &mut prefabs, &prefabs_at, nodes);
+        let sections: HashMap<usize, Section> =
+            roads::road_sections(&map, &self.defs, &self.road_looks).into_iter().collect();
+        let road_items: HashMap<(u64, u64), usize> = map
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| match &item.data {
+                ItemData::Road { start_node, end_node, .. } => Some(((*start_node, *end_node), index)),
+                _ => None,
+            })
+            .collect();
+        let shifted = resolve_offsets(
+            &map,
+            &self.road_looks,
+            &mut prefabs,
+            &prefabs_at,
+            nodes,
+            &sections,
+            &road_items,
+        );
         let mut junctions = Vec::new();
+        let mut candidates: Vec<GuideCandidate> = Vec::new();
         let mut on_lanes: HashMap<usize, [f32; 2]> = HashMap::new();
         for (span, pair) in nodes.windows(2).enumerate() {
             let (from, to) = (pair[0], pair[1]);
@@ -268,7 +333,37 @@ impl Junctions {
                 } else if prefab.trucks_kept_apart(own(a), own(b)) {
                     on_lanes.insert(span, [0.5, 0.5]);
                 }
-                junctions.push(Junction { span, path: placed, maneuver: maneuver(prefab, own(a), own(b)) });
+                let found_maneuver = maneuver(prefab, own(a), own(b));
+                // 行車線候選：入口逐車道可用性（可達性判定，見 lanes::entry_lanes）。
+                // offered 候選路線不顯示綠帶，跳過候選收集。
+                let entry = if with_guides { lanes::entry_lanes(prefab, own(a), own(b)) } else { Vec::new() };
+                if !entry.is_empty() {
+                    let way = shifted[span].map_or_else(
+                        || {
+                            let chord = [to.position[0] - from.position[0], to.position[1] - from.position[1]];
+                            let length = chord[0].hypot(chord[1]);
+                            if length > 0.0 { [chord[0] / length, chord[1] / length] } else { [1.0, 0.0] }
+                        },
+                        |(_, _, way)| way,
+                    );
+                    let usable = entry
+                        .iter()
+                        .filter(|lane| lane.usable)
+                        .map(|lane| {
+                            let at = placement.place(lane.at);
+                            (lanes::right_of(way, [at[0] - from.position[0], at[1] - from.position[1]]), lane.dedicated)
+                        })
+                        .collect();
+                    candidates.push(GuideCandidate {
+                        span,
+                        maneuver: found_maneuver,
+                        usable,
+                        all_count: entry.len(),
+                        ring: prefab.has_ring(),
+                        scales: !prefab.scales().is_empty(),
+                    });
+                }
+                junctions.push(Junction { span, path: placed, maneuver: found_maneuver });
                 break;
             }
         }
@@ -303,7 +398,18 @@ impl Junctions {
             .collect();
         let forward =
             nodes.iter().map(|node| map.nodes.get(&node.uid).map_or([1.0, 0.0], geometry::node_forward)).collect();
-        Ok(Ways { junctions, shifts, forward })
+        let lane_guides = lane_guides(
+            &candidates,
+            &on_lanes,
+            &junctions,
+            &map,
+            &self.defs,
+            &sections,
+            &road_items,
+            nodes,
+            &shifted,
+        );
+        Ok(Ways { junctions, shifts, forward, lane_guides })
     }
 }
 
@@ -348,13 +454,15 @@ const LANE_MATCH_TOL: f32 = 1.0;
 
 /// 逐節點解析路線實際位置、右偏距離與行駛方向：
 /// 在道路上按路面規則，夾在兩路口之間則按兩端車道推算。
+#[allow(clippy::too_many_arguments)]
 fn resolve_offsets(
     map: &world::Map,
-    definitions: &Definitions,
     looks: &Looks,
     prefabs: &mut Prefabs,
     prefabs_at: &HashMap<u64, Vec<usize>>,
     nodes: &[RouteNode],
+    sections: &HashMap<usize, Section>,
+    roads: &HashMap<(u64, u64), usize>,
 ) -> Vec<Option<(Point, f32, Point)>> {
     let mut driven = |at: usize, other: usize, entering: bool| -> (Vec<Point>, Vec<Point>) {
         let (Some(here), Some(there)) = (nodes.get(at).map(|n| n.uid), nodes.get(other).map(|n| n.uid)) else {
@@ -381,16 +489,6 @@ fn resolve_offsets(
             })
             .unwrap_or_default()
     };
-    let sections: HashMap<usize, Section> = roads::road_sections(map, definitions, looks).into_iter().collect();
-    let roads: HashMap<(u64, u64), usize> = map
-        .items
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| match &item.data {
-            ItemData::Road { start_node, end_node, .. } => Some(((*start_node, *end_node), index)),
-            _ => None,
-        })
-        .collect();
     let road = |from: usize, to: usize| -> Option<RoadAtNode> {
         let (a, b) = (nodes.get(from)?.uid, nodes.get(to)?.uid);
         let (index, along) =
@@ -563,6 +661,214 @@ fn barrier_span(
     found
 }
 
+// ---------------------------------------------------------------------------
+// 行車線高亮：可用車道集合（未證明不畫，箭頭 fallback）
+// ---------------------------------------------------------------------------
+
+/// 一個路口的行車線候選：入口可用車道（右偏、是否專用）與排除標記。
+struct GuideCandidate {
+    span: usize,
+    maneuver: Option<Maneuver>,
+    usable: Vec<(f32, bool)>,
+    all_count: usize,
+    ring: bool,
+    scales: bool,
+}
+
+/// 接近段最多回溯的 span 數與幾何距離（米）：再遠的車道選擇
+/// 尚未到決定時刻，亮了只會與下一個轉向的帶重疊混淆。
+const GUIDE_APPROACH_SPANS: usize = 8;
+const GUIDE_APPROACH_METRES: f32 = 1200.0;
+/// 同向相鄰車道中心的可信間距（米），與虛線同一門檻。
+const GUIDE_SPACING_MIN: f32 = 2.8;
+const GUIDE_SPACING_MAX: f32 = 6.2;
+
+/// 可用車道的首選標記：出口／靠邊取出口側最外可用道；轉彎取
+/// 專用道；直行通過分岔取慢車側最外可用道（可用偏移平均的
+/// 符號即行駛側，英國靠左自動鏡像，不寫死右出）。
+fn preferred_flags(turn: Option<Turn>, usable: &[(f32, bool)]) -> Vec<bool> {
+    let outermost = |want_max: bool| {
+        usable
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| {
+                let ord = a.0.total_cmp(&b.0);
+                if want_max { ord } else { ord.reverse() }
+            })
+            .map(|(index, _)| index)
+    };
+    let picked = match turn {
+        Some(Turn::ExitRight | Turn::KeepRight) => outermost(true),
+        Some(Turn::ExitLeft | Turn::KeepLeft) => outermost(false),
+        None => {
+            let mean = usable.iter().map(|(offset, _)| offset).sum::<f32>() / usable.len().max(1) as f32;
+            outermost(mean >= 0.0)
+        }
+        _ => None,
+    };
+    usable
+        .iter()
+        .enumerate()
+        .map(|(index, &(_, dedicated))| Some(index) == picked || (picked.is_none() && dedicated))
+        .collect()
+}
+
+/// 把接近道路的車道中心（行駛方向右偏）與目標可用偏移配對：
+/// 容差內最近者勝，每條中心只配一個目標。回傳（中心、專用、首選）。
+fn match_centres(centres: &[f32], targets: &[(f32, bool, bool)]) -> Vec<(f32, bool, bool)> {
+    centres
+        .iter()
+        .filter_map(|&centre| {
+            targets
+                .iter()
+                .filter(|(offset, _, _)| (centre - offset).abs() <= LANE_MATCH_TOL)
+                .min_by(|a, b| (centre - a.0).abs().total_cmp(&(centre - b.0).abs()))
+                .map(|&(_, dedicated, preferred)| (centre, dedicated, preferred))
+        })
+        .collect()
+}
+
+/// 由候選路口生成行車線高亮：prefab 內帶加接近段配對帶。
+///
+/// 護欄（任一成立即不亮該段，箭頭接手）：圓環、收費／邊境閘門
+/// 與貨車分流通道（`on_lanes`）、地磅、掉頭、可用集合為空、
+/// 直行且全部入口車道皆可用（無選擇資訊）、接近道路佈局不自洽、
+/// 同向車道少於兩條（市區 1+1 不亮）、間距異常、帶邊出路面或
+/// 入中央分隔帶、配對偏移差超過容差。轉彎而接近段配不到
+/// （擴寬 flare）時整組不亮，只留箭頭與轉彎距離。
+#[allow(clippy::too_many_arguments)]
+fn lane_guides(
+    candidates: &[GuideCandidate],
+    on_lanes: &HashMap<usize, [f32; 2]>,
+    junctions: &[Junction],
+    map: &world::Map,
+    definitions: &Definitions,
+    sections: &HashMap<usize, Section>,
+    road_items: &HashMap<(u64, u64), usize>,
+    nodes: &[RouteNode],
+    shifted: &[Option<(Point, f32, Point)>],
+) -> Vec<LaneGuide> {
+    let junction_spans: std::collections::HashSet<usize> = junctions.iter().map(|j| j.span).collect();
+    let shift_at = |node: usize| shifted.get(node).copied().flatten().map_or(0.0, |(_, shift, _)| shift);
+    let mut guides = Vec::new();
+    for candidate in candidates {
+        let turn = candidate.maneuver.map(|maneuver| maneuver.turn);
+        if candidate.ring
+            || candidate.scales
+            || on_lanes.contains_key(&candidate.span)
+            || candidate.usable.is_empty()
+            || matches!(turn, Some(Turn::Roundabout(_) | Turn::UTurn))
+            || (turn.is_none() && candidate.usable.len() >= candidate.all_count)
+        {
+            continue;
+        }
+        let preferred = preferred_flags(turn, &candidate.usable);
+        let mut targets: Vec<(f32, bool, bool)> = candidate
+            .usable
+            .iter()
+            .zip(&preferred)
+            .map(|(&(offset, dedicated), &preferred)| (offset, dedicated, preferred))
+            .collect();
+        // 向前回溯接近段：逐 span 配對，任一護欄失敗即停。
+        let mut approach: Vec<LaneGuide> = Vec::new();
+        let mut walked = 0.0f32;
+        for span in (0..candidate.span).rev().take(GUIDE_APPROACH_SPANS) {
+            if junction_spans.contains(&span) {
+                break;
+            }
+            let span_length = distance(nodes[span].position, nodes[span + 1].position);
+            if walked > 0.0 && walked + span_length > GUIDE_APPROACH_METRES {
+                break;
+            }
+            let (a, b) = (nodes[span].uid, nodes[span + 1].uid);
+            let Some((&index, with_flow)) = road_items
+                .get(&(a, b))
+                .map(|index| (index, true))
+                .or_else(|| road_items.get(&(b, a)).map(|index| (index, false)))
+            else {
+                break;
+            };
+            let ItemData::Road { look, .. } = &map.items[index].data else { break };
+            let Some(look) = definitions.road_looks.get(look) else { break };
+            let Some((left, right)) = surface::actual_lane_centres(look) else { break };
+            let Some(section) = sections.get(&index) else { break };
+            // 逐邊配對：可用車道只應落在一邊（同向那邊）；兩邊皆中
+            // 表示對向車道亦配上，整段作廢。同向少於兩條不亮。
+            let to_travel = |centre: f32| if with_flow { centre } else { -centre };
+            let matched_left = match_centres(&left.iter().map(|&c| to_travel(c)).collect::<Vec<_>>(), &targets);
+            let matched_right = match_centres(&right.iter().map(|&c| to_travel(c)).collect::<Vec<_>>(), &targets);
+            let (side, matched) = match (matched_left.is_empty(), matched_right.is_empty()) {
+                (false, true) => (&left, matched_left),
+                (true, false) => (&right, matched_right),
+                _ => break,
+            };
+            if side.len() < 2 || matched.is_empty() {
+                break;
+            }
+            let mut sorted = side.clone();
+            sorted.sort_by(|a, b| a.total_cmp(b));
+            if sorted.windows(2).any(|pair| !(GUIDE_SPACING_MIN..=GUIDE_SPACING_MAX).contains(&(pair[1] - pair[0]))) {
+                break;
+            }
+            // 帶邊須在路面內、不入中央分隔帶（定義座標檢查）。
+            let half = lanes::GAME_LANE / 2.0;
+            let edges_ok = matched.iter().all(|&(centre, _, _)| {
+                let defined = if with_flow { centre } else { -centre };
+                let outer_ok = defined + half <= section.outer[0] as f32 + 0.25
+                    && defined - half >= -(section.outer[1] as f32) - 0.25;
+                let inner_ok = section.inner.is_none_or(|inner| {
+                    (defined <= 0.0 && defined + half <= -(inner[1] as f32) + 0.25)
+                        || (defined >= 0.0 && defined - half >= inner[0] as f32 - 0.25)
+                });
+                outer_ok && inner_ok
+            });
+            if !edges_ok {
+                break;
+            }
+            let bands = matched
+                .iter()
+                .map(|&(centre, dedicated, preferred)| LaneBand {
+                    from_delta: centre - shift_at(span),
+                    to_delta: centre - shift_at(span + 1),
+                    preferred,
+                    dedicated,
+                })
+                .collect();
+            approach.push(LaneGuide { span, maneuver_span: candidate.span, proof: LaneProof::Matched, bands });
+            targets = matched;
+            walked += span_length;
+        }
+        // 無接近段配對（包括 fork 分岔）不發 prefab 帶：孤零零一條
+        // prefab 內綠帶無接近引導、又令箭頭退場判定混淆，取純箭頭。
+        if approach.is_empty() {
+            continue;
+        }
+        // Prefab 帶 delta 漸變：起點接接近段可用車道中心平均偏差，
+        // 終點收回路線本身（0），offsetLine 沿 span 插值，帶在
+        // span 交界不橫跳。
+        let approach_delta = if targets.is_empty() {
+            0.0
+        } else {
+            targets.iter().map(|(centre, _, _)| centre).sum::<f32>() / targets.len() as f32
+                - shift_at(candidate.span)
+        };
+        guides.extend(approach);
+        guides.push(LaneGuide {
+            span: candidate.span,
+            maneuver_span: candidate.span,
+            proof: LaneProof::Prefab,
+            bands: vec![LaneBand {
+                from_delta: approach_delta,
+                to_delta: 0.0,
+                preferred: preferred.iter().any(|&flag| flag),
+                dedicated: candidate.usable.iter().any(|&(_, dedicated)| dedicated),
+            }],
+        });
+    }
+    guides.sort_by_key(|guide| (guide.span, guide.maneuver_span));
+    guides
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,10 +972,12 @@ mod tests {
                     next: next.clone(),
                     trucks: true,
                     semaphore: None,
+                    semaphore_id: None,
+                    semaphore_words: None,
                 }
             })
             .collect();
-        Prefab { nodes, map_points: Vec::new(), spawn_points: Vec::new(), triggers: Vec::new(), curves }
+        Prefab { nodes, map_points: Vec::new(), spawn_points: Vec::new(), triggers: Vec::new(), curves, sign_count: 0, signal_model: false, material_sample: Vec::new() }
     }
 
     fn turn(prefab: &Prefab, from: usize, to: usize) -> Option<Turn> {
@@ -849,5 +1157,25 @@ mod tests {
         let single = blend_to_endpoints(&[[5.0, 5.0]], [0.0, 0.0], [9.0, 9.0]);
         assert_eq!(single, [[0.0, 0.0]]);
         assert_eq!(length_shares(&[[0.0, 0.0], [3.0, 4.0]]), [0.0, 1.0]);
+    }
+
+    #[test]
+    fn lane_guide_preferred_and_matching() {
+        // 高速出口（右出）：三條可用中出口側最外首選，專用標記保留。
+        let usable = vec![(0.0, false), (4.5, false), (9.0, true)];
+        assert_eq!(preferred_flags(Some(Turn::ExitRight), &usable), vec![false, false, true]);
+        // 英國左出：可用偏移為負，最左（最小）首選，不寫死右出。
+        let uk = vec![(-9.0, true), (-4.5, false), (0.0, false)];
+        assert_eq!(preferred_flags(Some(Turn::ExitLeft), &uk), vec![true, false, false]);
+        // 直行通過出口：慢車側最外可用首選（右行取最大、左行取最小）。
+        assert_eq!(preferred_flags(None, &usable), vec![false, false, true]);
+        assert_eq!(preferred_flags(None, &uk), vec![true, false, false]);
+        // 轉彎：專用道首選，共用道不首選但仍可用。
+        let turn = vec![(-4.5, true), (0.0, false)];
+        assert_eq!(preferred_flags(Some(Turn::Left), &turn), vec![true, false]);
+        // 配對：容差 1 米內最近者勝，超出不配（擴寬 flare 不假造）。
+        let targets = vec![(0.0, false, false), (4.5, true, true)];
+        assert_eq!(match_centres(&[-0.4, 4.9, 9.0], &targets), vec![(-0.4, false, false), (4.9, true, true)]);
+        assert!(match_centres(&[2.25], &targets).is_empty());
     }
 }

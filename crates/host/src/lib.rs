@@ -2341,7 +2341,7 @@ fn route_message_for(change: &RouteUpdate) -> String {
             }
             json_text(serde_json::json!({ "type": "route", "id": id, "nodes": rows }))
         }
-        RouteUpdate::Paths { id, paths, maneuvers, shifts } => {
+        RouteUpdate::Paths { id, paths, maneuvers, shifts, lane_guides } => {
             let maneuver_rows: Vec<serde_json::Value> = maneuvers
                 .iter()
                 .map(|(span, maneuver)| {
@@ -2353,12 +2353,32 @@ fn route_message_for(change: &RouteUpdate) -> String {
                 })
                 .collect();
             let shift_rows = rounded_shifts(shifts);
+            // 行車線高亮：[span, 轉向 span, 證據, [[起偏差, 訖偏差, 首選, 專用], …]]
+            let lane_rows: Vec<serde_json::Value> = lane_guides
+                .iter()
+                .map(|guide| {
+                    let bands: Vec<serde_json::Value> = guide
+                        .bands
+                        .iter()
+                        .map(|band| {
+                            serde_json::json!([
+                                (band.from_delta * 100.0).round() / 100.0,
+                                (band.to_delta * 100.0).round() / 100.0,
+                                band.preferred,
+                                band.dedicated
+                            ])
+                        })
+                        .collect();
+                    serde_json::json!([guide.span, guide.maneuver_span, guide.proof.name(), bands])
+                })
+                .collect();
             json_text(serde_json::json!({
                 "type": "routePaths",
                 "id": id,
                 "paths": paths,
                 "maneuvers": maneuver_rows,
-                "shifts": shift_rows
+                "shifts": shift_rows,
+                "lanes": lane_rows
             }))
         }
         RouteUpdate::Offered { id, index, route } => {
@@ -2795,8 +2815,19 @@ mod tests {
                     (7, Maneuver { turn: Turn::ExitRight, angle: 17.2 }),
                 ],
                 shifts: vec![(3, 6.5)],
+                lane_guides: vec![yestplay_mapdata::junctions::LaneGuide {
+                    span: 6,
+                    maneuver_span: 7,
+                    proof: yestplay_mapdata::junctions::LaneProof::Matched,
+                    bands: vec![yestplay_mapdata::junctions::LaneBand {
+                        from_delta: 4.5,
+                        to_delta: 4.5,
+                        preferred: true,
+                        dedicated: true,
+                    }],
+                }],
             }),
-            r#"{"id":5,"maneuvers":[[2,"roundabout",-90.0,3],[7,"exit-right",17.0,null]],"paths":[[2,[[1.0,2.0],[3.0,4.0]]]],"shifts":[[3,6.5]],"type":"routePaths"}"#
+            r#"{"id":5,"lanes":[[6,7,"matched",[[4.5,4.5,true,true]]]],"maneuvers":[[2,"roundabout",-90.0,3],[7,"exit-right",17.0,null]],"paths":[[2,[[1.0,2.0],[3.0,4.0]]]],"shifts":[[3,6.5]],"type":"routePaths"}"#
         );
         assert_eq!(super::route_message_for(&RouteUpdate::None), r#"{"id":null,"nodes":null,"type":"route"}"#);
     }
@@ -2806,7 +2837,7 @@ mod tests {
         use crate::route::{OfferedWays, RouteUpdate};
         use yestplay_mapdata::junctions::{Junction, Ways};
         let junction = Junction { span: 0, path: vec![[1.0, 2.0], [3.0, 4.0]], maneuver: None };
-        let ways = Ways { junctions: vec![junction], shifts: vec![(1, 6.504)], forward: vec![[0.0, -1.0], [1.0, 0.0]] };
+        let ways = Ways { junctions: vec![junction], shifts: vec![(1, 6.504)], forward: vec![[0.0, -1.0], [1.0, 0.0]], lane_guides: Vec::new() };
         let route = OfferedWays { nodes: vec![[1.0, 2.0], [3.0, 4.0]], ways };
         assert_eq!(
             super::route_message_for(&RouteUpdate::Offered { id: 7, index: 1, route }),

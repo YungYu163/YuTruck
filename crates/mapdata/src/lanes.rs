@@ -217,6 +217,67 @@ pub fn lanes_driven(prefab: &Prefab, at: usize, other: usize, entering: bool) ->
     }
 }
 
+/// 入口一條車道往路線出口的可用性（預製件自身空間）。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EntryLane {
+    /// 車道在入口節點處的中心位置。
+    pub at: Point,
+    /// 能沿後繼曲線抵達路線出口。
+    pub usable: bool,
+    /// 只能抵達路線出口（專用／分流車道）；共用車道為假。
+    pub dedicated: bool,
+}
+
+/// 節點 `from` 的全部入口車道，逐條判定能否抵達出口 `to`、是否專用。
+///
+/// 專用性不靠外觀名稱猜：逐入口曲線算可達出口集合，集合只有路線
+/// 出口者為專用，含其他出口者為共用。同一處分岔的曲線（起點相距
+/// 不足 1 米）合併為一條車道，任一支共用即整條作共用。有貨車可走
+/// 的可用車道時，只留貨車車道（收費站小型車通道不亮給貨車）。
+/// 入口車道整組不像一條路（見 [`lanes_at`]）時回傳空，呼叫者不畫。
+pub fn entry_lanes(prefab: &Prefab, from: usize, to: usize) -> Vec<EntryLane> {
+    // 護欄前置：同節點、入口無曲線、入口車道整組不像一條路，
+    // 一律不給候選，呼叫者不畫（箭頭 fallback），不做無謂可達計算。
+    if from == to {
+        return Vec::new();
+    }
+    let (Some(here), Some(_there)) = (prefab.nodes.get(from), prefab.nodes.get(to)) else {
+        return Vec::new();
+    };
+    if here.curves_in.is_empty() || lanes_at(prefab, from).is_empty() {
+        return Vec::new();
+    }
+    let mut lanes: Vec<(EntryLane, bool)> = Vec::new();
+    for &curve in &here.curves_in {
+        let Some(nav) = prefab.curves.get(curve) else { continue };
+        let exits: Vec<usize> = (0..prefab.nodes.len())
+            .filter(|&end| end != from)
+            .filter(|&end| can_reach(prefab, curve, &prefab.nodes[end].curves_out))
+            .collect();
+        let usable = exits.contains(&to);
+        let lane = EntryLane { at: nav.start, usable, dedicated: usable && exits.len() == 1 };
+        match lanes.iter_mut().find(|(known, _)| {
+            (known.at[0] - lane.at[0]).hypot(known.at[1] - lane.at[1]) < 1.0
+        }) {
+            Some((known, trucks)) => {
+                known.usable = known.usable || lane.usable;
+                known.dedicated = known.dedicated && lane.dedicated;
+                *trucks = *trucks || nav.trucks;
+            }
+            None => lanes.push((lane, nav.trucks)),
+        }
+    }
+    let truck_usable = lanes.iter().any(|(lane, trucks)| lane.usable && *trucks);
+    // 有貨車可用車道時只留貨車車道（可用與不可用皆然）：呼叫者
+    // 的 all_count 只計貨車車道，小型車專用道不令「全部可用」
+    // 判定失真；無貨車可用時保留全部作 fallback 判定。
+    lanes
+        .into_iter()
+        .filter(|(_, trucks)| !truck_usable || *trucks)
+        .map(|(lane, _)| lane)
+        .collect()
+}
+
 /// 一組車道在節點 `node` 的橫線上的位置（預製件自身空間）：把節點
 /// 橫越道路移到車道中線處（無車道時為 `None`）。只橫移、不沿路移：
 /// 有些預製件的車道在節點沿路稍前或稍後才開始／結束（地磅站的在
@@ -477,6 +538,8 @@ mod tests {
             next,
             trucks: true,
             semaphore: None,
+            semaphore_id: None,
+            semaphore_words: None,
         }
     }
 
@@ -492,6 +555,9 @@ mod tests {
             map_points: Vec::new(),
             spawn_points: Vec::new(),
             triggers: Vec::new(),
+            sign_count: 0,
+            signal_model: false,
+            material_sample: Vec::new(),
             curves: vec![
                 lane([-8.75, 0.0], [-8.75, 15.0], vec![]),
                 lane([-4.25, 0.0], [-4.25, 15.0], vec![]),
@@ -675,5 +741,43 @@ mod tests {
         assert_eq!(look.carriageways, None);
         assert_eq!(look.carriageways_agreeing, 0);
         assert_eq!(look.forward_right, None);
+    }
+
+    #[test]
+    fn entry_lanes_mark_dedicated_and_shared() {
+        // 出口分岔：三條入口車道，右邊一條只能出出口（專用），
+        // 中間一條直行與出口皆可（共用），左邊一條只能直行。
+        let prefab = Prefab {
+            nodes: vec![
+                node([0.0, 0.0], [0.0, -1.0], vec![0, 1, 2], vec![]),
+                node([0.0, -40.0], [0.0, 1.0], vec![], vec![0, 1]),
+                node([20.0, -38.0], [-0.3, 0.95], vec![], vec![2, 3]),
+            ],
+            map_points: Vec::new(),
+            spawn_points: Vec::new(),
+            triggers: Vec::new(),
+            sign_count: 0,
+            signal_model: false,
+            material_sample: Vec::new(),
+            curves: vec![
+                lane([-4.5, 0.0], [-4.5, -40.0], vec![]),
+                lane([0.0, 0.0], [0.0, -40.0], vec![3]),
+                lane([4.5, 0.0], [20.0, -38.0], vec![]),
+                lane([0.0, -20.0], [20.0, -38.0], vec![]),
+            ],
+        };
+        // 往出口（節點 2）：中間共用、右邊專用、左邊不可用。
+        let exit = entry_lanes(&prefab, 0, 2);
+        assert_eq!(exit.len(), 3);
+        assert_eq!((exit[0].usable, exit[0].dedicated), (false, false));
+        assert_eq!((exit[1].usable, exit[1].dedicated), (true, false));
+        assert_eq!((exit[2].usable, exit[2].dedicated), (true, true));
+        // 直行（節點 1）：左邊專用直行、中間共用、右邊不可用。
+        let straight = entry_lanes(&prefab, 0, 1);
+        assert_eq!((straight[0].usable, straight[0].dedicated), (true, true));
+        assert_eq!((straight[1].usable, straight[1].dedicated), (true, false));
+        assert_eq!((straight[2].usable, straight[2].dedicated), (false, false));
+        assert!(entry_lanes(&prefab, 0, 99).is_empty());
+        assert!(entry_lanes(&prefab, 99, 1).is_empty());
     }
 }
