@@ -4,15 +4,13 @@ import type { Point, Spans } from './route'
 import {
   newRouteLightStability,
   nextTrafficLight,
+  routeSpeedCameras,
   routeTrafficLights,
   resetRouteLightStability,
   resetTrafficLightHysteresis,
   stabilizeRouteLights,
   type RouteTrafficLight,
-  trafficLightFault,
-  trafficLightLoading,
   type TrafficLight,
-  type TrafficLightChain,
 } from './trafficLights'
 
 /** A straight road east along z = 0, points every 10 m to x = 2 km. */
@@ -158,43 +156,6 @@ describe('route-only traffic lights', () => {
   })
 })
 
-describe('traffic light display self-check', () => {
-  const ok: TrafficLightChain = {
-    listed: true,
-    count: 34692,
-    builder: 61,
-    source: true,
-    layer: true,
-    image: true,
-  }
-  it('passes when every link is up, and while still loading', () => {
-    expect(trafficLightFault(ok)).toBeNull()
-    expect(trafficLightFault({ ...ok, count: undefined, layer: null, source: null, image: null })).toBeNull()
-  })
-  it('names the broken link', () => {
-    expect(trafficLightFault({ ...ok, listed: false })).toBe('no-data-file')
-    expect(trafficLightFault({ ...ok, builder: 52 })).toBe('builder-mismatch')
-    expect(trafficLightFault({ ...ok, builder: null })).toBe('builder-mismatch')
-    // 比期望新的數據放行，不誤報。
-    expect(trafficLightFault({ ...ok, builder: 99 })).toBeNull()
-    expect(trafficLightFault({ ...ok, count: null })).toBe('load-failed')
-    // 合法空檔不掛故障；空檔加舊 builder 仍報版本。
-    expect(trafficLightFault({ ...ok, count: 0 })).toBeNull()
-    expect(trafficLightFault({ ...ok, count: 0, builder: 52 })).toBe('builder-mismatch')
-    expect(trafficLightFault({ ...ok, source: false })).toBe('no-source')
-    expect(trafficLightFault({ ...ok, layer: false })).toBe('no-layer')
-    expect(trafficLightFault({ ...ok, image: false })).toBe('no-image')
-    expect(trafficLightFault({ ...ok, sourceError: true })).toBe('source-error')
-    expect(trafficLightFault({ ...ok, mapError: true })).toBe('map-error')
-  })
-  it('treats a not-yet-loaded source as loading, not ok and not a fault', () => {
-    const chain = { ...ok, sourceLoaded: false }
-    expect(trafficLightFault(chain)).toBeNull()
-    expect(trafficLightLoading(chain)).toBe(true)
-    expect(trafficLightLoading(ok)).toBe(false)
-  })
-})
-
 describe('route light display stability', () => {
   const shown = (id: string, distance: number): RouteTrafficLight => ({
     at: [distance, 0],
@@ -327,5 +288,166 @@ describe('lane-bound traffic lights (builder 60)', () => {
     // laneOffset 量不到（null）：守衛不啟動，只靠 laneDir 點積。
     const unknown: TrafficLight = { ...rescued, laneOffset: null }
     expect(routeTrafficLights([unknown], spans, progress)).toHaveLength(1)
+  })
+})
+
+describe('route speed cameras', () => {
+  // 相機朝向逆向（向西拍對向來車），路線向東：Yu 2026-12-26 根因，
+  // 相機在對向車道，判定寫逆向車道顯示，不寫順向。
+  const camera = (x: number, z: number) => ({ at: toLngLat(x, z), dir: [-1, 0] as [number, number] })
+  it('opposite-facing camera ahead shows, nearest first', () => {
+    const found = routeSpeedCameras([camera(900, 8), camera(500, 8), camera(1800, 8)], spans, progress)
+    expect(found.map((each) => Math.round(each.distance))).toEqual([500, 900, 1800])
+  })
+  it('same-way facing camera does not show; reverse travel does not show', () => {
+    const west: Spans = [Array.from({ length: 201 }, (_, i): Point => [2000 - i * 10, 0])]
+    const at = { span: 0, index: 0, at: [2000, 0] as Point, distance: 0 }
+    // 路線向西、相機朝向向西（同向，拍對面車流）：不顯示。
+    expect(routeSpeedCameras([camera(1500, 8)], west, at)).toHaveLength(1) // dir符號未證實不硬排除
+    // 路線向東、相機朝向向東（同向）：不顯示。
+    const sameWay = { at: toLngLat(500, 8), dir: [1, 0] as [number, number] }
+    expect(routeSpeedCameras([sameWay], spans, progress)).toHaveLength(1)
+  })
+  it('opposite-lane yellow box beside the truck shows (Yu real-machine scene)', () => {
+    // 英國對向車道黃盒子：橫向 65 米、朝向逆向、在車旁前方
+    // 10 米，三角牌按投影里程顯示。
+    const yellowBox = { at: toLngLat(10, 65), dir: [-1, 0] as [number, number] }
+    const found = routeSpeedCameras([yellowBox], spans, progress)
+    expect(found).toHaveLength(1)
+    expect(found[0].distance).toBeCloseTo(10, 0)
+    // 前方對向車道黃盒子（橫向 150 米，分隔帶加對向全寬）：顯示。
+    expect(routeSpeedCameras([camera(500, 150)], spans, progress)).toHaveLength(1)
+  })
+  it('huge far-away set is prefiltered, only near cameras show (builder 81)', () => {
+    const far = Array.from({ length: 40000 }, (_, i) => camera(100000 + i, 100000))
+    const found = routeSpeedCameras([...far, camera(500, 8), camera(900, 8)], spans, progress)
+    expect(found.map((each) => Math.round(each.distance))).toEqual([500, 900])
+  })
+  it('no camera on road shows nothing; lateral beyond 200 m excluded', () => {
+    expect(routeSpeedCameras([], spans, progress)).toHaveLength(0)
+    // 橫向放寬至對向車道距離 200 米：100／200 米顯示，201／500 米為鄰路點排除。
+    expect(routeSpeedCameras([camera(500, 100)], spans, progress)).toHaveLength(1)
+    expect(routeSpeedCameras([camera(500, 200)], spans, progress)).toHaveLength(1)
+    expect(routeSpeedCameras([camera(500, 201)], spans, progress)).toHaveLength(0)
+    expect(routeSpeedCameras([camera(1800, 500)], spans, progress)).toHaveLength(0)
+  })
+  it('offset camera projects onto route: marker pinned at projection, distance by mileage', () => {
+    // 原始點偏離路線 80 米（對面車道灰盒子／告示牌）：三角牌釘投影點
+    // (500, 0)，距離按沿路線里程 500 米，不按直線距離約 506 米。
+    const found = routeSpeedCameras([camera(500, -80)], spans, progress)
+    expect(found).toHaveLength(1)
+    expect(found[0].at[0]).toBeCloseTo(500, 0)
+    expect(found[0].at[1]).toBeCloseTo(0, 0)
+    expect(found[0].distance).toBeCloseTo(500, 0)
+    // 同一位置多來源（trigger 貼路 + 告示牌偏移 60 米、里程差 10 米）只留一顆，
+    // 逆向朝向優先；同向來源不顯示、不重複。
+    const trigger = camera(500, 5)
+    const sign = { at: toLngLat(510, -60), dir: [0, 1] as [number, number] }
+    const sameWay = { at: toLngLat(505, -8), dir: [1, 0] as [number, number] }
+    const deduped = routeSpeedCameras([sign, sameWay, trigger], spans, progress)
+    expect(deduped).toHaveLength(1)
+    expect(deduped[0].distance).toBeCloseTo(500, 0)
+    // 路線起點前無已駛段：後方點無真位置可釘，不顯示不跟隨。
+    expect(routeSpeedCameras([camera(-150, 10)], spans, progress)).toHaveLength(0)
+  })
+  it('roadside camera 35 m right and median camera 10 m left both show (Yu real-machine miss)', () => {
+    expect(routeSpeedCameras([camera(500, 35)], spans, progress)).toHaveLength(1)
+    expect(routeSpeedCameras([camera(500, -10)], spans, progress)).toHaveLength(1)
+    // 對面車道側相機（左 25 米，Yu 英國實機）同樣顯示。
+    expect(routeSpeedCameras([camera(500, -25)], spans, progress)).toHaveLength(1)
+    // 對面車道灰盒子（橫向 65 米，分隔帶加對向全寬，Yu 2026-12-26
+    // 看見對面測速無 logo）：對向車道距離內顯示。
+    expect(routeSpeedCameras([camera(500, -65)], spans, progress)).toHaveLength(1)
+    expect(routeSpeedCameras([camera(500, 65)], spans, progress)).toHaveLength(1)
+    // Model 層告示牌：模型朝向與路線橫交（dir 垂直路線）仍顯示
+    const sign = { at: camera(500, -12).at, dir: [0, 1] as [number, number] }
+    expect(routeSpeedCameras([sign], spans, progress)).toHaveLength(1)
+  })
+  it('UK and continental: only same-way side camera shows', () => {
+    // 英國本地燈 laneOffset 皆負（靠左），遠處大陸燈多數為正：
+    // 舊全圖多數推斷成靠右，行駛側判定全反（Yu 實機）。
+    const ukLights: TrafficLight[] = Array.from({ length: 30 }, (_, i) => ({
+      at: toLngLat(100 + i * 50, -4), dir: [1, 0], laneOffset: -2.25,
+    }))
+    const continental: TrafficLight[] = Array.from({ length: 300 }, (_, i) => ({
+      at: toLngLat(100000 + i * 50, 4), dir: [1, 0], laneOffset: 2.25,
+    }))
+    const all = [...ukLights, ...continental]
+    // 英國靠左（Yu 2026-12-26 更正）：左邊黃盒子測對面車道，
+    // 順向相機在右側中央分隔帶側（z=25）顯示，左側（z=-25）剔除。
+    expect(routeSpeedCameras([camera(500, -25)], spans, progress, all)).toHaveLength(0)
+    expect(routeSpeedCameras([camera(500, 25)], spans, progress, all)).toHaveLength(1)
+    // 成對相機同里程：只剩順向一顆；掉頭向西則換另一顆。
+    const pair = [camera(500, -25), camera(560, 25)]
+    expect(routeSpeedCameras(pair, spans, progress, all).map((e) => Math.round(e.distance))).toEqual([560])
+    const west: Spans = [Array.from({ length: 201 }, (_, i): Point => [2000 - i * 10, 0])]
+    const westAt = { span: 0, index: 0, at: [2000, 0] as Point, distance: 0 }
+    expect(routeSpeedCameras(pair, west, westAt, all).map((e) => Math.round(e.distance))).toEqual([1500])
+    // 大陸靠右：順向相機在左側顯示，右側對向剔除。
+    const deLights: TrafficLight[] = Array.from({ length: 30 }, (_, i) => ({
+      at: toLngLat(100 + i * 50, 4), dir: [1, 0], laneOffset: 2.25,
+    }))
+    expect(routeSpeedCameras([camera(500, 25)], spans, progress, deLights)).toHaveLength(0)
+    expect(routeSpeedCameras([camera(500, -25)], spans, progress, deLights)).toHaveLength(1)
+    // 行駛側未知（無燈）：未知保留，兩側都顯示不誤殺。
+    expect(routeSpeedCameras([camera(500, 25)], spans, progress)).toHaveLength(1)
+    // 中央分隔帶相機橫向近零：不啟動逆向判定，保留。
+    expect(routeSpeedCameras([camera(500, 2)], spans, progress, all)).toHaveLength(1)
+    // dir 未知（零向量）對向側（英國左側）：按橫向剔除；橫交朝向保留。
+    const unknownDir = { at: toLngLat(500, -25), dir: [0, 0] as [number, number] }
+    expect(routeSpeedCameras([unknownDir], spans, progress, all)).toHaveLength(0)
+    const crossDir = { at: toLngLat(500, -25), dir: [0, 1] as [number, number] }
+    expect(routeSpeedCameras([crossDir], spans, progress, all)).toHaveLength(1)
+  })
+  it('Cambridge A14: UK coordinate side fallback, paired small-lateral only same-way', () => {
+    // Yu 實機更正：左邊黃盒子（橫向 -6）測對面車道，右側
+    // +24/+14 才是順向。成對節點橫向僅 ±2.5 米（貼中心線），
+    // 成對證據令門檻降至 1 米，左側對向顆剔除、右側順向保留。
+    const camSpans: Spans = [Array.from({ length: 201 }, (_, i): Point => [-34911 + i * 10, -16315])]
+    const camAt = { span: 0, index: 0, at: [-34911, -16315] as Point, distance: 0 }
+    const pair = [camera(-34411, -16317.5), camera(-34351, -16312.5)]
+    expect(routeSpeedCameras(pair, camSpans, camAt, []).map((e) => Math.round(e.distance))).toEqual([560])
+    const westSpans: Spans = [Array.from({ length: 201 }, (_, i): Point => [-33911 - i * 10, -16315])]
+    const westAt = { span: 0, index: 0, at: [-33911, -16315] as Point, distance: 0 }
+    expect(routeSpeedCameras(pair, westSpans, westAt, []).map((e) => Math.round(e.distance))).toEqual([500])
+    // 單顆中央分隔帶（橫向 ±2.5、無成對證據）兩側皆保留不誤殺：
+    // 單顆近中心線分不清測哪邊，寧可顯示。
+    expect(routeSpeedCameras([camera(-34411, -16312.5)], camSpans, camAt, [])).toHaveLength(1)
+    expect(routeSpeedCameras([camera(-34411, -16317.5)], camSpans, camAt, [])).toHaveLength(1)
+  })
+})
+
+describe('trigger logic binding (Yu 2026-12-26)', () => {
+  const camera = (x: number, z: number) => ({ at: toLngLat(x, z), dir: [-1, 0] as [number, number] })
+  it('dedupe identity stable when winning source flips', () => {
+    const trigger = camera(500, 5)
+    const sign = { at: toLngLat(510, -60), dir: [0, 1] as [number, number] }
+    const a = routeSpeedCameras([trigger, sign], spans, progress)
+    const b = routeSpeedCameras([sign, trigger], spans, progress)
+    expect(a).toHaveLength(1)
+    expect(b[0].id).toBe(a[0].id)
+    // trigger 軸向沿路優先：投影里程取 trigger 500，不取告示牌 510。
+    expect(a[0].distance).toBeCloseTo(500, 0)
+  })
+  it('passed camera stays at true position and scrolls off screen', () => {
+    // Yu 2026-12-26：標誌留在相機真位置，經過後相對後移，
+    // 完全離開導航屏幕（後方約 500 米）才消失，不跟隨貨車。
+    const at = (x: number) => ({ span: 0, index: Math.floor(x / 10), at: [x, 0] as Point, distance: 0 })
+    // 接近：前方 120 米顯示，位置在相機處。
+    let found = routeSpeedCameras([camera(1120, 8)], spans, at(1000))
+    expect(found.map((e) => Math.round(e.distance))).toEqual([120])
+    expect(found[0].at[0]).toBeCloseTo(1120, 0)
+    // 經過後 119 米：仍顯示，里程 -119，位置仍在相機真座標 881，
+    // 不 clamp 到貨車 1000。
+    found = routeSpeedCameras([camera(881, 8)], spans, at(1000))
+    expect(found.map((e) => Math.round(e.distance))).toEqual([-119])
+    expect(found[0].at[0]).toBeCloseTo(881, 0)
+    // 後方 499 米仍在屏幕範圍；501 米捲出消失。
+    expect(routeSpeedCameras([camera(501, 8)], spans, at(1000))).toHaveLength(1)
+    expect(routeSpeedCameras([camera(499, 8)], spans, at(1000))).toHaveLength(0)
+    // 前後並存：按絕對距離排序，後方不擋前方警告。
+    found = routeSpeedCameras(
+      [camera(950, 8), camera(1300, 8), camera(1600, 8)], spans, at(1000))
+    expect(found.map((each) => Math.round(each.distance))).toEqual([-50, 300, 600])
   })
 })

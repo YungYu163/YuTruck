@@ -302,7 +302,21 @@ pub enum ItemData {
     /// 遊戲在此提供休息的觸發器（`hud_parking`），獨立放置而非附在預製件內：
     /// 一處由道路與模型組成的休息區。`nodes` 是它的角落（只有一個節點時，
     /// 代表以該節點為圓心的圓）。
-    RestTrigger { nodes: Vec<u64> },
+    Trigger {
+        nodes: Vec<u64>,
+        tags: Vec<u64>,
+        actions: Vec<u64>,
+        params: Vec<String>,
+        offers_rest: bool,
+    },
+    /// 交通規則項目（測速探針 builder 66 解析）：標籤、節點、規則 token 與範圍。
+    TrafficRule { tags: Vec<u64>, nodes: Vec<u64>, rule: u64, range: u32 },
+    /// 未解析項目樣本（測速探針 builder 66）：欄位首八個 u64 原樣，
+    /// 只在含測速關鍵字 token 時保留，其餘照舊丟棄。
+    OtherProbe { words: Vec<u64> },
+    /// 路邊告示牌（測速探針 builder 63 只讀首四 token 枚舉）：
+    /// 告示牌模型、節點、外觀、變體，皆 token（節點為 uid）。
+    RoadSide { model: u64, node: u64, look: u64, variant: u64 },
     /// 放在節點上的一個模型（建築、樹木、長椅……）：模型
     /// （`def/world/model*.sii` 中的 `model.*`，token）、所在節點
     /// （位置與朝向）、縮放（負值表示鏡像）。
@@ -580,12 +594,23 @@ fn read_one_item(
         BEZIER_PATCH => read_bezier_item(cursor)?,
         COMPOUND => read_compound_item(cursor, items, nodes, version, depth, deepest)?,
         TRIGGER => read_trigger_item(cursor)?,
+        TRAFFIC_RULE => read_traffic_rule_item(cursor)?,
         CURVE if version >= VER_SUB_CURVES => read_curve_item(cursor, raw_flags)?,
         MODEL => read_model_item(cursor)?,
+        ROAD_SIDE => read_road_side_item(cursor, version)?,
         // 其餘類型（包括舊版曲線）只按長度跳過；不認識的類型在此報錯。
         _ => {
+            let words = cursor
+                .clone()
+                .bytes(64)
+                .map(|raw| {
+                    raw.chunks_exact(8)
+                        .map(|chunk| u64::from_le_bytes(chunk.try_into().unwrap_or_default()))
+                        .collect()
+                })
+                .unwrap_or_default();
             step_over_item(cursor, kind, version)?;
-            ItemData::Other
+            ItemData::OtherProbe { words }
         }
     };
     items.push(Item { uid, item_type: kind, bounds, data });
@@ -898,17 +923,21 @@ fn parking_action_token() -> u64 {
 }
 
 /// 觸發器項目：動作清單中若有 `hud_parking`，便是休息區
-/// （[`ItemData::RestTrigger`]），否則整段跳過。呼叫時游標已越過項目旗標。
+/// （[`ItemData::Trigger`]），否則整段跳過。呼叫時游標已越過項目旗標。
 fn read_trigger_item(cursor: &mut Reader) -> Result<ItemData, ItemFault> {
     let tag_count = cursor.count()?;
-    cursor.skip_records(tag_count, 8)?;
+    let tags = cursor.u64s(tag_count)?;
     let node_count = cursor.count()?;
     let trigger_nodes = cursor.u64s(node_count)?;
     let action_count = cursor.count()?;
     let mut offers_rest = false;
+    let mut actions = Vec::new();
+    let mut params = Vec::new();
     for _ in 0..action_count {
         // 每個動作都要讀，不可因已找到休息動作而短路跳過其餘欄位。
-        offers_rest |= cursor.u64()? == parking_action_token();
+        let action = cursor.u64()?;
+        offers_rest |= action == parking_action_token();
+        actions.push(action);
         let override_count = cursor.i32()?;
         if override_count < 0 {
             continue;
@@ -916,7 +945,7 @@ fn read_trigger_item(cursor: &mut Reader) -> Result<ItemData, ItemFault> {
         cursor.skip_records(override_count as u32, 4)?;
         let param_count = cursor.count()?;
         for _ in 0..param_count {
-            skip_string(cursor)?;
+            params.push(read_string(cursor)?);
         }
         let target_tag_count = cursor.count()?;
         cursor.skip_records(target_tag_count, 8)?;
@@ -925,7 +954,25 @@ fn read_trigger_item(cursor: &mut Reader) -> Result<ItemData, ItemFault> {
     if node_count == 1 {
         cursor.skip(4)?; // 半徑
     }
-    Ok(if offers_rest { ItemData::RestTrigger { nodes: trigger_nodes } } else { ItemData::Other })
+    Ok(ItemData::Trigger { nodes: trigger_nodes, tags, actions, params, offers_rest })
+}
+
+/// 讀一條字串：六十四位元長度，其後是字串位元組（探針保留參數原文）。
+fn read_string(cursor: &mut Reader) -> Result<String, OutOfBounds> {
+    let byte_len = cursor.u64()?;
+    let len = usize::try_from(byte_len).unwrap_or(usize::MAX);
+    Ok(String::from_utf8_lossy(cursor.bytes(len)?).into_owned())
+}
+
+/// 交通規則項目：標籤清單、節點清單、規則 token 與範圍（共十二位元組）。
+fn read_traffic_rule_item(cursor: &mut Reader) -> Result<ItemData, ItemFault> {
+    let tag_count = cursor.count()?;
+    let tags = cursor.u64s(tag_count)?;
+    let node_count = cursor.count()?;
+    let nodes = cursor.u64s(node_count)?;
+    let rule = cursor.u64()?;
+    let range = cursor.u32()?;
+    Ok(ItemData::TrafficRule { tags, nodes, rule, range })
 }
 
 /// 跳過地圖不繪製的項目欄位。呼叫時游標已越過項目旗標；
@@ -938,13 +985,6 @@ fn step_over_item(cursor: &mut Reader, kind: u32, version: u32) -> Result<(), It
         GARAGE => skip_counted(cursor, 0x1c, 8, 0)?,
         CUT_PLANE => skip_counted(cursor, 0, 8, 0)?,
         BUS_STOP => cursor.skip(0x18)?, // 城市、預製件、節點
-        TRAFFIC_RULE => {
-            let tag_count = cursor.count()?;
-            cursor.skip_records(tag_count, 8)?;
-            let node_count = cursor.count()?;
-            cursor.skip_records(node_count, 8)?;
-            cursor.skip(0x0c)?; // 規則與範圍
-        }
         TRAJECTORY => {
             let node_count = cursor.count()?;
             cursor.skip_records(node_count, 8)?;
@@ -979,7 +1019,6 @@ fn step_over_item(cursor: &mut Reader, kind: u32, version: u32) -> Result<(), It
             let height_count = cursor.count()?;
             cursor.skip_records(height_count, 4)?;
         }
-        ROAD_SIDE => step_over_road_side(cursor, version)?,
         MOVER => {
             // 標籤；模型、外觀、變體；速度、延遲、寬度；計數；長度清單；節點清單。
             skip_counted(cursor, 0, 8, 3 * 8 + 3 * 4 + 4)?;
@@ -1048,13 +1087,16 @@ pub(crate) fn skip_string(cursor: &mut Reader) -> Result<(), OutOfBounds> {
 
 /// 路邊告示牌：牌面清單，其後是可選的逐牌覆寫。範本長度為零時，
 /// 後面的覆寫資料不存在，立即結束。
-fn step_over_road_side(cursor: &mut Reader, version: u32) -> Result<(), OutOfBounds> {
-    cursor.skip(0x20)?; // 告示牌模型、節點、外觀、變體
+fn read_road_side_item(cursor: &mut Reader, version: u32) -> Result<ItemData, ItemFault> {
+    let model = cursor.u64()?;
+    let node = cursor.u64()?;
+    let look = cursor.u64()?;
+    let variant = cursor.u64()?;
     let board_count = cursor.u8()?;
     cursor.skip_records(board_count.into(), 0x18)?;
     let template_bytes = cursor.u64()?;
     if template_bytes == 0 {
-        return Ok(());
+        return Ok(ItemData::RoadSide { model, node, look, variant });
     }
     cursor.skip(usize::try_from(template_bytes).unwrap_or(usize::MAX))?;
     let board_override_count = if version >= VER_BOARD_OVERRIDES { cursor.count()? } else { 0 };
@@ -1083,7 +1125,7 @@ fn step_over_road_side(cursor: &mut Reader, version: u32) -> Result<(), OutOfBou
             }
         }
     }
-    Ok(())
+    Ok(ItemData::RoadSide { model, node, look, variant })
 }
 
 /// 讀取一筆節點記錄。位置以每單位 1/256 米的定點數儲存，換算回米。

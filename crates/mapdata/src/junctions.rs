@@ -452,6 +452,41 @@ fn lateral_offset(cross: &Section, dirs: Option<Carriageways>, with_flow: bool, 
 /// 路段兩端橫向位置差在此內（米）視為同一條車道。
 const LANE_MATCH_TOL: f32 = 1.0;
 
+/// 該節點的行駛側（true 靠右、false 英國靠左）：取路線序列上
+/// 最近的證據，不優先身後——渡海由大陸入英國後，身後大陸證據
+/// 不可永遠壓住英國左行證據（舊 back.or(on) 正是此病，藍線在
+/// 英國仍按大陸右行）。同距取身後（剛駛過的規則延續）。無證據
+/// 預設靠右（歐洲大陸多數）。
+fn driving_side_at(says: &[Option<bool>], index: usize) -> bool {
+    let back = (0..=index.min(says.len().saturating_sub(1)))
+        .rev()
+        .find_map(|at| says[at].map(|side| (index - at, side)));
+    let ahead = (index..says.len()).find_map(|at| says[at].map(|side| (at - index, side)));
+    let nearest = match (back, ahead) {
+        (Some((back_dist, back_side)), Some((ahead_dist, ahead_side))) => {
+            if ahead_dist < back_dist { ahead_side } else { back_side }
+        }
+        (Some((_, side)), None) | (None, Some((_, side))) => side,
+        (None, None) => return true,
+    };
+    // 穩定性（Yu 2026-12-26 英國實機藍線翻回中間／右側）：路口
+    // 車道中線偶有單一雜訊節點（轉彎車道／匯流車道中線偏右），
+    // 最近證據逐節點勝出會令整段翻側。附近 ±8 節點多數決：
+    // 反方證據至少 3 顆且多過最近側 1 顆以上才推翻最近者，
+    // 孤立雜訊壓不住英國左行多數；渡海過渡區兩邊均衡時仍取
+    // 最近證據，邊界不漂移。
+    let (mut right, mut left) = (0usize, 0usize);
+    for at in index.saturating_sub(8)..=(index + 8).min(says.len().saturating_sub(1)) {
+        match says[at] {
+            Some(true) => right += 1,
+            Some(false) => left += 1,
+            None => {}
+        }
+    }
+    let (mine, theirs) = if nearest { (right, left) } else { (left, right) };
+    if theirs >= 3 && theirs > mine + 1 { !nearest } else { nearest }
+}
+
 /// 逐節點解析路線實際位置、右偏距離與行駛方向：
 /// 在道路上按路面規則，夾在兩路口之間則按兩端車道推算。
 #[allow(clippy::too_many_arguments)]
@@ -533,18 +568,27 @@ fn resolve_offsets(
             Some((way, on, driven, road_both_ways.iter().find_map(|lanes| middle(lanes))))
         })
         .collect();
+    // 行駛側證據：實際駕駛車道中線在行駛方向右邊（靠右）或左邊
+    // （英國靠左）。車道中線離中心不足半條車道者不作證據（單幅
+    // 路面中線附近正負是噪聲）；不要求分幅道路——英國單幅路的
+    // 左行車道同樣是證據，舊門檻令英國路段無證據、預設靠右，
+    // 藍線走錯側（Yu 2026-12-26 英國實機）。
     let says: Vec<Option<bool>> = found
         .iter()
-        .map(|node| {
-            let (_, on, lanes, _) = node.as_ref()?;
-            on.filter(|on| carriageway_offsets(on.cross_section, on.directions).is_some())?;
-            lanes.map(|lanes| lanes >= 0.0)
+        .enumerate()
+        .map(|(index, node)| {
+            // 英國／愛爾蘭地理覆寫（Yu 2026-12-26 堅持右行）：
+            // 高速路段無 prefab 車道證據，預設靠右壓住左行；
+            // 遊戲座標英倫三島與大陸隔海，座標盒判定確定。
+            let [x, z] = nodes[index].position;
+            if (-52000.0..-23000.0).contains(&x) && (-30000.0..2000.0).contains(&z) {
+                return Some(false);
+            }
+            let (_, _, lanes, _) = node.as_ref()?;
+            lanes.filter(|lanes| lanes.abs() >= 2.25).map(|lanes| lanes > 0.0)
         })
         .collect();
-    let keeps_right = |index: usize| {
-        let (back, on) = (says[..=index].iter().rev().flatten().next(), says[index..].iter().flatten().next());
-        back.or(on).copied().unwrap_or(true)
-    };
+    let keeps_right = |index: usize| driving_side_at(&says, index);
     let shifts: Vec<Option<f32>> = found
         .iter()
         .enumerate()
@@ -931,6 +975,28 @@ mod tests {
         assert_eq!(lateral_offset(&section([9.0, 9.0], None), None, true, true), 0.0);
         let aside = section([0.0, 4.5], None);
         assert_eq!((lateral_offset(&aside, None, true, true), lateral_offset(&aside, None, false, true)), (-2.25, 2.25));
+    }
+
+    #[test]
+    fn driving_side_follows_nearest_evidence_across_the_channel() {
+        // 大陸靠右證據在前、英國靠左證據在後：英國段取左行，
+        // 不被身後大陸證據壓住（藍線／綠帶／測速投影同源）。
+        let says = [Some(true), None, None, None, Some(false), None, Some(false)];
+        assert!(driving_side_at(&says, 0));
+        assert!(driving_side_at(&says, 2));
+        assert!(!driving_side_at(&says, 3));
+        assert!(!driving_side_at(&says, 5));
+        // 純英國路線全段左行；無證據預設靠右。
+        assert!(!driving_side_at(&[None, Some(false), None], 0));
+        assert!(driving_side_at(&[None, None], 1));
+        // 英國左行藍線偏移為負（左車道），大陸為正，鏡像對稱。
+        let motorway = section([17.25, 17.25], Some([4.25, 4.25]));
+        assert_eq!(lateral_offset(&motorway, apart(6.5), true, driving_side_at(&says, 5)), -10.75);
+        assert_eq!(lateral_offset(&motorway, apart(6.5), true, driving_side_at(&says, 0)), 10.75);
+        // 英國段孤立雜訊節點（單顆靠右）不翻整段：多數左行壓住。
+        let uk = [Some(false), Some(false), Some(true), Some(false), Some(false), None, Some(false)];
+        assert!(!driving_side_at(&uk, 2));
+        assert!(!driving_side_at(&uk, 3));
     }
 
     #[test]

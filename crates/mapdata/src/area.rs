@@ -65,6 +65,11 @@ pub struct Counts {
     pub labels: usize,
     /// 聚合後的紅綠燈位置數目（地圖圖標與沿路線提醒共用）。
     pub traffic_lights: usize,
+    pub speed_cameras: usize,
+    /// 測速點按座標來源保留數（builder 75 診斷）：[模型實例, trigger, prefab]。
+    pub speed_camera_sources: [usize; 3],
+    /// Model 項目層告示牌收錄數（builder 73，診斷用）。
+    pub model_sign_cameras: usize,
     /// 受號誌管的車道數目，及按種類排除的數目（診斷檔用）：
     /// 裝飾燈、閘口、未識別、設定檔未分類（缺失或國家變體不一致）。
     pub semaphore_curves: usize,
@@ -111,6 +116,17 @@ pub struct Counts {
     /// 被剔、馬爾摩真燈屬哪組，不靠總數猜。
     pub semaphore_phase_class_retained: usize,
     pub semaphore_phase_class_dropped: usize,
+    /// typed／model-only 候選因讓行主導且無明確 semaphore 部件被
+    /// 剔除數（builder 71）：typed 層此前不 gate，劍橋 GIVE WAY
+    /// 無燈路口 20m 燈膠囊在 phase 收緊（builder 70，retained
+    /// 1,842／1,883 與模擬吻合）後仍在，來源只剩 typed 層。
+    pub semaphore_typed_giveway_dropped: usize,
+    /// ProMods 獨有層組合診斷（builder 71）：typed 候選中路徑含
+    /// uk、variant 為 sh_uk、或 parts 含讓行／_trf_lights 者，
+    /// 逐 prefab×variant×parts 計數。原版無 cross_temp/uk 模板、
+    /// 無 _giveway／_gw_triangle／_trf_lights／sh_uk（builder 70
+    /// 兩圖對照），此表證實劍橋膠囊屬哪個組合，不靠邊際計數猜。
+    pub semaphore_typed_uk_combos: BTreeMap<String, usize>,
     pub semaphore_phase_prefab_parts: BTreeMap<String, usize>,
     /// 帶號誌 prefab 模型的材質路徑樣本計數（每種模型計一次）：
     /// signal_model 關鍵字全假，枚舉實際命名供下輪改關鍵字。
@@ -206,12 +222,22 @@ pub struct TrafficLight {
     pub lane_offset: Option<f32>,
 }
 
+/// 一處測速點。座標來源分級（builder 75，Yu 判斷模型位置最準確）：
+/// rank 0＝模型實例節點世界座標（RoadSide／Model，模型在哪圖標在哪）；
+/// rank 1＝offence trigger 區中心（執法區，非模型本體）；
+/// rank 2＝prefab 零件（_camera 等只有名稱 token、無零件錨點，
+/// 以放置後 prefab 節點重心近似，最不準）。
+/// dir 為方向軸（模型朝向／trigger 最長邊），符號未證實。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SpeedCamera { pub at: Point, pub dir: [f32; 2], pub rank: u8 }
+
 /// 匯出結果：磚要素、地名、目的地、紅綠燈位置、統計、水面面積與海面格網。
 pub struct Export {
     pub features: Vec<Feature>,
     pub labels: Vec<Label>,
     pub destinations: Vec<Destination>,
     pub traffic_lights: Vec<TrafficLight>,
+    pub speed_cameras: Vec<SpeedCamera>,
     pub counts: Counts,
 
     pub water_area: [f32; 2],
@@ -687,6 +713,66 @@ fn corner_like(offset: [f32; 2]) -> bool {
 /// 馬爾摩直行實機，順向 5 米與對面 65 米同時出現）。逐紀錄只留
 /// 停車線最上游（沿行車方向投影最小）的一顆，即入口段；同燈柱
 /// 不同 id 者同理合併，對向接近不互相吞。回傳（保留清單，剔除數）。
+/// 測速資產關鍵字：路徑／token 名小寫含任一者即探針命中。
+
+/// 測速告示牌／相機標籤判定（builder 72）：正規化去分隔符後
+/// 含 speedcamera（含 speed_camera／speed-cameras 告示牌）、
+/// camerasign／signcamera 者收錄。英國 Speed cameras 告示牌後
+/// 相機可能無 trigger／prefab 零件，告示牌本身即位置證據。
+fn is_speed_camera_label(name: &str) -> bool {
+    let normalized: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).flat_map(|c| c.to_lowercase()).collect();
+    normalized.contains("speedcamera") || normalized.contains("radar")
+        || (normalized.contains("camera") && normalized.contains("sign"))
+        || (normalized.contains("speed") && normalized.contains("sign"))
+}
+
+/// sign 定義精確命中（builder 83）：只認模型路徑 /speedcamera/
+/// 精確段，且模型檔名不可含 sign。警告牌路徑同樣含
+/// /speedcamera/ 段（1132uk speedcamera_sign_uk2、467
+/// speedcamera_sign_uk、dlc_it_322 speedcamera_sign_01_it），
+/// 只看路徑段仍會收錄成第三顆三角牌（Yu 2026-12-26
+/// 劍橋實機）；檔名含 sign 者是警告牌，排除。真相機檔名
+/// 無 sign：1739 speedcamera_hw_small_01_fr（sign_name 雖
+/// 寫 sign - fr）、pl091 speedcamera_hw_pl_2（在 /sign/
+/// 資料夾下）皆保留；名稱不作證據，只看模型檔名。
+fn is_camera_sign_label(path: &str) -> bool {
+    // 診斷定案（builder 80）：1130 = Speedcamera hw uk 2，
+    // 路徑 /model/speedcamera/speedcamera_hw_uk2.pmd，靠此入。
+    let lower = path.to_ascii_lowercase();
+    let filename = lower.rsplit('/').next().unwrap_or("");
+    lower.contains("/speedcamera/") && !filename.contains("sign")
+}
+
+/// sign 警告牌否決（builder 83）：sign 定義模型檔名含 sign
+/// 者為警告牌，RoadSide 其他關鍵字規則亦不可把它收回。
+fn is_warning_sign_label(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    let filename = lower.rsplit('/').next().unwrap_or("");
+    lower.contains("/speedcamera/") && filename.contains("sign")
+}
+
+/// 資產標籤解析：token 先查 Definitions 全路徑表（model／curve／prefab
+/// 模型／建築／地標／水體／結構組），查不到退回 token 短名解碼。
+/// 回傳「短名|路徑」或其中之一，兩者皆無回 None（計 unresolved）。
+fn resolve_label(definitions: &Definitions, token: u64) -> Option<String> {
+    let path = definitions
+        .model_paths
+        .get(&token)
+        .or_else(|| definitions.curve_paths.get(&token))
+        .or_else(|| definitions.prefab_models.get(&token))
+        .or_else(|| definitions.landmark_candidates.get(&token))
+        .or_else(|| definitions.water_models.get(&token))
+        .map(String::as_str)
+        .or_else(|| definitions.buildings.get(&token).map(|b| b.path.as_str()))
+        .or_else(|| definitions.structure_sets.get(&token).map(|s| s.path.as_str()));
+    match (token_to_string(token), path) {
+        (Some(name), Some(path)) => Some(format!("{name}|{path}")),
+        (Some(name), None) => Some(name),
+        (None, Some(path)) => Some(path.to_owned()),
+        (None, None) => None,
+    }
+}
+
 fn dedupe_semaphore_records(
     candidates: Vec<(TrafficLight, bool, (u64, u32))>,
 ) -> (Vec<(TrafficLight, bool)>, usize) {
@@ -742,22 +828,65 @@ fn dedupe_semaphore_records(
 /// 斑馬線，單憑 _sng 或 _cross 不算有燈證據。
 /// 分類表：強證據＝semaphore 部件（_smp、_semaphore*、_smph*、
 /// _trlights、_tr_light、_hang_light）；中證據＝標誌部件（_sng*）
-/// 與停車線部件（_stl*／_stopline*）同時存在。無證據相位候選
+/// 與停車線部件（_stl*／_stopline*）同時存在，但讓行部件
+/// （_gvr*／_giveroad*）主導且無 semaphore 部件者屬讓行路口，
+/// 中證據不成立（英國劍橋讓行路口誤報，2026-12-26 Yu 實機：
+/// 無燈讓行路口顯示 25m／105m 燈膠囊；診斷中證據保留 493 顆
+/// 中讓行主導佔 44 顆）。無證據相位候選
 /// 剔除（寧缺勿假）；typed 真燈不經此分類，一律保留。
 /// 馬爾摩真燈為 phase 且實機存在（2026-12-24），其 prefab 帶
 /// semaphore 部件屬強證據保留；逐 prefab×parts 組合入診斷，
 /// 若實機真燈被剔，組合計數可定位誤殺資產類再修正分類表。
-fn phase_signal_evidence(part_names: &[String]) -> bool {
-    let strong = part_names.iter().any(|name| {
-        name == "_smp"
-            || name.starts_with("_smp_")
-            || name.contains("semaphor")
+/// 讓行部件標記（全圖一致，不分英國／大陸）：phase 層見
+/// _gvr*／_giveroad*，typed 層另有 _giveway*／_gw_triangle／
+/// _gvroad*／_giver* 等命名，統一收齊，免同一讓行路口換層
+/// 換名便漏過分類（builder 71 劍橋誤報追蹤）。
+fn give_way_parts(part_names: &[String]) -> bool {
+    part_names.iter().any(|name| {
+        name.starts_with("_gvr")
+            || name.starts_with("_giveroad")
+            || name.starts_with("_gvroad")
+            || name.starts_with("_giver")
+            || name.starts_with("_gw_")
+            || name.contains("giveway")
+    })
+}
+
+/// 明確 semaphore 部件（真燈強證據）：_semaphores／_smphrs／
+/// _trf_lights／_hang_light 等。_smp 縮寫不在此列——它在讓行
+/// 路口同樣出現（builder 70），只在無讓行部件時作強證據。
+fn explicit_semaphore_parts(part_names: &[String]) -> bool {
+    part_names.iter().any(|name| {
+        name.contains("semaphor")
             || name.contains("smph")
             || name.contains("trlights")
+            || name.contains("trf_lights")
             || name.contains("tr_light")
             || name.contains("hang_light")
-    });
-    if strong {
+    })
+}
+
+fn phase_signal_evidence(part_names: &[String]) -> bool {
+    let give_way = give_way_parts(part_names);
+    // 統一分類（全圖一致，不分英國／大陸；左行鏡像在顯示層
+    // 處理）：明確 semaphore 部件（_semaphores 等）是真燈強
+    // 證據，讓行部件共存亦保留；但 _smp 縮寫部件在讓行路口
+    // 同樣出現（劍橋 GIVE WAY 無燈路口 builder 69 重建後仍
+    // 顯示 15m 燈膠囊，2026-12-26 Yu 實機；診斷讓行＋_smp
+    // 保留 48／49 顆），讓行主導時 _smp 不作強證據。此前
+    // 大陸邏輯強證據優先於讓行檢查，正是誤報保留原因。
+    // 馬爾摩真燈無讓行部件，_smp 強證據不受影響。
+    let explicit_semaphore = explicit_semaphore_parts(part_names);
+    if explicit_semaphore {
+        return true;
+    }
+    if give_way {
+        return false;
+    }
+    let smp = part_names
+        .iter()
+        .any(|name| name == "_smp" || name.starts_with("_smp_"));
+    if smp {
         return true;
     }
     let sign = part_names.iter().any(|name| name.starts_with("_sng"));
@@ -765,6 +894,21 @@ fn phase_signal_evidence(part_names: &[String]) -> bool {
         .iter()
         .any(|name| name.starts_with("_stl") || name.contains("stopline") || name.contains("stop_line"));
     sign && stop_line
+}
+
+/// typed／model-only 候選的讓行 gate（builder 71）：typed 此前
+/// 一律保留，理由是 type 已是 traffic_light；但同一 cross_temp
+/// 模板既作真燈路口亦作讓行路口，區別在實例 parts——typed
+/// 讓行部件（_giveroad 3,650、_giveway 1,504、_gw_triangle
+/// 751，ProMods builder 70 診斷）數以千計，無明確 semaphore
+/// 部件者即無實體燈的讓行路口，顯示膠囊即假陽性（劍橋
+/// GIVE WAY 20m 膠囊，phase 收緊後仍在）。與 phase 同一
+/// 統一邏輯：讓行主導且無明確 semaphore 部件（_smp 縮寫
+/// 不算，理由同 phase）者剔除；無讓行部件者一律保留——
+/// typed 真燈大宗 parts 為空／路面部件，靠模板本體帶燈，
+/// 不可要求證據，否則馬爾摩等真燈誤殺。
+fn typed_giveway_only(part_names: &[String]) -> bool {
+    give_way_parts(part_names) && !explicit_semaphore_parts(part_names)
 }
 
 /// 相位候選的路口成組次級篩選：真路口紅綠燈多方向成組出現，
@@ -2101,6 +2245,7 @@ pub fn export(
     let mut prefab_markers_at: Vec<(MarkerKind, Point)> = Vec::new();
 
     let mut rest_trigger_centres: Vec<Point> = Vec::new();
+    let mut speed_camera_candidates: Vec<SpeedCamera> = Vec::new();
 
     let mut pending_destinations: Vec<(MarkerKind, Option<String>, Point, Option<u64>)> = Vec::new();
     let mut joined_ends_by_prefab: HashMap<u64, Vec<(u64, Point)>> = HashMap::new();
@@ -2185,6 +2330,84 @@ pub fn export(
                 if index % every == 0 {
                     progress(reach_done + (items_done - reach_done) * share(index));
                 }
+                // 正式測速（builder 67）：offence trigger 中心＋
+                // speedcamera 模型／camera decal 位置，證據見探針五。
+                match &item.data {
+                    ItemData::Trigger { nodes, actions, .. }
+                        if actions.iter().any(|token| {
+                            resolve_label(definitions, *token).is_some_and(|label| {
+                                label == "offence" || label.ends_with("|offence")
+                            })
+                        }) =>
+                    {
+                        let corners: Vec<Point> = nodes.iter()
+                            .filter_map(|node| map.nodes.get(node).map(|n| ground_point(n.position)))
+                            .collect();
+                        if !corners.is_empty() {
+                            // 最長邊作方向軸（trigger 區沿路伸展）。
+                            let mut dir = [0.0f32, 0.0f32];
+                            let mut best = 0.0f32;
+                            for index in 0..corners.len() {
+                                let (a, b) = (corners[index], corners[(index + 1) % corners.len()]);
+                                let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+                                let len = dx * dx + dz * dz;
+                                if len > best { best = len; dir = [dx, dz]; }
+                            }
+                            let norm = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+                            if norm > 0.0 { dir = [dir[0] / norm, dir[1] / norm]; }
+                            speed_camera_candidates.push(SpeedCamera { at: centroid_of(&corners), dir, rank: 1 });
+                        }
+                    }
+                    ItemData::RoadSide { model, look, node, variant, .. } => {
+                        // 假測速納入（builder 69，Yu 拍板）：所有
+                        // speedcamera 模型（rus／uk_fake）、camera
+                        // decal、look／variant 含 camera 者全收，
+                        // 知道位置即可，不分真假執法。
+                        // builder 80：sign 定義真名／路徑命中，或
+                        // token 1130（劍橋 A14 黃盒子旁 7 米、成對
+                        // 沿對向車道、全圖僅 72/84 顆，位置證據）。
+                        let sign_hit = definitions.sign_paths.get(model)
+                                .is_some_and(|path| is_camera_sign_label(path))
+                            || token_to_string(*model).is_some_and(|name| name == "1130");
+                        let warning_sign = definitions.sign_paths.get(model)
+                            .is_some_and(|path| is_warning_sign_label(path));
+                        let is_camera = !warning_sign && (sign_hit || [*model, *look, *variant].iter().any(|token| {
+                            resolve_label(definitions, *token)
+                                .is_some_and(|label| is_speed_camera_label(&label) || label.contains("/camera/"))
+                                || token_to_string(*token)
+                                    .is_some_and(|name| is_speed_camera_label(&name) || name.contains("camera"))
+                        }));
+                        if is_camera {
+                            if let Some(node) = map.nodes.get(node) {
+                                // 節點四元數 (w,x,y,z) 偏航：前向 -z 旋轉後地面分量。
+                                let [w, x, y, z] = node.rotation;
+                                let dir = [-2.0 * (x * z + w * y), -1.0 + 2.0 * (x * x + y * y)];
+                                let norm = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+                                let dir = if norm > 0.5 { [dir[0] / norm, dir[1] / norm] } else { [0.0, 0.0] };
+                                speed_camera_candidates.push(SpeedCamera { at: ground_point(node.position), dir, rank: 0 });
+                            }
+                        }
+                    }
+                    ItemData::Model { model, node, .. } => {
+                        // Model 項目層告示牌（builder 73）：world 層
+                        // 已保留標籤命中者，此處收錄位置。
+                        let is_camera = resolve_label(definitions, *model)
+                            .is_some_and(|label| is_speed_camera_label(&label))
+                            || token_to_string(*model)
+                                .is_some_and(|name| is_speed_camera_label(&name));
+                        if is_camera {
+                            if let Some(node) = map.nodes.get(node) {
+                                let [w, x, y, z] = node.rotation;
+                                let dir = [-2.0 * (x * z + w * y), -1.0 + 2.0 * (x * x + y * y)];
+                                let norm = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+                                let dir = if norm > 0.5 { [dir[0] / norm, dir[1] / norm] } else { [0.0, 0.0] };
+                                tally.model_sign_cameras += 1;
+                                speed_camera_candidates.push(SpeedCamera { at: ground_point(node.position), dir, rank: 0 });
+                            }
+                        }
+                    }
+                    _ => {}
+                }
                 match &item.data {
                     ItemData::Terrain { .. } => {
                         let ItemPreparation::TerrainSides(sides) = work else { continue };
@@ -2232,6 +2455,38 @@ pub fn export(
                         let ends = joined_prefab_ends(map, nodes);
                         if shown_water_shapes {
                             let path = definitions.prefab_paths.get(model).map_or("", String::as_str);
+                            // 假測速納入（builder 69）：prefab parts
+                            // _camera／_cameras 是灰盒子／龍門架相機
+                            // 資產（診斷一圖 39 處、另一圖 6 處）。
+                            // 零件只有名稱 token、無錨點座標（builder 75
+                            // 審視）：舊取起點節點可偏離模型數十至百米，
+                            // 改取放置變換後全部 prefab 節點重心近似
+                            // 模型所在範圍中心；附近有模型實例／trigger
+                            // 點時匯總處抑制此近似點，圖標綁模型座標。
+                            if parts.iter().any(|part| {
+                                token_to_string(*part).is_some_and(|name| {
+                                    name == "_camera" || name == "_cameras" || is_speed_camera_label(&name)
+                                })
+                            }) || is_speed_camera_label(path)
+                                || token_to_string(*variant).is_some_and(|name| is_speed_camera_label(&name)) {
+                                if let Some(at) = start {
+                                    let [w, x, y, z] = at.rotation;
+                                    let dir = [-2.0 * (x * z + w * y), -1.0 + 2.0 * (x * x + y * y)];
+                                    let norm = (dir[0] * dir[0] + dir[1] * dir[1]).sqrt();
+                                    let dir = if norm > 0.5 { [dir[0] / norm, dir[1] / norm] } else { [0.0, 0.0] };
+                                    let placed: Vec<Point> = prefab
+                                        .nodes
+                                        .iter()
+                                        .map(|node| placement.place(node.position))
+                                        .collect();
+                                    let at = if placed.is_empty() {
+                                        ground_point(at.position)
+                                    } else {
+                                        centroid_of(&placed)
+                                    };
+                                    speed_camera_candidates.push(SpeedCamera { at, dir, rank: 2 });
+                                }
+                            }
                             let places = collect_prefab_markers(prefab, path_indicates_hotel(path));
                             if ends.len() > 1 && places.iter().any(|(place, _)| place.routed_through_service_area()) {
                                 service_area_routes.insert(item.uid, prefab_through_routes(prefab, nodes, *origin as usize, &placement, &ends));
@@ -2275,6 +2530,8 @@ pub fn export(
                                         continue;
                                     };
                                     tally.semaphore_curves += 1;
+                                    if let Some(name) = token_to_string(profile).filter(|n| !n.is_empty()) {
+                                    }
                                     let kind = definitions.semaphore_kind(profile, id);
                                     if kind == Some(SemaphoreKind::ModelOnly) {
                                         tally.semaphore_model_only += 1;
@@ -2369,7 +2626,7 @@ pub fn export(
                                             } else {
                                                 (&mut tally.semaphore_typed_variants, &mut tally.semaphore_typed_parts)
                                             };
-                                            *variants.entry(variant_name).or_default() += 1;
+                                            *variants.entry(variant_name.clone()).or_default() += 1;
                                             if parts.is_empty() {
                                                 *part_counts.entry("(none)".to_owned()).or_default() += 1;
                                             }
@@ -2387,6 +2644,24 @@ pub fn export(
                                                 *tally
                                                     .semaphore_phase_prefab_parts
                                                     .entry(format!("{path}|{}", signature.join(",")))
+                                                    .or_default() += 1;
+                                            }
+                                            if !phase
+                                                && (path.contains("uk")
+                                                    || variant_name == "sh_uk"
+                                                    || give_way_parts(&part_names)
+                                                    || part_names
+                                                        .iter()
+                                                        .any(|name| name.contains("trf_lights")))
+                                            {
+                                                let mut signature = part_names.clone();
+                                                signature.sort();
+                                                *tally
+                                                    .semaphore_typed_uk_combos
+                                                    .entry(format!(
+                                                        "{path}|{variant_name}|{}",
+                                                        signature.join(",")
+                                                    ))
                                                     .or_default() += 1;
                                             }
                                             if semaphore_material_models.insert(*model) {
@@ -2415,6 +2690,10 @@ pub fn export(
                                             // 假 logo 來源）；typed 不 gate。
                                             if phase && !phase_signal_evidence(&part_names) {
                                                 tally.semaphore_phase_class_dropped += 1;
+                                                continue;
+                                            }
+                                            if !phase && typed_giveway_only(&part_names) {
+                                                tally.semaphore_typed_giveway_dropped += 1;
                                                 continue;
                                             }
                                             if phase {
@@ -2487,7 +2766,7 @@ pub fn export(
                             tally.signs += 1;
                         }
                     }
-                    ItemData::RestTrigger { nodes } => {
+                    ItemData::Trigger { nodes, offers_rest: true, .. } => {
                         let corners: Vec<Point> = nodes
                             .iter()
                             .filter_map(|node| map.nodes.get(node).map(|node| ground_point(node.position)))
@@ -2596,6 +2875,26 @@ pub fn export(
     tally.semaphore_phase_isolated = isolated;
     let traffic_lights = aggregate_traffic_lights(traffic_light_candidates);
     tally.traffic_lights = traffic_lights.len();
+    // 測速去重按座標來源分級（builder 75）：模型實例座標最準確
+    // 優先保留；同級 30 米內只留一顆（有方向軸者優先）；prefab
+    // 近似點 200 米內已有模型／trigger 點者抑制，圖標綁模型座標
+    // 不被近似點拉偏；trigger 30 米內有模型點者同理讓位。
+    speed_camera_candidates
+        .sort_by_key(|camera| (camera.rank, camera.dir == [0.0, 0.0]));
+    let mut speed_cameras: Vec<SpeedCamera> = Vec::new();
+    for camera in speed_camera_candidates {
+        let suppressed = speed_cameras.iter().any(|kept| {
+            let reach = if camera.rank == 2 && kept.rank < 2 { 200.0 } else { 30.0 };
+            distance(kept.at, camera.at) < reach
+        });
+        if !suppressed {
+            speed_cameras.push(camera);
+        }
+    }
+    tally.speed_cameras = speed_cameras.len();
+    for camera in &speed_cameras {
+        tally.speed_camera_sources[usize::from(camera.rank.min(2))] += 1;
+    }
     tally.traffic_light_lane_offset =
         traffic_lights.iter().filter(|light| light.lane_offset.is_some()).count();
     // 圖標只經 traffic-lights.json GeoJSON 直供，不再入瓦片，
@@ -2706,6 +3005,7 @@ pub fn export(
         labels: place_labels,
         destinations: routed_destinations,
         traffic_lights,
+        speed_cameras,
         counts: tally,
         water_area,
         sea: sea_grid,
@@ -3350,8 +3650,31 @@ mod tests {
         assert!(!phase_signal_evidence(&names(&[])));
         // 中證據：標誌＋停車線部件同時存在才保留，單一不算。
         assert!(phase_signal_evidence(&names(&["_sngb", "_stl"])));
+        // 劍橋讓行路口：讓行＋標誌＋停車線、無 semaphore 部件，
+        // 中證據不成立，剔除（2026-12-26 Yu 實機誤報場景）。
+        assert!(!phase_signal_evidence(&names(&["_giveroad", "_sng", "_stopline", "_cross"])));
+        assert!(!phase_signal_evidence(&names(&["_gvr", "_snga", "_stl", "_crs"])));
+        // 讓行＋_smp：劍橋 GIVE WAY 無燈路口誤報場景（統一分類），
+        // _smp 不作強證據，剔除（builder 70）。
+        assert!(!phase_signal_evidence(&names(&["_giveroad", "_smp", "_sng", "_stl"])));
+        assert!(!phase_signal_evidence(&names(&["_gvra", "_smp"])));
+        assert!(!phase_signal_evidence(&names(&["_crsa", "_gvra", "_prk", "_smp", "_snga"])));
+        // 讓行＋明確 _semaphores：真燈保留。
+        assert!(phase_signal_evidence(&names(&["_giveroad", "_semaphores", "_sng"])));
         assert!(!phase_signal_evidence(&names(&["_sngb"])));
         assert!(!phase_signal_evidence(&names(&["_stl"])));
+        // typed 讓行 gate（builder 71）：劍橋場景 typed 命名
+        // _giveway＋_gw_triangle 無 semaphore 部件，剔除；
+        // 讓行＋明確 _semaphores／_trf_lights 保留；無讓行
+        // 部件（馬爾摩真燈大宗）一律保留。
+        assert!(typed_giveway_only(&names(&["_giveway", "_gw_triangle", "_stopline"])));
+        assert!(typed_giveway_only(&names(&["_giveroad", "_midlines"])));
+        assert!(typed_giveway_only(&names(&["_gvroad_b", "_parking"])));
+        assert!(!typed_giveway_only(&names(&["_giveway", "_semaphores"])));
+        assert!(!typed_giveway_only(&names(&["_giveroad", "_trf_lights"])));
+        assert!(!typed_giveway_only(&names(&["_semaphores", "_midlines"])));
+        assert!(!typed_giveway_only(&names(&[])));
+        assert!(!typed_giveway_only(&names(&["_midlines", "_parking"])));
     }
 
     #[test]

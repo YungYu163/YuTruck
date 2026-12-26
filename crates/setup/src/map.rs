@@ -30,7 +30,7 @@ use crate::profiles::{Mod, Profile};
 /// 車道虛線圖層等變化；
 /// 15 是唯一只影響
 /// 「曾漏讀模組」地圖的一代，見下方清單。
-pub const BUILDER_VERSION: u32 = 61;
+pub const BUILDER_VERSION: u32 = 84;
 
 /// 只影響曾漏讀模組之地圖的建置代別：舊地圖若沒有漏讀任何模組，
 /// 且其後每一代都在此清單內，便視同今日成品，不必重建。

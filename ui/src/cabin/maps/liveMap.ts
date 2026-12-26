@@ -53,7 +53,7 @@ import {
 import { labelLines, placeLabels } from './labels'
 import { cameraBounds, type MapData } from './mapData'
 import { loadView, type SavedView, saveView } from './mapView'
-import { NO_ENTRY_ICON, PLACE_ICON_PREFIX, drawNoEntry, drawPlaceIcon, parsePlaceIcon } from './placeIcons'
+import { NO_ENTRY_ICON, drawNoEntry, drawPlaceIcon, parsePlaceIcon } from './placeIcons'
 import { fromLngLat, labelRange, metresBetween, toLngLat } from './projection'
 import { type RaisedRoads, raisedRoads } from './raisedRoads'
 import {
@@ -84,6 +84,7 @@ import {
   ROUTE_HEAD_SOURCE,
   ROUTE_SOURCE,
   SURFACE_SOURCE,
+  SPEED_CAMERA_SOURCE,
   TRAFFIC_LIGHT_SOURCE,
   TRAFFIC_SOURCE,
   mapStyle,
@@ -92,7 +93,10 @@ import {
 } from './style'
 import { corridorOf, type TrafficStretch, trafficAlong } from './traffic'
 import {
+  loadSpeedCameras,
   loadTrafficLights,
+  routeSpeedCameras,
+  type SpeedCamera,
   newRouteLightStability,
   resetRouteLightStability,
   routeTrafficLights,
@@ -229,6 +233,12 @@ interface MapSession {
   routeLightRoute: LiveState['route']
   /** 紅綠燈數據載入失敗後的下次重試時刻（0：不需重試）。 */
   routeLightsRetryAt: number
+  routeCameras: SpeedCamera[] | null
+  routeCamerasRetryAt: number
+  routeCamerasKey: string
+  routeCameraStability: RouteLightStability
+  routeCameraRoute: LiveState['route']
+  routeCamerasAt: number
   /** 貨車正下方屋簷的隱藏鍵（id 串接）與上次檢查時間。 */
   canopyState: { hiddenKey: string; checkedAt: number }
   /** 地名標記，重要性由高至低，連螢幕尺寸。 */
@@ -448,7 +458,7 @@ function buildSession(mapData: MapData, appearance: Appearance): MapSession {
   })
   // 所有地名字體載入後重測：其他文字系統的字體要到頁面首次需要才載入，
   // 此前尺寸是後備字體的。
-  const allNameText = nameLines.map(({ first, second }) => `${first} ${second ?? ''}`).join(' ')
+  const allNameText = nameLines.map(({ first, second }) => `${first} ${second ?? ''}`).join('\n')
   Promise.all([
     document.fonts.load(fontFor(PLACE_NAME_PX), allNameText),
     document.fonts.load(fontFor(PLACE_SUBNAME_PX), allNameText),
@@ -496,6 +506,12 @@ function buildSession(mapData: MapData, appearance: Appearance): MapSession {
     routeLightStability: newRouteLightStability(),
     routeLightRoute: null,
     routeLightsRetryAt: 0,
+    routeCameras: null,
+    routeCamerasRetryAt: 0,
+    routeCamerasKey: '\0',
+    routeCamerasAt: 0,
+    routeCameraStability: newRouteLightStability(),
+    routeCameraRoute: null,
     canopyState: { hiddenKey: '', checkedAt: -Infinity },
     placeNames,
     wantedAppearance: appearance,
@@ -532,12 +548,22 @@ function buildSession(mapData: MapData, appearance: Appearance): MapSession {
       created.routeLightsKey = '\0'
       if (lights === null) created.routeLightsRetryAt = performance.now() + ROUTE_LIGHT_RETRY_MS
     })
+    void loadSpeedCameras(mapData.trafficLights).then((cameras) => {
+      created.routeCameras = cameras
+      created.routeCamerasKey = '\0'
+      // 與紅綠燈同理：載入失敗排程重試，不一次定生死。
+      if (cameras === null) created.routeCamerasRetryAt = performance.now() + ROUTE_LIGHT_RETRY_MS
+    })
   }
   // 地點圖示在地圖首次需要時才繪製（placeIcons.ts），字體就緒後再繪一次。
   glMap.on('styleimagemissing', ({ id }: { id: string }) => {
     const pixelRatio = window.devicePixelRatio || 1
     if (id === NO_ENTRY_ICON && !glMap.hasImage(id)) {
       glMap.addImage(id, drawNoEntry(pixelRatio), { pixelRatio })
+      return
+    }
+    if (id === SPEED_CAMERA_ICON && !glMap.hasImage(id)) {
+      glMap.addImage(id, drawSpeedCameraIcon(pixelRatio), { pixelRatio })
       return
     }
     if (id.startsWith(ROUTE_LIGHT_BADGE_PREFIX) && !glMap.hasImage(id)) {
@@ -552,15 +578,6 @@ function buildSession(mapData: MapData, appearance: Appearance): MapSession {
       drawPlaceIcon(icon.kind, icon.name, created.paintedAppearance, pixelRatio, fontFamily, currentNameScale()),
       { pixelRatio },
     )
-  })
-  // 紅綠燈 GeoJSON 來源載入錯誤：記下供自檢判定（與「未載入
-  // 完成」分開，錯誤是真異常）；來源載入完成即清除。
-  trafficLightSourceError = false
-  glMap.on('error', (event: { sourceId?: string }) => {
-    if (event.sourceId === TRAFFIC_LIGHT_SOURCE) trafficLightSourceError = true
-  })
-  glMap.on('sourcedata', (event: { sourceId?: string; isSourceLoaded?: boolean }) => {
-    if (event.sourceId === TRAFFIC_LIGHT_SOURCE && event.isSourceLoaded) trafficLightSourceError = false
   })
   document.fonts.ready.then(() => refreshPlaceIcons(created)).catch(() => {})
 
@@ -586,6 +603,13 @@ function buildSession(mapData: MapData, appearance: Appearance): MapSession {
     }, TEXT_SCALE_SETTLE_MS)
   })
   glMap.once('style.load', () => applyBuildingVisibility(glMap))
+  // 樣式重載（外觀切換／熱更新）會清空動態來源數據：重置寫入
+  // 快取鍵，下一幀重寫紅綠燈／測速來源，免算出大於 0 卻畫不出
+  // （key 未變被快取擋下、來源已空）。正式上傳前診斷刪除不影響此環。
+  glMap.on('styledata', () => {
+    created.routeLightsKey = '\0'
+    created.routeCamerasKey = '\0'
+  })
   wirePointerInput(created)
   restoreSavedView(created)
   return created
@@ -971,6 +995,126 @@ function updateRouteTrafficLights(target: MapSession, now: number) {
   source.setData({ type: 'FeatureCollection', features } as RouteSourceData)
 }
 
+/** 自家測速警告牌圖標：紅色圓角三角邊框＋白底＋黑相機 pictogram。 */
+const SPEED_CAMERA_ICON = 'yestplay-speed-camera'
+function drawSpeedCameraIcon(pixelRatio: number): { width: number; height: number; data: Uint8Array } {
+  const width = 72
+  const height = 64
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.ceil(width * pixelRatio)
+  canvas.height = Math.ceil(height * pixelRatio)
+  const pen = canvas.getContext('2d')
+  if (!pen) return { width: canvas.width, height: canvas.height, data: new Uint8Array(canvas.width * canvas.height * 4) }
+  pen.scale(pixelRatio, pixelRatio)
+  // 警告三角：白底、紅邊、圓角接合。
+  pen.beginPath()
+  pen.moveTo(36, 4)
+  pen.lineTo(68, 59)
+  pen.lineTo(4, 59)
+  pen.closePath()
+  pen.fillStyle = '#fff'
+  pen.fill()
+  pen.strokeStyle = '#d90429'
+  pen.lineWidth = 7
+  pen.lineJoin = 'round'
+  pen.stroke()
+  // 相機 pictogram 置於三角安全區中心（Yu 2026-12-26：原圖標偏低，
+  // 整體上移 4px，pictogram 中心 y≈41 與三角重心 y≈40.7 對齊）：
+  // 機身 x22.5–39.5、y33–49；閃光與側塊最右 x51，四邊不碰紅框。
+  pen.fillStyle = '#000'
+  pen.beginPath()
+  pen.roundRect(22.5, 33, 17, 16, 4)
+  pen.fill()
+  // 大鏡頭：白圈黑心。
+  pen.fillStyle = '#fff'
+  pen.beginPath()
+  pen.arc(28.5, 42.5, 4.5, 0, Math.PI * 2)
+  pen.fill()
+  pen.fillStyle = '#000'
+  pen.beginPath()
+  pen.arc(28.5, 42.5, 2.6, 0, Math.PI * 2)
+  pen.fill()
+  // 小圓：白圈黑心。
+  pen.fillStyle = '#fff'
+  pen.beginPath()
+  pen.arc(35.5, 37.5, 2.3, 0, Math.PI * 2)
+  pen.fill()
+  pen.fillStyle = '#000'
+  pen.beginPath()
+  pen.arc(35.5, 37.5, 1, 0, Math.PI * 2)
+  pen.fill()
+  // 右側閃光豎條與側塊（全部在安全區內）。
+  pen.fillRect(41.5, 35, 2, 11)
+  pen.fillRect(44.5, 36, 2, 10)
+  pen.fillRect(47.5, 38.5, 3.5, 7.5)
+  pen.fillRect(41.5, 46.5, 9.5, 2)
+  const pixels = pen.getImageData(0, 0, canvas.width, canvas.height)
+  return { width: canvas.width, height: canvas.height, data: new Uint8Array(pixels.data.buffer) }
+}
+
+/** 沿途測速（builder 67）：前方最近 3 個、1500 米內，警告牌釘路線、
+ * 引線連距離徽章，穩定器複用紅綠燈模式；無路線／無數據清空。 */
+function updateRouteSpeedCameras(target: MapSession, now: number) {
+  if (now - target.routeCamerasAt < ROUTE_LIGHT_UPDATE_MS) return
+  target.routeCamerasAt = now
+  const source = target.glMap.getSource<GeoJSONSource>(SPEED_CAMERA_SOURCE)
+  if (!source) return
+  if (target.routeCameras === null && target.routeCamerasRetryAt > 0 && now >= target.routeCamerasRetryAt) {
+    target.routeCamerasRetryAt = 0
+    const url = target.mapData.trafficLights
+    if (url) {
+      void loadSpeedCameras(url).then((cameras) => {
+        target.routeCameras = cameras
+        target.routeCamerasKey = '\0'
+        if (cameras === null) target.routeCamerasRetryAt = performance.now() + ROUTE_LIGHT_RETRY_MS
+      })
+    }
+  }
+  const drawn = target.drawnRoute
+  const progress = target.routeProgress
+  const routeIdentity = drawn?.sourceRoute ?? null
+  if (routeIdentity !== target.routeCameraRoute) {
+    target.routeCameraRoute = routeIdentity
+    resetRouteLightStability(target.routeCameraStability)
+    target.routeCamerasKey = '\0'
+  }
+  const computed =
+    target.routeCameras && drawn?.sourceRoute && progress
+      ? routeSpeedCameras(target.routeCameras, drawn.segments, progress, target.routeLights ?? [], 50, 3000)
+      : []
+  // 測速不經紅綠燈穩定器：確認計數加去重身份翻轉曾令三角牌
+  // 永不確認顯示（Yu 2026-12-26 fix2 仍無顯示）；橫向 200 米內
+  // 全顯示，取優先次序前 3 顆即時畫，寧提醒不漏。
+  const cameras = routeIdentity ? computed.slice(0, 3) : []
+  const key = cameras.map((camera) => `${camera.id}:${routeLightLabel(camera.distance)}:${Math.round(camera.at[0] / 10)},${Math.round(camera.at[1] / 10)}`).join('|')
+  if (key === target.routeCamerasKey) return
+  target.routeCamerasKey = key
+  if (!target.glMap.hasImage(SPEED_CAMERA_ICON)) {
+    const pixelRatio = window.devicePixelRatio || 1
+    target.glMap.addImage(SPEED_CAMERA_ICON, drawSpeedCameraIcon(pixelRatio), { pixelRatio })
+  }
+  const features: Record<string, unknown>[] = []
+  for (const camera of cameras) {
+    features.push({ type: 'Feature', properties: { kind: 'camera' }, geometry: { type: 'Point', coordinates: toLngLat(...camera.at) } })
+    // 已駛過（里程<=0）：圖標留在真位置捲出屏幕，距離徽章隱藏，
+    // 不顯示 0m／負數（Yu 2026-12-26）。
+    if (camera.distance <= 0) continue
+    const badge: Point = [
+      camera.at[0] - camera.dir[1] * ROUTE_LIGHT_BADGE_OFFSET_M,
+      camera.at[1] + camera.dir[0] * ROUTE_LIGHT_BADGE_OFFSET_M,
+    ]
+    const label = routeLightLabel(camera.distance)
+    const badgeId = `${ROUTE_LIGHT_BADGE_PREFIX}${label}`
+    if (!target.glMap.hasImage(badgeId)) {
+      const pixelRatio = window.devicePixelRatio || 1
+      target.glMap.addImage(badgeId, drawRouteLightBadge(label, pixelRatio), { pixelRatio })
+    }
+    features.push(lineFeature([camera.at, badge], { kind: 'leader' }))
+    features.push({ type: 'Feature', properties: { kind: 'badge', image: badgeId }, geometry: { type: 'Point', coordinates: toLngLat(...badge) } })
+  }
+  source.setData({ type: 'FeatureCollection', features } as RouteSourceData)
+}
+
 /** 顯示預覽路線上的交通狀況（traffic.ts，TruckersMP）；傳空陣列清除。 */
 export function showTraffic(stretches: readonly TrafficStretch[]) {
   const source = session?.glMap.getSource<GeoJSONSource>(TRAFFIC_SOURCE)
@@ -1058,6 +1202,7 @@ function mountInLatestHost() {
       updateRouteTraffic(current, now)
       updateRouteDrawing(current, now)
       updateRouteTrafficLights(current, now)
+      updateRouteSpeedCameras(current, now)
       updateCanopyHiding(current, now)
       current.raisedRoadLayer?.update(now)
       current.buildingMeshLayer?.update(now)
@@ -1599,83 +1744,3 @@ import.meta.hot?.dispose(() => {
   session?.containerEl.remove()
   session?.glMap.remove()
 })
-
-/**
- * 紅綠燈顯示鏈在地圖側的狀態（自檢用）：GeoJSON 來源是否存在且
- * 真載入完成（isSourceLoaded）、有否來源錯誤事件、圖層存在且
- * 可見、圖標素材有真像素（已註冊者查 getImage 像素，未註冊者
- * 試畫一次驗像素，不只看尺寸）。地圖尚未建立時各項為 null
- * （尚未知道，不當異常）；查詢持續拋錯由自檢計時升級為故障。
- */
-let trafficLightImageDrawable: boolean | null = null
-let trafficLightSourceError = false
-
-/** 影像是否有真像素：非全透明像素夠多才算畫得出（空白圖不算通）。 */
-function hasRealPixels(image: { width: number; height: number; data: ArrayLike<number> } | undefined): boolean {
-  if (!image || image.width < 72 || image.height < 34 || image.data.length < image.width * image.height * 4) {
-    return false
-  }
-  let opaque = 0
-  for (let at = 3; at < image.data.length; at += 4) {
-    if (image.data[at] > 0 && ++opaque > 200) return true
-  }
-  return false
-}
-
-export function trafficLightMapState(): {
-  source: boolean | null
-  layer: boolean | null
-  image: boolean | null
-  sourceLoaded: boolean | null
-  sourceError: boolean
-  laneSource: boolean | null
-  laneLayer: boolean | null
-} {
-  const glMap = session?.glMap
-  if (!glMap) return { source: null, layer: null, image: null, sourceLoaded: null, sourceError: false, laneSource: null, laneLayer: null }
-  const imageId = `${PLACE_ICON_PREFIX}traffic-light`
-  try {
-    // 供行車線疊包次序檢查（store.ts）：地圖已建立並被自檢查過。
-    ;(window as unknown as Record<string, unknown>).__yuhelmTrafficMapSeen = true
-    ;(window as unknown as Record<string, unknown>).__yuhelmLaneMapSeen =
-      Boolean(glMap.getSource(LANE_GUIDE_SOURCE)) && Boolean(glMap.getLayer('lane-guide'))
-    let image: boolean
-    if (glMap.hasImage(imageId)) {
-      // 已註冊不代表畫得出：查註冊影像的真像素，空白圖當異常。
-      const registered = glMap.getImage(imageId) as unknown as
-        | { data?: { width: number; height: number; data: ArrayLike<number> } }
-        | undefined
-      image = hasRealPixels(registered?.data)
-    } else {
-      // 未註冊不代表壞：首次需要時才經 styleimagemissing 繪製。
-      // 真正試畫一次驗像素（結果快取，自檢每秒重查不重畫）。
-      if (trafficLightImageDrawable === null) {
-        const drawn = drawPlaceIcon(
-          'traffic-light',
-          null,
-          session?.paintedAppearance ?? 'light',
-          1,
-          getComputedStyle(document.body).fontFamily,
-        )
-        trafficLightImageDrawable = hasRealPixels(drawn)
-      }
-      image = trafficLightImageDrawable && parsePlaceIcon(imageId) !== null
-    }
-    const source = Boolean(glMap.getSource(TRAFFIC_LIGHT_SOURCE))
-    return {
-      source,
-      layer:
-        Boolean(glMap.getLayer('traffic-lights')) &&
-        glMap.getLayoutProperty('traffic-lights', 'visibility') !== 'none',
-      image,
-      sourceLoaded: source ? glMap.isSourceLoaded(TRAFFIC_LIGHT_SOURCE) : false,
-      sourceError: trafficLightSourceError,
-      laneSource: Boolean(glMap.getSource(LANE_GUIDE_SOURCE)),
-      laneLayer: Boolean(glMap.getLayer('lane-guide')),
-    }
-  } catch {
-    // 樣式尚未載入完時查詢會拋錯：先當尚未知道；持續拋錯由
-    // 自檢計時升級為故障，不永久隱形。
-    return { source: null, layer: null, image: null, sourceLoaded: null, sourceError: trafficLightSourceError, laneSource: null, laneLayer: null }
-  }
-}

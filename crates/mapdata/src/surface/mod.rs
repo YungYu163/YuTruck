@@ -312,7 +312,7 @@ fn collect_service_points(map: &Map, near: &[usize], keys: &HashMap<usize, Model
         }
     }
     for item in &map.items {
-        if let ItemData::RestTrigger { nodes } = &item.data {
+        if let ItemData::Trigger { nodes, offers_rest: true, .. } = &item.data {
             let corners: Vec<&Node> = nodes.iter().filter_map(|uid| map.nodes.get(uid)).collect();
             let count = corners.len() as f64;
             if count > 0.0 {

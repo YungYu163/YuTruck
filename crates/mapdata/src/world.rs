@@ -14,7 +14,7 @@ use crate::pmd::Pmd;
 use crate::prefab::{self, Prefab};
 use crate::sector::{self, Item, ItemData, Node, SectorError};
 use crate::sii;
-use crate::token::string_to_token;
+use crate::token::{string_to_token, token_to_string};
 
 // ---------------------------------------------------------------------------
 // 道路分級與外觀
@@ -224,6 +224,18 @@ pub struct Definitions {
     pub water_curves: HashMap<u64, WaterCurve>,
     /// 帶水體的模型（`model.*`）：泳池、噴泉，以及其檔案路徑。
     pub water_models: HashMap<u64, String>,
+    /// 全部模型 token（`model.*`）→ model_desc 路徑（測速探針三 builder 64：
+    /// buildings 只收建築子集，探針要全名解析故全收；只計數枚舉用）。
+    pub model_paths: HashMap<u64, String>,
+    /// 全部曲線模型 token（`curve.*`）→ model_desc 路徑（同上）。
+    pub curve_paths: HashMap<u64, String>,
+    /// 全部路牌 token（`sign.*`，/def/world/sign*.sii 的 sign_model）
+    /// → model_desc 路徑（builder 80）。RoadSide 實例的 model 欄是
+    /// sign 命名空間，此前未載入，探針以 model_paths 解析造成命名
+    /// 空間碰撞（sign 1130 誤解析成貨船模型）。
+    pub sign_paths: HashMap<u64, String>,
+    /// 路牌 token → sign_name（編輯器顯示名，如測速牌真名）。
+    pub sign_names: HashMap<u64, String>,
 }
 
 /// 曲線模型裏水體橫向伸展的範圍（x 的最小與最大值）：逐變體一份，另加全部變體的總範圍。
@@ -378,6 +390,7 @@ pub fn load_definitions(files: &GameFiles) -> Result<Definitions, FileError> {
     load_terrain_profiles(files, &mut defs)?;
     load_building_models(files, &mut defs)?;
     load_curve_models(files, &mut defs)?;
+    load_sign_models(files, &mut defs)?;
     load_tunnel_railings(files, &mut defs)?;
     load_companies(files, &mut defs)?;
     load_ferries(files, &mut defs)?;
@@ -653,6 +666,7 @@ fn load_building_models(files: &GameFiles, defs: &mut Definitions) -> Result<(),
     for unit in sii::read_family(files, "/def/world", "model")? {
         if let (Some(token), Some(path)) = (token_suffix(&unit.name, "model."), unit.get("model_desc")) {
             let path = unquote(path);
+            defs.model_paths.insert(token, path.to_owned());
             if let Some(kind) = building_kind(path) {
                 defs.buildings.insert(token, BuildingModel { path: path.to_owned(), kind });
             } else if crate::landmarks::candidate(path) {
@@ -667,12 +681,27 @@ fn load_curve_models(files: &GameFiles, defs: &mut Definitions) -> Result<(), Fi
     for unit in sii::read_family(files, "/def/world", "curve_model")? {
         if let (Some(token), Some(path)) = (token_suffix(&unit.name, "curve."), unit.get("model_desc")) {
             let path = unquote(path);
+            defs.curve_paths.insert(token, path.to_owned());
             if wall_set(path) {
                 let set = StructureSet { path: path.to_owned(), variations: parse_curve_variations(&unit) };
                 defs.structure_sets.insert(token, set);
             }
             if tunnel_curve(path) {
                 defs.tunnel_curves.insert(token);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn load_sign_models(files: &GameFiles, defs: &mut Definitions) -> Result<(), FileError> {
+    for unit in sii::read_family(files, "/def/world", "sign")? {
+        if let Some(token) = token_suffix(&unit.name, "sign.") {
+            if let Some(path) = unit.get("model_desc") {
+                defs.sign_paths.insert(token, unquote(path).to_owned());
+            }
+            if let Some(name) = unit.get("sign_name") {
+                defs.sign_names.insert(token, unquote(name).to_owned());
             }
         }
     }
@@ -907,7 +936,10 @@ fn collect_referenced_nodes(items: &[Item]) -> HashSet<u64> {
                 referenced.insert(*start_node);
                 referenced.insert(*end_node);
             }
-            ItemData::Prefab { nodes, .. } | ItemData::MapArea { nodes, .. } | ItemData::RestTrigger { nodes } => {
+            ItemData::Prefab { nodes, .. }
+            | ItemData::MapArea { nodes, .. }
+            | ItemData::Trigger { nodes, .. }
+            | ItemData::TrafficRule { nodes, .. } => {
                 referenced.extend(nodes.iter().copied())
             }
             ItemData::City { node, .. }
@@ -915,10 +947,11 @@ fn collect_referenced_nodes(items: &[Item]) -> HashSet<u64> {
             | ItemData::Ferry { node, .. }
             | ItemData::MapOverlay { node, .. }
             | ItemData::BezierPatch { node, .. }
-            | ItemData::Model { node, .. } => {
+            | ItemData::Model { node, .. }
+            | ItemData::RoadSide { node, .. } => {
                 referenced.insert(*node);
             }
-            ItemData::Other => {}
+            ItemData::Other | ItemData::OtherProbe { .. } => {}
         }
     }
     referenced
@@ -930,6 +963,7 @@ fn classify_drawn_item(drawn: Option<&Definitions>, item: &Item) -> Disposition 
     match (drawn, &item.data) {
         (None, _) => Disposition::KeepItem,
         (Some(_), ItemData::Other) => Disposition::Discard,
+        (Some(_), ItemData::OtherProbe { .. }) => Disposition::Discard,
         (Some(drawn), ItemData::Model { model, .. }) if drawn.water_models.contains_key(model) => {
             Disposition::KeepItem
         }
@@ -937,6 +971,24 @@ fn classify_drawn_item(drawn: Option<&Definitions>, item: &Item) -> Disposition 
             if drawn.buildings.contains_key(model) || drawn.landmark_candidates.contains_key(model) =>
         {
             Disposition::KeepBuilding
+        }
+        // 測速告示牌 Model 項目（builder 73）：此前一律 Discard，
+        // Speed cameras 告示牌進不了數據層，builder 72 三層來源
+        // 全收仍 100/119。標籤命中測速者保留供 area 收錄。
+        (Some(drawn), ItemData::Model { model, .. })
+            if drawn.model_paths.get(model).is_some_and(|path| {
+                let n: String = path.chars().filter(|c| c.is_ascii_alphanumeric()).flat_map(|c| c.to_lowercase()).collect();
+                n.contains("speedcamera") || n.contains("radar")
+                    || (n.contains("camera") && n.contains("sign"))
+                    || (n.contains("speed") && n.contains("sign"))
+                    || (n.contains("sign") && (n.contains("uk") || n.contains("gb")))
+            }) || token_to_string(*model).is_some_and(|name| {
+                let n: String = name.chars().filter(|c| c.is_ascii_alphanumeric()).flat_map(|c| c.to_lowercase()).collect();
+                n.contains("speedcamera") || (n.contains("camera") && n.contains("sign"))
+                    || (n.contains("speed") && n.contains("sign"))
+            }) =>
+        {
+            Disposition::KeepItem
         }
         (Some(_), ItemData::Model { .. }) => Disposition::Discard,
         (Some(drawn), ItemData::Curve { model, .. }) if drawn.structure_sets.contains_key(model) => {
@@ -951,6 +1003,7 @@ fn classify_drawn_item(drawn: Option<&Definitions>, item: &Item) -> Disposition 
         (Some(_), _) => Disposition::KeepItem,
     }
 }
+
 
 /// 逐扇區讀入並拼成一張地圖；給了 `drawn` 時只留地圖會畫的物件
 /// （模型裏留它點名的建築、曲線裏留結構組牆身）與它們用到的節點（[`load_drawn_map`]）。
@@ -1017,7 +1070,14 @@ fn assemble_map(
     };
     models.shrink_to_fit();
     walls.shrink_to_fit();
-    Ok(Map { items, nodes, road_terrain, prefab_data, models, walls })
+    Ok(Map {
+        items,
+        nodes,
+        road_terrain,
+        prefab_data,
+        models,
+        walls,
+    })
 }
 
 /// `.data` 記錄的歸屬：由 `.base` 的物件判定哪些是道路的、哪些是預製件的
@@ -1169,7 +1229,10 @@ fn retarget_item_nodes(data: &mut ItemData, renamed: &HashMap<u64, u64>) {
             retarget(start_node);
             retarget(end_node);
         }
-        ItemData::Prefab { nodes, .. } | ItemData::MapArea { nodes, .. } | ItemData::RestTrigger { nodes } => {
+        ItemData::Prefab { nodes, .. }
+        | ItemData::MapArea { nodes, .. }
+        | ItemData::Trigger { nodes, .. }
+        | ItemData::TrafficRule { nodes, .. } => {
             nodes.iter_mut().for_each(retarget)
         }
         ItemData::City { node, .. }
@@ -1177,8 +1240,9 @@ fn retarget_item_nodes(data: &mut ItemData, renamed: &HashMap<u64, u64>) {
         | ItemData::Ferry { node, .. }
         | ItemData::MapOverlay { node, .. }
         | ItemData::BezierPatch { node, .. }
-        | ItemData::Model { node, .. } => retarget(node),
-        ItemData::Other => {}
+        | ItemData::Model { node, .. }
+        | ItemData::RoadSide { node, .. } => retarget(node),
+        ItemData::Other | ItemData::OtherProbe { .. } => {}
     }
 }
 
@@ -1205,7 +1269,14 @@ pub fn load_sectors(files: &GameFiles, name: &str, sectors: &BTreeSet<(i32, i32)
         merge_sector_parts(&mut sink, &mut nodes, &file, parts, |_| Disposition::KeepItem);
     }
     let nodes = nodes.collect_map(|_| true);
-    Ok(Map { items, nodes, road_terrain: HashMap::new(), prefab_data: HashMap::new(), models: Vec::new(), walls: Vec::new() })
+    Ok(Map {
+        items,
+        nodes,
+        road_terrain: HashMap::new(),
+        prefab_data: HashMap::new(),
+        models: Vec::new(),
+        walls: Vec::new(),
+    })
 }
 
 /// 讀一個扇區檔；扇區沒有這個檔時是 `None`。
@@ -1359,7 +1430,7 @@ mod tests {
             prefab_data: HashMap::new(),
             models: Vec::new(),
             walls: Vec::new(),
-        };
+            };
         let node_of = |item: &Item| match item.data {
             ItemData::Ferry { node, .. } => node,
             _ => unreachable!(),

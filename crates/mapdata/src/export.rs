@@ -811,51 +811,73 @@ pub fn export(
     drawn.features.extend(no_entry_signs.iter().map(|&at| area::no_entry_feature(at)));
     let counts = drawn.counts;
     let traffic_lights = drawn.traffic_lights;
+    let speed_cameras = drawn.speed_cameras;
     // 紅綠燈診斷計數：設定檔分類分佈與逐車道排除數，寫在清單旁邊，
     // 實機對照覆蓋率時傳回此檔即可，不必翻磚塊資料夾。
     let semaphore = &definitions.semaphore_diagnostics;
-    let traffic_light_diagnostics = json!({
-        "profiles": semaphore.profiles,
-        "baseProfiles": semaphore.base_profiles,
-        "variantOnlyProfiles": semaphore.variant_only_profiles,
-        "ambiguousProfiles": semaphore.ambiguous_profiles,
-        "inheritedTypeProfiles": semaphore.inherited_type_profiles,
-        "typeCounts": semaphore.type_counts,
-        "semaphoreCurves": counts.semaphore_curves,
-        "includedModelOnly": counts.semaphore_model_only,
-        "includedPhase": counts.semaphore_phase,
-        "phaseProfiles": counts.semaphore_phase_profiles,
-        "phaseProfileDetails": semaphore.phase_profile_details,
-        "phaseIsolatedDropped": counts.semaphore_phase_isolated,
-        "phasePrefabs": counts.semaphore_phase_prefabs,
-        "typedPrefabs": counts.semaphore_typed_prefabs,
-        "phaseUnsignedRetained": counts.semaphore_phase_unsigned,
-        "phaseSignCounts": counts.semaphore_phase_sign_counts,
-        "typedSignCounts": counts.semaphore_typed_sign_counts,
-        "phaseSignalModel": {"false": counts.semaphore_phase_signal_model[0], "true": counts.semaphore_phase_signal_model[1]},
-        "typedSignalModel": {"false": counts.semaphore_typed_signal_model[0], "true": counts.semaphore_typed_signal_model[1]},
-        "phaseOffsetMedianM": counts.phase_offset_median,
-        "snappedToRoadside": counts.traffic_light_snapped,
-        "fallbackRoadside": counts.traffic_light_fallback,
-        "typedOffsetMedianM": counts.typed_offset_median,
-        "excludedBarrier": counts.semaphore_barrier,
-        "excludedOther": counts.semaphore_other,
-        "excludedMissingProfile": counts.semaphore_missing,
-        "otherProfiles": counts.semaphore_other_profiles,
-        "otherProfileDetails": semaphore.other_profile_details,
-        "missingProfiles": counts.semaphore_missing_profiles,
-        "phaseVariants": counts.semaphore_phase_variants,
-        "typedVariants": counts.semaphore_typed_variants,
-        "phaseParts": counts.semaphore_phase_parts,
-        "phaseClassRetained": counts.semaphore_phase_class_retained,
-        "phaseClassDropped": counts.semaphore_phase_class_dropped,
-        "phasePrefabParts": counts.semaphore_phase_prefab_parts,
-        "typedParts": counts.semaphore_typed_parts,
-        "materialSamples": counts.semaphore_materials,
-        "exitDuplicatesDropped": counts.semaphore_exit_duplicates,
-        "laneOffsetKnown": counts.traffic_light_lane_offset,
-        "trafficLights": counts.traffic_lights,
-    });
+    // 分段合併：單一 json! 欄位過多會令宏展開超 recursion limit。
+    let mut traffic_light_diagnostics = json!({});
+    for chunk in [
+        json!({
+            "profiles": semaphore.profiles,
+            "baseProfiles": semaphore.base_profiles,
+            "variantOnlyProfiles": semaphore.variant_only_profiles,
+            "ambiguousProfiles": semaphore.ambiguous_profiles,
+            "inheritedTypeProfiles": semaphore.inherited_type_profiles,
+            "typeCounts": semaphore.type_counts,
+            "semaphoreCurves": counts.semaphore_curves,
+            "includedModelOnly": counts.semaphore_model_only,
+            "includedPhase": counts.semaphore_phase,
+            "phaseProfiles": counts.semaphore_phase_profiles,
+        }),
+        json!({
+            "phaseProfileDetails": semaphore.phase_profile_details,
+            "phaseIsolatedDropped": counts.semaphore_phase_isolated,
+            "phasePrefabs": counts.semaphore_phase_prefabs,
+            "typedPrefabs": counts.semaphore_typed_prefabs,
+            "phaseUnsignedRetained": counts.semaphore_phase_unsigned,
+            "phaseSignCounts": counts.semaphore_phase_sign_counts,
+            "typedSignCounts": counts.semaphore_typed_sign_counts,
+            "phaseSignalModel": {"false": counts.semaphore_phase_signal_model[0], "true": counts.semaphore_phase_signal_model[1]},
+            "typedSignalModel": {"false": counts.semaphore_typed_signal_model[0], "true": counts.semaphore_typed_signal_model[1]},
+            "phaseOffsetMedianM": counts.phase_offset_median,
+        }),
+        json!({
+            "snappedToRoadside": counts.traffic_light_snapped,
+            "fallbackRoadside": counts.traffic_light_fallback,
+            "typedOffsetMedianM": counts.typed_offset_median,
+            "excludedBarrier": counts.semaphore_barrier,
+            "excludedOther": counts.semaphore_other,
+            "excludedMissingProfile": counts.semaphore_missing,
+            "otherProfiles": counts.semaphore_other_profiles,
+            "otherProfileDetails": semaphore.other_profile_details,
+            "missingProfiles": counts.semaphore_missing_profiles,
+            "phaseVariants": counts.semaphore_phase_variants,
+        }),
+        json!({
+            "typedVariants": counts.semaphore_typed_variants,
+            "phaseParts": counts.semaphore_phase_parts,
+            "phaseClassRetained": counts.semaphore_phase_class_retained,
+            "phaseClassDropped": counts.semaphore_phase_class_dropped,
+            "typedGivewayDropped": counts.semaphore_typed_giveway_dropped,
+            "typedUkCombos": counts.semaphore_typed_uk_combos,
+            "phasePrefabParts": counts.semaphore_phase_prefab_parts,
+            "typedParts": counts.semaphore_typed_parts,
+            "materialSamples": counts.semaphore_materials,
+            "exitDuplicatesDropped": counts.semaphore_exit_duplicates,
+            "laneOffsetKnown": counts.traffic_light_lane_offset,
+            "trafficLights": counts.traffic_lights,
+            "speedCameras": counts.speed_cameras,
+            "modelSignCameras": counts.model_sign_cameras,
+            "speedCameraSources": counts.speed_camera_sources,
+        }),
+    ] {
+        if let (Some(target), serde_json::Value::Object(source)) =
+            (traffic_light_diagnostics.as_object_mut(), chunk)
+        {
+            target.extend(source);
+        }
+    }
     // 行車線探針診斷：道路外觀的左右車道數與逐條車道中心分佈，
     // 加每種佈局的路段數與樣本中點（經緯度），供實機對照語意
     // （單向/雙向、分隔、英國靠左、ProMods 一致性）。證明前不畫虛線。
@@ -993,9 +1015,7 @@ pub fn export(
     // 英國靠左為負）。車道索引拿不到，不匯出假值。
     // GeoJSON FeatureCollection：地圖圖層直供此檔（不經瓦片入磚），
     // 沿路線膠囊讀同一檔還原停車線與方向。
-    let lights = json!({
-        "type": "FeatureCollection",
-        "features": traffic_lights.iter().map(|light| json!({
+    let mut light_features: Vec<serde_json::Value> = traffic_lights.iter().map(|light| json!({
             "type": "Feature",
             "geometry": { "type": "Point", "coordinates": area::to_lng_lat(light.at) },
             "properties": {
@@ -1004,8 +1024,15 @@ pub fn export(
                 "laneDir": light.lane_dir,
                 "laneOffset": light.lane_offset,
             },
-        })).collect::<Vec<_>>(),
-    });
+        })).collect();
+    // 測速點併入同一 GeoJSON（kind 區分）：免新增清單欄位與載入鏈，
+    // 顯示層按 kind 分流；dir 為方向軸，符號未證實。
+    light_features.extend(speed_cameras.iter().map(|camera| json!({
+        "type": "Feature",
+        "geometry": { "type": "Point", "coordinates": area::to_lng_lat(camera.at) },
+        "properties": { "kind": "speed-camera", "dir": camera.dir },
+    })));
+    let lights = json!({ "type": "FeatureCollection", "features": light_features });
     std::fs::write(
         tiles_dir.join("traffic-lights.json"),
         serde_json::to_vec(&lights).map_err(std::io::Error::other)?,

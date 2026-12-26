@@ -106,6 +106,27 @@ describe('the map style', () => {
     // Dynamic source starts empty: no route, no lights shown.
     const source = style.sources['yestplay-traffic-lights'] as { data: { features: unknown[] } }
     expect(source.data.features).toEqual([])
+    // 沿途測速同模式：膠囊＋引線＋徽章，動態來源初始為空。
+    expect(style.layers.find((layer) => layer.id === 'speed-cameras')).toMatchObject({
+      type: 'symbol', source: 'yestplay-speed-cameras',
+      filter: ['==', ['get', 'kind'], 'camera'],
+    })
+    // 渲染審視：三角牌無 minzoom 門檻、sort-key 壓地點徽章之上，
+    // 跟隨縮放低於地點級別仍畫得出；圖層次序在地點徽章之後。
+    const cameraLayer = style.layers.find((layer) => layer.id === 'speed-cameras') as {
+      minzoom?: number; layout?: Record<string, unknown>
+    }
+    expect(cameraLayer.minzoom).toBeUndefined()
+    expect(cameraLayer.layout?.['symbol-sort-key']).toBe(-2)
+    expect(cameraLayer.layout?.['icon-allow-overlap']).toBe(true)
+    const order = style.layers.map((layer) => layer.id)
+    expect(order.indexOf('speed-cameras')).toBeGreaterThan(order.indexOf('places-badges'))
+    expect(order.indexOf('speed-camera-badges')).toBeGreaterThan(order.indexOf('speed-cameras'))
+    expect(style.layers.find((layer) => layer.id === 'speed-camera-badges')).toMatchObject({
+      type: 'symbol', source: 'yestplay-speed-cameras',
+    })
+    const cameraSource = style.sources['yestplay-speed-cameras'] as { data: { features: unknown[] } }
+    expect(cameraSource.data.features).toEqual([])
   })
 
   // The camera goes a degree past the map's edges, but never past where the game's picture cuts its land off.

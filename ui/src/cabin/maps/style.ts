@@ -35,6 +35,8 @@ export const MAP_SOURCE = 'yestplay-map'
  * 最近幾顆，liveMap 逐幀把投影到路線上標記＋引線＋距離徽章寫入此
  * 動態 GeoJSON 來源；全圖膠囊已取消，無路線時來源為空、不顯示。 */
 export const TRAFFIC_LIGHT_SOURCE = 'yestplay-traffic-lights'
+/** 沿途測速來源（builder 67）：liveMap 寫入投影標記＋引線＋徽章。 */
+export const SPEED_CAMERA_SOURCE = 'yestplay-speed-cameras'
 /** 道路表面瓦片來源：近距離時以道路真實形狀取代線條。 */
 export const SURFACE_SOURCE = 'yestplay-surface'
 
@@ -855,6 +857,7 @@ function placeIconLayers(): LayerSpecification[] {
   return [
     singlePlaceLayer('places-badges', placeIconExpression([], false)),
     ...routeTrafficLightLayers(),
+    ...routeSpeedCameraLayers(),
   ]
 }
 
@@ -989,6 +992,39 @@ function routeTrafficLightLayers(): LayerSpecification[] {
         'icon-ignore-placement': true,
         'icon-pitch-alignment': 'viewport',
         'icon-rotation-alignment': 'viewport',
+      },
+    },
+  ]
+}
+
+/** 沿途測速：自家三角警告牌釘路線，引線連距離徽章；無路線來源為空。
+ * 渲染審視（2026-12-26）：不設 minzoom、圖標尺寸由縮放 9 起算
+ * （跟隨縮放低於地點顯示級別時三角牌仍可見）、sort-key 負值
+ * 壓在地點徽章之上，算出大於 0 必須畫得出。 */
+function routeSpeedCameraLayers(): LayerSpecification[] {
+  return [
+    {
+      id: 'speed-camera-leaders', type: 'line', source: SPEED_CAMERA_SOURCE,
+      filter: ['==', ['get', 'kind'], 'leader'], layout: { 'line-cap': 'round' },
+      paint: { 'line-color': '#8a5a12', 'line-width': 3, 'line-opacity': 0.9 },
+    },
+    {
+      id: 'speed-cameras', type: 'symbol', source: SPEED_CAMERA_SOURCE,
+      filter: ['==', ['get', 'kind'], 'camera'],
+      layout: {
+        'icon-image': 'yestplay-speed-camera', 'icon-anchor': 'center',
+        'icon-size': zoomCurve(9, 0.72, 12, 0.84, 15, 0.98, 18, 1.08), 'symbol-sort-key': -2,
+        'icon-allow-overlap': true, 'icon-ignore-placement': true,
+        'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport',
+      },
+    },
+    {
+      id: 'speed-camera-badges', type: 'symbol', source: SPEED_CAMERA_SOURCE,
+      filter: ['==', ['get', 'kind'], 'badge'],
+      layout: {
+        'icon-image': ['get', 'image'], 'icon-anchor': 'center', 'icon-size': 1, 'symbol-sort-key': -1,
+        'icon-allow-overlap': true, 'icon-ignore-placement': true,
+        'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport',
       },
     },
   ]
@@ -1221,6 +1257,7 @@ function buildSources(data: MapData): StyleSpecification['sources'] {
     [PLAYERS_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
     // 沿途紅綠燈動態來源：初始為空，liveMap 有路線時逐幀寫入。
     [TRAFFIC_LIGHT_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
+    [SPEED_CAMERA_SOURCE]: { type: 'geojson', data: EMPTY_LINE_DATA },
   }
 }
 

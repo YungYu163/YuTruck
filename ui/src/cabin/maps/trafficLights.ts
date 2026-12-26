@@ -57,9 +57,9 @@ async function fetchLights(url: string): Promise<TrafficLight[] | null> {
       .map((feature) => {
         const f = feature as {
           geometry?: { type?: unknown; coordinates?: unknown }
-          properties?: { dir?: unknown; stop?: unknown; laneDir?: unknown; laneOffset?: unknown }
+          properties?: { kind?: unknown; dir?: unknown; stop?: unknown; laneDir?: unknown; laneOffset?: unknown }
         }
-        if (f.geometry?.type !== 'Point') return null
+        if (f.geometry?.type !== 'Point' || f.properties?.kind === 'speed-camera') return null
         return {
           at: f.geometry?.coordinates,
           dir: f.properties?.dir,
@@ -156,14 +156,77 @@ function onOncomingSide(light: TrafficLight, signedLateral: number, side: Drivin
   return signedLateral * sign < -ONCOMING_LATERAL_M
 }
 
+
+/**
+ * 所在地區行駛側：只以貨車附近燈的 laneOffset 符號推斷。
+ * 舊做法用全圖所有燈多數符號——歐洲大陸燈數遠多於英國，
+ * 在英國永遠推斷成靠右，測速路側守衛與紅綠燈偏移守衛
+ * 符號全反，順向相機被誤殺、對向燈被放行（Yu 英國實機）。
+ * 先取 6 公里內燈，不足再擴至 20 公里；仍不足回 null，
+ * 呼叫方退回逐顆符號／預設靠右。
+ */
+function localDrivingSide(lights: readonly TrafficLight[], at: Point): DrivingSide | null {
+  // 英國／愛爾蘭座標區保底（Yu 2026-12-26 劍橋 A14 實機：順向3
+  // 逆向剔0，鄉郊高速附近燈樣本不足／比例未達門檻令推斷回 null，
+  // 未知保留把對向相機全放行）。ETS2 地面座標英倫三島範圍：
+  // x -60000..-18000、z -32000..-11500（法國北部 z 較大，不入區）。
+  // 區內靠左為交通法規事實，優先於燈樣本推斷。
+  if (at[0] >= -60000 && at[0] <= -18000 && at[1] >= -32000 && at[1] <= -11500) return 'left'
+  for (const radius of [6000, 20000, 50000]) {
+    const offsets: (number | null | undefined)[] = []
+    for (const light of lights) {
+      if (typeof light.laneOffset !== 'number') continue
+      const point = fromLngLat(...(light.stop ?? light.at))
+      if (Math.abs(point[0] - at[0]) > radius || Math.abs(point[1] - at[1]) > radius) continue
+      if (Math.hypot(point[0] - at[0], point[1] - at[1]) <= radius) offsets.push(light.laneOffset)
+    }
+    const side = inferDrivingSide(offsets)
+    if (side) return side
+  }
+  return null
+}
+
 /** 餘下路線折線與逐點沿路線距離，截到前方 aheadM 為止。 */
 function remainingRoute(
   spans: Spans,
   progress: Progress,
   aheadM: number,
+  behindM = 0,
 ): { points: Point[]; along: number[] } {
-  const points: Point[] = [progress.at]
-  const along: number[] = [0]
+  // 後方段（測速捲出屏幕用，Yu 2026-12-26）：由貨車位置沿已駛
+  // 路線往回取 behindM，along 為負；圖標留在相機真位置相對後移，
+  // 不 clamp 到貨車。紅綠燈不傳 behindM，行為不變。
+  const backPoints: Point[] = []
+  const backAlong: number[] = []
+  if (behindM > 0) {
+    let last: Point = progress.at
+    let used = 0
+    const walk: Point[] = []
+    const currentSpan = spans[progress.span] ?? []
+    for (let i = Math.min(progress.index, currentSpan.length - 1); i >= 0; i--) walk.push(currentSpan[i])
+    for (let sIdx = progress.span - 1; sIdx >= 0; sIdx--) {
+      const span = spans[sIdx]
+      for (let i = span.length - 1; i >= 0; i--) walk.push(span[i])
+    }
+    for (const point of walk) {
+      const step = Math.hypot(point[0] - last[0], point[1] - last[1])
+      if (step === 0) continue
+      if (used >= behindM) break
+      if (used + step > behindM) {
+        const t = (behindM - used) / step
+        backPoints.push([last[0] + (point[0] - last[0]) * t, last[1] + (point[1] - last[1]) * t])
+        backAlong.push(-behindM)
+        break
+      }
+      backPoints.push(point)
+      used += step
+      backAlong.push(-used)
+      last = point
+    }
+    backPoints.reverse(); backAlong.reverse()
+  }
+  const points: Point[] = [...backPoints, progress.at]
+  const along: number[] = [...backAlong, 0]
   const push = (point: Point): boolean => {
     const last = points[points.length - 1]
     const step = Math.hypot(point[0] - last[0], point[1] - last[1])
@@ -224,9 +287,9 @@ export function routeTrafficLights(
   aheadM = 1500,
 ): RouteTrafficLight[] {
   const { points, along } = remainingRoute(spans, progress, aheadM)
-  // 交通規則校準：以整批燈偏移符號推斷行駛側（靠左英國/愛爾蘭、
+  // 交通規則校準：以貨車附近燈偏移符號推斷所在地區行駛側（靠左英國/愛爾蘭、
   // 其餘靠右），偏移守衛符號以規則為準；推斷不到退回現行邏輯。
-  const drivingSide = inferDrivingSide(lights.map((light) => light.laneOffset))
+  const drivingSide = localDrivingSide(lights, progress.at)
   if (points.length < 2) return []
   const [truckX, truckZ] = progress.at
   const found: RouteTrafficLight[] = []
@@ -463,6 +526,280 @@ export function resetTrafficLightHysteresis(): void {
   arrivedLight = null
 }
 
+/** 測速點（builder 67，併入 traffic-lights.json 以 kind 區分）：
+ * offence trigger 中心或 speedcamera 模型位置；dir 為模型朝向，
+ * 測速相機拍對向來車，朝向與路線反向者為顯示對象（Yu 2026-12-26
+ * 根因：相機在對向車道，判定不應寫順向車道，應寫逆向車道顯示）。 */
+export interface SpeedCamera {
+  at: [number, number]
+  dir: [number, number]
+}
+
+const cameraLoading = new Map<string, Promise<SpeedCamera[] | null>>()
+
+export function loadSpeedCameras(url: string): Promise<SpeedCamera[] | null> {
+  const cached = cameraLoading.get(url)
+  if (cached) return cached
+  const pending = (async (): Promise<SpeedCamera[] | null> => {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(15_000) })
+      if (!response.ok) return null
+      const data: unknown = await response.json()
+      const features = (data as { features?: unknown })?.features
+      if (!Array.isArray(features)) return []
+      return features.flatMap((feature) => {
+        const f = feature as {
+          geometry?: { type?: unknown; coordinates?: unknown }
+          properties?: { kind?: unknown; dir?: unknown }
+        }
+        if (f.geometry?.type !== 'Point' || f.properties?.kind !== 'speed-camera') return []
+        if (!finitePair(f.geometry.coordinates)) return []
+        return [{ at: f.geometry.coordinates, dir: finitePair(f.properties.dir) ? f.properties.dir : [0, 0] }]
+      })
+    } catch {
+      return null
+    }
+  })()
+  cameraLoading.set(url, pending)
+  void pending.then((data) => {
+    if ((data === null || data.length === 0) && cameraLoading.get(url) === pending) cameraLoading.delete(url)
+  })
+  return pending
+}
+
+/** 測速點橫向篩選上限（米）：Yu 2026-12-26 破案——位置不準確，
+ * 不是沒顯示。告示牌／灰盒子／prefab 起點節點可偏離路線數十米，
+ * 對面車道相機更遠；橫向放寬至對向車道距離 200 米（分隔帶加
+ * 對向全寬加模型偏移），200 米內一律投影到路線最近點顯示，
+ * 逾此視為鄰路／平行路的點，不釘到本路線。 */
+export const SPEED_CAMERA_LATERAL_M = 200
+/** 相機朝向與路線方向點積門檻：小於 -0.35 為朝向逆向（拍對向
+ * 來車，本路線駕駛員的提醒對象）；大於 0.35 為朝向同向（拍
+ * 對面車流，與本路線無關，不顯示）；之間為橫交（告示牌牌面
+ * 朝駕駛員）保留顯示。 */
+/** 同一測速位置多來源（trigger／灰盒子／告示牌）投影里程相差
+ * 此距離內視為同一顆，只留橫向偏差最小（位置最準）一顆，
+ * 三角牌不重疊成串。 */
+const SPEED_CAMERA_DEDUPE_M = 30
+/** 已駛過保留（米，Yu 2026-12-26）：警告標誌留在相機真實地圖
+ * 位置，貨車經過後相對後移，完全離開導航屏幕（約後方 500 米）
+ * 才消失；不 clamp 貨車跟隨，亦不里程歸零即消失。 */
+const SPEED_CAMERA_BEHIND_KEEP_M = 500
+/** 逆向相機橫向門檻（米）：Yu 2026-12-26 劍橋 A14 實機更正——
+ * 左邊黃盒子測對面車道、不是測他這邊，右側（中央分隔帶側）
+ * 才是測他方向。故順向相機落在行駛側的反面：英國靠左時在
+ * 路線右側（signedLateral 為正）、大陸靠右時在左側（為負），
+ * 即 signedLateral 與 laneOffset 預期符號異號；同號且逾門檻者
+ * 屬對向車道相機。中央分隔帶／龍門架相機橫向近零，保留。
+ * dir 符號未證實（sign 節點四元數前向與模型鏡頭方向關係未定），
+ * 不以點積符號硬排除；點積只證軸向沿路（|dot|>=0.35），橫交
+ * 朝向（牌面朝駕駛員）保留，dir 未知（零向量）亦按橫向判定。 */
+const OPPOSITE_CAMERA_LATERAL_M = 4
+const CAMERA_AXIS_DOT = 0.35
+
+function isOppositeCamera(
+  hit: { signedLateral: number; dot: number; dirKnown: boolean },
+  side: DrivingSide | null,
+  paired = false,
+): boolean {
+  if (!side) return false
+  if (hit.dirKnown && Math.abs(hit.dot) < CAMERA_AXIS_DOT) return false
+  // 成對相機（里程相近、橫向異號）節點可貼近道路中心線，橫向
+  // 只有數米（劍橋 1130 節點在車道上而非盒子模型處），4 米門檻
+  // 會漏剔；成對證據成立時門檻降至 1 米。單顆中央分隔帶相機
+  // 無成對證據，維持 4 米保留。
+  const threshold = paired ? 1 : OPPOSITE_CAMERA_LATERAL_M
+  return hit.signedLateral * expectedLaneOffsetSign(side) > threshold
+}
+
+/** 成對判定：里程 120 米內有橫向異號、兩者橫向皆逾 1 米的另一顆
+ * 沿路相機，即雙向成對佈置（劍橋 A14 成對 1130 里程差約 60 米）。 */
+function hasOppositePair(
+  hit: CameraProjection,
+  hits: readonly CameraProjection[],
+): boolean {
+  if (Math.abs(hit.signedLateral) < 1) return false
+  return hits.some((other) =>
+    other !== hit &&
+    Math.abs(other.distance - hit.distance) <= 120 &&
+    Math.abs(other.signedLateral) >= 1 &&
+    Math.sign(other.signedLateral) !== Math.sign(hit.signedLateral))
+}
+
+interface CameraProjection {
+  /** 投影到路線最近點的地面座標（三角牌釘在此處，不釘原始偏移點）。 */
+  at: Point
+  /** 沿路線里程距離（米），距離徽章以此為準，不用直線距離。 */
+  distance: number
+  lateral: number
+  signedLateral: number
+  /** 投影處路線方向（單位向量）。 */
+  dir: [number, number]
+  /** 相機方向與投影處路線方向的帶符號點積：正同向、負逆向、
+   * 近零橫交（告示牌牌面朝駕駛員）。 */
+  dot: number
+  dirKnown: boolean
+  /** 投影落在路線起點且原始點在起點後方（已駛過）。 */
+  behind: boolean
+  /** 原始點在起點後方的沿路距離（米，behind 時為正）。 */
+  behindM: number
+  /** 投影落在截斷終點且原始點在終點前方（逾前方範圍）。 */
+  beyond: boolean
+  /** 原始點在可用路線段外（後方段起點之前）：無真位置可釘。 */
+  outsideRoute: boolean
+}
+
+/** 測速點投影到餘下路線折線的最近點（逐段夾 t 至 [0,1]，
+ * 端點亦算最近點，不因原始點落在段外被整顆丟棄）。 */
+function projectCamera(
+  camera: SpeedCamera,
+  points: readonly Point[],
+  along: readonly number[],
+): CameraProjection | null {
+  const point = fromLngLat(...camera.at)
+  const dirLength = Math.hypot(camera.dir[0], camera.dir[1])
+  let nearest: CameraProjection | null = null
+  for (let i = 1; i < points.length; i++) {
+    const [ax, az] = points[i - 1]
+    const [bx, bz] = points[i]
+    const dx = bx - ax
+    const dz = bz - az
+    const lengthSquared = dx * dx + dz * dz
+    if (lengthSquared === 0) continue
+    const length = Math.sqrt(lengthSquared)
+    const rawT = ((point[0] - ax) * dx + (point[1] - az) * dz) / lengthSquared
+    const t = Math.min(1, Math.max(0, rawT))
+    const projected: Point = [ax + dx * t, az + dz * t]
+    const lateral = Math.hypot(projected[0] - point[0], projected[1] - point[1])
+    const distance = along[i - 1] + length * t
+    // 橫向最近者勝（嚴格最近，投影位置才準）；僅近乎完全等距
+    // （平行折返兩段夾住原始點）取里程較近段。
+    if (nearest && (lateral > nearest.lateral + 0.1 ||
+      (lateral >= nearest.lateral - 0.1 && Math.abs(distance) >= Math.abs(nearest.distance)))) continue
+    nearest = {
+      at: projected,
+      distance,
+      lateral,
+      signedLateral: ((point[0] - projected[0]) * -dz + (point[1] - projected[1]) * dx) / length,
+      dir: [dx / length, dz / length],
+      dot: dirLength > 0.5
+        ? (camera.dir[0] * dx + camera.dir[1] * dz) / (dirLength * length)
+        : 0,
+      dirKnown: dirLength > 0.5,
+      behind: distance < 0,
+      behindM: distance < 0 ? -distance : 0,
+      beyond: i === points.length - 1 && rawT > 1,
+      outsideRoute: (i === 1 && rawT < 0) || (i === points.length - 1 && rawT > 1),
+    }
+  }
+  return nearest
+}
+
+/**
+ * 路線前方測速點：最近 max 個、aheadM 內。
+ * 位置修正（Yu 2026-12-26）：原始點不準確（告示牌在路邊、灰盒子
+ * 在對面車道、prefab 起點節點偏移），三角牌一律釘投影到路線的
+ * 最近點，距離按沿路線里程，不按原始座標直線量度；橫向偏差只作
+ * 篩選，放寬至 SPEED_CAMERA_LATERAL_M，逾此為鄰路點排除。
+ * 順逆按相機所在側（Yu 2026-12-26 劍橋實機更正）：英國靠左
+ * 順向相機在路線右側（中央分隔帶側）、大陸靠右在左側；左邊
+ * 黃盒子測對面車道。朝向點積只證軸向沿路，不作硬排除。
+ * 同一位置多來源只留一顆，
+ * 優先逆向朝向且橫向偏差最小者。已駛過保留後方 500 米捲出屏幕才消失，位置不 clamp 貨車。
+ */
+/** 路線外接盒預篩（builder 81 防卡頓）：數據異常灌爆至數萬顆時，
+ * 逐幀對每顆做全折線投影會令車機卡頓（Yu 2026-12-26 實機）。
+ * 先以路線外接盒加橫向守衛邊距粗篩，盒外點橫向必然逾守衛，
+ * 結果與全掃相同，正常顯示邏輯不變。 */
+function routeBounds(points: readonly Point[], marginM: number) {
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity
+  for (const [x, z] of points) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  return { minX: minX - marginM, maxX: maxX + marginM, minZ: minZ - marginM, maxZ: maxZ + marginM }
+}
+
+function withinBounds(camera: SpeedCamera, bounds: ReturnType<typeof routeBounds>): boolean {
+  const [x, z] = fromLngLat(...camera.at)
+  return x >= bounds.minX && x <= bounds.maxX && z >= bounds.minZ && z <= bounds.maxZ
+}
+
+export function routeSpeedCameras(
+  cameras: readonly SpeedCamera[],
+  spans: Spans,
+  progress: Progress,
+  lights: readonly TrafficLight[] = [],
+  max = 50,
+  aheadM = 3000,
+): RouteTrafficLight[] {
+  const { points, along } = remainingRoute(spans, progress, aheadM, SPEED_CAMERA_BEHIND_KEEP_M)
+  if (points.length < 2) return []
+  const drivingSide = localDrivingSide(lights, progress.at)
+  const bounds = routeBounds(points, SPEED_CAMERA_LATERAL_M)
+  const projected: { camera: SpeedCamera; hit: CameraProjection }[] = []
+  for (const camera of cameras) {
+    if (!withinBounds(camera, bounds)) continue
+    const hit = projectCamera(camera, points, along)
+    if (!hit) continue
+    // trigger 邏輯（Yu 2026-12-26）：offence trigger 是路面執法區，
+    // 玩家經過該位置、方向沿路、超速才拍照——執法點本在車道上，
+    // 黃盒子模型在對向車道旁，兩者靠去重綁成同一顆。顯示只設
+    // 一道守衛：橫向 200 米內全顯示。投影里程在起點後方（相機
+    // 在車旁／剛駛過、原始點偏移令投影略後）與逾路線截斷終點
+    // 一律不擋——fix2 仍擋黃盒子，後方容忍 100 米與 beyond 排除
+    // 正是剩餘硬門檻；橫向逾 200 米才視鄰路點排除，駛遠後橫向
+    // 自然逾限消失。朝向不作硬排除（dir 符號未證實），只作去重
+    // 優先：軸向沿路者（trigger 最長邊／模型朝向沿路）優先於
+    // 橫交告示牌，執法位置為準、模型綁定同一顆。
+    if (hit.lateral > SPEED_CAMERA_LATERAL_M) continue
+    // 已駛過保留至後方 500 米捲出屏幕：位置為投影真位置（後方段
+    // 沿已駛路線），不 clamp 貨車；逾 500 米才移除。
+    if (hit.outsideRoute || hit.distance < -SPEED_CAMERA_BEHIND_KEEP_M) continue
+    projected.push({ camera, hit })
+  }
+  // 順逆篩選（Yu 2026-12-26 fix3 成功後精修）：對向車道相機
+  // 不顯示，只留順向；行駛側推斷不到時未知保留，不誤殺。
+  // 成對證據須看齊全部候選，故收集後才篩。
+  const allHits = projected.map((each) => each.hit)
+  for (let i = projected.length - 1; i >= 0; i--) {
+    const hit = projected[i].hit
+    if (isOppositeCamera(hit, drivingSide, hasOppositePair(hit, allHits))) {
+      projected.splice(i, 1)
+    }
+  }
+  // 同位置多來源去重：軸向沿路（trigger 邏輯）優先，其次橫向
+  // 偏差最小（位置最準），里程相差 SPEED_CAMERA_DEDUPE_M 內只留
+  // 一顆。身份以投影位置 25 米格網為準，不用來源座標——去重
+  // 勝出者逐幀翻轉時身份不變，穩定器／渲染鍵不重置（fix2 去重
+  // 勝出者翻轉令身份逐幀變、確認計數歸零，是顯示不出的另一環）。
+  projected.sort((a, b) =>
+    Number(Math.abs(b.hit.dot) >= 0.35) - Number(Math.abs(a.hit.dot) >= 0.35) ||
+    a.hit.lateral - b.hit.lateral ||
+    a.hit.distance - b.hit.distance)
+  const kept: { light: RouteTrafficLight; behindM: number }[] = []
+  for (const { hit } of projected) {
+    if (kept.some((each) => Math.abs(each.light.distance - hit.distance) < SPEED_CAMERA_DEDUPE_M)) continue
+    kept.push({
+      light: {
+        at: hit.at,
+        distance: hit.distance,
+        dir: hit.dir,
+        id: `cam@${Math.round(hit.at[0] / 25)},${Math.round(hit.at[1] / 25)}`,
+      },
+      behindM: hit.behind ? hit.behindM : 0,
+    })
+  }
+  // 優先次序：前方點按里程先，車旁／剛駛過點（里程約零）排其後
+  // 按後方距離——不讓已駛過點以 0 米佔滿顯示名額擋住前方真警告，
+  // 亦不排除它（黃盒子在車旁仍要看見）。
+  kept.sort((a, b) => Math.abs(a.light.distance) - Math.abs(b.light.distance))
+  return kept.slice(0, max).map((each) => each.light)
+}
+
+
 /** UI 期望的地圖 builder 版本：52 起 traffic-lights.json 為 GeoJSON 直供，
  * 53 起帶停車線座標；54 起剔除虛擬燈；55 起恢復相位燈（實機證明含真燈）加路口成組篩選
  * （真燈不可漏，孤立相位剔除壓假陽性）；56 的資產 gate 實機誤殺真燈，
@@ -470,70 +807,5 @@ export function resetTrafficLightHysteresis(): void {
  * 59 去重分方向加同燈柱合併、聚合停車線取最上游，兩方向對稱；
  * 60 車道綁定：laneDir 精確車道方向加 laneOffset 橫向偏移（符號即
  * 行車側），順逆判定以車道方向為準、偏移守衛排除對向車道燈。
- * 數據版本對不上時自檢直接寫明並提示重建，不讓圖標靜默消失。 */
-export const EXPECTED_MAP_BUILDER = 61
-
-/** 紅綠燈顯示鏈各環狀態（自檢用；null 為尚未知道，不當異常）。 */
-export interface TrafficLightChain {
-  /** 地圖清單有否紅綠燈檔案欄位。 */
-  listed: boolean | null
-  /** 數據檔案載入結果：顆數；null 載入失敗，undefined 載入中。 */
-  count: number | null | undefined
-  /** 數據 builder 版本；null 未記錄。 */
-  builder: number | null
-  /** 地圖圖層是否存在；null 地圖尚未建立。 */
-  layer: boolean | null
-  /** GeoJSON 來源是否存在；null 地圖尚未建立。 */
-  source: boolean | null
-  /** 圖標素材可否註冊（已註冊或可即時繪製）；null 地圖尚未建立。 */
-  image: boolean | null
-  /** GeoJSON 來源是否已載入完成（isSourceLoaded）；null 未知。 */
-  sourceLoaded?: boolean | null
-  /** 來源是否收到載入錯誤事件（與未載入分開：錯誤是真異常）。 */
-  sourceError?: boolean
-  /** 地圖查詢持續拋錯（樣式未載入以外）：真異常，不永久隱形。 */
-  mapError?: boolean
-}
-
-export type TrafficLightFault =
-  | 'no-data-file'
-  | 'load-failed'
-  | 'empty'
-  | 'builder-mismatch'
-  | 'no-source'
-  | 'no-layer'
-  | 'no-image'
-  | 'source-error'
-  | 'map-error'
-
-/** 自檢判定：回傳第一個斷掉的環節；全通或尚在載入回 null。 */
-export function trafficLightFault(chain: TrafficLightChain): TrafficLightFault | null {
-  if (chain.listed === false) return 'no-data-file'
-  // builder 未記錄（舊清單）或比期望舊：舊數據沒有停車線座標，
-  // 圖標格式亦可能不同，不可靜默當正常。比期望新放行——新數據
-  // 向後相容舊 UI，不因地圖先升級便誤報故障。
-  if (chain.builder === null || chain.builder < EXPECTED_MAP_BUILDER) return 'builder-mismatch'
-  if (chain.count === null) return 'load-failed'
-  // count === 0 是合法空檔（該地圖確實沒有紅綠燈），不掛故障；
-  // builder 不符已在上面先判定，空檔加舊版仍會報版本問題。
-  if (chain.mapError) return 'map-error'
-  if (chain.sourceError) return 'source-error'
-  if (chain.source === false) return 'no-source'
-  // 來源存在但未載入完成：尚在載入，不當異常（自檢顯示載入中，
-  // 不報正常亦不報故障）；載入錯誤已由 sourceError 分開判定。
-  if (chain.sourceLoaded === false) return null
-  if (chain.layer === false) return 'no-layer'
-  if (chain.image === false) return 'no-image'
-  return null
-}
-
-/** 自檢是否仍在載入（未載入完成不可報正常，免假綠）。 */
-export function trafficLightLoading(chain: TrafficLightChain): boolean {
-  return (
-    chain.count === undefined ||
-    chain.layer === null ||
-    chain.source === null ||
-    chain.sourceLoaded === false ||
-    chain.image === null
-  )
-}
+ * 封板清理（builder 84）：自檢診斷移除，數據版本由 companion 重建流程把關。 */
+export const EXPECTED_MAP_BUILDER = 84
