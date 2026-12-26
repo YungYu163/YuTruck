@@ -5,7 +5,7 @@ import { useGlidingProgress } from './room/room'
 import type { HostStatus, MapStatus } from './useHostStatus'
 
 /**
- * YestPlay 地圖進度彙總（companion 重寫，第 4 批地圖組）。
+ * YuTruck 地圖進度彙總（companion 重寫，第 4 批地圖組）。
  * 地圖頁進度條與左欄數值共用同一份計算，永遠一致：目前製作
  * 中的地圖（優先目前遊玩檔案，其次其他檔案）、滑順顯示進度、
  * 本輪總進度、就緒判定與 ETA。

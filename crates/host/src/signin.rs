@@ -58,19 +58,19 @@ pub struct Site {
 /// YouTube 的 Google 登入，完成後回到 YouTube。
 pub const YOUTUBE: Site = Site {
     sign_in: "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
-    title: "Sign in to YouTube - YestPlay",
+    title: "Sign in to YouTube - YuTruck",
     home: "https://www.youtube.com/",
     not_yet: Some("signin"),
     page_says: None,
 };
 
 /// YouTube Music 共用 YouTube 登入，只換視窗標題。
-pub const YOUTUBE_MUSIC: Site = Site { title: "Sign in to YouTube Music - YestPlay", ..YOUTUBE };
+pub const YOUTUBE_MUSIC: Site = Site { title: "Sign in to YouTube Music - YuTruck", ..YOUTUBE };
 
 /// Spotify 登入，完成後回到其網頁播放器。
 pub const SPOTIFY: Site = Site {
     sign_in: "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
-    title: "Sign in to Spotify - YestPlay",
+    title: "Sign in to Spotify - YuTruck",
     home: "https://open.spotify.com/",
     not_yet: None,
     page_says: None,
@@ -79,7 +79,7 @@ pub const SPOTIFY: Site = Site {
 /// Spotify 註冊，完成後以新帳號回到網頁播放器。
 pub const SPOTIFY_SIGN_UP: Site = Site {
     sign_in: "https://www.spotify.com/signup?forward_url=https%3A%2F%2Fopen.spotify.com%2F",
-    title: "Sign up for Spotify - YestPlay",
+    title: "Sign up for Spotify - YuTruck",
     home: "https://open.spotify.com/",
     not_yet: None,
     page_says: None,
@@ -88,7 +88,7 @@ pub const SPOTIFY_SIGN_UP: Site = Site {
 /// Apple Music 登入：播放器內對話框，由腳本開啟並回報。
 pub const APPLE_MUSIC: Site = Site {
     sign_in: "https://music.apple.com/",
-    title: "Sign in to Apple Music - YestPlay",
+    title: "Sign in to Apple Music - YuTruck",
     home: "https://music.apple.com/",
     not_yet: None,
     page_says: Some(include_str!("apple_music_sign_in.js")),

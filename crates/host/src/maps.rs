@@ -1130,7 +1130,7 @@ impl ProgressReporter<'_> {
             self.last_logged_stage = Some(progress.stage);
             let folder = &self.folder_label;
             log!(
-                "map {folder}: {:?} {:.0}% at {:.0} s, YestPlay using {}",
+                "map {folder}: {:?} {:.0}% at {:.0} s, YuTruck using {}",
                 progress.stage,
                 progress.done * 100.0,
                 self.started.elapsed().as_secs_f32(),
@@ -1167,7 +1167,7 @@ fn log_build_start(requirement: &MapRequirement, folder: &str, mods: &[&str], fa
         match (builder.is_some(), fast) {
             (true, true) => "in the map builder, mimalloc its allocator",
             (true, false) => "in the map builder",
-            (false, _) => "in YestPlay itself (no map builder)",
+            (false, _) => "in YuTruck itself (no map builder)",
         },
         physical_memory()
             .map_or("?".into(), |(free, total)| format!("{} of {}", format_gibibytes(free), format_gibibytes(total)))
@@ -1413,7 +1413,7 @@ pub(crate) fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
         .downcast_ref::<&str>()
         .map(|text| text.to_string())
         .or_else(|| panic.downcast_ref::<String>().cloned())
-        .unwrap_or_else(|| "an error YestPlay didn't expect".into())
+        .unwrap_or_else(|| "an error YuTruck didn't expect".into())
 }
 
 /// 本程序佔用的記憶體（私有位元組，不論在 RAM 還是已換出到分頁檔都計算在內）。
@@ -1499,7 +1499,7 @@ mod tests {
             "min > max. min = 65536, max = 42304"
         );
         assert_eq!(caught(|| panic!("a plain message")), "a plain message");
-        assert_eq!(caught(|| std::panic::panic_any(7)), "an error YestPlay didn't expect");
+        assert_eq!(caught(|| std::panic::panic_any(7)), "an error YuTruck didn't expect");
     }
 
     #[test]

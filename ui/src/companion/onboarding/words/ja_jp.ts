@@ -6,7 +6,7 @@ export const words: Words = {
   continue: '続ける',
   welcome: {
     title: 'キャビン画面用CarPlay',
-    sub: 'Euro Truck Simulator 2とAmerican Truck Simulatorは、YestPlayで本格的なCarPlayキャビン画面を手に入れます。このコンパニオンアプリが数分でセットアップを案内します。',
+    sub: 'Euro Truck Simulator 2とAmerican Truck Simulatorは、YuTruckで本格的なCarPlayキャビン画面を手に入れます。このコンパニオンアプリが数分でセットアップを案内します。',
     start: 'はじめる',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'ゲームを教えてください',
     found: '見つかりました — ゲームはこのPCにインストールされています。',
     foundMany: '複数のインストールが見つかりました。実際に運転するコピーを選んでください。',
-    foundBoth: '両方のゲームがこのPCで見つかったので、YestPlayはそれぞれをセットアップします。',
+    foundBoth: '両方のゲームがこのPCで見つかったので、YuTruckはそれぞれをセットアップします。',
     missing: 'ゲームの痕跡はまだありません。インストールフォルダ — base.scsを含むフォルダを選んでください。',
     chooseAnother: '別のフォルダを選ぶ…',
     chooseFolder: 'フォルダを選ぶ…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: '対応はまだ来ていません',
     title: '見つかったもの',
     titleNotYet: '対応はまだ来ていません',
-    cantInstall: 'このゲームバージョンは、今のところYestPlayが対応する範囲の外です。',
+    cantInstall: 'このゲームバージョンは、今のところYuTruckが対応する範囲の外です。',
     version: 'バージョン',
     unknown: '不明',
     dlcs: 'DLC',
     mapDlcs: 'マップDLC',
     noMapDlcs: 'なし',
-    untested: 'このバージョンをYestPlayで確認した人はまだいませんが、おそらく問題なく動きます。',
+    untested: 'このバージョンをYuTruckで確認した人はまだいませんが、おそらく問題なく動きます。',
     otherCarPlay: {
       title: 'YMN Oneを取り除く',
-      text: 'YMN Oneは別のCarPlay MODで、pluginsフォルダ内のYamanDriveBridge.dllとしてゲームに入っています。キャビン画面を自分用に奪い、YestPlayが現れる場所をなくし、動いていない間は表示がピンクになります。ゲームを閉じて、そのファイルを削除してください。',
+      text: 'YMN Oneは別のCarPlay MODで、pluginsフォルダ内のYamanDriveBridge.dllとしてゲームに入っています。キャビン画面を自分用に奪い、YuTruckが現れる場所をなくし、動いていない間は表示がピンクになります。ゲームを閉じて、そのファイルを削除してください。',
     },
     trucks: 'トラック',
     truckNotYet: '対応はまだ来ていません',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'ゲームにありません',
     scania7: 'Scania SとR – 7インチ画面',
     scaniaSmartDash: 'Scania SとR – Smart Dash',
-    anyTruckTablet: 'どのトラックでも – YestPlayタブレット経由',
+    anyTruckTablet: 'どのトラックでも – YuTruckタブレット経由',
     profiles: 'プレイヤープロファイル',
     profileCount: { other: 'プレイヤープロファイル {n}個' },
     noProfiles: 'プレイヤープロファイルはまだありません',
@@ -76,14 +76,14 @@ export const words: Words = {
       '各プレイヤープロファイルは独自のマップ準備を受け、順番に、最も最近プレイしたものから始まります。すべてゲームが閉じている間に行われます。',
   },
   install: {
-    title: 'YestPlayをインストール',
+    title: 'YuTruckをインストール',
     titleDone: 'インストール完了',
-    sub: '小さなプラグインがゲームに入り、運転するたびにYestPlayキャビン画面を読み込みます — Mod Managerでスイッチを入れる必要はありません。ゲーム自体のものは何も変更されず、YestPlayを削除するとすべて取り除かれます。',
+    sub: '小さなプラグインがゲームに入り、運転するたびにYuTruckキャビン画面を読み込みます — Mod Managerでスイッチを入れる必要はありません。ゲーム自体のものは何も変更されず、YuTruckを削除するとすべて取り除かれます。',
     install: 'インストール',
     tryAgain: '再試行',
     asAdministrator: '管理者権限でインストール',
     plugin: 'プラグイン',
-    pluginDetail: 'YestPlayをキャビン画面に表示します',
+    pluginDetail: 'YuTruckをキャビン画面に表示します',
     banners: {
       installing: { title: 'インストール中…' },
       done: { title: 'インストール完了', text: '準備ができたらどうぞ' },
@@ -109,8 +109,8 @@ export const words: Words = {
       text: '許可がないとプラグインは入りません。もう一度試して、はいを選んでください。',
     },
     pluginFailed: 'プラグインのインストールに失敗しました。',
-    modFailed: 'ゲームからYestPlayキャビン画面を作るのに失敗しました。',
-    noPlugin: 'このYestPlayコピーにはプラグインがありません。YestPlayを再インストールすれば直るはずです。',
+    modFailed: 'ゲームからYuTruckキャビン画面を作るのに失敗しました。',
+    noPlugin: 'このYuTruckコピーにはプラグインがありません。YuTruckを再インストールすれば直るはずです。',
     noDocuments: 'Documentsフォルダが見つかりませんでした。',
   },
   speed: {
@@ -131,7 +131,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'まずゲームを閉じてください。',
-      text: 'マップ準備はメモリを欲しがるため、YestPlayはゲームが閉じるまで待ちます。',
+      text: 'マップ準備はメモリを欲しがるため、YuTruckはゲームが閉じるまで待ちます。',
     },
     stages: {
       reading: { now: 'ゲームからマップを読んでいます', done: 'ゲームマップを読みました' },
@@ -154,7 +154,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'YouTubeログイン',
-    sub: '完全に任意です。ログインすると、おすすめ、登録チャンネル、視聴履歴がキャビン画面に来ます。Googleが自らのウィンドウでログインを処理します。アカウント詳細がYestPlayに届くことはありません。',
+    sub: '完全に任意です。ログインすると、おすすめ、登録チャンネル、視聴履歴がキャビン画面に来ます。Googleが自らのウィンドウでログインを処理します。アカウント詳細がYuTruckに届くことはありません。',
     signIn: 'ログイン',
     signOut: 'ログアウト',
     signedIn: 'ログイン済み',
@@ -165,13 +165,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Spotifyログイン',
-    sub: '完全に任意です。ログインすると、再生リストとライブラリを含め、Spotifyがキャビン画面で再生できます。Spotifyが自らのウィンドウでログインを処理します。アカウント詳細がYestPlayに届くことはありません。',
+    sub: '完全に任意です。ログインすると、再生リストとライブラリを含め、Spotifyがキャビン画面で再生できます。Spotifyが自らのウィンドウでログインを処理します。アカウント詳細がYuTruckに届くことはありません。',
     finishInWindow: 'Spotifyウィンドウでログインを完了してください',
     signingIn: { title: 'Spotifyログイン中', text: 'Spotifyウィンドウで続けてください' },
   },
   appleMusic: {
     title: 'Apple Musicログイン',
-    sub: '完全に任意です。ログインすると、再生リストとライブラリを含め、Apple Musicがキャビン画面で再生できます。Appleが自らのウィンドウでログインを処理します。アカウント詳細がYestPlayに届くことはありません。',
+    sub: '完全に任意です。ログインすると、再生リストとライブラリを含め、Apple Musicがキャビン画面で再生できます。Appleが自らのウィンドウでログインを処理します。アカウント詳細がYuTruckに届くことはありません。',
     finishInWindow: 'Apple Musicウィンドウでログインを完了してください',
     signingIn: { title: 'Apple Musicログイン中', text: 'Apple Musicウィンドウで続けてください' },
   },
@@ -181,11 +181,11 @@ export const words: Words = {
     steps: [
       {
         title: 'ゲームを起動',
-        text: '「Request to use advanced SDK features detected」が表示されたらOKを選んでください — その表示はYestPlayから来ます。',
+        text: '「Request to use advanced SDK features detected」が表示されたらOKを選んでください — その表示はYuTruckから来ます。',
       },
       {
         title: 'トラックに乗り込む',
-        text: '電装を入れるとYestPlayがキャビン画面に現れます。運転中ずっとYestPlayを動かしたままにしてください。',
+        text: '電装を入れるとYuTruckがキャビン画面に現れます。運転中ずっとYuTruckを動かしたままにしてください。',
       },
       {
         title: '出発',

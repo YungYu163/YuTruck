@@ -117,7 +117,7 @@ fn build_in_process(request: &Request, builds: &Builds, said: &mut dyn FnMut(Sai
     }));
     built.unwrap_or_else(|panic| {
         let what = crate::maps::panic_message(&*panic);
-        Said::Failed(Failure::Error { error: format!("YestPlay couldn't make it ({what})") })
+        Said::Failed(Failure::Error { error: format!("YuTruck couldn't make it ({what})") })
     })
 }
 
@@ -275,10 +275,10 @@ fn bind_to_job(child: std::os::windows::io::RawHandle) {
         // SAFETY: job 控制代碼一直開著；子程序控制代碼在 `child` 存在期間有效。
         Some(job) => unsafe {
             if let Err(error) = AssignProcessToJobObject(HANDLE(job as *mut _), HANDLE(child)) {
-                log!("map builder: not put in YestPlay's job ({error}): it would outlive YestPlay");
+                log!("map builder: not put in YuTruck's job ({error}): it would outlive YuTruck");
             }
         },
-        None => log!("map builder: YestPlay's job couldn't be made: a builder would outlive YestPlay"),
+        None => log!("map builder: YuTruck's job couldn't be made: a builder would outlive YuTruck"),
     }
 }
 

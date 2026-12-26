@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Fortsett',
   welcome: {
     title: 'CarPlay for førerhusskjermen',
-    sub: 'Euro Truck Simulator 2 og American Truck Simulator får en skikkelig CarPlay-førerhusskjerm med YestPlay. Denne ledsagerappen leder deg gjennom oppsettet på noen minutter.',
+    sub: 'Euro Truck Simulator 2 og American Truck Simulator får en skikkelig CarPlay-førerhusskjerm med YuTruck. Denne ledsagerappen leder deg gjennom oppsettet på noen minutter.',
     start: 'Kom i gang',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Vis oss spillet ditt',
     found: 'Funnet — spillet ditt er installert på denne pc-en.',
     foundMany: 'Mer enn én installasjon dukket opp. Velg kopien du faktisk kjører med.',
-    foundBoth: 'Begge spillene dukket opp på denne pc-en, så YestPlay setter opp hvert av dem.',
+    foundBoth: 'Begge spillene dukket opp på denne pc-en, så YuTruck setter opp hvert av dem.',
     missing: 'Inget tegn til spillet så langt. Velg installasjonsmappen — den som inneholder base.scs.',
     chooseAnother: 'Velg en annen mappe…',
     chooseFolder: 'Velg mappe…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Støtte er fortsatt på vei',
     title: 'Hva vi fant',
     titleNotYet: 'Støtte er fortsatt på vei',
-    cantInstall: 'Denne spillversjonen ligger foreløpig utenfor det YestPlay støtter.',
+    cantInstall: 'Denne spillversjonen ligger foreløpig utenfor det YuTruck støtter.',
     version: 'Versjon',
     unknown: 'Ukjent',
     dlcs: 'DLC-er',
     mapDlcs: 'Kart-DLC-er',
     noMapDlcs: 'Ingen',
-    untested: 'Ingen har ennå verifisert denne versjonen med YestPlay, selv om den sannsynligvis kjører fint.',
+    untested: 'Ingen har ennå verifisert denne versjonen med YuTruck, selv om den sannsynligvis kjører fint.',
     otherCarPlay: {
       title: 'Fjern YMN One',
-      text: 'YMN One, en annen CarPlay-mod, sitter i spillet ditt som YamanDriveBridge.dll inne i plugins-mappen. Den tar førerhusskjermen til seg selv, så det ikke er plass til YestPlay, og skjermen blir rosa mens den ikke kjører. Lukk spillet og fjern den filen.',
+      text: 'YMN One, en annen CarPlay-mod, sitter i spillet ditt som YamanDriveBridge.dll inne i plugins-mappen. Den tar førerhusskjermen til seg selv, så det ikke er plass til YuTruck, og skjermen blir rosa mens den ikke kjører. Lukk spillet og fjern den filen.',
     },
     trucks: 'Lastebiler',
     truckNotYet: 'Støtte er fortsatt på vei',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Fraværende fra spillet ditt',
     scania7: 'Scania S og R – 7-tommers skjerm',
     scaniaSmartDash: 'Scania S og R – Smart Dash',
-    anyTruckTablet: 'Enhver lastebil – via YestPlay-nettbrettet',
+    anyTruckTablet: 'Enhver lastebil – via YuTruck-nettbrettet',
     profiles: 'Spillerprofiler',
     profileCount: { one: '{n} spillerprofil', other: '{n} spillerprofiler' },
     noProfiles: 'Ingen spillerprofiler ennå',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Hver spillerprofil får sin egen kartforberedelse, håndtert etter tur og begynnende med den du spilte sist. Alt skjer mens spillet er lukket.',
   },
   install: {
-    title: 'Installer YestPlay',
+    title: 'Installer YuTruck',
     titleDone: 'Installasjon fullført',
-    sub: 'Et lite plugin går inn i spillet ditt og laster YestPlay-førerhusskjermene hver gang du kjører — Mod Manager trenger ingen bryter slått på. Ingenting som tilhører selve spillet endres, og fjerning av YestPlay tar alt ut igjen.',
+    sub: 'Et lite plugin går inn i spillet ditt og laster YuTruck-førerhusskjermene hver gang du kjører — Mod Manager trenger ingen bryter slått på. Ingenting som tilhører selve spillet endres, og fjerning av YuTruck tar alt ut igjen.',
     install: 'Installer',
     tryAgain: 'Prøv igjen',
     asAdministrator: 'Installer med administratorrettigheter',
     plugin: 'Plugin',
-    pluginDetail: 'Setter YestPlay på førerhusskjermen',
+    pluginDetail: 'Setter YuTruck på førerhusskjermen',
     banners: {
       installing: { title: 'Installerer…' },
       done: { title: 'Installasjon fullført', text: 'Klar når du er' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'Uten den blir pluginet ute. Prøv igjen og velg Ja.',
     },
     pluginFailed: 'Installasjon av pluginet mislyktes.',
-    modFailed: 'Å bygge YestPlay-førerhusskjermene fra spillet ditt mislyktes.',
-    noPlugin: 'Pluginet mangler fra denne kopien av YestPlay. Å installere YestPlay på nytt burde ordne det.',
+    modFailed: 'Å bygge YuTruck-førerhusskjermene fra spillet ditt mislyktes.',
+    noPlugin: 'Pluginet mangler fra denne kopien av YuTruck. Å installere YuTruck på nytt burde ordne det.',
     noDocuments: 'Ingen Dokumenter-mappe kunne finnes.',
   },
   speed: {
@@ -132,7 +132,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Lukk spillet først.',
-      text: 'Kartforberedelse er sulten på minne, så YestPlay holder igjen til spillet lukker.',
+      text: 'Kartforberedelse er sulten på minne, så YuTruck holder igjen til spillet lukker.',
     },
     stages: {
       reading: { now: 'Leser kartet ut av spillet ditt', done: 'Spillkart lest' },
@@ -155,7 +155,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'YouTube-pålogging',
-    sub: 'Helt valgfritt. Pålogging bringer anbefalingene, abonnementene og visningshistorikken din opp på førerhusskjermen. Google håndterer påloggingen i sitt eget vindu; kontoopplysningene dine når aldri YestPlay.',
+    sub: 'Helt valgfritt. Pålogging bringer anbefalingene, abonnementene og visningshistorikken din opp på førerhusskjermen. Google håndterer påloggingen i sitt eget vindu; kontoopplysningene dine når aldri YuTruck.',
     signIn: 'Logg på',
     signOut: 'Logg av',
     signedIn: 'Logget på',
@@ -166,13 +166,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Spotify-pålogging',
-    sub: 'Helt valgfritt. Pålogging lar Spotify spille på førerhusskjermen, spillelister og bibliotek inkludert. Spotify håndterer påloggingen i sitt eget vindu; kontoopplysningene dine når aldri YestPlay.',
+    sub: 'Helt valgfritt. Pålogging lar Spotify spille på førerhusskjermen, spillelister og bibliotek inkludert. Spotify håndterer påloggingen i sitt eget vindu; kontoopplysningene dine når aldri YuTruck.',
     finishInWindow: 'Fullfør pålogging borte i Spotify-vinduet',
     signingIn: { title: 'Spotify-pålogging pågår', text: 'Fortsett i Spotify-vinduet' },
   },
   appleMusic: {
     title: 'Apple Music-pålogging',
-    sub: 'Helt valgfritt. Pålogging lar Apple Music spille på førerhusskjermen, spillelister og bibliotek inkludert. Apple håndterer påloggingen i sitt eget vindu; kontoopplysningene dine når aldri YestPlay.',
+    sub: 'Helt valgfritt. Pålogging lar Apple Music spille på førerhusskjermen, spillelister og bibliotek inkludert. Apple håndterer påloggingen i sitt eget vindu; kontoopplysningene dine når aldri YuTruck.',
     finishInWindow: 'Fullfør pålogging borte i Apple Music-vinduet',
     signingIn: { title: 'Apple Music-pålogging pågår', text: 'Fortsett i Apple Music-vinduet' },
   },
@@ -182,11 +182,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Start spillet',
-        text: 'Velg OK når «Request to use advanced SDK features detected» dukker opp — den meldingen kommer fra YestPlay.',
+        text: 'Velg OK når «Request to use advanced SDK features detected» dukker opp — den meldingen kommer fra YuTruck.',
       },
       {
         title: 'Klatre inn i lastebilen din',
-        text: 'Slå på elektrisiteten, og YestPlay dukker opp på førerhusskjermen. La YestPlay kjøre under hele turen.',
+        text: 'Slå på elektrisiteten, og YuTruck dukker opp på førerhusskjermen. La YuTruck kjøre under hele turen.',
       },
       {
         title: 'Rull ut',

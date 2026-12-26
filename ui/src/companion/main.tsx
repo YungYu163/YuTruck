@@ -17,7 +17,7 @@ document.addEventListener('contextmenu', (event) => {
 })
 
 const root = document.getElementById('root')
-if (!root) throw new Error('YestPlay companion root element is missing')
+if (!root) throw new Error('YuTruck companion root element is missing')
 
 createRoot(root).render(
   <StrictMode>

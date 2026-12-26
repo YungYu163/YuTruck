@@ -85,7 +85,7 @@ export const strings: Strings = {
     onJob: 'Under en opgave kommer destinationen fra opgaven',
     noAnswer: 'Intet svar fra spillet',
     elevated:
-      'Spillet kører med administratorrettigheder, så YestPlay kan ikke læse dets rute. Start det igen uden dem.',
+      'Spillet kører med administratorrettigheder, så YuTruck kan ikke læse dets rute. Start det igen uden dem.',
     unsupported: 'Understøttelse af denne spilversion er ikke landet endnu',
     failed: 'Spillet kunne ikke lægge en rute dertil',
   },
@@ -452,11 +452,11 @@ export const strings: Strings = {
       'Skifter til mørkt efter mørkets frembrud og med forlygterne tændt, ligesom lastbilens egen lyssensor.',
     vehicleBar: 'Køretøjslinje',
     vehicleBarFooter:
-      'Viser lastbilens infolinje ved siden af YestPlay. Slå den fra, og YestPlay tager hele førerhusskærmen.',
+      'Viser lastbilens infolinje ved siden af YuTruck. Slå den fra, og YuTruck tager hele førerhusskærmen.',
     textSize: 'Tekststørrelse',
     reduceTransparency: 'Reducer gennemsigtighed',
     brightness: 'Lysstyrke',
-    textSizeAbout: 'Apps i YestPlay følger den læsestørrelse, du vælger nedenfor.',
+    textSizeAbout: 'Apps i YuTruck følger den læsestørrelse, du vælger nedenfor.',
     wallpaper: 'Baggrund',
     dashboard: 'Instrumentbræt',
     widgets: 'Widgets',

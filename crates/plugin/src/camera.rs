@@ -86,7 +86,7 @@ pub unsafe fn locate() {
     // SAFETY: 在遊戲程序內（本函數的約定）。
     let found = unsafe { search_camera() };
     if found.is_none() {
-        log!("camera: the game's camera code isn't the version YestPlay knows; the camera isn't known");
+        log!("camera: the game's camera code isn't the version YuTruck knows; the camera isn't known");
     }
     CAMERA_ADDR.store(found.unwrap_or(0), Ordering::Release);
 }

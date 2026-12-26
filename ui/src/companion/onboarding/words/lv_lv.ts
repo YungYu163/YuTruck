@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Turpināt',
   welcome: {
     title: 'CarPlay kabīnes ekrānam',
-    sub: 'Euro Truck Simulator 2 un American Truck Simulator ar YestPlay iegūst pienācīgu CarPlay kabīnes ekrānu. Šī pavadošā lietotne dažu minūšu laikā izvedīs jūs cauri iestatīšanai.',
+    sub: 'Euro Truck Simulator 2 un American Truck Simulator ar YuTruck iegūst pienācīgu CarPlay kabīnes ekrānu. Šī pavadošā lietotne dažu minūšu laikā izvedīs jūs cauri iestatīšanai.',
     start: 'Sākt',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Norādiet mums spēli',
     found: 'Atrasts – spēle ir instalēta šajā datorā.',
     foundMany: 'Parādījās vairāk nekā viena instalācija. Izvēlieties kopiju, ar kuru patiešām braucat.',
-    foundBoth: 'Abas spēles parādījās šajā datorā, tāpēc YestPlay iestatīs katru.',
+    foundBoth: 'Abas spēles parādījās šajā datorā, tāpēc YuTruck iestatīs katru.',
     missing: 'Spēles pēdu vēl nav. Izvēlieties instalācijas mapi – to, kurā ir base.scs.',
     chooseAnother: 'Izvēlēties citu mapi…',
     chooseFolder: 'Izvēlēties mapi…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Atbalsts vēl nāk',
     title: 'Ko atradām',
     titleNotYet: 'Atbalsts vēl nāk',
-    cantInstall: 'Šī spēles versija pagaidām ir ārpus YestPlay atbalsta.',
+    cantInstall: 'Šī spēles versija pagaidām ir ārpus YuTruck atbalsta.',
     version: 'Versija',
     unknown: 'Nezināma',
     dlcs: 'DLC',
     mapDlcs: 'Kartes DLC',
     noMapDlcs: 'Nav',
-    untested: 'Neviens vēl nav pārbaudījis šo versiju ar YestPlay, lai gan tā, iespējams, darbosies labi.',
+    untested: 'Neviens vēl nav pārbaudījis šo versiju ar YuTruck, lai gan tā, iespējams, darbosies labi.',
     otherCarPlay: {
       title: 'Noņemiet YMN One',
-      text: 'YMN One, cits CarPlay mods, atrodas jūsu spēlē kā YamanDriveBridge.dll spraudņu mapē. Tas sagrābj kabīnes ekrānu sev, neatstājot vietas YestPlay parādīties, un ekrāns kļūst rozā, kamēr tas nedarbojas. Aizveriet spēli un izdzēsiet šo failu.',
+      text: 'YMN One, cits CarPlay mods, atrodas jūsu spēlē kā YamanDriveBridge.dll spraudņu mapē. Tas sagrābj kabīnes ekrānu sev, neatstājot vietas YuTruck parādīties, un ekrāns kļūst rozā, kamēr tas nedarbojas. Aizveriet spēli un izdzēsiet šo failu.',
     },
     trucks: 'Kravas auto',
     truckNotYet: 'Atbalsts vēl nāk',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Nav jūsu spēlē',
     scania7: 'Scania S un R – 7" ekrāns',
     scaniaSmartDash: 'Scania S un R – Smart Dash',
-    anyTruckTablet: 'Jebkurš kravas auto – ar YestPlay planšetdatoru',
+    anyTruckTablet: 'Jebkurš kravas auto – ar YuTruck planšetdatoru',
     profiles: 'Spēlētāja profili',
     profileCount: { zero: '{n} spēlētāja profilu', one: '{n} spēlētāja profils', other: '{n} spēlētāja profili' },
     noProfiles: 'Spēlētāja profilu vēl nav',
@@ -78,14 +78,14 @@ export const words: Words = {
       'Katrs spēlētāja profils saņem savu kartes sagatavošanu, kas veikta pēc kārtas, sākot ar nesen spēlēto. Viss notiek ar aizvērtu spēli.',
   },
   install: {
-    title: 'Instalēt YestPlay',
+    title: 'Instalēt YuTruck',
     titleDone: 'Instalēšana pabeigta',
-    sub: 'Mazs spraudnis nonāk spēlē un ielādē YestPlay kabīnes ekrānus katru reizi, kad braucat – Mod Manager slēdzis nav jāspiež. Nekas, kas pieder pašai spēlei, netiek mainīts, un YestPlay noņemšana visu izņem.',
+    sub: 'Mazs spraudnis nonāk spēlē un ielādē YuTruck kabīnes ekrānus katru reizi, kad braucat – Mod Manager slēdzis nav jāspiež. Nekas, kas pieder pašai spēlei, netiek mainīts, un YuTruck noņemšana visu izņem.',
     install: 'Instalēt',
     tryAgain: 'Mēģināt vēlreiz',
     asAdministrator: 'Instalēt ar administratora tiesībām',
     plugin: 'Spraudnis',
-    pluginDetail: 'Ieliek YestPlay kabīnes ekrānā',
+    pluginDetail: 'Ieliek YuTruck kabīnes ekrānā',
     banners: {
       installing: { title: 'Instalē…' },
       done: { title: 'Instalēšana pabeigta', text: 'Gatavs, kad esat gatavs' },
@@ -111,8 +111,8 @@ export const words: Words = {
       text: 'Bez tās spraudnis paliek ārpusē. Mēģiniet vēlreiz un izvēlieties Jā.',
     },
     pluginFailed: 'Spraudņa instalēšana neizdevās.',
-    modFailed: 'YestPlay kabīnes ekrānu veidošana no spēles neizdevās.',
-    noPlugin: 'Šajā YestPlay kopijā trūkst spraudņa. YestPlay pārinstalēšanai tas būtu jāsakārto.',
+    modFailed: 'YuTruck kabīnes ekrānu veidošana no spēles neizdevās.',
+    noPlugin: 'Šajā YuTruck kopijā trūkst spraudņa. YuTruck pārinstalēšanai tas būtu jāsakārto.',
     noDocuments: 'Documents mapi nevarēja atrast.',
   },
   speed: {
@@ -133,7 +133,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Vispirms aizveriet spēli.',
-      text: 'Kartes sagatavošana ir atmiņas izsalkusi, tāpēc YestPlay gaida, līdz spēle aizveras.',
+      text: 'Kartes sagatavošana ir atmiņas izsalkusi, tāpēc YuTruck gaida, līdz spēle aizveras.',
     },
     stages: {
       reading: { now: 'Lasa karti no spēles', done: 'Spēles karte nolasīta' },
@@ -156,7 +156,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'YouTube pierakstīšanās',
-    sub: 'Pilnīgi neobligāta. Pierakstīšanās atnes jūsu ieteikumus, abonementus un skatīšanās vēsturi kabīnes ekrānā. Google pārvalda pierakstīšanos savā logā; konta dati nekad nesasniedz YestPlay.',
+    sub: 'Pilnīgi neobligāta. Pierakstīšanās atnes jūsu ieteikumus, abonementus un skatīšanās vēsturi kabīnes ekrānā. Google pārvalda pierakstīšanos savā logā; konta dati nekad nesasniedz YuTruck.',
     signIn: 'Pierakstīties',
     signOut: 'Izrakstīties',
     signedIn: 'Pierakstīts',
@@ -167,13 +167,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Spotify pierakstīšanās',
-    sub: 'Pilnīgi neobligāta. Pierakstīšanās ļauj Spotify atskaņot kabīnes ekrānā, ieskaitot sarakstus un bibliotēku. Spotify pārvalda pierakstīšanos savā logā; konta dati nekad nesasniedz YestPlay.',
+    sub: 'Pilnīgi neobligāta. Pierakstīšanās ļauj Spotify atskaņot kabīnes ekrānā, ieskaitot sarakstus un bibliotēku. Spotify pārvalda pierakstīšanos savā logā; konta dati nekad nesasniedz YuTruck.',
     finishInWindow: 'Pabeidziet pierakstīšanos Spotify logā',
     signingIn: { title: 'Spotify pierakstīšanās notiek', text: 'Turpiniet Spotify logā' },
   },
   appleMusic: {
     title: 'Apple Music pierakstīšanās',
-    sub: 'Pilnīgi neobligāta. Pierakstīšanās ļauj Apple Music atskaņot kabīnes ekrānā, ieskaitot sarakstus un bibliotēku. Apple pārvalda pierakstīšanos savā logā; konta dati nekad nesasniedz YestPlay.',
+    sub: 'Pilnīgi neobligāta. Pierakstīšanās ļauj Apple Music atskaņot kabīnes ekrānā, ieskaitot sarakstus un bibliotēku. Apple pārvalda pierakstīšanos savā logā; konta dati nekad nesasniedz YuTruck.',
     finishInWindow: 'Pabeidziet pierakstīšanos Apple Music logā',
     signingIn: { title: 'Apple Music pierakstīšanās notiek', text: 'Turpiniet Apple Music logā' },
   },
@@ -183,11 +183,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Palaidiet spēli',
-        text: 'Izvēlieties Labi, kad parādās „Request to use advanced SDK features detected“ – šis aicinājums nāk no YestPlay.',
+        text: 'Izvēlieties Labi, kad parādās „Request to use advanced SDK features detected“ – šis aicinājums nāk no YuTruck.',
       },
       {
         title: 'Iekāpiet kravas auto',
-        text: 'Ieslēdziet elektrību, un YestPlay parādīsies kabīnes ekrānā. Atstājiet YestPlay darbojamies visu braucienu.',
+        text: 'Ieslēdziet elektrību, un YuTruck parādīsies kabīnes ekrānā. Atstājiet YuTruck darbojamies visu braucienu.',
       },
       {
         title: 'Izbrauciet',

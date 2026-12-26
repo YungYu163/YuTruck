@@ -83,7 +83,7 @@ export function diagnosticReport(input: DiagnosticInput): string {
   const { status, settings } = input
   const errors = input.errors ?? kept
   const lines: string[] = [
-    `YestPlay ${input.version} by YUX2004`,
+    `YuTruck ${input.version} by YUX2004`,
     `Generated: ${(input.now ?? new Date()).toISOString()}`,
   ]
   if (input.games.length) {

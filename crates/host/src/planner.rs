@@ -71,7 +71,7 @@ impl Planner {
     /// 若路線較後才抵達 `also`，則以該端為終點。地圖位於 `maps`/`folder`。
     pub fn ask(&self, id: u32, maps: &Path, folder: &str, (x, z, heading): (f32, f32, f32), to: u64, also: Option<u64>) {
         let Some((graph, scale)) = locate_graph(&maps.join(folder)) else {
-            crate::log!("routes: the map {folder} has no road graph (built before YestPlay had one)");
+            crate::log!("routes: the map {folder} has no road graph (built before YuTruck had one)");
             return;
         };
         self.enqueue(id, graph, scale, x, z, heading, to, also, None);

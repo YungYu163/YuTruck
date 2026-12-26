@@ -91,7 +91,7 @@ export const strings: Strings = {
     onJob: 'Darba laikā galamērķi nosaka darbs',
     noAnswer: 'Spēle neatbild',
     elevated:
-      'Spēle darbojas ar administratora tiesībām, tāpēc YestPlay nevar nolasīt tās maršrutu. Palaidiet to atkārtoti bez tām.',
+      'Spēle darbojas ar administratora tiesībām, tāpēc YuTruck nevar nolasīt tās maršrutu. Palaidiet to atkārtoti bez tām.',
     unsupported: 'Šīs spēles versijas atbalsts vēl nav pienācis',
     failed: 'Spēle nevarēja izplānot maršrutu uz turieni',
   },
@@ -468,11 +468,11 @@ export const strings: Strings = {
     automaticFooter: 'Pārslēdzas uz tumšo, satumstot un ieslēdzot lukturus, tāpat kā paša kravas auto gaismas sensors.',
     vehicleBar: 'Transportlīdzekļa josla',
     vehicleBarFooter:
-      'Rāda kravas auto informācijas joslu blakus YestPlay. Izslēdziet to, un YestPlay aizņems visu kabīnes ekrānu.',
+      'Rāda kravas auto informācijas joslu blakus YuTruck. Izslēdziet to, un YuTruck aizņems visu kabīnes ekrānu.',
     textSize: 'Teksta lielums',
     reduceTransparency: 'Samazināt caurspīdīgumu',
     brightness: 'Spilgtums',
-    textSizeAbout: 'YestPlay lietotnes ievēros zemāk izvēlēto lasīšanas lielumu.',
+    textSizeAbout: 'YuTruck lietotnes ievēros zemāk izvēlēto lasīšanas lielumu.',
     wallpaper: 'Fona attēls',
     dashboard: 'Informācijas panelis',
     widgets: 'Logrīki',

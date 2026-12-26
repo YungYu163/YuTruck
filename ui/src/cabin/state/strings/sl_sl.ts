@@ -97,7 +97,7 @@ export const strings: Strings = {
     onJob: 'Med nalogo cilj pride iz same naloge',
     noAnswer: 'Igra ne odgovarja',
     elevated:
-      'Igra teče s skrbniškimi pravicami, zato YestPlay ne more prebrati njene poti. Zaženi jo znova brez njih.',
+      'Igra teče s skrbniškimi pravicami, zato YuTruck ne more prebrati njene poti. Zaženi jo znova brez njih.',
     unsupported: 'Podpora tej različici igre še ni prišla',
     failed: 'Igra ni mogla narisati poti do tja',
   },
@@ -469,11 +469,11 @@ export const strings: Strings = {
     automaticFooter: 'Preklopi na temno po temi in pri prižganih lučeh, kot senzor svetlobe samega tovornjaka.',
     vehicleBar: 'Vrstica vozila',
     vehicleBarFooter:
-      'Prikazuje vrstico s podatki o tovornjaku ob YestPlayu. Izklopi jo in YestPlay zavzame cel zaslon v kabini.',
+      'Prikazuje vrstico s podatki o tovornjaku ob YuTrucku. Izklopi jo in YuTruck zavzame cel zaslon v kabini.',
     textSize: 'Velikost besedila',
     reduceTransparency: 'Zmanjšaj prosojnost',
     brightness: 'Svetlost',
-    textSizeAbout: 'Aplikacije v YestPlayu bodo sledile velikosti za branje, ki jo izbereš spodaj.',
+    textSizeAbout: 'Aplikacije v YuTrucku bodo sledile velikosti za branje, ki jo izbereš spodaj.',
     wallpaper: 'Ozadje',
     dashboard: 'Armatura',
     widgets: 'Pripomočki',

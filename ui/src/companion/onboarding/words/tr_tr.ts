@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Devam',
   welcome: {
     title: 'Kabin ekranında CarPlay',
-    sub: 'Euro Truck Simulator 2 ve American Truck Simulator, YestPlay ile kabin ekranında gerçek bir CarPlay kazanır. Bu yardımcı uygulama kurulumda birkaç dakika içinde size yol gösterir.',
+    sub: 'Euro Truck Simulator 2 ve American Truck Simulator, YuTruck ile kabin ekranında gerçek bir CarPlay kazanır. Bu yardımcı uygulama kurulumda birkaç dakika içinde size yol gösterir.',
     start: 'Başlayın',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Oyununuzu gösterin',
     found: 'Bulundu — oyununuz bu bilgisayarda kurulu.',
     foundMany: 'Birden çok kurulum çıktı. Gerçekten sürdüğünüz kopyayı seçin.',
-    foundBoth: 'İki oyun da bu bilgisayarda çıktı; YestPlay her birini kuracak.',
+    foundBoth: 'İki oyun da bu bilgisayarda çıktı; YuTruck her birini kuracak.',
     missing: 'Oyundan henüz iz yok. Kurulum klasörünü seçin — base.scs içereni.',
     chooseAnother: 'Farklı Klasör Seç…',
     chooseFolder: 'Klasör Seç…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Destek hâlâ yolda',
     title: 'Bulduklarımız',
     titleNotYet: 'Destek hâlâ yolda',
-    cantInstall: 'Bu oyun sürümü şimdilik YestPlay’in desteklediğinin dışında.',
+    cantInstall: 'Bu oyun sürümü şimdilik YuTruck’in desteklediğinin dışında.',
     version: 'Sürüm',
     unknown: 'Bilinmiyor',
     dlcs: 'DLC’ler',
     mapDlcs: 'Harita DLC’leri',
     noMapDlcs: 'Yok',
-    untested: 'Bu sürümü YestPlay ile henüz kimse doğrulamadı; yine de büyük olasılıkla sorunsuz çalışır.',
+    untested: 'Bu sürümü YuTruck ile henüz kimse doğrulamadı; yine de büyük olasılıkla sorunsuz çalışır.',
     otherCarPlay: {
       title: 'YMN One’ı çıkarın',
-      text: 'Başka bir CarPlay modu olan YMN One, oyununuzda eklentiler klasöründe YamanDriveBridge.dll olarak oturuyor. Kabin ekranını kendisine kapıyor, YestPlay’in görünmesine yer bırakmıyor; çalışmadığında ekran pembeye dönüyor. Oyunu kapatın ve o dosyayı kaldırın.',
+      text: 'Başka bir CarPlay modu olan YMN One, oyununuzda eklentiler klasöründe YamanDriveBridge.dll olarak oturuyor. Kabin ekranını kendisine kapıyor, YuTruck’in görünmesine yer bırakmıyor; çalışmadığında ekran pembeye dönüyor. Oyunu kapatın ve o dosyayı kaldırın.',
     },
     trucks: 'Çekiciler',
     truckNotYet: 'Destek hâlâ yolda',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Oyununuzda yok',
     scania7: 'Scania S ve R – 7" ekran',
     scaniaSmartDash: 'Scania S ve R – Smart Dash',
-    anyTruckTablet: 'Her çekici – YestPlay tabletiyle',
+    anyTruckTablet: 'Her çekici – YuTruck tabletiyle',
     profiles: 'Oyuncu profilleri',
     profileCount: { one: '{n} oyuncu profili', other: '{n} oyuncu profili' },
     noProfiles: 'Henüz oyuncu profili yok',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Her oyuncu profilinin kendi harita hazırlığı vardır; sırayla, en son oynadığınızdan başlayarak ele alınır. Hepsi oyun kapalıyken olur.',
   },
   install: {
-    title: 'YestPlay’i kurun',
+    title: 'YuTruck’i kurun',
     titleDone: 'Kurulum tamamlandı',
-    sub: 'Küçük bir eklenti oyununuzun içine girer ve her sürüşünüzde YestPlay kabin ekranlarını yükler — Mod Yöneticisinde hiçbir anahtarın çevrilmesi gerekmez. Oyunun kendisine ait hiçbir şey değişmez; YestPlay’i kaldırmak her şeyi geri çıkarır.',
+    sub: 'Küçük bir eklenti oyununuzun içine girer ve her sürüşünüzde YuTruck kabin ekranlarını yükler — Mod Yöneticisinde hiçbir anahtarın çevrilmesi gerekmez. Oyunun kendisine ait hiçbir şey değişmez; YuTruck’i kaldırmak her şeyi geri çıkarır.',
     install: 'Kur',
     tryAgain: 'Tekrar Dene',
     asAdministrator: 'Yönetici Haklarıyla Kur',
     plugin: 'Eklenti',
-    pluginDetail: 'YestPlay’i kabin ekranına koyar',
+    pluginDetail: 'YuTruck’i kabin ekranına koyar',
     banners: {
       installing: { title: 'Kuruluyor…' },
       done: { title: 'Kurulum tamamlandı', text: 'Siz hazır olunca hazır' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'O olmadan eklenti dışarıda kalır. Bir daha deneyin ve Evet’i seçin.',
     },
     pluginFailed: 'Eklentiyi kurmak başarısız oldu.',
-    modFailed: 'YestPlay kabin ekranlarını oyununuzdan oluşturmak başarısız oldu.',
-    noPlugin: 'Eklenti bu YestPlay kopyasında eksik. YestPlay’i yeniden kurmak düzeltmeli.',
+    modFailed: 'YuTruck kabin ekranlarını oyununuzdan oluşturmak başarısız oldu.',
+    noPlugin: 'Eklenti bu YuTruck kopyasında eksik. YuTruck’i yeniden kurmak düzeltmeli.',
     noDocuments: 'Belgeler klasörü bulunamadı.',
   },
   speed: {
@@ -132,7 +132,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Önce oyunu kapatın.',
-      text: 'Harita hazırlığı belleğe açtır; YestPlay oyun kapanana kadar bekler.',
+      text: 'Harita hazırlığı belleğe açtır; YuTruck oyun kapanana kadar bekler.',
     },
     stages: {
       reading: { now: 'Harita oyununuzdan okunuyor', done: 'Oyun haritası okundu' },
@@ -155,7 +155,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'YouTube oturumu',
-    sub: 'Tamamen isteğe bağlı. Oturum açmak önerilerinizi, aboneliklerinizi ve izleme geçmişinizi kabin ekranına getirir. Oturum açmayı Google kendi penceresinde halleder; hesap ayrıntılarınız YestPlay’e hiç ulaşmaz.',
+    sub: 'Tamamen isteğe bağlı. Oturum açmak önerilerinizi, aboneliklerinizi ve izleme geçmişinizi kabin ekranına getirir. Oturum açmayı Google kendi penceresinde halleder; hesap ayrıntılarınız YuTruck’e hiç ulaşmaz.',
     signIn: 'Oturum Aç',
     signOut: 'Oturumu Kapat',
     signedIn: 'Oturum açıldı',
@@ -166,13 +166,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Spotify oturumu',
-    sub: 'Tamamen isteğe bağlı. Oturum açmak Spotify’ın kabin ekranında, çalma listeleri ve kitaplık dahil, çalmasına izin verir. Oturum açmayı Spotify kendi penceresinde halleder; hesap ayrıntılarınız YestPlay’e hiç ulaşmaz.',
+    sub: 'Tamamen isteğe bağlı. Oturum açmak Spotify’ın kabin ekranında, çalma listeleri ve kitaplık dahil, çalmasına izin verir. Oturum açmayı Spotify kendi penceresinde halleder; hesap ayrıntılarınız YuTruck’e hiç ulaşmaz.',
     finishInWindow: 'Oturum açmayı Spotify penceresinde tamamlayın',
     signingIn: { title: 'Spotify oturumu sürüyor', text: 'Spotify penceresinde devam edin' },
   },
   appleMusic: {
     title: 'Apple Music oturumu',
-    sub: 'Tamamen isteğe bağlı. Oturum açmak Apple Music’in kabin ekranında, çalma listeleri ve kitaplık dahil, çalmasına izin verir. Oturum açmayı Apple kendi penceresinde halleder; hesap ayrıntılarınız YestPlay’e hiç ulaşmaz.',
+    sub: 'Tamamen isteğe bağlı. Oturum açmak Apple Music’in kabin ekranında, çalma listeleri ve kitaplık dahil, çalmasına izin verir. Oturum açmayı Apple kendi penceresinde halleder; hesap ayrıntılarınız YuTruck’e hiç ulaşmaz.',
     finishInWindow: 'Oturum açmayı Apple Music penceresinde tamamlayın',
     signingIn: { title: 'Apple Music oturumu sürüyor', text: 'Apple Music penceresinde devam edin' },
   },
@@ -182,11 +182,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Oyunu başlatın',
-        text: '“Request to use advanced SDK features detected” çıktığında Tamam’ı seçin — o istem YestPlay’den gelir.',
+        text: '“Request to use advanced SDK features detected” çıktığında Tamam’ı seçin — o istem YuTruck’den gelir.',
       },
       {
         title: 'Çekicinize çıkın',
-        text: 'Elektriği açın; YestPlay kabin ekranında görünür. YestPlay’i bütün sürüş boyunca çalışır bırakın.',
+        text: 'Elektriği açın; YuTruck kabin ekranında görünür. YuTruck’i bütün sürüş boyunca çalışır bırakın.',
       },
       {
         title: 'Yola çıkın',

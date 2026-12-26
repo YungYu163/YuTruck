@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Companion window: receives host status events and uses YestPlay's own window controls.",
+  "description": "Companion window: receives host status events and uses YuTruck's own window controls.",
   "windows": ["main"],
   "permissions": [
     "core:default",

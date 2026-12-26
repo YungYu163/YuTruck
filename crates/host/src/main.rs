@@ -36,8 +36,8 @@ fn 解析參數() -> 啟動參數 {
 /// 資料目錄：優先放在 LOCALAPPDATA 之下，取不到時退回系統暫存目錄。
 fn 資料目錄() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
-        .map(|目錄| PathBuf::from(目錄).join("YestPlay"))
-        .unwrap_or_else(|| std::env::temp_dir().join("YestPlay"))
+        .map(|目錄| PathBuf::from(目錄).join("YuTruck"))
+        .unwrap_or_else(|| std::env::temp_dir().join("YuTruck"))
 }
 
 /// 把主機回報的狀態印成一行，方便開發時在主控台觀察。
@@ -79,12 +79,12 @@ fn main() {
     let 參數 = 解析參數();
     let (寬度, 高度) = (參數.寬度, 參數.高度);
     let 設定 = 組裝設定(參數);
-    // 同一時間只容許一個 YestPlay（正式程式或這個獨立主機）。
+    // 同一時間只容許一個 YuTruck（正式程式或這個獨立主機）。
     let Some(_實例) = yestplay_host::Instance::claim() else {
-        eprintln!("YestPlay is already running; quit it first.");
+        eprintln!("YuTruck is already running; quit it first.");
         std::process::exit(1);
     };
-    println!("YestPlay host {寬度}x{高度}; Ctrl+C to quit");
+    println!("YuTruck host {寬度}x{高度}; Ctrl+C to quit");
     if let Err(錯誤) = run(設定, Arc::new(AtomicBool::new(false))) {
         eprintln!("host failed: {錯誤}");
         std::process::exit(1);

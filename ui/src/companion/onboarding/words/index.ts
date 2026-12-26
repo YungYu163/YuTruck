@@ -80,14 +80,14 @@ export interface Words {
     otherCarPlay: { title: string; text: string }
     trucks: string
     truckNotYet: string
-    /** 貨車清單之下：為何只有這些（YestPlay 只在現實中有車機的貨車上顯示）。 */
+    /** 貨車清單之下：為何只有這些（YuTruck 只在現實中有車機的貨車上顯示）。 */
     otherTrucks: string
     notInMods: string
     notInGame: string
     /** 名稱帶有文字的貨車；其餘只有名稱。 */
     scania7: string
     scaniaSmartDash: string
-    /** 平板一行：任何貨車都可用 YestPlay 平板（儀表板飾物，名稱見遊戲商店）。 */
+    /** 平板一行：任何貨車都可用 YuTruck 平板（儀表板飾物，名稱見遊戲商店）。 */
     anyTruckTablet: string
     profiles: string
     profileCount: Plural
@@ -252,7 +252,7 @@ export function languageOf(tags: readonly string[]): string {
   return 'en_us'
 }
 
-/** YestPlay 在此使用的語言：玩家選定的（設定頁），或遊戲的（`game`，其
+/** YuTruck 在此使用的語言：玩家選定的（設定頁），或遊戲的（`game`，其
  * `config.cfg` 上次設定的），遊戲從未啟動時用 Windows 的。 */
 export function chosenLanguage(chosen: string | null | undefined, game: string | null): string {
   if (chosen && WORDS[chosen]) return chosen

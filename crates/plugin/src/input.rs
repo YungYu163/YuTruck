@@ -3,11 +3,11 @@
 //! 遊戲經 DirectInput 8 讀滑鼠。玩家按住互動鍵期間，本模組把滑鼠從遊戲手中接走：
 //! 遊戲看不到移動與按鍵，視角便停留在車機畫面上；但遊戲先前已見到按下的按鈕，
 //! 其放開仍會送達，不會有按鈕被永久卡住。滑鼠改經橋接的指標區塊送往應用程式，
-//! 由它驅動 YestPlay 畫面。鍵盤通常由 `keyboard` 模組處理（遊戲以視窗訊息讀取、
+//! 由它驅動 YuTruck 畫面。鍵盤通常由 `keyboard` 模組處理（遊戲以視窗訊息讀取、
 //! 設定檔寫 `device keyboard \`sys.keyboard\``）；若設定檔改經 DirectInput 讀鍵盤
 //! （`di8.keyboard`，機主的 ATS 設定即如此，2026-11-04），則在本模組攔截：
-//! 玩家在 YestPlay 打字期間遊戲拿不到那些鍵，綁定給 YestPlay 的鍵則由按下到放開
-//! 全程歸 YestPlay，與 `keyboard` 模組扣留訊息的方式一致（[`keybinds::taken`]）。
+//! 玩家在 YuTruck 打字期間遊戲拿不到那些鍵，綁定給 YuTruck 的鍵則由按下到放開
+//! 全程歸 YuTruck，與 `keyboard` 模組扣留訊息的方式一致（[`keybinds::taken`]）。
 //! 少了這一步，ATS 的 Alt+1 仍會切換視角，因為遊戲是從 DirectInput 讀到那個 1。
 //!
 //! DirectInput 兩種回報方式都要覆蓋：即時狀態（`GetDeviceState`）與緩衝事件
@@ -53,7 +53,7 @@ const SLOT_READ_DATA: usize = 10;
 /// 但遊戲可能用更大的格式讀滑鼠：ETS2 用搖桿式格式，按鈕在第 64 位元組之後
 /// （`DIJOYSTATE2` 共 272 位元組）。
 const FORMAT_PROBE_LIMIT: u32 = 512;
-/// YestPlay 使用的滑鼠按鈕數：左、右、中。
+/// YuTruck 使用的滑鼠按鈕數：左、右、中。
 const TRACKED_BUTTONS: usize = 3;
 /// `DIDFT_PSHBUTTON | DIDFT_TGLBUTTON`：該物件是按鈕。
 const BUTTON_TYPE_MASK: u32 = 0x0c;
@@ -107,7 +107,7 @@ fn is_pressed(value: u32) -> bool {
 }
 
 /// DirectInput 鍵盤上被遊戲扣留的鍵（以 `DIK_` 代碼索引，即它在狀態中的位移），
-/// 扣留至放開為止：按下時綁定給 YestPlay 且該綁定正生效的鍵（[`keybinds::taken`]）。
+/// 扣留至放開為止：按下時綁定給 YuTruck 且該綁定正生效的鍵（[`keybinds::taken`]）。
 static CAPTURED_DI_KEYS: [AtomicBool; KEY_STATE_BYTES as usize] =
     [const { AtomicBool::new(false) }; KEY_STATE_BYTES as usize];
 
@@ -141,7 +141,7 @@ enum PointerPart {
 }
 
 impl PointerLayout {
-    /// 資料格式中位於 `offset` 的物件（若是 YestPlay 使用的其中一個）。
+    /// 資料格式中位於 `offset` 的物件（若是 YuTruck 使用的其中一個）。
     fn part_at(&self, offset: u32) -> Option<PointerPart> {
         let wanted = Some(offset);
         if wanted == self.axis_x {
@@ -401,8 +401,8 @@ unsafe fn handle_immediate(device: *mut c_void, size: u32, state: *mut u8) {
             let typing_now = typing::typing();
             for code in 0..KEY_STATE_BYTES {
                 let slot = state.add(code as usize);
-                // 玩家在 YestPlay 打字期間，鍵盤的鍵歸 YestPlay（遊戲自家的除外）；
-                // 綁定給 YestPlay 的鍵則由按下到放開全程歸 YestPlay。打字扣留優先
+                // 玩家在 YuTruck 打字期間，鍵盤的鍵歸 YuTruck（遊戲自家的除外）；
+                // 綁定給 YuTruck 的鍵則由按下到放開全程歸 YuTruck。打字扣留優先
                 // 短路，不再查綁定扣留，避免無謂的副作用。
                 let swallowed_for_typing = typing_now && !typing::stays_the_games_scancode(code);
                 if swallowed_for_typing || key_is_captured(code, is_pressed(u32::from(*slot))) {
@@ -447,7 +447,7 @@ unsafe fn handle_immediate(device: *mut c_void, size: u32, state: *mut u8) {
 }
 
 /// 緩衝輸入：自上次讀取以來的事件。互動期間滑鼠事件改送畫面，遊戲只收到它先前
-/// 見到按下的按鈕的放開；玩家在 YestPlay 打字期間，鍵盤事件只剩遊戲自家的鍵。
+/// 見到按下的按鈕的放開；玩家在 YuTruck 打字期間，鍵盤事件只剩遊戲自家的鍵。
 ///
 /// # Safety
 /// 原版 `GetDeviceData` 填好後的遊戲參數：`count` 非空，`data`（若有）放有
@@ -511,7 +511,7 @@ unsafe fn handle_buffered(
                     let swallowed_for_typing =
                         typing_now && !typing::stays_the_games_scancode(offset);
                     // peek 會在真正讀取時再看一次：此刻不算按下也不算放開，只查
-                    // 是否已被扣留、或這一下按下是否屬於 YestPlay。
+                    // 是否已被扣留、或這一下按下是否屬於 YuTruck。
                     let captured = offset < KEY_STATE_BYTES
                         && if peeking {
                             CAPTURED_DI_KEYS[offset as usize].load(Ordering::Acquire)
@@ -529,7 +529,7 @@ unsafe fn handle_buffered(
 }
 
 /// 遊戲此刻是否被扣留 DirectInput 鍵盤的 `code` 鍵（`DIK_` 代碼），該鍵目前
-/// `down` 或否：綁定給 YestPlay 且綁定正生效的鍵，按下後歸 YestPlay 直至放開，
+/// `down` 或否：綁定給 YuTruck 且綁定正生效的鍵，按下後歸 YuTruck 直至放開，
 /// 放開本身也扣留（與 `keyboard` 模組扣留一整下按鍵訊息的方式一致）。
 fn key_is_captured(code: u32, down: bool) -> bool {
     let Some(flag) = CAPTURED_DI_KEYS.get(code as usize) else { return false };
@@ -698,8 +698,8 @@ fn forward_to_screen(part: Option<PointerPart>, value: u32) {
 // 互動鍵與畫面使用狀態
 // ---------------------------------------------------------------------------
 
-/// 玩家是否正在使用畫面：YestPlay 在畫面上，且互動鍵（玩家經橋接的選擇）被按住
-/// 或已切換開啟。狀態變化會發佈給應用程式。YestPlay 不在畫面上時，互動鍵不從
+/// 玩家是否正在使用畫面：YuTruck 在畫面上，且互動鍵（玩家經橋接的選擇）被按住
+/// 或已切換開啟。狀態變化會發佈給應用程式。YuTruck 不在畫面上時，互動鍵不從
 /// 遊戲手上拿走任何東西。
 pub fn interaction_active() -> bool {
     // 遊戲暫停期間永不生效：它的選單與地圖要用滑鼠（機主 2026-10-21：切換開啟後
@@ -720,7 +720,7 @@ pub fn interaction_active() -> bool {
     active
 }
 
-/// 互動鍵是否表示正在使用畫面（不論 YestPlay 是否在畫面上）：被按住，或
+/// 互動鍵是否表示正在使用畫面（不論 YuTruck 是否在畫面上）：被按住，或
 /// （依玩家選擇）已切換開啟。
 fn key_says_active() -> bool {
     if toggle_enabled() {
@@ -750,14 +750,14 @@ static TOGGLED_ON: AtomicBool = AtomicBool::new(false);
 /// 上一幀互動鍵是否被按下。
 static PREVIOUS_KEY_DOWN: AtomicBool = AtomicBool::new(false);
 
-/// 每幀呼叫一次：切換模式下，互動鍵每按一下便開／關畫面使用。YestPlay 不在
+/// 每幀呼叫一次：切換模式下，互動鍵每按一下便開／關畫面使用。YuTruck 不在
 /// 畫面上時、以及遊戲暫停時，一律關閉。
 pub fn on_frame() {
     let pressed = newly_down(&PREVIOUS_KEY_DOWN, interaction_key_is_down());
     let forced_off = if !toggle_enabled() {
         Some("held mode")
     } else if !bridge::screen_on() {
-        Some("YestPlay not on the screen")
+        Some("YuTruck not on the screen")
     } else if crate::telemetry::paused() {
         // 遊戲選單需要滑鼠；回到遊戲後再按一下便可重新使用畫面。
         Some("the game paused")
@@ -851,11 +851,11 @@ mod tests {
         assert_eq!(virtual_key_for(0xb8), 0xa5);
     }
 
-    /// 屬於 YestPlay 的 DirectInput 按下會被扣留至放開，放開本身也扣留；之後該鍵
+    /// 屬於 YuTruck 的 DirectInput 按下會被扣留至放開，放開本身也扣留；之後該鍵
     /// 歸還遊戲。沒有綁定的鍵永不扣留。
     #[test]
     fn captured_press_is_held_back_until_release() {
-        assert!(!key_is_captured(0x03, true), "not bound, not YestPlay's");
+        assert!(!key_is_captured(0x03, true), "not bound, not YuTruck's");
         assert!(!key_is_captured(0x03, false));
         CAPTURED_DI_KEYS[0x04].store(true, Ordering::Release);
         assert!(key_is_captured(0x04, true), "held");

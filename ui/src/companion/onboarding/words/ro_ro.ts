@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Continuați',
   welcome: {
     title: 'CarPlay pentru ecranul cabinei',
-    sub: 'Euro Truck Simulator 2 și American Truck Simulator primesc un ecran CarPlay veritabil în cabină cu YestPlay. Această aplicație însoțitoare vă ghidează prin configurare în câteva minute.',
+    sub: 'Euro Truck Simulator 2 și American Truck Simulator primesc un ecran CarPlay veritabil în cabină cu YuTruck. Această aplicație însoțitoare vă ghidează prin configurare în câteva minute.',
     start: 'Începeți',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Arătați-ne jocul dumneavoastră',
     found: 'Găsit — jocul dumneavoastră este instalat pe acest PC.',
     foundMany: 'A apărut mai mult de o instalare. Alegeți copia cu care conduceți de fapt.',
-    foundBoth: 'Ambele jocuri au apărut pe acest PC, așa că YestPlay le va configura pe fiecare.',
+    foundBoth: 'Ambele jocuri au apărut pe acest PC, așa că YuTruck le va configura pe fiecare.',
     missing: 'Niciun semn al jocului până acum. Alegeți folderul său de instalare — cel care conține base.scs.',
     chooseAnother: 'Alegeți alt folder…',
     chooseFolder: 'Alegeți folder…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Suportul încă vine',
     title: 'Ce am găsit',
     titleNotYet: 'Suportul încă vine',
-    cantInstall: 'Această versiune de joc este deocamdată în afara a ceea ce suportă YestPlay.',
+    cantInstall: 'Această versiune de joc este deocamdată în afara a ceea ce suportă YuTruck.',
     version: 'Versiune',
     unknown: 'Necunoscută',
     dlcs: 'DLC-uri',
     mapDlcs: 'DLC-uri de hartă',
     noMapDlcs: 'Niciunul',
-    untested: 'Nimeni nu a verificat încă această versiune cu YestPlay, deși probabil va rula bine.',
+    untested: 'Nimeni nu a verificat încă această versiune cu YuTruck, deși probabil va rula bine.',
     otherCarPlay: {
       title: 'Eliminați YMN One',
-      text: 'YMN One, un alt mod CarPlay, stă în jocul dumneavoastră ca YamanDriveBridge.dll în folderul plugins. Își ia ecranul cabinei pentru sine, nelăsând loc pentru apariția YestPlay, iar afișajul devine roz cât timp nu rulează. Închideți jocul și eliminați acel fișier.',
+      text: 'YMN One, un alt mod CarPlay, stă în jocul dumneavoastră ca YamanDriveBridge.dll în folderul plugins. Își ia ecranul cabinei pentru sine, nelăsând loc pentru apariția YuTruck, iar afișajul devine roz cât timp nu rulează. Închideți jocul și eliminați acel fișier.',
     },
     trucks: 'Camioane',
     truckNotYet: 'Suportul încă vine',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Absent din jocul dumneavoastră',
     scania7: 'Scania S și R – ecran de 7"',
     scaniaSmartDash: 'Scania S și R – Smart Dash',
-    anyTruckTablet: 'Orice camion – prin tableta YestPlay',
+    anyTruckTablet: 'Orice camion – prin tableta YuTruck',
     profiles: 'Profiluri de jucător',
     profileCount: { one: '{n} profil de jucător', few: '{n} profiluri de jucător', other: '{n} de profiluri de jucător' },
     noProfiles: 'Niciun profil de jucător încă',
@@ -78,14 +78,14 @@ export const words: Words = {
       'Fiecare profil de jucător primește propria pregătire a hărții, tratată pe rând și începând cu cel jucat cel mai recent. Totul se întâmplă cât timp jocul este închis.',
   },
   install: {
-    title: 'Instalați YestPlay',
+    title: 'Instalați YuTruck',
     titleDone: 'Instalare finalizată',
-    sub: 'Un mic plugin intră în jocul dumneavoastră și încarcă ecranele de cabină YestPlay ori de câte ori conduceți — Mod Manager nu are nevoie de niciun comutator. Nimic aparținând jocului însuși nu se modifică, iar eliminarea YestPlay scoate totul înapoi.',
+    sub: 'Un mic plugin intră în jocul dumneavoastră și încarcă ecranele de cabină YuTruck ori de câte ori conduceți — Mod Manager nu are nevoie de niciun comutator. Nimic aparținând jocului însuși nu se modifică, iar eliminarea YuTruck scoate totul înapoi.',
     install: 'Instalare',
     tryAgain: 'Încercați din nou',
     asAdministrator: 'Instalați cu drepturi de administrator',
     plugin: 'Plugin',
-    pluginDetail: 'Pune YestPlay pe ecranul cabinei',
+    pluginDetail: 'Pune YuTruck pe ecranul cabinei',
     banners: {
       installing: { title: 'Se instalează…' },
       done: { title: 'Instalare finalizată', text: 'Gata când sunteți și dumneavoastră' },
@@ -111,8 +111,8 @@ export const words: Words = {
       text: 'Fără ea, pluginul rămâne afară. Încercați din nou și alegeți Da.',
     },
     pluginFailed: 'Instalarea pluginului a eșuat.',
-    modFailed: 'Construirea ecranelor de cabină YestPlay din jocul dumneavoastră a eșuat.',
-    noPlugin: 'Pluginul lipsește din această copie a YestPlay. Reinstalarea YestPlay ar trebui să rezolve.',
+    modFailed: 'Construirea ecranelor de cabină YuTruck din jocul dumneavoastră a eșuat.',
+    noPlugin: 'Pluginul lipsește din această copie a YuTruck. Reinstalarea YuTruck ar trebui să rezolve.',
     noDocuments: 'Nu s-a putut localiza niciun folder Documente.',
   },
   speed: {
@@ -133,7 +133,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Închideți mai întâi jocul.',
-      text: 'Pregătirea hărții este flămândă de memorie, așa că YestPlay așteaptă până la închiderea jocului.',
+      text: 'Pregătirea hărții este flămândă de memorie, așa că YuTruck așteaptă până la închiderea jocului.',
     },
     stages: {
       reading: { now: 'Se citește harta din jocul dumneavoastră', done: 'Hartă de joc citită' },
@@ -156,7 +156,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'Conectare YouTube',
-    sub: 'În întregime opțional. Conectarea aduce recomandările, abonamentele și istoricul dumneavoastră de vizionare pe ecranul cabinei. Google gestionează conectarea în propria fereastră; detaliile contului dumneavoastră nu ajung niciodată la YestPlay.',
+    sub: 'În întregime opțional. Conectarea aduce recomandările, abonamentele și istoricul dumneavoastră de vizionare pe ecranul cabinei. Google gestionează conectarea în propria fereastră; detaliile contului dumneavoastră nu ajung niciodată la YuTruck.',
     signIn: 'Conectare',
     signOut: 'Deconectare',
     signedIn: 'Conectat',
@@ -167,13 +167,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Conectare Spotify',
-    sub: 'În întregime opțional. Conectarea lasă Spotify să redea pe ecranul cabinei, liste de redare și bibliotecă incluse. Spotify gestionează conectarea în propria fereastră; detaliile contului dumneavoastră nu ajung niciodată la YestPlay.',
+    sub: 'În întregime opțional. Conectarea lasă Spotify să redea pe ecranul cabinei, liste de redare și bibliotecă incluse. Spotify gestionează conectarea în propria fereastră; detaliile contului dumneavoastră nu ajung niciodată la YuTruck.',
     finishInWindow: 'Finalizați conectarea în fereastra Spotify',
     signingIn: { title: 'Conectare Spotify în curs', text: 'Continuați în fereastra Spotify' },
   },
   appleMusic: {
     title: 'Conectare Apple Music',
-    sub: 'În întregime opțional. Conectarea lasă Apple Music să redea pe ecranul cabinei, liste de redare și bibliotecă incluse. Apple gestionează conectarea în propria fereastră; detaliile contului dumneavoastră nu ajung niciodată la YestPlay.',
+    sub: 'În întregime opțional. Conectarea lasă Apple Music să redea pe ecranul cabinei, liste de redare și bibliotecă incluse. Apple gestionează conectarea în propria fereastră; detaliile contului dumneavoastră nu ajung niciodată la YuTruck.',
     finishInWindow: 'Finalizați conectarea în fereastra Apple Music',
     signingIn: { title: 'Conectare Apple Music în curs', text: 'Continuați în fereastra Apple Music' },
   },
@@ -183,11 +183,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Lansați jocul',
-        text: 'Alegeți OK când apare „Request to use advanced SDK features detected” — acel mesaj vine de la YestPlay.',
+        text: 'Alegeți OK când apare „Request to use advanced SDK features detected” — acel mesaj vine de la YuTruck.',
       },
       {
         title: 'Urcați în camionul dumneavoastră',
-        text: 'Porniți electricitatea și YestPlay apare pe ecranul cabinei. Lăsați YestPlay să ruleze pe tot parcursul drumului.',
+        text: 'Porniți electricitatea și YuTruck apare pe ecranul cabinei. Lăsați YuTruck să ruleze pe tot parcursul drumului.',
       },
       {
         title: 'Porniți la drum',

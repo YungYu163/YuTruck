@@ -1,13 +1,13 @@
-# YestPlay Windows packaging
+# YuTruck Windows packaging
 
-YestPlay is developed by YUX2004. The installer includes the YestPlay
+YuTruck is developed by YUX2004. The installer includes the YuTruck
 `LICENSE`, third-party notices and third-party licences. Updater artifacts
-are disabled: YestPlay never updates itself automatically, it only notifies
+are disabled: YuTruck never updates itself automatically, it only notifies
 the player when the official website publishes a newer version.
 
 ## Build the installer
 
-On Windows, double-click `Build-YestPlay.bat`, or run from the repository
+On Windows, double-click `Build-YuTruck.bat`, or run from the repository
 root:
 
 ```powershell
@@ -24,20 +24,20 @@ The script builds, in order:
 
 Expected outputs:
 
-- `target\release\bundle\nsis\YestPlay_2.6.0_x64-setup.exe`
+- `target\release\bundle\nsis\YuTruck_2.6.1_x64-setup.exe`
   (exact Tauri file name may vary slightly by CLI version)
-- `dist\YestPlay-2.6.0-setup.exe` (stable copy made by the script)
+- `dist\YuTruck-2.6.1-setup.exe` (stable copy made by the script)
 
 ## Install and run
 
 Run the setup executable, finish the current-user NSIS installation, then
-open **YestPlay** from the Start menu or desktop shortcut. No shell, Node.js
+open **YuTruck** from the Start menu or desktop shortcut. No shell, Node.js
 or Rust is needed after installation. Microsoft Edge WebView2 Runtime is
 required; the installer checks for a working runtime before installing.
 
-All internal identifiers (crate names, the `app.yestplay` identifier, URI
+All internal identifiers (crate names, the `app.yutruck` identifier (migrated from `app.yestplay` on first launch), URI
 schemes, storage keys, the game plugin and mod file names) were renamed to
-YestPlay. The first launch after the rename therefore starts with fresh
+YuTruck. The first launch after the rename therefore starts with fresh
 settings, prepared maps and sign-ins, and the old plugin and mod files are
 removed automatically on the next install.
 

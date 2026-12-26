@@ -9,7 +9,7 @@ export const words: Words = {
   game: {
     ...spain.game,
     found: 'Encontrado: tu juego está instalado en esta computadora.',
-    foundBoth: 'Los dos juegos están en esta computadora, así que YestPlay configurará cada uno.',
+    foundBoth: 'Los dos juegos están en esta computadora, así que YuTruck configurará cada uno.',
   },
   controls: {
     ...spain.controls,
@@ -24,7 +24,7 @@ export const words: Words = {
   },
   spotify: {
     ...spain.spotify,
-    sub: 'Totalmente opcional. Al iniciar sesión, Spotify suena en la pantalla de la cabina, con tus playlists y tu biblioteca. Spotify gestiona el inicio en su propia ventana; tus datos de cuenta nunca llegan a YestPlay.',
+    sub: 'Totalmente opcional. Al iniciar sesión, Spotify suena en la pantalla de la cabina, con tus playlists y tu biblioteca. Spotify gestiona el inicio en su propia ventana; tus datos de cuenta nunca llegan a YuTruck.',
   },
   launch: {
     ...spain.launch,

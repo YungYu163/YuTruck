@@ -151,10 +151,10 @@ fn homedir_argument(options: &str) -> Option<PathBuf> {
     Some(PathBuf::from(value))
 }
 
-/// YestPlay 在「文件」內的自家資料夾（以 Windows 所報的「文件」為準，
+/// YuTruck 在「文件」內的自家資料夾（以 Windows 所報的「文件」為準，
 /// 與插件尋找的位置一致）：放日誌與畫面模組，後者由插件掛入遊戲。
 pub fn yestplay_documents() -> Option<PathBuf> {
-    documents().map(|folder| folder.join("YestPlay"))
+    documents().map(|folder| folder.join("YuTruck"))
 }
 
 /// 遊戲 `kind` 在「文件」內的自家資料夾：存檔、模組與設定都在裡面。

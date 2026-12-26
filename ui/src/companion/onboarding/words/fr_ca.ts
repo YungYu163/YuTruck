@@ -9,7 +9,7 @@ export const words: Words = {
   summary: { ...france.summary, chosen: 'Dossier personnalisé' },
   install: {
     ...france.install,
-    sub: 'Un petit plugiciel entre dans votre jeu et charge les écrans de cabine YestPlay chaque fois que vous conduisez : rien à activer dans le Gestionnaire de mods. Rien du jeu lui-même n’est modifié, et désinstaller YestPlay retire tout.',
+    sub: 'Un petit plugiciel entre dans votre jeu et charge les écrans de cabine YuTruck chaque fois que vous conduisez : rien à activer dans le Gestionnaire de mods. Rien du jeu lui-même n’est modifié, et désinstaller YuTruck retire tout.',
     plugin: 'Plugiciel',
     banners: {
       ...france.install.banners,
@@ -32,6 +32,6 @@ export const words: Words = {
       text: 'Sans elle, le plugiciel reste dehors. Réessayez et choisissez Oui.',
     },
     pluginFailed: 'L’installation du plugiciel a échoué.',
-    noPlugin: 'Le plugiciel est absent de cette copie de YestPlay. Réinstaller YestPlay devrait régler cela.',
+    noPlugin: 'Le plugiciel est absent de cette copie de YuTruck. Réinstaller YuTruck devrait régler cela.',
   },
 }

@@ -1,6 +1,6 @@
 [package]
 name = "yestplay-plugin"
-description = "YestPlay SCS SDK 外掛程式：接管 ETS2/ATS 駕駛室內的螢幕"
+description = "YuTruck SCS SDK 外掛程式：接管 ETS2/ATS 駕駛室內的螢幕"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

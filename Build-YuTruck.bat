@@ -1,9 +1,9 @@
 @echo off
 setlocal
-title YestPlay Build
+title YuTruck Build
 cd /d "%~dp0"
 
-rem YestPlay release build (2.6.0 and later).
+rem YuTruck release build (2.6.0 and later).
 rem -Awarnings silences rustc warnings (dead code, naming style) so the
 rem build log stays readable. Compile errors still stop the build.
 rem The dead code itself remains in the source; this only hides the noise.
@@ -23,7 +23,7 @@ for %%F in (
 if exist "dist\yestplay*.exe" del /q "dist\yestplay*.exe"
 
 if not exist "%~dp0tools\build-windows.ps1" (
-  echo Missing tools\build-windows.ps1 - run this file from the YestPlay root folder.
+  echo Missing tools\build-windows.ps1 - run this file from the YuTruck root folder.
   pause
   exit /b 1
 )

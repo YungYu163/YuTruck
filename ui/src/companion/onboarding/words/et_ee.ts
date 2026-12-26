@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Jätka',
   welcome: {
     title: 'CarPlay kabiiniekraanil',
-    sub: 'Euro Truck Simulator 2 ja American Truck Simulator saavad YestPlayga korraliku CarPlay kabiiniekraani. See kaasrakendus juhendab sind seadistamisel mõne minutiga.',
+    sub: 'Euro Truck Simulator 2 ja American Truck Simulator saavad YuTruckga korraliku CarPlay kabiiniekraani. See kaasrakendus juhendab sind seadistamisel mõne minutiga.',
     start: 'Alusta',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Näita meile, kus mäng on',
     found: 'Leitud – mäng on sellesse arvutisse installitud.',
     foundMany: 'Ilmus rohkem kui üks installatsioon. Vali koopia, millega tegelikult sõidad.',
-    foundBoth: 'Mõlemad mängud ilmusid selles arvutis, seega YestPlay seadistab mõlemad.',
+    foundBoth: 'Mõlemad mängud ilmusid selles arvutis, seega YuTruck seadistab mõlemad.',
     missing: 'Mängust pole veel jälgegi. Vali installatsioonikaust, see, mis sisaldab base.scs-i.',
     chooseAnother: 'Vali teine kaust…',
     chooseFolder: 'Vali kaust…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Tugi on veel tulemas',
     title: 'Mida leidsime',
     titleNotYet: 'Tugi on veel tulemas',
-    cantInstall: 'See mänguversioon jääb praegu YestPlay toetatavast väljapoole.',
+    cantInstall: 'See mänguversioon jääb praegu YuTruck toetatavast väljapoole.',
     version: 'Versioon',
     unknown: 'Teadmata',
     dlcs: 'DLC-d',
     mapDlcs: 'Kaardi-DLC-d',
     noMapDlcs: 'Pole',
-    untested: 'Keegi pole seda versiooni veel YestPlayga kinnitanud, kuigi tõenäoliselt töötab see hästi.',
+    untested: 'Keegi pole seda versiooni veel YuTruckga kinnitanud, kuigi tõenäoliselt töötab see hästi.',
     otherCarPlay: {
       title: 'Eemalda YMN One',
-      text: 'YMN One, teine CarPlay mod, istub sinu mängus YamanDriveBridge.dll-ina pluginate kaustas. See haarab kabiiniekraani endale, jättes YestPlayle ilmumiseks ruumi, ja ekraan läheb roosaks, kui see ei tööta. Sulge mäng ja kustuta see fail.',
+      text: 'YMN One, teine CarPlay mod, istub sinu mängus YamanDriveBridge.dll-ina pluginate kaustas. See haarab kabiiniekraani endale, jättes YuTruckle ilmumiseks ruumi, ja ekraan läheb roosaks, kui see ei tööta. Sulge mäng ja kustuta see fail.',
     },
     trucks: 'Veokid',
     truckNotYet: 'Tugi on veel tulemas',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Sinu mängust puudu',
     scania7: 'Scania S ja R – 7" ekraan',
     scaniaSmartDash: 'Scania S ja R – Smart Dash',
-    anyTruckTablet: 'Ükskõik milline veok – YestPlay tahvelarvutiga',
+    anyTruckTablet: 'Ükskõik milline veok – YuTruck tahvelarvutiga',
     profiles: 'Mängijaprofiilid',
     profileCount: { one: '{n} mängijaprofiil', other: '{n} mängijaprofiili' },
     noProfiles: 'Mängijaprofiile veel pole',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Iga mängijaprofiil saab oma kaardi ettevalmistuse, kordamööda ja alustades hiljuti mängitust. Kõik toimub suletud mänguga.',
   },
   install: {
-    title: 'Installi YestPlay',
+    title: 'Installi YuTruck',
     titleDone: 'Installatsioon valmis',
-    sub: 'Väike plugin läheb mängu ja laadib YestPlay kabiiniekraanid iga kord, kui sõidad – Mod Manageris pole lülitit vaja vajutada. Mängule kuuluvat ei muudeta ja YestPlay eemaldamine võtab kõik välja.',
+    sub: 'Väike plugin läheb mängu ja laadib YuTruck kabiiniekraanid iga kord, kui sõidad – Mod Manageris pole lülitit vaja vajutada. Mängule kuuluvat ei muudeta ja YuTruck eemaldamine võtab kõik välja.',
     install: 'Installi',
     tryAgain: 'Proovi uuesti',
     asAdministrator: 'Installi administraatori õigustega',
     plugin: 'Plugin',
-    pluginDetail: 'Paneb YestPlay kabiiniekraanile',
+    pluginDetail: 'Paneb YuTruck kabiiniekraanile',
     banners: {
       installing: { title: 'Installitakse…' },
       done: { title: 'Installatsioon valmis', text: 'Valmis, kui sina oled' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'Ilma loata jääb plugin välja. Proovi uuesti ja vali Jah.',
     },
     pluginFailed: 'Plugina installimine ebaõnnestus.',
-    modFailed: 'YestPlay kabiiniekraanide loomine mängust ebaõnnestus.',
-    noPlugin: 'Plugin puudub sellest YestPlay koopiast. YestPlay uuesti installimine peaks selle korda tegema.',
+    modFailed: 'YuTruck kabiiniekraanide loomine mängust ebaõnnestus.',
+    noPlugin: 'Plugin puudub sellest YuTruck koopiast. YuTruck uuesti installimine peaks selle korda tegema.',
     noDocuments: 'Documents kausta ei leitud.',
   },
   speed: {
@@ -132,7 +132,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Sulge esmalt mäng.',
-      text: 'Kaardi ettevalmistus on mälunäljane, seega YestPlay ootab mängu sulgemiseni.',
+      text: 'Kaardi ettevalmistus on mälunäljane, seega YuTruck ootab mängu sulgemiseni.',
     },
     stages: {
       reading: { now: 'Mängu kaarti loetakse', done: 'Mängu kaart loetud' },
@@ -155,7 +155,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'YouTube’i sisselogimine',
-    sub: 'Täiesti valikuline. Sisselogimine toob sinu soovitused, tellimused ja vaatamisajaloo kabiiniekraanile. Google haldab sisselogimist oma aknas; konto andmed ei jõua kunagi YestPlayni.',
+    sub: 'Täiesti valikuline. Sisselogimine toob sinu soovitused, tellimused ja vaatamisajaloo kabiiniekraanile. Google haldab sisselogimist oma aknas; konto andmed ei jõua kunagi YuTruckni.',
     signIn: 'Logi sisse',
     signOut: 'Logi välja',
     signedIn: 'Sisse logitud',
@@ -166,13 +166,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Spotify sisselogimine',
-    sub: 'Täiesti valikuline. Sisselogimine laseb Spotifil kabiiniekraanil mängida, esitusloendid ja kogu kaasa arvatud. Spotify haldab sisselogimist oma aknas; konto andmed ei jõua kunagi YestPlayni.',
+    sub: 'Täiesti valikuline. Sisselogimine laseb Spotifil kabiiniekraanil mängida, esitusloendid ja kogu kaasa arvatud. Spotify haldab sisselogimist oma aknas; konto andmed ei jõua kunagi YuTruckni.',
     finishInWindow: 'Vii sisselogimine Spotify aknas lõpule',
     signingIn: { title: 'Spotify sisselogimine käib', text: 'Jätka Spotify aknas' },
   },
   appleMusic: {
     title: 'Apple Musicu sisselogimine',
-    sub: 'Täiesti valikuline. Sisselogimine laseb Apple Musicul kabiiniekraanil mängida, esitusloendid ja kogu kaasa arvatud. Apple haldab sisselogimist oma aknas; konto andmed ei jõua kunagi YestPlayni.',
+    sub: 'Täiesti valikuline. Sisselogimine laseb Apple Musicul kabiiniekraanil mängida, esitusloendid ja kogu kaasa arvatud. Apple haldab sisselogimist oma aknas; konto andmed ei jõua kunagi YuTruckni.',
     finishInWindow: 'Vii sisselogimine Apple Musicu aknas lõpule',
     signingIn: { title: 'Apple Musicu sisselogimine käib', text: 'Jätka Apple Musicu aknas' },
   },
@@ -182,11 +182,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Käivita mäng',
-        text: 'Vali OK, kui ilmub „Request to use advanced SDK features detected“ – see viip tuleb YestPlaylt.',
+        text: 'Vali OK, kui ilmub „Request to use advanced SDK features detected“ – see viip tuleb YuTrucklt.',
       },
       {
         title: 'Roni veokisse',
-        text: 'Lülita elekter sisse ja YestPlay ilmub kabiiniekraanile. Jäta YestPlay kogu sõiduks tööle.',
+        text: 'Lülita elekter sisse ja YuTruck ilmub kabiiniekraanile. Jäta YuTruck kogu sõiduks tööle.',
       },
       {
         title: 'Sõida välja',

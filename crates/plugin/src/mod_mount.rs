@@ -7,7 +7,7 @@
 //! 建置版本也能用；特徵對不上的遊戲一律不碰。
 //!
 //! 每個遊戲程序只掛載一次（`sdk reload` 不會重掛）。封存檔取自
-//! `Documents\YestPlay\yestplay.scs`（由設定程式按玩家自己的遊戲
+//! `Documents\YuTruck\yestplay.scs`（由設定程式按玩家自己的遊戲
 //! 檔案寫在那裡），在插件載入、遊戲掛載玩家檔案的模組之前掛上，
 //! 之後一直留著，換玩家檔案也不消失。若舊版的副本還留在遊戲的
 //! `mod` 資料夾，兩個副本會令畫面腳本出現兩份、畫面一啟動遊戲便
@@ -171,7 +171,7 @@ unsafe fn already_mounted_this_process() -> bool {
     // SAFETY: 名稱字串在呼叫期間有效，鎖按設計保持開啟（見上）。
     unsafe {
         let name: Vec<u16> =
-            format!("Local\\YestPlay.ModMounted.{}", GetCurrentProcessId())
+            format!("Local\\YuTruck.ModMounted.{}", GetCurrentProcessId())
                 .encode_utf16()
                 .chain([0])
                 .collect();

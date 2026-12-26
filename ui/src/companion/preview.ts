@@ -5,7 +5,7 @@ import type { HostStatus, MapStatus } from './useHostStatus'
 import type { Settings } from './useSettings'
 
 /**
- * YestPlay 預覽替身
+ * YuTruck 預覽替身
  * ------------------
  * 在普通瀏覽器開啟 companion 時，bridge.ts 會動態載入這個模組，
  * 由它假扮桌面程式回覆各頁面的查詢，讓介面不必連接真程式或遊戲
@@ -16,7 +16,7 @@ import type { Settings } from './useSettings'
  * - `?onboarding`：首次啟動，設定流程由頭開始，尚未安裝到任何遊戲。
  * - `?ats`：同時裝有 American Truck Simulator（兩款遊戲都已設定好，
  *   或在首次設定中一併找到）；`?ats=found` 則是只找到 ATS、
- *   實際只設定好 ETS2（例如在支援 ATS 之前已經用開 YestPlay 的玩家）。
+ *   實際只設定好 ETS2（例如在支援 ATS 之前已經用開 YuTruck 的玩家）。
  * - `?game=off|on|live|unsupported`：遊戲未啟動、已啟動但駕駛室
  *   螢幕未顯示、螢幕正在顯示，或玩家身處不支援顯示的貨車。
  *   不寫這個參數時當作 `live`。
@@ -27,9 +27,9 @@ import type { Settings } from './useSettings'
  *   並有一個檔案被略過）。
  * - `?leftOut`：正在遊玩的玩家檔案，其地圖製作時略過了一個
  *   讀不懂的地圖模組。
- * - `?elevated`：遊戲以系統管理員身分執行，YestPlay 讀不到
+ * - `?elevated`：遊戲以系統管理員身分執行，YuTruck 讀不到
  *   路線、導航與天氣。
- * - `?updated`（或 `?updated=admin`）：自上次設定後 YestPlay 已更新，
+ * - `?updated`（或 `?updated=admin`）：自上次設定後 YuTruck 已更新，
  *   新外掛程式要待遊戲關閉後才放入（`admin` 時要先取得
  *   Windows 的許可）。
  * - `?coach=26`：身處一輛客車，乘客的娛樂系統經 26 個喇叭播放。
@@ -221,7 +221,7 @@ function buildStatus(): HostStatus {
   return {
     webviewVersion: '141.0.3537.71',
     adapter: gameIsOff ? null : PRIMARY_ADAPTER.name,
-    // 玩家選定的顯示卡；未選定時用 YestPlay 的選擇，即遊戲的那張。
+    // 玩家選定的顯示卡；未選定時用 YuTruck 的選擇，即遊戲的那張。
     cabAdapter: (chosenAdapter ?? PRIMARY_ADAPTER).name,
     gameAdapter: gameIsOff ? null : PRIMARY_ADAPTER.name,
     adapters: ADAPTERS,
@@ -230,7 +230,7 @@ function buildStatus(): HostStatus {
     gameConnected: !gameIsOff,
     game: gameIsOff ? null : 'ets2',
     screenDrawing: screenIsLive,
-    // ?game=unsupported：身處 YestPlay 不會顯示的貨車。
+    // ?game=unsupported：身處 YuTruck 不會顯示的貨車。
     truckSupported: truckUnsupported ? false : screenIsLive ? true : null,
     // ?coach=26：客車乘客系統的喇叭數目。
     coachSpeakers: screenIsLive && hasParam('coach') ? Number(paramValue('coach')) : null,
@@ -365,7 +365,7 @@ const ETS2_CHECK: GameCheck = {
     ['volvo-fh-2024', 'Volvo FH (2024)', 'ready'],
     ['scania-touring', 'Scania Touring', 'ready'],
     ['man-lions-coach-2024', "MAN Lion's Coach (2024)", 'ready'],
-    ['any-truck-tablet', 'Any truck – with the YestPlay tablet', 'ready'],
+    ['any-truck-tablet', 'Any truck – with the YuTruck tablet', 'ready'],
   ]),
   modProblem: null,
   plugin: 'current',
@@ -385,7 +385,7 @@ const ATS_CHECK: GameCheck = {
     ['volvo-vnl-2025', 'Volvo VNL (2025)', 'notYet'],
     ['western-star-57x', 'Western Star 57X', 'notYet'],
     ['peterbilt-579', 'Peterbilt 579', 'notInGame'],
-    ['any-truck-tablet', 'Any truck – with the YestPlay tablet', 'ready'],
+    ['any-truck-tablet', 'Any truck – with the YuTruck tablet', 'ready'],
   ]),
 }
 
@@ -512,18 +512,18 @@ const handlers = new Map<string, Handler>([
   [
     'open_support_page',
     () => {
-      console.info('YestPlay 預覽：支援頁連結未設定')
+      console.info('YuTruck 預覽：支援頁連結未設定')
       return respond(undefined)
     },
   ],
   [
     'open_social',
     (args) => {
-      console.info('YestPlay 預覽：社群連結未設定', args?.site)
+      console.info('YuTruck 預覽：社群連結未設定', args?.site)
       return respond(undefined)
     },
   ],
-  ['app_log_place', () => respond('C:\\Users\\Player\\Documents\\YestPlay\\logs\\app.log')],
+  ['app_log_place', () => respond('C:\\Users\\Player\\Documents\\YuTruck\\logs\\app.log')],
   [
     'youtube_sign_out',
     () => {

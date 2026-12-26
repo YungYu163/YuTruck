@@ -1,6 +1,6 @@
 [package]
 name = "yestplay-probe"
-description = "YestPlay 探測子程序：在遊戲之外找出外掛程式要掛鉤的 DirectX 函數位置"
+description = "YuTruck 探測子程序：在遊戲之外找出外掛程式要掛鉤的 DirectX 函數位置"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

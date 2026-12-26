@@ -116,7 +116,7 @@ export const strings: Strings = {
     onJob: 'While on a job, the destination comes from the job',
     noAnswer: 'No reply from the game',
     elevated:
-      'The game is running with administrator rights, so YestPlay cannot read its route. Relaunch it without them.',
+      'The game is running with administrator rights, so YuTruck cannot read its route. Relaunch it without them.',
     unsupported: 'Support for this game version has not landed yet',
     failed: 'The game could not plot a route to there',
   },
@@ -475,11 +475,11 @@ export const strings: Strings = {
     automaticFooter: 'Switches to dark after dark and with the headlights on, mirroring the truck’s own light sensor.',
     vehicleBar: 'Vehicle bar',
     vehicleBarFooter:
-      'Shows the truck info strip alongside YestPlay. Switch it off and YestPlay takes the full cab screen.',
+      'Shows the truck info strip alongside YuTruck. Switch it off and YuTruck takes the full cab screen.',
     textSize: 'Text Size',
     reduceTransparency: 'Reduce Transparency',
     brightness: 'Brightness',
-    textSizeAbout: 'Apps in YestPlay will follow the reading size you pick below.',
+    textSizeAbout: 'Apps in YuTruck will follow the reading size you pick below.',
     wallpaper: 'Wallpaper',
     dashboard: 'Dashboard',
     widgets: 'Widgets',

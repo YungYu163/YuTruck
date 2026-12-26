@@ -32,7 +32,7 @@ struct Host {
     supervisor: Option<JoinHandle<()>>,
 }
 
-/// 伴隨視窗要求開啟或關閉車上螢幕的 YestPlay。開關狀態本身由駕駛室頁面
+/// 伴隨視窗要求開啟或關閉車上螢幕的 YuTruck。開關狀態本身由駕駛室頁面
 /// 擁有（側欄按鈕、互動鍵等亦可改變），主機經狀態回報。
 struct YestplayOpen(Arc<OpenRequest>);
 
@@ -147,7 +147,7 @@ fn apple_music_check(accounts: State<Accounts>) {
 
 // ── 外部連結與雜項命令 ──────────────────────────────────────────────────────
 
-/// YestPlay 自家的支援頁地址，固定於此，伴隨視窗不能藉此開啟其他地址。
+/// YuTruck 自家的支援頁地址，固定於此，伴隨視窗不能藉此開啟其他地址。
 /// 自家頁面尚未定址，暫留空字串：空字串時不開啟任何頁面，定址後只改此處。
 const SUPPORT_PAGE_URL: &str = "https://yestplay.yungaming-yu.workers.dev/";
 
@@ -160,7 +160,7 @@ fn open_support_page() {
 
 /// 官網版本檔地址（`version.json`）。官網定址後填入完整 https 地址，
 /// 例如 `https://example.com/version.json`；留空時不做任何更新檢查。
-/// 版本檔格式：`{"version":"2.6.0","url":"https://…/YestPlay-2.6.0-setup.exe","notes":"…"}`，
+/// 版本檔格式：`{"version":"2.6.0","url":"https://…/YuTruck-2.6.0-setup.exe","notes":"…"}`，
 /// `url` 與 `notes` 可留空。
 const UPDATE_VERSION_URL: &str = "https://yestplay.yungaming-yu.workers.dev/version.json";
 
@@ -213,7 +213,7 @@ fn check_for_update(notified: &mut Option<String>) {
     }
 }
 
-/// 把 `2.6.0` 或 `2.6.0-yux2004` 解析成可比較的三段數字；格式不符回 `None`。
+/// 把 `2.6.0` 或 `2.6.1-yux2004` 解析成可比較的三段數字；格式不符回 `None`。
 fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     let core = text.split('-').next()?;
     let mut parts = core.split('.');
@@ -233,8 +233,8 @@ mod update_tests {
     #[test]
     fn parses_plain_and_suffixed_versions() {
         assert_eq!(parse_version("2.6.0"), Some((2, 6, 0)));
-        assert_eq!(parse_version("2.6.0-yux2004"), Some((2, 6, 0)));
-        assert!(parse_version("2.7.0") > parse_version("2.6.0-yux2004"));
+        assert_eq!(parse_version("2.6.1-yux2004"), Some((2, 6, 0)));
+        assert!(parse_version("2.7.0") > parse_version("2.6.1-yux2004"));
         assert_eq!(parse_version("2.6"), None);
         assert_eq!(parse_version("latest"), None);
     }
@@ -250,7 +250,7 @@ enum Social {
 }
 
 impl Social {
-    /// 各頁面的固定地址。YestPlay 自家頻道尚未定址，暫全留空字串：
+    /// 各頁面的固定地址。YuTruck 自家頻道尚未定址，暫全留空字串：
     /// 空字串時不開啟任何頁面，定址後逐項填回。
     fn url(&self) -> &'static str {
         match self {
@@ -384,7 +384,7 @@ fn main() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("failed to build the YestPlay app");
+        .expect("failed to build the YuTruck app");
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
@@ -497,7 +497,7 @@ fn launch_host_supervisor(
         "maps: {}",
         map_builder
             .as_ref()
-            .map_or("no map builder: built in YestPlay itself".into(), |file| format!("built by {}", file.display()))
+            .map_or("no map builder: built in YuTruck itself".into(), |file| format!("built by {}", file.display()))
     );
     let stop_flag = Arc::new(AtomicBool::new(false));
     let inputs = HostInputs {
@@ -547,8 +547,8 @@ fn supervise_host(inputs: HostInputs) {
 
 /// 向記錄與介面回報主機已停止（只顯示不記錄曾令玩家無從交代，故兩者都做）。
 fn report_host_failure(events: &AppHandle, error: &str) {
-    yestplay_host::log!("YestPlay engine stopped: {error}");
-    let status = Status { error: Some(format!("YestPlay engine stopped: {error}")), ..Default::default() };
+    yestplay_host::log!("YuTruck engine stopped: {error}");
+    let status = Status { error: Some(format!("YuTruck engine stopped: {error}")), ..Default::default() };
     let _ = events.emit("host-status", &status);
 }
 
@@ -643,7 +643,7 @@ mod tests {
 
     #[test]
     fn 外部頁面地址固定() {
-        // YestPlay 自家頁面與頻道定址前，地址一律留空，命令不開啟任何頁面。
+        // YuTruck 自家頁面與頻道定址前，地址一律留空，命令不開啟任何頁面。
         assert_eq!(SUPPORT_PAGE_URL, "");
         assert_eq!(Social::YouTube.url(), "");
         assert_eq!(Social::Discord.url(), "");

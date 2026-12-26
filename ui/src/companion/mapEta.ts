@@ -1,5 +1,5 @@
 /**
- * YestPlay 地圖準備 ETA（companion 重寫，第 4 批地圖組）。
+ * YuTruck 地圖準備 ETA（companion 重寫，第 4 批地圖組）。
  * 由最近的進度樣本估算尚餘秒數；證據不足時回 null，不亂報。
  */
 export interface ProgressSample {

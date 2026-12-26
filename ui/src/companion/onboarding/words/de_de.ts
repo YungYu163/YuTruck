@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Weiter',
   welcome: {
     title: 'CarPlay fürs Fahrerhaus',
-    sub: 'Euro Truck Simulator 2 und American Truck Simulator bekommen mit YestPlay einen richtigen CarPlay-Bildschirm im Fahrerhaus. Diese Begleit-App führt dich in wenigen Minuten durch die Einrichtung.',
+    sub: 'Euro Truck Simulator 2 und American Truck Simulator bekommen mit YuTruck einen richtigen CarPlay-Bildschirm im Fahrerhaus. Diese Begleit-App führt dich in wenigen Minuten durch die Einrichtung.',
     start: 'Los geht’s',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Zeig uns dein Spiel',
     found: 'Gefunden – dein Spiel ist auf diesem PC installiert.',
     foundMany: 'Mehr als eine Installation gefunden. Wähle die Kopie, mit der du wirklich fährst.',
-    foundBoth: 'Beide Spiele sind auf diesem PC, also richtet YestPlay jedes ein.',
+    foundBoth: 'Beide Spiele sind auf diesem PC, also richtet YuTruck jedes ein.',
     missing: 'Vom Spiel noch keine Spur. Wähle seinen Installationsordner – den mit der base.scs.',
     chooseAnother: 'Anderen Ordner wählen…',
     chooseFolder: 'Ordner wählen…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Unterstützung kommt noch',
     title: 'Was wir gefunden haben',
     titleNotYet: 'Unterstützung kommt noch',
-    cantInstall: 'Diese Spielversion unterstützt YestPlay derzeit nicht.',
+    cantInstall: 'Diese Spielversion unterstützt YuTruck derzeit nicht.',
     version: 'Version',
     unknown: 'Unbekannt',
     dlcs: 'DLCs',
     mapDlcs: 'Karten-DLCs',
     noMapDlcs: 'Keine',
-    untested: 'Diese Version hat noch niemand mit YestPlay geprüft, sie wird aber wohl laufen.',
+    untested: 'Diese Version hat noch niemand mit YuTruck geprüft, sie wird aber wohl laufen.',
     otherCarPlay: {
       title: 'YMN One entfernen',
-      text: 'YMN One, ein anderer CarPlay-Mod, sitzt als YamanDriveBridge.dll im Ordner plugins in deinem Spiel. Er belegt den Bildschirm im Fahrerhaus, sodass für YestPlay kein Platz bleibt, und das Bild wird rosa, solange er nicht läuft. Schließe das Spiel und lösche diese Datei.',
+      text: 'YMN One, ein anderer CarPlay-Mod, sitzt als YamanDriveBridge.dll im Ordner plugins in deinem Spiel. Er belegt den Bildschirm im Fahrerhaus, sodass für YuTruck kein Platz bleibt, und das Bild wird rosa, solange er nicht läuft. Schließe das Spiel und lösche diese Datei.',
     },
     trucks: 'Lkw',
     truckNotYet: 'Unterstützung kommt noch',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Im Spiel nicht vorhanden',
     scania7: 'Scania S und R – 7"-Bildschirm',
     scaniaSmartDash: 'Scania S und R – Smart Dash',
-    anyTruckTablet: 'Jeder Lkw – über das YestPlay-Tablet',
+    anyTruckTablet: 'Jeder Lkw – über das YuTruck-Tablet',
     profiles: 'Spielerprofile',
     profileCount: { one: '{n} Spielerprofil', other: '{n} Spielerprofile' },
     noProfiles: 'Noch keine Spielerprofile',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Jedes Spielerprofil bekommt seine eigene Kartenvorbereitung, der Reihe nach und beginnend mit dem zuletzt gespielten. Alles geschieht bei geschlossenem Spiel.',
   },
   install: {
-    title: 'YestPlay installieren',
+    title: 'YuTruck installieren',
     titleDone: 'Installation abgeschlossen',
-    sub: 'Ein kleines Plugin kommt in dein Spiel und lädt die YestPlay-Bildschirme bei jeder Fahrt – im Mod-Manager musst du nichts einschalten. Am Spiel selbst wird nichts verändert, und beim Entfernen von YestPlay kommt alles wieder heraus.',
+    sub: 'Ein kleines Plugin kommt in dein Spiel und lädt die YuTruck-Bildschirme bei jeder Fahrt – im Mod-Manager musst du nichts einschalten. Am Spiel selbst wird nichts verändert, und beim Entfernen von YuTruck kommt alles wieder heraus.',
     install: 'Installieren',
     tryAgain: 'Erneut versuchen',
     asAdministrator: 'Mit Administratorrechten installieren',
     plugin: 'Plugin',
-    pluginDetail: 'Bringt YestPlay auf den Bildschirm im Fahrerhaus',
+    pluginDetail: 'Bringt YuTruck auf den Bildschirm im Fahrerhaus',
     banners: {
       installing: { title: 'Wird installiert…' },
       done: { title: 'Installation abgeschlossen', text: 'Bereit, wenn du es bist' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'Ohne sie bleibt das Plugin draußen. Versuch es noch einmal und wähle Ja.',
     },
     pluginFailed: 'Das Installieren des Plugins ist fehlgeschlagen.',
-    modFailed: 'Die YestPlay-Bildschirme konnten aus deinem Spiel nicht gebaut werden.',
-    noPlugin: 'In dieser Kopie von YestPlay fehlt das Plugin. YestPlay neu zu installieren sollte helfen.',
+    modFailed: 'Die YuTruck-Bildschirme konnten aus deinem Spiel nicht gebaut werden.',
+    noPlugin: 'In dieser Kopie von YuTruck fehlt das Plugin. YuTruck neu zu installieren sollte helfen.',
     noDocuments: 'Kein Dokumente-Ordner gefunden.',
   },
   speed: {
@@ -132,7 +132,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Schließe zuerst das Spiel.',
-      text: 'Die Kartenvorbereitung braucht viel Arbeitsspeicher, also wartet YestPlay, bis das Spiel zu ist.',
+      text: 'Die Kartenvorbereitung braucht viel Arbeitsspeicher, also wartet YuTruck, bis das Spiel zu ist.',
     },
     stages: {
       reading: { now: 'Karte wird aus deinem Spiel gelesen', done: 'Spielkarte gelesen' },
@@ -155,7 +155,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'Bei YouTube anmelden',
-    sub: 'Ganz optional. Angemeldet kommen deine Empfehlungen, Abos und dein Verlauf auf den Bildschirm im Fahrerhaus. Google erledigt die Anmeldung in seinem eigenen Fenster; deine Kontodaten erreichen YestPlay nie.',
+    sub: 'Ganz optional. Angemeldet kommen deine Empfehlungen, Abos und dein Verlauf auf den Bildschirm im Fahrerhaus. Google erledigt die Anmeldung in seinem eigenen Fenster; deine Kontodaten erreichen YuTruck nie.',
     signIn: 'Anmelden',
     signOut: 'Abmelden',
     signedIn: 'Angemeldet',
@@ -166,13 +166,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Bei Spotify anmelden',
-    sub: 'Ganz optional. Angemeldet spielt Spotify auf dem Bildschirm im Fahrerhaus, Playlists und Bibliothek inklusive. Spotify erledigt die Anmeldung in seinem eigenen Fenster; deine Kontodaten erreichen YestPlay nie.',
+    sub: 'Ganz optional. Angemeldet spielt Spotify auf dem Bildschirm im Fahrerhaus, Playlists und Bibliothek inklusive. Spotify erledigt die Anmeldung in seinem eigenen Fenster; deine Kontodaten erreichen YuTruck nie.',
     finishInWindow: 'Anmeldung im Spotify-Fenster abschließen',
     signingIn: { title: 'Spotify-Anmeldung läuft', text: 'Im Spotify-Fenster weitermachen' },
   },
   appleMusic: {
     title: 'Bei Apple Music anmelden',
-    sub: 'Ganz optional. Angemeldet spielt Apple Music auf dem Bildschirm im Fahrerhaus, Playlists und Mediathek inklusive. Apple erledigt die Anmeldung in seinem eigenen Fenster; deine Kontodaten erreichen YestPlay nie.',
+    sub: 'Ganz optional. Angemeldet spielt Apple Music auf dem Bildschirm im Fahrerhaus, Playlists und Mediathek inklusive. Apple erledigt die Anmeldung in seinem eigenen Fenster; deine Kontodaten erreichen YuTruck nie.',
     finishInWindow: 'Anmeldung im Apple-Music-Fenster abschließen',
     signingIn: { title: 'Apple-Music-Anmeldung läuft', text: 'Im Apple-Music-Fenster weitermachen' },
   },
@@ -182,11 +182,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Spiel starten',
-        text: 'Wähle OK, wenn „Anfrage auf Verwendung erweiterter SDK-Features festgestellt“ auftaucht – diese Abfrage kommt von YestPlay.',
+        text: 'Wähle OK, wenn „Anfrage auf Verwendung erweiterter SDK-Features festgestellt“ auftaucht – diese Abfrage kommt von YuTruck.',
       },
       {
         title: 'In deinen Lkw steigen',
-        text: 'Schalte die Zündung ein und YestPlay erscheint auf dem Bildschirm im Fahrerhaus. Lass YestPlay die ganze Fahrt laufen.',
+        text: 'Schalte die Zündung ein und YuTruck erscheint auf dem Bildschirm im Fahrerhaus. Lass YuTruck die ganze Fahrt laufen.',
       },
       {
         title: 'Losfahren',

@@ -102,7 +102,7 @@ export const strings: Strings = {
     onJob: 'Podczas zlecenia cel wynika z samego zlecenia',
     noAnswer: 'Brak odpowiedzi od gry',
     elevated:
-      'Gra działa z uprawnieniami administratora, więc YestPlay nie może odczytać jej trasy. Uruchom ją ponownie bez tych uprawnień.',
+      'Gra działa z uprawnieniami administratora, więc YuTruck nie może odczytać jej trasy. Uruchom ją ponownie bez tych uprawnień.',
     unsupported: 'Obsługa tej wersji gry jeszcze się nie pojawiła',
     failed: 'Gra nie mogła wyznaczyć trasy w to miejsce',
   },
@@ -469,11 +469,11 @@ export const strings: Strings = {
       'Przełącza się na ciemny po zmroku i przy włączonych światłach, jak czujnik światła samej ciężarówki.',
     vehicleBar: 'Pasek pojazdu',
     vehicleBarFooter:
-      'Pokazuje pasek informacji o ciężarówce obok YestPlay. Wyłącz go, a YestPlay zajmie cały ekran w kabinie.',
+      'Pokazuje pasek informacji o ciężarówce obok YuTruck. Wyłącz go, a YuTruck zajmie cały ekran w kabinie.',
     textSize: 'Rozmiar tekstu',
     reduceTransparency: 'Ogranicz przezroczystość',
     brightness: 'Jasność',
-    textSizeAbout: 'Aplikacje w YestPlay będą używać rozmiaru tekstu wybranego poniżej.',
+    textSizeAbout: 'Aplikacje w YuTruck będą używać rozmiaru tekstu wybranego poniżej.',
     wallpaper: 'Tapeta',
     dashboard: 'Panel',
     widgets: 'Widżety',

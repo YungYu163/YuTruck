@@ -1,4 +1,4 @@
-//! YestPlay SCS SDK 插件（`yestplay.dll`）。
+//! YuTruck SCS SDK 插件（`yestplay.dll`）。
 //!
 //! 由 ETS2/ATS 從 `bin/win_x64/plugins` 載入。遊戲在其主執行緒呼叫
 //! `scs_telemetry_init` / `scs_telemetry_shutdown`，同一程序可能呼叫多次
@@ -28,7 +28,7 @@ use std::sync::OnceLock;
 use scs::{SCS_LOG_TYPE_MESSAGE, SCS_RESULT_OK, SCS_RESULT_UNSUPPORTED, TelemetryInitParamsV100};
 
 /// 首次載入時 SDK 給的遊戲識別碼（`eut2`、`ats`）：
-/// 決定在此屬於 YestPlay 的是哪個遊戲的模組與檔案。
+/// 決定在此屬於 YuTruck 的是哪個遊戲的模組與檔案。
 static 遊戲識別碼: OnceLock<String> = OnceLock::new();
 
 /// 遊戲識別碼（[`遊戲識別碼`]；插件載入前為空字串）。
@@ -83,7 +83,7 @@ unsafe fn 初始化(version: u32, params: *const TelemetryInitParamsV100) -> i32
 
         telemetry::register(參數);
         camera::locate();
-        // YestPlay 的畫面模組，須在遊戲掛載設定檔模組之前就位。
+        // YuTruck 的畫面模組，須在遊戲掛載設定檔模組之前就位。
         mod_mount::mount(&遊戲編號);
 
         let 狀態 = 安裝互動與掛鉤();

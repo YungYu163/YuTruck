@@ -1,6 +1,6 @@
-// YestPlay 的 YouTube Music 後端橋（注入 music.youtube.com 頁面，與 youtube_music.rs 配合）。
+// YuTruck 的 YouTube Music 後端橋（注入 music.youtube.com 頁面，與 youtube_music.rs 配合）。
 //
-// 駕駛室看到的音樂介面是 YestPlay 自己的；真正播歌的是這個被藏在中控底下的原站頁面。
+// 駕駛室看到的音樂介面是 YuTruck 自己的；真正播歌的是這個被藏在中控底下的原站頁面。
 // 本腳本在頁面內代辦三件事：
 //   1. 查資料：首頁、探索、搜尋、專輯／播放清單／歌手頁、資料庫、歌詞與相關推薦，
 //      全部用原站自己的 Innertube API 在本頁發問（帶本頁身分與登入狀態）。

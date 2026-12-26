@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Doorgaan',
   welcome: {
     title: 'CarPlay voor het cabinescherm',
-    sub: 'Euro Truck Simulator 2 en American Truck Simulator krijgen met YestPlay een echt CarPlay-scherm in de cabine. Deze companion-app loodst je in een paar minuten door de installatie.',
+    sub: 'Euro Truck Simulator 2 en American Truck Simulator krijgen met YuTruck een echt CarPlay-scherm in de cabine. Deze companion-app loodst je in een paar minuten door de installatie.',
     start: 'Aan de slag',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Wijs ons je game aan',
     found: 'Gevonden – je game staat op deze pc.',
     foundMany: 'Er dook meer dan één installatie op. Kies de kopie waarmee je echt rijdt.',
-    foundBoth: 'Beide games staan op deze pc, dus YestPlay stelt ze allebei in.',
+    foundBoth: 'Beide games staan op deze pc, dus YuTruck stelt ze allebei in.',
     missing: 'Nog geen spoor van de game. Kies de installatiemap – die met base.scs erin.',
     chooseAnother: 'Andere map kiezen…',
     chooseFolder: 'Map kiezen…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Ondersteuning komt eraan',
     title: 'Wat we vonden',
     titleNotYet: 'Ondersteuning komt eraan',
-    cantInstall: 'Deze gameversie valt voorlopig buiten wat YestPlay ondersteunt.',
+    cantInstall: 'Deze gameversie valt voorlopig buiten wat YuTruck ondersteunt.',
     version: 'Versie',
     unknown: 'Onbekend',
     dlcs: 'Dlc’s',
     mapDlcs: 'Kaart-dlc’s',
     noMapDlcs: 'Geen',
-    untested: 'Niemand heeft deze versie al met YestPlay geverifieerd, maar hij draait waarschijnlijk prima.',
+    untested: 'Niemand heeft deze versie al met YuTruck geverifieerd, maar hij draait waarschijnlijk prima.',
     otherCarPlay: {
       title: 'Haal YMN One weg',
-      text: 'YMN One, een andere CarPlay-mod, zit als YamanDriveBridge.dll in de map plugins in je game. Die eist het cabinescherm voor zichzelf op, zodat er nergens plek is voor YestPlay, en het beeld wordt roze zolang hij niet draait. Sluit de game en verwijder dat bestand.',
+      text: 'YMN One, een andere CarPlay-mod, zit als YamanDriveBridge.dll in de map plugins in je game. Die eist het cabinescherm voor zichzelf op, zodat er nergens plek is voor YuTruck, en het beeld wordt roze zolang hij niet draait. Sluit de game en verwijder dat bestand.',
     },
     trucks: 'Vrachtwagens',
     truckNotYet: 'Ondersteuning komt eraan',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Niet in je game aanwezig',
     scania7: 'Scania S en R – 7"-scherm',
     scaniaSmartDash: 'Scania S en R – Smart Dash',
-    anyTruckTablet: 'Elke vrachtwagen – via de YestPlay-tablet',
+    anyTruckTablet: 'Elke vrachtwagen – via de YuTruck-tablet',
     profiles: 'Spelersprofielen',
     profileCount: { one: '{n} spelersprofiel', other: '{n} spelersprofielen' },
     noProfiles: 'Nog geen spelersprofielen',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Elk spelersprofiel krijgt zijn eigen kaartvoorbereiding, om de beurt en beginnend met het profiel dat je het laatst speelde. Alles gebeurt met de game dicht.',
   },
   install: {
-    title: 'YestPlay installeren',
+    title: 'YuTruck installeren',
     titleDone: 'Installatie klaar',
-    sub: 'Een kleine plug-in gaat je game in en laadt de YestPlay-cabineschermen telkens als je rijdt – in de Modmanager hoef je niets aan te zetten. Aan de game zelf wordt niets veranderd, en YestPlay verwijderen haalt alles er weer uit.',
+    sub: 'Een kleine plug-in gaat je game in en laadt de YuTruck-cabineschermen telkens als je rijdt – in de Modmanager hoef je niets aan te zetten. Aan de game zelf wordt niets veranderd, en YuTruck verwijderen haalt alles er weer uit.',
     install: 'Installeren',
     tryAgain: 'Opnieuw proberen',
     asAdministrator: 'Installeren met administratorrechten',
     plugin: 'Plug-in',
-    pluginDetail: 'Zet YestPlay op het cabinescherm',
+    pluginDetail: 'Zet YuTruck op het cabinescherm',
     banners: {
       installing: { title: 'Installeren…' },
       done: { title: 'Installatie klaar', text: 'Klaar als jij het bent' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'Zonder toestemming blijft de plug-in eruit. Probeer het opnieuw en kies Ja.',
     },
     pluginFailed: 'De plug-in installeren is mislukt.',
-    modFailed: 'De YestPlay-cabineschermen bouwen uit je game is mislukt.',
-    noPlugin: 'De plug-in ontbreekt in deze kopie van YestPlay. YestPlay opnieuw installeren zou het moeten oplossen.',
+    modFailed: 'De YuTruck-cabineschermen bouwen uit je game is mislukt.',
+    noPlugin: 'De plug-in ontbreekt in deze kopie van YuTruck. YuTruck opnieuw installeren zou het moeten oplossen.',
     noDocuments: 'Geen map Documenten gevonden.',
   },
   speed: {
@@ -132,7 +132,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Sluit eerst de game.',
-      text: 'Kaartvoorbereiding is hongerig naar geheugen, dus YestPlay wacht tot de game dicht is.',
+      text: 'Kaartvoorbereiding is hongerig naar geheugen, dus YuTruck wacht tot de game dicht is.',
     },
     stages: {
       reading: { now: 'De kaart uit je game lezen', done: 'Gamekaart gelezen' },
@@ -155,7 +155,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'Inloggen bij YouTube',
-    sub: 'Helemaal optioneel. Inloggen brengt je aanbevelingen, abonnementen en kijkgeschiedenis naar het cabinescherm. Google regelt het inloggen in zijn eigen venster; je accountgegevens bereiken YestPlay nooit.',
+    sub: 'Helemaal optioneel. Inloggen brengt je aanbevelingen, abonnementen en kijkgeschiedenis naar het cabinescherm. Google regelt het inloggen in zijn eigen venster; je accountgegevens bereiken YuTruck nooit.',
     signIn: 'Inloggen',
     signOut: 'Uitloggen',
     signedIn: 'Ingelogd',
@@ -166,13 +166,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Inloggen bij Spotify',
-    sub: 'Helemaal optioneel. Inloggen laat Spotify op het cabinescherm spelen, afspeellijsten en bibliotheek inbegrepen. Spotify regelt het inloggen in zijn eigen venster; je accountgegevens bereiken YestPlay nooit.',
+    sub: 'Helemaal optioneel. Inloggen laat Spotify op het cabinescherm spelen, afspeellijsten en bibliotheek inbegrepen. Spotify regelt het inloggen in zijn eigen venster; je accountgegevens bereiken YuTruck nooit.',
     finishInWindow: 'Rond het inloggen af in het Spotify-venster',
     signingIn: { title: 'Inloggen bij Spotify bezig', text: 'Ga verder in het Spotify-venster' },
   },
   appleMusic: {
     title: 'Inloggen bij Apple Music',
-    sub: 'Helemaal optioneel. Inloggen laat Apple Music op het cabinescherm spelen, afspeellijsten en bibliotheek inbegrepen. Apple regelt het inloggen in zijn eigen venster; je accountgegevens bereiken YestPlay nooit.',
+    sub: 'Helemaal optioneel. Inloggen laat Apple Music op het cabinescherm spelen, afspeellijsten en bibliotheek inbegrepen. Apple regelt het inloggen in zijn eigen venster; je accountgegevens bereiken YuTruck nooit.',
     finishInWindow: 'Rond het inloggen af in het Apple Music-venster',
     signingIn: { title: 'Inloggen bij Apple Music bezig', text: 'Ga verder in het Apple Music-venster' },
   },
@@ -182,11 +182,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Start de game',
-        text: 'Kies OK wanneer “Verzoek om geavanceerde SDK-functies te gebruiken gedetecteerd” verschijnt – die melding komt van YestPlay.',
+        text: 'Kies OK wanneer “Verzoek om geavanceerde SDK-functies te gebruiken gedetecteerd” verschijnt – die melding komt van YuTruck.',
       },
       {
         title: 'Klim in je vrachtwagen',
-        text: 'Zet het contact aan en YestPlay verschijnt op het cabinescherm. Laat YestPlay de hele rit draaien.',
+        text: 'Zet het contact aan en YuTruck verschijnt op het cabinescherm. Laat YuTruck de hele rit draaien.',
       },
       {
         title: 'Rij weg',

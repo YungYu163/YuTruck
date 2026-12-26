@@ -1,6 +1,6 @@
 //! 伴隨視窗的安裝設定（新手引導）後端：尋找遊戲（或由玩家指出位置）、
 //! 檢查遊戲（版本、DLC、各檔案的地圖模組、可繪製的貨車螢幕），並把
-//! YestPlay 裝進遊戲（插件，以及由玩家自己遊戲建出的遊戲模組）。其後
+//! YuTruck 裝進遊戲（插件，以及由玩家自己遊戲建出的遊戲模組）。其後
 //! 地圖由主機依此處設定好的遊戲建置。安裝結果記於 `setup.json`：
 //! 設定好的遊戲，以及引導是否已完成。
 //!
@@ -70,7 +70,7 @@ impl SetupInner {
     fn apply_record_change(&self, change: impl FnOnce(&mut Record)) -> Result<(), String> {
         let mut record = self.record_lock.lock().unwrap_or_else(|e| e.into_inner());
         change(&mut record);
-        record.save(&self.config_dir).map_err(|e| format!("Couldn't save YestPlay's setup: {e}"))?;
+        record.save(&self.config_dir).map_err(|e| format!("Couldn't save YuTruck's setup: {e}"))?;
         self.game_handle.set(record.dirs());
         Ok(())
     }
@@ -104,7 +104,7 @@ fn locate_plugin(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// 地圖建置器：隨應用程式附帶（與執行檔同目錄——開發建置建好後亦在此——
-/// 或資源目錄）；`None` 表示地圖在 YestPlay 本身程序內建置。
+/// 或資源目錄）；`None` 表示地圖在 YuTruck 本身程序內建置。
 pub fn map_builder_file(app: &AppHandle) -> Option<PathBuf> {
     let name = yestplay_setup::map_builder::FILE_NAME;
     first_existing(beside_executable(name).into_iter().chain(resource_file(app, name)))
@@ -154,11 +154,11 @@ fn game_infos(games: &[Game]) -> Vec<GameInfo> {
 pub struct SetupState {
     /// 引導已走完：伴隨視窗直接開啟自己的頁面。
     finished: bool,
-    /// YestPlay 已設定好的遊戲（若有且仍存在）：優先 ETS2，否則任一已設定者。
+    /// YuTruck 已設定好的遊戲（若有且仍存在）：優先 ETS2，否則任一已設定者。
     game: Option<GameInfo>,
     /// 所有已設定好且仍存在的遊戲。
     games: Vec<GameInfo>,
-    /// 自插件與模組裝入後 YestPlay 已更新：待遊戲關閉後由伴隨視窗重裝
+    /// 自插件與模組裝入後 YuTruck 已更新：待遊戲關閉後由伴隨視窗重裝
     /// （`install_into_game`）。開發建置永不為真（其插件由開發迴圈安裝）。
     updated: bool,
     /// 需要重裝新插件與模組的遊戲（見 [`Self::updated`]）。
@@ -251,7 +251,7 @@ pub struct GameCheck {
     map_dlcs: Vec<String>,
     /// 玩家檔案，最近存檔者在前。
     profiles: Vec<ProfileCheck>,
-    /// YestPlay 支援的貨車及玩家能否在每輛使用：`ready`、`notInGame`
+    /// YuTruck 支援的貨車及玩家能否在每輛使用：`ready`、`notInGame`
     /// 或 `notYet`（遊戲內有，但尚未支援其螢幕）。
     trucks: Vec<TruckCheck>,
     /// 遊戲模組無法由這款遊戲建出的原因（若有，如尚未支援的遊戲版本）。
@@ -285,7 +285,7 @@ pub struct ProfileCheck {
     map_mods: Vec<String>,
     /// 無法讀取的地圖模組數（格式不支援）：其道路不入地圖。
     unreadable: usize,
-    /// 使用 HVT 地圖：YestPlay 不支援（不建地圖，亦不提及其名稱）。
+    /// 使用 HVT 地圖：YuTruck 不支援（不建地圖，亦不提及其名稱）。
     hvt_map: bool,
 }
 
@@ -590,11 +590,11 @@ pub struct InstallReport {
     plugin: PluginOutcome,
     /// 遊戲模組建置或寫入失敗的原因（若有）。
     mod_error: Option<String>,
-    /// 全部就位：YestPlay 已在這款遊戲設定好（其後建置地圖）。
+    /// 全部就位：YuTruck 已在這款遊戲設定好（其後建置地圖）。
     done: bool,
 }
 
-/// 把 YestPlay 裝進 `dir` 的遊戲：先建置遊戲模組放進 YestPlay 自己的
+/// 把 YuTruck 裝進 `dir` 的遊戲：先建置遊戲模組放進 YuTruck 自己的
 /// 資料夾（由插件掛載進遊戲），再把插件放進遊戲的插件資料夾
 /// （`administrator` 為真時經 Windows 詢問取得權限，只為那一次複製）。
 /// 兩者皆就位才算設定完成並寫入記錄。
@@ -663,7 +663,7 @@ fn install_plugin_file(game: &Game, ours: &Path, administrator: bool) -> PluginO
     outcome_of(installed)
 }
 
-/// 本版 YestPlay 的版本號。
+/// 本版 YuTruck 的版本號。
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// 本版是否與當初裝入插件與模組的版本不同（`installed_by` 為空表示
@@ -685,7 +685,7 @@ async fn offload<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + S
 
 // ── 解除安裝 ────────────────────────────────────────────────────────────────
 
-/// 把 YestPlay 從遊戲移除的結果，與伴隨視窗的 `UninstallReport` 對應。
+/// 把 YuTruck 從遊戲移除的結果，與伴隨視窗的 `UninstallReport` 對應。
 /// 欄位順序與序列化名稱不可改。
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -695,11 +695,11 @@ pub struct UninstallReport {
     /// 已移除的玩家檔案數，以及無法移除（原樣保留）的數目。
     profiles_changed: usize,
     profiles_failed: usize,
-    /// YestPlay 已離開遊戲（插件與模組皆除）：其後可移除自身資料。
+    /// YuTruck 已離開遊戲（插件與模組皆除）：其後可移除自身資料。
     done: bool,
 }
 
-/// 把 YestPlay 從已設定好的遊戲移除（遊戲須已關閉）：先從各玩家檔案的
+/// 把 YuTruck 從已設定好的遊戲移除（遊戲須已關閉）：先從各玩家檔案的
 /// 啟用模組移除（逐一檢查、整檔寫回），再除螢幕模組，最後除插件
 /// （`administrator` 為真時經 Windows 詢問，只為那一個檔案）。
 /// 自身資料保留至 [`leave_pc`]。
@@ -746,16 +746,16 @@ pub async fn uninstall_from_game(administrator: bool, store: State<'_, SetupStor
     .await
 }
 
-/// 伴隨視窗自身的瀏覽器資料（其 WebView2 設定檔）：YestPlay 結束前一直佔用。
+/// 伴隨視窗自身的瀏覽器資料（其 WebView2 設定檔）：YuTruck 結束前一直佔用。
 const COMPANION_BROWSER_DIR: &str = "EBWebView";
 /// 資料夾仍被佔用（瀏覽器未放開檔案）時重試移除的最長時間。
 const REMOVE_RETRY_WINDOW: Duration = Duration::from_secs(20);
 
-/// 伴隨視窗顯示移除進度期間，把 YestPlay 資料移離電腦（已離開遊戲後）：
+/// 伴隨視窗顯示移除進度期間，把 YuTruck 資料移離電腦（已離開遊戲後）：
 /// 先停引擎（螢幕與各播放器瀏覽器隨之關閉、放開檔案），再除各播放器
 /// 瀏覽器與全部登入狀態；除非 `keep`，地圖、玩家桌布與圖示集、設定
 /// 一併移除；安裝記錄無論如何都移除（重裝時重新引導）。被剛關閉的
-/// 瀏覽器仍佔用的逐一重試。留待 [`leave_pc`] 的：YestPlay 結束前佔用中
+/// 瀏覽器仍佔用的逐一重試。留待 [`leave_pc`] 的：YuTruck 結束前佔用中
 /// 的（伴隨視窗瀏覽器資料、記錄檔），以及此處仍除不掉的。
 #[tauri::command]
 pub async fn remove_data(keep: bool, app: AppHandle, store: State<'_, SetupStore>) -> Result<(), String> {
@@ -801,7 +801,7 @@ fn remove_with_retries(path: &Path, until: std::time::Instant) -> bool {
     }
 }
 
-/// YestPlay 離開電腦（[`remove_data`] 之後）：啟動隱藏步驟等 YestPlay
+/// YuTruck 離開電腦（[`remove_data`] 之後）：啟動隱藏步驟等 YuTruck
 /// 結束，移除此前佔用中的資料（伴隨視窗瀏覽器資料、文件夾內的記錄、
 /// 除非 `keep` 的資料與設定資料夾本身、以及 [`remove_data`] 除不掉的），
 /// 若曾安裝則靜默執行解除安裝程式把應用本身帶走。然後退出。
@@ -824,7 +824,7 @@ pub fn leave_pc(keep: bool, app: AppHandle, store: State<SetupStore>) -> Result<
         vec![data, config]
     };
     if let Some(documents) = places::documents() {
-        paths.push(documents.join("YestPlay"));
+        paths.push(documents.join("YuTruck"));
     }
     let uninstaller = beside_executable("uninstall.exe");
     spawn_after_exit_step(&paths, uninstaller.filter(|path| path.is_file()).as_deref())?;
@@ -834,7 +834,7 @@ pub fn leave_pc(keep: bool, app: AppHandle, store: State<SetupStore>) -> Result<
 
 // ── 結束後清理步驟（PowerShell）────────────────────────────────────────────
 
-/// 啟動無視窗的隱藏步驟（PowerShell）：等本 YestPlay 程序結束（以程序
+/// 啟動無視窗的隱藏步驟（PowerShell）：等本 YuTruck 程序結束（以程序
 /// 消失為準，不猜時間），逐一移除 `paths`（被剛關閉瀏覽器佔用的重試），
 /// 最後若有解除安裝程式便靜默執行。
 fn spawn_after_exit_step(paths: &[PathBuf], uninstaller: Option<&Path>) -> Result<(), String> {
@@ -850,7 +850,7 @@ fn spawn_after_exit_step(paths: &[PathBuf], uninstaller: Option<&Path>) -> Resul
         .creation_flags(CREATE_NO_WINDOW)
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Couldn't remove YestPlay's data: {e}"))
+        .map_err(|e| format!("Couldn't remove YuTruck's data: {e}"))
 }
 
 /// 隱藏步驟的腳本：等程序 `pid` 結束（最多一分鐘），再逐一移除 `paths`，

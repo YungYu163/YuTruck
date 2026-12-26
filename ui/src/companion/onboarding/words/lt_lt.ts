@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Tęsti',
   welcome: {
     title: '„CarPlay“ kabinos ekranui',
-    sub: '„Euro Truck Simulator 2“ ir „American Truck Simulator“ su YestPlay gauna tinkamą „CarPlay“ kabinos ekraną. Ši pagalbinė programėlė per kelias minutes praves jus per sąranką.',
+    sub: '„Euro Truck Simulator 2“ ir „American Truck Simulator“ su YuTruck gauna tinkamą „CarPlay“ kabinos ekraną. Ši pagalbinė programėlė per kelias minutes praves jus per sąranką.',
     start: 'Pradėti',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Nurodykite mums žaidimą',
     found: 'Rasta – žaidimas įdiegtas šiame kompiuteryje.',
     foundMany: 'Pasirodė daugiau nei vienas diegimas. Pasirinkite kopiją, su kuria iš tikrųjų vairuojate.',
-    foundBoth: 'Abu žaidimai pasirodė šiame kompiuteryje, todėl YestPlay nustatys kiekvieną.',
+    foundBoth: 'Abu žaidimai pasirodė šiame kompiuteryje, todėl YuTruck nustatys kiekvieną.',
     missing: 'Žaidimo pėdsakų dar nėra. Pasirinkite diegimo aplanką – tą, kuriame yra base.scs.',
     chooseAnother: 'Pasirinkti kitą aplanką…',
     chooseFolder: 'Pasirinkti aplanką…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Palaikymas dar ateina',
     title: 'Ką radome',
     titleNotYet: 'Palaikymas dar ateina',
-    cantInstall: 'Ši žaidimo versija kol kas yra už YestPlay palaikymo ribų.',
+    cantInstall: 'Ši žaidimo versija kol kas yra už YuTruck palaikymo ribų.',
     version: 'Versija',
     unknown: 'Nežinoma',
     dlcs: 'DLC',
     mapDlcs: 'Žemėlapio DLC',
     noMapDlcs: 'Nėra',
-    untested: 'Niekas dar nepatvirtino šios versijos su YestPlay, nors ji tikriausiai veiks gerai.',
+    untested: 'Niekas dar nepatvirtino šios versijos su YuTruck, nors ji tikriausiai veiks gerai.',
     otherCarPlay: {
       title: 'Pašalinkite YMN One',
-      text: 'YMN One, kitas „CarPlay“ modas, sėdi jūsų žaidime kaip YamanDriveBridge.dll papildinių aplanke. Jis užgrobia kabinos ekraną sau, nepalikdamas vietos YestPlay pasirodyti, o ekranas tampa rožinis, kai jis neveikia. Uždarykite žaidimą ir ištrinkite tą failą.',
+      text: 'YMN One, kitas „CarPlay“ modas, sėdi jūsų žaidime kaip YamanDriveBridge.dll papildinių aplanke. Jis užgrobia kabinos ekraną sau, nepalikdamas vietos YuTruck pasirodyti, o ekranas tampa rožinis, kai jis neveikia. Uždarykite žaidimą ir ištrinkite tą failą.',
     },
     trucks: 'Sunkvežimiai',
     truckNotYet: 'Palaikymas dar ateina',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Nėra jūsų žaidime',
     scania7: 'Scania S ir R – 7" ekranas',
     scaniaSmartDash: 'Scania S ir R – Smart Dash',
-    anyTruckTablet: 'Bet kuris sunkvežimis – per YestPlay planšetę',
+    anyTruckTablet: 'Bet kuris sunkvežimis – per YuTruck planšetę',
     profiles: 'Žaidėjo profiliai',
     profileCount: {
       one: '{n} žaidėjo profilis',
@@ -84,14 +84,14 @@ export const words: Words = {
       'Kiekvienas žaidėjo profilis gauna savo žemėlapio paruošimą, atliekamą paeiliui ir pradedant nuo neseniai žaisto. Viskas vyksta uždarius žaidimą.',
   },
   install: {
-    title: 'Įdiegti YestPlay',
+    title: 'Įdiegti YuTruck',
     titleDone: 'Diegimas baigtas',
-    sub: 'Mažas papildinys patenka į žaidimą ir įkelia YestPlay kabinos ekranus kaskart vairuojant – „Mod Manager“ jungiklio spausti nereikia. Nieko, kas priklauso pačiam žaidimui, nekeičiama, o YestPlay pašalinimas viską išima.',
+    sub: 'Mažas papildinys patenka į žaidimą ir įkelia YuTruck kabinos ekranus kaskart vairuojant – „Mod Manager“ jungiklio spausti nereikia. Nieko, kas priklauso pačiam žaidimui, nekeičiama, o YuTruck pašalinimas viską išima.',
     install: 'Įdiegti',
     tryAgain: 'Bandyti dar kartą',
     asAdministrator: 'Įdiegti administratoriaus teisėmis',
     plugin: 'Papildinys',
-    pluginDetail: 'Įdeda YestPlay į kabinos ekraną',
+    pluginDetail: 'Įdeda YuTruck į kabinos ekraną',
     banners: {
       installing: { title: 'Diegiama…' },
       done: { title: 'Diegimas baigtas', text: 'Paruošta, kai būsite pasiruošę' },
@@ -117,8 +117,8 @@ export const words: Words = {
       text: 'Be jo papildinys lieka lauke. Bandykite dar kartą ir pasirinkite Taip.',
     },
     pluginFailed: 'Papildinio diegimas nepavyko.',
-    modFailed: 'YestPlay kabinos ekranų kūrimas iš žaidimo nepavyko.',
-    noPlugin: 'Šioje YestPlay kopijoje papildinio trūksta. YestPlay įdiegimas iš naujo turėtų tai sutvarkyti.',
+    modFailed: 'YuTruck kabinos ekranų kūrimas iš žaidimo nepavyko.',
+    noPlugin: 'Šioje YuTruck kopijoje papildinio trūksta. YuTruck įdiegimas iš naujo turėtų tai sutvarkyti.',
     noDocuments: 'Documents aplanko rasti nepavyko.',
   },
   speed: {
@@ -139,7 +139,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Pirmiausia uždarykite žaidimą.',
-      text: 'Žemėlapio paruošimas alkanas atminčiai, todėl YestPlay laukia, kol žaidimas užsidarys.',
+      text: 'Žemėlapio paruošimas alkanas atminčiai, todėl YuTruck laukia, kol žaidimas užsidarys.',
     },
     stages: {
       reading: { now: 'Skaitomas žaidimo žemėlapis', done: 'Žaidimo žemėlapis nuskaitytas' },
@@ -162,7 +162,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'Prisijungimas prie „YouTube“',
-    sub: 'Visiškai neprivaloma. Prisijungimas atneša jūsų rekomendacijas, prenumeratas ir žiūrėjimo istoriją į kabinos ekraną. „Google“ prisijungimą tvarko savo lange; paskyros duomenys niekada nepasiekia YestPlay.',
+    sub: 'Visiškai neprivaloma. Prisijungimas atneša jūsų rekomendacijas, prenumeratas ir žiūrėjimo istoriją į kabinos ekraną. „Google“ prisijungimą tvarko savo lange; paskyros duomenys niekada nepasiekia YuTruck.',
     signIn: 'Prisijungti',
     signOut: 'Atsijungti',
     signedIn: 'Prisijungta',
@@ -173,13 +173,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Prisijungimas prie „Spotify“',
-    sub: 'Visiškai neprivaloma. Prisijungimas leidžia „Spotify“ groti kabinos ekrane, įskaitant grojaraščius ir biblioteką. „Spotify“ prisijungimą tvarko savo lange; paskyros duomenys niekada nepasiekia YestPlay.',
+    sub: 'Visiškai neprivaloma. Prisijungimas leidžia „Spotify“ groti kabinos ekrane, įskaitant grojaraščius ir biblioteką. „Spotify“ prisijungimą tvarko savo lange; paskyros duomenys niekada nepasiekia YuTruck.',
     finishInWindow: 'Užbaikite prisijungimą „Spotify“ lange',
     signingIn: { title: 'Prisijungiama prie „Spotify“', text: 'Tęskite „Spotify“ lange' },
   },
   appleMusic: {
     title: 'Prisijungimas prie „Apple Music“',
-    sub: 'Visiškai neprivaloma. Prisijungimas leidžia „Apple Music“ groti kabinos ekrane, įskaitant grojaraščius ir biblioteką. „Apple“ prisijungimą tvarko savo lange; paskyros duomenys niekada nepasiekia YestPlay.',
+    sub: 'Visiškai neprivaloma. Prisijungimas leidžia „Apple Music“ groti kabinos ekrane, įskaitant grojaraščius ir biblioteką. „Apple“ prisijungimą tvarko savo lange; paskyros duomenys niekada nepasiekia YuTruck.',
     finishInWindow: 'Užbaikite prisijungimą „Apple Music“ lange',
     signingIn: { title: 'Prisijungiama prie „Apple Music“', text: 'Tęskite „Apple Music“ lange' },
   },
@@ -189,11 +189,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Paleiskite žaidimą',
-        text: 'Pasirinkite Gerai, kai iššoks „Request to use advanced SDK features detected“ – tas raginimas ateina iš YestPlay.',
+        text: 'Pasirinkite Gerai, kai iššoks „Request to use advanced SDK features detected“ – tas raginimas ateina iš YuTruck.',
       },
       {
         title: 'Įlipkite į sunkvežimį',
-        text: 'Įjunkite elektrą ir YestPlay pasirodys kabinos ekrane. Palikite YestPlay veikiantį visą kelionę.',
+        text: 'Įjunkite elektrą ir YuTruck pasirodys kabinos ekrane. Palikite YuTruck veikiantį visą kelionę.',
       },
       {
         title: 'Išvažiuokite',

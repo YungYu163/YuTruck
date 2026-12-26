@@ -1,4 +1,4 @@
-# 駕駛室螢幕佈局：YestPlay 模組修補的遊戲 GPS UI 腳本清單（貨車內裝以
+# 駕駛室螢幕佈局：YuTruck 模組修補的遊戲 GPS UI 腳本清單（貨車內裝以
 # `gps_path` 指名其中一個）。由 crates/shared 讀取（外掛程式據此告知主程式
 # 遊戲正在繪製哪一個），crates/setup 的模組建置亦逐一修補它們。
 #
@@ -27,15 +27,15 @@ scania-2025-advanced ui/dashboard/yestplay_scania_2025_advanced_gps.sii
 # 英國內裝另有 mph 版（computers_uk.sui）。兩者共用一塊螢幕，整個
 # 1024 x 512 畫面以 1.75:1 顯示（其模型的螢幕件形狀）。
 volvo-fh          ui/dashboard/volvo_fh_2021_gps.sii ui/dashboard/volvo_fh_2021_mph_gps.sii ui/dashboard/volvo_fh_2024_gps.sii ui/dashboard/volvo_fh_2024_mph_gps.sii
-# YestPlay 平板（crates/setup 的 tablet.rs）：任何貨車都可裝的儀表板玩具，
+# YuTruck 平板（crates/setup 的 tablet.rs）：任何貨車都可裝的儀表板玩具，
 # 其模型的螢幕直接顯示本佈局的紋理，因此沒有 GPS 腳本繪製它
 # （貨車自有螢幕則保留遊戲本身的畫面）。
 tablet
-# Oyuncuyusbis 客車（模組）：YestPlay 顯示在其 Gps 件上，而非其自有螢幕。
+# Oyuncuyusbis 客車（模組）：YuTruck 顯示在其 Gps 件上，而非其自有螢幕。
 # Setra S 516 HD/2 與 Travego 16 SHD 用平板件、Setra S 531 DT 用其 GPS、
 # MAN Lion's Coach 用儀表板內的便攜導航。每件繪製的都是遊戲玩具 GPS
 # （Cabin Accessories），其玻璃只顯示自己那一部分（crates/shared 的
-# `glass`）；YestPlay 只在這四款出現（`SHARED_LAYOUT_TRUCKS`），
+# `glass`）；YuTruck 只在這四款出現（`SHARED_LAYOUT_TRUCKS`），
 # 其餘貨車的玩具 GPS 歸遊戲本身。
 ob-gps            ui/dashboard/gps.dlc_toys.sii
 # Coaches DLC 的 Scania Touring 與 MAN Lion's Coach（2024）：每款在每個

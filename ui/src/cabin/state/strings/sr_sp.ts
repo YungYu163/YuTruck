@@ -96,7 +96,7 @@ export const strings: Strings = {
     onJob: 'Tokom posla odredište dolazi iz samog posla',
     noAnswer: 'Igra ne odgovara',
     elevated:
-      'Igra radi sa administratorskim pravima, pa YestPlay ne može da pročita njenu rutu. Pokrenite je ponovo bez njih.',
+      'Igra radi sa administratorskim pravima, pa YuTruck ne može da pročita njenu rutu. Pokrenite je ponovo bez njih.',
     unsupported: 'Podrška za ovu verziju igre još nije stigla',
     failed: 'Igra nije mogla da iscrta rutu do tamo',
   },
@@ -460,11 +460,11 @@ export const strings: Strings = {
     automaticFooter: 'Prelazi na tamno posle mraka i sa upaljenim svetlima, kao senzor svetla samog kamiona.',
     vehicleBar: 'Traka vozila',
     vehicleBarFooter:
-      'Prikazuje traku sa podacima o kamionu uz YestPlay. Isključite je i YestPlay zauzima ceo ekran u kabini.',
+      'Prikazuje traku sa podacima o kamionu uz YuTruck. Isključite je i YuTruck zauzima ceo ekran u kabini.',
     textSize: 'Veličina teksta',
     reduceTransparency: 'Smanji providnost',
     brightness: 'Osvetljenost',
-    textSizeAbout: 'Aplikacije u YestPlay-u pratiće veličinu za čitanje koju odaberete u nastavku.',
+    textSizeAbout: 'Aplikacije u YuTruck-u pratiće veličinu za čitanje koju odaberete u nastavku.',
     wallpaper: 'Pozadina',
     dashboard: 'Kontrolna tabla',
     widgets: 'Vidžeti',

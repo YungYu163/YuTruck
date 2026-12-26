@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import type { Shift } from './editing'
 
 /**
- * 鍵盤的符號圖標，為 YestPlay 自行繪製（不用 SF Symbols）：shift
+ * 鍵盤的符號圖標，為 YuTruck 自行繪製（不用 SF Symbols）：shift
  * （空心、實心、鎖定）、刪除、地球、收起，以及搜尋與實體鍵盤提示。
  * 全部同一畫布（24 x 24）、線條以 currentColor 著色。
  */

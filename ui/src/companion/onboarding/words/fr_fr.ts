@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Continuer',
   welcome: {
     title: 'CarPlay sur l’écran de cabine',
-    sub: 'Avec YestPlay, Euro Truck Simulator 2 et American Truck Simulator gagnent un vrai écran de cabine CarPlay. Cette application compagnon vous guide dans l’installation en quelques minutes.',
+    sub: 'Avec YuTruck, Euro Truck Simulator 2 et American Truck Simulator gagnent un vrai écran de cabine CarPlay. Cette application compagnon vous guide dans l’installation en quelques minutes.',
     start: 'Commencer',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Indiquez-nous votre jeu',
     found: 'Trouvé : votre jeu est installé sur ce PC.',
     foundMany: 'Plusieurs installations ont été trouvées. Choisissez celle avec laquelle vous conduisez vraiment.',
-    foundBoth: 'Les deux jeux sont sur ce PC : YestPlay configurera chacun d’eux.',
+    foundBoth: 'Les deux jeux sont sur ce PC : YuTruck configurera chacun d’eux.',
     missing: 'Aucune trace du jeu pour l’instant. Choisissez son dossier d’installation, celui qui contient base.scs.',
     chooseAnother: 'Choisir un autre dossier…',
     chooseFolder: 'Choisir un dossier…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Prise en charge à venir',
     title: 'Ce que nous avons trouvé',
     titleNotYet: 'Prise en charge à venir',
-    cantInstall: 'Cette version du jeu est hors de ce que YestPlay prend en charge pour le moment.',
+    cantInstall: 'Cette version du jeu est hors de ce que YuTruck prend en charge pour le moment.',
     version: 'Version',
     unknown: 'Inconnue',
     dlcs: 'DLC',
     mapDlcs: 'DLC de cartes',
     noMapDlcs: 'Aucun',
-    untested: 'Personne n’a encore vérifié cette version avec YestPlay, mais elle fonctionnera probablement bien.',
+    untested: 'Personne n’a encore vérifié cette version avec YuTruck, mais elle fonctionnera probablement bien.',
     otherCarPlay: {
       title: 'Retirez YMN One',
-      text: 'YMN One, un autre mod CarPlay, se trouve dans votre jeu sous le nom YamanDriveBridge.dll, dans le dossier plugins. Il s’approprie l’écran de cabine, ne laissant aucune place à YestPlay, et l’affichage devient rose quand il ne tourne pas. Fermez le jeu et supprimez ce fichier.',
+      text: 'YMN One, un autre mod CarPlay, se trouve dans votre jeu sous le nom YamanDriveBridge.dll, dans le dossier plugins. Il s’approprie l’écran de cabine, ne laissant aucune place à YuTruck, et l’affichage devient rose quand il ne tourne pas. Fermez le jeu et supprimez ce fichier.',
     },
     trucks: 'Camions',
     truckNotYet: 'Prise en charge à venir',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Absent de votre jeu',
     scania7: 'Scania S et R – écran 7"',
     scaniaSmartDash: 'Scania S et R – Smart Dash',
-    anyTruckTablet: 'Tout camion – via la tablette YestPlay',
+    anyTruckTablet: 'Tout camion – via la tablette YuTruck',
     profiles: 'Profils de joueur',
     profileCount: { one: '{n} profil de joueur', other: '{n} profils de joueur' },
     noProfiles: 'Pas encore de profil de joueur',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Chaque profil de joueur a sa propre préparation de carte, traitée à tour de rôle en commençant par le plus récemment joué. Tout se passe jeu fermé.',
   },
   install: {
-    title: 'Installer YestPlay',
+    title: 'Installer YuTruck',
     titleDone: 'Installation terminée',
-    sub: 'Un petit plug-in entre dans votre jeu et charge les écrans de cabine YestPlay chaque fois que vous conduisez : rien à activer dans le Gestionnaire de mods. Rien du jeu lui-même n’est modifié, et désinstaller YestPlay retire tout.',
+    sub: 'Un petit plug-in entre dans votre jeu et charge les écrans de cabine YuTruck chaque fois que vous conduisez : rien à activer dans le Gestionnaire de mods. Rien du jeu lui-même n’est modifié, et désinstaller YuTruck retire tout.',
     install: 'Installer',
     tryAgain: 'Réessayer',
     asAdministrator: 'Installer avec les droits d’administrateur',
     plugin: 'Plug-in',
-    pluginDetail: 'Met YestPlay sur l’écran de cabine',
+    pluginDetail: 'Met YuTruck sur l’écran de cabine',
     banners: {
       installing: { title: 'Installation…' },
       done: { title: 'Installation terminée', text: 'Prêt quand vous l’êtes' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'Sans elle, le plug-in reste dehors. Réessayez et choisissez Oui.',
     },
     pluginFailed: 'L’installation du plug-in a échoué.',
-    modFailed: 'La création des écrans de cabine YestPlay à partir de votre jeu a échoué.',
-    noPlugin: 'Le plug-in est absent de cette copie de YestPlay. Réinstaller YestPlay devrait régler cela.',
+    modFailed: 'La création des écrans de cabine YuTruck à partir de votre jeu a échoué.',
+    noPlugin: 'Le plug-in est absent de cette copie de YuTruck. Réinstaller YuTruck devrait régler cela.',
     noDocuments: 'Aucun dossier Documents n’a pu être localisé.',
   },
   speed: {
@@ -132,7 +132,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Fermez d’abord le jeu.',
-      text: 'La préparation de la carte est gourmande en mémoire : YestPlay attend donc la fermeture du jeu.',
+      text: 'La préparation de la carte est gourmande en mémoire : YuTruck attend donc la fermeture du jeu.',
     },
     stages: {
       reading: { now: 'Lecture de la carte dans votre jeu', done: 'Carte du jeu lue' },
@@ -155,7 +155,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'Connexion YouTube',
-    sub: 'Entièrement facultatif. La connexion apporte vos recommandations, abonnements et historique sur l’écran de cabine. Google gère la connexion dans sa propre fenêtre ; vos identifiants n’atteignent jamais YestPlay.',
+    sub: 'Entièrement facultatif. La connexion apporte vos recommandations, abonnements et historique sur l’écran de cabine. Google gère la connexion dans sa propre fenêtre ; vos identifiants n’atteignent jamais YuTruck.',
     signIn: 'Se connecter',
     signOut: 'Se déconnecter',
     signedIn: 'Connecté',
@@ -166,13 +166,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Connexion Spotify',
-    sub: 'Entièrement facultatif. La connexion permet à Spotify de jouer sur l’écran de cabine, playlists et bibliothèque comprises. Spotify gère la connexion dans sa propre fenêtre ; vos identifiants n’atteignent jamais YestPlay.',
+    sub: 'Entièrement facultatif. La connexion permet à Spotify de jouer sur l’écran de cabine, playlists et bibliothèque comprises. Spotify gère la connexion dans sa propre fenêtre ; vos identifiants n’atteignent jamais YuTruck.',
     finishInWindow: 'Terminez la connexion dans la fenêtre Spotify',
     signingIn: { title: 'Connexion Spotify en cours', text: 'Continuez dans la fenêtre Spotify' },
   },
   appleMusic: {
     title: 'Connexion Apple Music',
-    sub: 'Entièrement facultatif. La connexion permet à Apple Music de jouer sur l’écran de cabine, playlists et bibliothèque comprises. Apple gère la connexion dans sa propre fenêtre ; vos identifiants n’atteignent jamais YestPlay.',
+    sub: 'Entièrement facultatif. La connexion permet à Apple Music de jouer sur l’écran de cabine, playlists et bibliothèque comprises. Apple gère la connexion dans sa propre fenêtre ; vos identifiants n’atteignent jamais YuTruck.',
     finishInWindow: 'Terminez la connexion dans la fenêtre Apple Music',
     signingIn: { title: 'Connexion Apple Music en cours', text: 'Continuez dans la fenêtre Apple Music' },
   },
@@ -182,11 +182,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Lancez le jeu',
-        text: 'Choisissez OK quand « Request to use advanced SDK features detected » apparaît : cette demande vient de YestPlay.',
+        text: 'Choisissez OK quand « Request to use advanced SDK features detected » apparaît : cette demande vient de YuTruck.',
       },
       {
         title: 'Montez dans votre camion',
-        text: 'Mettez le contact et YestPlay apparaît sur l’écran de cabine. Laissez YestPlay tourner pendant tout le trajet.',
+        text: 'Mettez le contact et YuTruck apparaît sur l’écran de cabine. Laissez YuTruck tourner pendant tout le trajet.',
       },
       {
         title: 'Prenez la route',

@@ -30,7 +30,7 @@ function noPlaceholders(): Plugin {
         const folder = resolve(import.meta.dirname, relative)
         if (existsSync(folder) && readdirSync(folder).length > 0) {
           this.error(
-            `Release build blocked: ${relative} still contains placeholders. Replace them with YestPlay's own assets first.`,
+            `Release build blocked: ${relative} still contains placeholders. Replace them with YuTruck's own assets first.`,
           )
         }
       }
@@ -111,8 +111,8 @@ function devMap(): Plugin {
 }
 
 // 兩個頁面：伴隨視窗（index.html，由 Tauri 顯示）與駕駛室螢幕
-// （cabin.html，由 YestPlay 主機離屏渲染，再串流到貨車的 GPS 螢幕）。
-/** YestPlay 版本號：取工作區的（Cargo.toml），供應用程式外的預覽頁使用。 */
+// （cabin.html，由 YuTruck 主機離屏渲染，再串流到貨車的 GPS 螢幕）。
+/** YuTruck 版本號：取工作區的（Cargo.toml），供應用程式外的預覽頁使用。 */
 const VERSION = /^version = "([^"]+)"/m.exec(readFileSync(resolve(import.meta.dirname, '../Cargo.toml'), 'utf8'))?.[1]
 
 export default defineConfig({

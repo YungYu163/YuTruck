@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Jatka',
   welcome: {
     title: 'CarPlay ohjaamon näytölle',
-    sub: 'Euro Truck Simulator 2 ja American Truck Simulator saavat kunnollisen CarPlay-ohjaamonäytön YestPlaylla. Tämä kumppanisovellus opastaa sinut asennuksen läpi muutamassa minuutissa.',
+    sub: 'Euro Truck Simulator 2 ja American Truck Simulator saavat kunnollisen CarPlay-ohjaamonäytön YuTrucklla. Tämä kumppanisovellus opastaa sinut asennuksen läpi muutamassa minuutissa.',
     start: 'Aloita',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Osoita meille pelisi',
     found: 'Löytyi — pelisi on asennettu tälle tietokoneelle.',
     foundMany: 'Useampi kuin yksi asennus ilmestyi. Valitse kopio, jolla todella ajat.',
-    foundBoth: 'Molemmat pelit ilmestyivät tälle tietokoneelle, joten YestPlay asentaa kummankin.',
+    foundBoth: 'Molemmat pelit ilmestyivät tälle tietokoneelle, joten YuTruck asentaa kummankin.',
     missing: 'Ei merkkiä pelistä toistaiseksi. Valitse sen asennuskansio — se, joka sisältää tiedoston base.scs.',
     chooseAnother: 'Valitse toinen kansio…',
     chooseFolder: 'Valitse kansio…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Tuki on vielä tulossa',
     title: 'Mitä löysimme',
     titleNotYet: 'Tuki on vielä tulossa',
-    cantInstall: 'Tämä peliversio on toistaiseksi YestPlayn tuen ulkopuolella.',
+    cantInstall: 'Tämä peliversio on toistaiseksi YuTruckn tuen ulkopuolella.',
     version: 'Versio',
     unknown: 'Tuntematon',
     dlcs: 'DLC:t',
     mapDlcs: 'Kartta-DLC:t',
     noMapDlcs: 'Ei yhtään',
-    untested: 'Kukaan ei ole vielä vahvistanut tätä versiota YestPlaylla, vaikka se luultavasti toimii hyvin.',
+    untested: 'Kukaan ei ole vielä vahvistanut tätä versiota YuTrucklla, vaikka se luultavasti toimii hyvin.',
     otherCarPlay: {
       title: 'Poista YMN One',
-      text: 'YMN One, toinen CarPlay-modi, istuu pelissäsi nimellä YamanDriveBridge.dll plugins-kansion sisällä. Se kaappaa ohjaamon näytön itselleen jättäen YestPlaylle ei tilaa ilmestyä, ja näyttö muuttuu vaaleanpunaiseksi sen ollessa pois käynnistä. Sulje peli ja poista se tiedosto.',
+      text: 'YMN One, toinen CarPlay-modi, istuu pelissäsi nimellä YamanDriveBridge.dll plugins-kansion sisällä. Se kaappaa ohjaamon näytön itselleen jättäen YuTrucklle ei tilaa ilmestyä, ja näyttö muuttuu vaaleanpunaiseksi sen ollessa pois käynnistä. Sulje peli ja poista se tiedosto.',
     },
     trucks: 'Kuorma-autot',
     truckNotYet: 'Tuki on vielä tulossa',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Puuttuu pelistäsi',
     scania7: 'Scania S ja R – 7 tuuman näyttö',
     scaniaSmartDash: 'Scania S ja R – Smart Dash',
-    anyTruckTablet: 'Mikä tahansa kuorma-auto – YestPlay-tabletin kautta',
+    anyTruckTablet: 'Mikä tahansa kuorma-auto – YuTruck-tabletin kautta',
     profiles: 'Pelaajaprofiilit',
     profileCount: { one: '{n} pelaajaprofiili', other: '{n} pelaajaprofiilia' },
     noProfiles: 'Ei pelaajaprofiileja vielä',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Jokainen pelaajaprofiili saa oman kartan valmistelunsa, vuorollaan hoidettuna ja viimeksi pelaamastasi alkaen. Kaikki tapahtuu pelin ollessa suljettuna.',
   },
   install: {
-    title: 'Asenna YestPlay',
+    title: 'Asenna YuTruck',
     titleDone: 'Asennus valmis',
-    sub: 'Pieni lisäosa menee peliisi ja lataa YestPlayn ohjaamonäytöt aina ajaessasi — Mod Manager ei tarvitse kytkintä käännettäväksi. Mitään itse pelille kuuluvaa ei muuteta, ja YestPlayn poistaminen ottaa kaiken takaisin pois.',
+    sub: 'Pieni lisäosa menee peliisi ja lataa YuTruckn ohjaamonäytöt aina ajaessasi — Mod Manager ei tarvitse kytkintä käännettäväksi. Mitään itse pelille kuuluvaa ei muuteta, ja YuTruckn poistaminen ottaa kaiken takaisin pois.',
     install: 'Asenna',
     tryAgain: 'Yritä uudelleen',
     asAdministrator: 'Asenna järjestelmänvalvojan oikeuksilla',
     plugin: 'Lisäosa',
-    pluginDetail: 'Asettaa YestPlayn ohjaamon näytölle',
+    pluginDetail: 'Asettaa YuTruckn ohjaamon näytölle',
     banners: {
       installing: { title: 'Asennetaan…' },
       done: { title: 'Asennus valmis', text: 'Valmis kun sinäkin' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'Ilman sitä lisäosa jää ulos. Yritä uudelleen ja valitse Kyllä.',
     },
     pluginFailed: 'Lisäosan asennus epäonnistui.',
-    modFailed: 'YestPlayn ohjaamonäyttöjen rakentaminen pelistäsi epäonnistui.',
-    noPlugin: 'Lisäosa puuttuu tästä YestPlayn kopiosta. YestPlayn uudelleenasennuksen pitäisi korjata se.',
+    modFailed: 'YuTruckn ohjaamonäyttöjen rakentaminen pelistäsi epäonnistui.',
+    noPlugin: 'Lisäosa puuttuu tästä YuTruckn kopiosta. YuTruckn uudelleenasennuksen pitäisi korjata se.',
     noDocuments: 'Asiakirjat-kansiota ei löytynyt.',
   },
   speed: {
@@ -132,7 +132,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Sulje peli ensin.',
-      text: 'Kartan valmistelu on muistinnälkäinen, joten YestPlay pidättäytyy pelin sulkeutumiseen asti.',
+      text: 'Kartan valmistelu on muistinnälkäinen, joten YuTruck pidättäytyy pelin sulkeutumiseen asti.',
     },
     stages: {
       reading: { now: 'Luetaan karttaa pelistäsi', done: 'Pelikartta luettu' },
@@ -155,7 +155,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'YouTube-kirjautuminen',
-    sub: 'Täysin valinnainen. Kirjautuminen tuo suosituksesi, tilauksesi ja katseluhistoriasi ohjaamon näytölle. Google hoitaa kirjautumisen omassa ikkunassaan; tilitietosi eivät koskaan saavuta YestPlayta.',
+    sub: 'Täysin valinnainen. Kirjautuminen tuo suosituksesi, tilauksesi ja katseluhistoriasi ohjaamon näytölle. Google hoitaa kirjautumisen omassa ikkunassaan; tilitietosi eivät koskaan saavuta YuTruckta.',
     signIn: 'Kirjaudu sisään',
     signOut: 'Kirjaudu ulos',
     signedIn: 'Kirjautunut sisään',
@@ -166,13 +166,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Spotify-kirjautuminen',
-    sub: 'Täysin valinnainen. Kirjautuminen antaa Spotifyn soida ohjaamon näytöllä, soittolistat ja kirjasto mukaan lukien. Spotify hoitaa kirjautumisen omassa ikkunassaan; tilitietosi eivät koskaan saavuta YestPlayta.',
+    sub: 'Täysin valinnainen. Kirjautuminen antaa Spotifyn soida ohjaamon näytöllä, soittolistat ja kirjasto mukaan lukien. Spotify hoitaa kirjautumisen omassa ikkunassaan; tilitietosi eivät koskaan saavuta YuTruckta.',
     finishInWindow: 'Viimeistele kirjautuminen Spotify-ikkunassa',
     signingIn: { title: 'Spotify-kirjautuminen käynnissä', text: 'Jatka Spotify-ikkunassa' },
   },
   appleMusic: {
     title: 'Apple Music -kirjautuminen',
-    sub: 'Täysin valinnainen. Kirjautuminen antaa Apple Musicin soida ohjaamon näytöllä, soittolistat ja kirjasto mukaan lukien. Apple hoitaa kirjautumisen omassa ikkunassaan; tilitietosi eivät koskaan saavuta YestPlayta.',
+    sub: 'Täysin valinnainen. Kirjautuminen antaa Apple Musicin soida ohjaamon näytöllä, soittolistat ja kirjasto mukaan lukien. Apple hoitaa kirjautumisen omassa ikkunassaan; tilitietosi eivät koskaan saavuta YuTruckta.',
     finishInWindow: 'Viimeistele kirjautuminen Apple Music -ikkunassa',
     signingIn: { title: 'Apple Music -kirjautuminen käynnissä', text: 'Jatka Apple Music -ikkunassa' },
   },
@@ -182,11 +182,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Käynnistä peli',
-        text: 'Valitse OK, kun ”Request to use advanced SDK features detected” ilmestyy — se kehote tulee YestPlaylta.',
+        text: 'Valitse OK, kun ”Request to use advanced SDK features detected” ilmestyy — se kehote tulee YuTrucklta.',
       },
       {
         title: 'Kiipeä kuorma-autoosi',
-        text: 'Kytke sähköt päälle, niin YestPlay ilmestyy ohjaamon näytölle. Anna YestPlayn olla käynnissä koko ajon ajan.',
+        text: 'Kytke sähköt päälle, niin YuTruck ilmestyy ohjaamon näytölle. Anna YuTruckn olla käynnissä koko ajon ajan.',
       },
       {
         title: 'Rullaa ulos',

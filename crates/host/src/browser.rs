@@ -1,4 +1,4 @@
-//! 在玩家自己的瀏覽器開啟網頁，離開 YestPlay 之外呈現。
+//! 在玩家自己的瀏覽器開啟網頁，離開 YuTruck 之外呈現。
 
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
@@ -7,7 +7,7 @@ use windows::core::{HSTRING, PCWSTR, w};
 /// ShellExecute 的慣例：回傳值大於 32 才算成功，其餘皆為錯誤碼。
 const 成功門檻: usize = 32;
 
-/// 以玩家預設瀏覽器開啟 `url`。只用於 YestPlay 自己指定的固定地址
+/// 以玩家預設瀏覽器開啟 `url`。只用於 YuTruck 自己指定的固定地址
 /// （程式各指令各自開啟的固定頁面），絕不開啟頁面要求開啟的地址。
 pub fn open(url: &str) {
     let 地址 = HSTRING::from(url);

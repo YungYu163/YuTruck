@@ -95,7 +95,7 @@ export const strings: Strings = {
     onJob: 'Munka közben a cél a munkából származik',
     noAnswer: 'Nincs válasz a játéktól',
     elevated:
-      'A játék rendszergazdai jogokkal fut, így a YestPlay nem tudja olvasni az útvonalát. Indítsa újra azok nélkül.',
+      'A játék rendszergazdai jogokkal fut, így a YuTruck nem tudja olvasni az útvonalát. Indítsa újra azok nélkül.',
     unsupported: 'Ennek a játékverziónak a támogatása még nem érkezett meg',
     failed: 'A játék nem tudott útvonalat tervezni oda',
   },
@@ -463,11 +463,11 @@ export const strings: Strings = {
       'Sötétre vált sötétedés után és felkapcsolt fényszórókkal, a kamion saját fényérzékelőjét tükrözve.',
     vehicleBar: 'Járműsáv',
     vehicleBarFooter:
-      'Megjeleníti a kamion információs sávját a YestPlay mellett. Kapcsolja ki, és a YestPlay veszi át az egész fülkekijelzőt.',
+      'Megjeleníti a kamion információs sávját a YuTruck mellett. Kapcsolja ki, és a YuTruck veszi át az egész fülkekijelzőt.',
     textSize: 'Szövegméret',
     reduceTransparency: 'Átlátszóság csökkentése',
     brightness: 'Fényerő',
-    textSizeAbout: 'A YestPlay alkalmazásai követik az alább választott olvasási méretet.',
+    textSizeAbout: 'A YuTruck alkalmazásai követik az alább választott olvasási méretet.',
     wallpaper: 'Háttérkép',
     dashboard: 'Műszerfal',
     widgets: 'Widgetek',

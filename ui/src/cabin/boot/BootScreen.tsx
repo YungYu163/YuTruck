@@ -8,7 +8,7 @@ import './boot.css'
 /**
  * 電源進入 `on` 之前的全屏開機畫面（見 state/power.ts）：
  * - `splash`：貨車自身的開機畫面，黑底品牌標誌。
- * - `connecting`：YestPlay 介紹動畫，Y 標記先出現，然後「YestPlay」由它向右展開。
+ * - `connecting`：YuTruck 介紹動畫，Y 標記先出現，然後「YuTruck」由它向右展開。
  * - `off`：全黑（電器關閉時遊戲本來也會隱藏畫面）。
  */
 export function BootScreen({ phase }: { phase: Exclude<PowerPhase, 'on'> }) {
@@ -80,7 +80,7 @@ function BrandSplash() {
 }
 
 /**
- * Y 標記在畫面中央縮放出現，然後向左滑動，同時「YestPlay」由它向右展開，最後兩者
+ * Y 標記在畫面中央縮放出現，然後向左滑動，同時「YuTruck」由它向右展開，最後兩者
  * 居中成對。標記的起始偏移是文字所加寬度的一半，在首次繪製前量度（網頁字體載入後
  * 再量一次），令標記不論字體如何渲染都準確由中央出發。
  */
@@ -110,7 +110,7 @@ function YestPlayIntro() {
         <img src="/yestplay.svg" alt="" />
       </span>
       <span ref={wordmark} className="boot-intro-wordmark">
-        YestPlay
+        YuTruck
       </span>
     </div>
   )

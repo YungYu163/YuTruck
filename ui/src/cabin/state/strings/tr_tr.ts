@@ -83,7 +83,7 @@ export const strings: Strings = {
     onJob: 'İş sırasında varış noktasını iş belirler',
     noAnswer: 'Oyundan yanıt yok',
     elevated:
-      'Oyun yönetici haklarıyla çalışıyor, bu yüzden YestPlay rotasını okuyamıyor. Haklar olmadan yeniden başlatın.',
+      'Oyun yönetici haklarıyla çalışıyor, bu yüzden YuTruck rotasını okuyamıyor. Haklar olmadan yeniden başlatın.',
     unsupported: 'Bu oyun sürümü için destek henüz gelmedi',
     failed: 'Oyun oraya rota çizemedi',
   },
@@ -451,11 +451,11 @@ export const strings: Strings = {
     automaticFooter: 'Karanlık bastırınca ve farlar açıkken koyuya geçer; çekicinin kendi ışık sensörünü yansıtır.',
     vehicleBar: 'Araç çubuğu',
     vehicleBarFooter:
-      'Çekici bilgi şeridini YestPlay’in yanında gösterir. Kapatın, YestPlay kabin ekranının tamamını alsın.',
+      'Çekici bilgi şeridini YuTruck’in yanında gösterir. Kapatın, YuTruck kabin ekranının tamamını alsın.',
     textSize: 'Metin Boyutu',
     reduceTransparency: 'Şeffaflığı Azalt',
     brightness: 'Parlaklık',
-    textSizeAbout: 'YestPlay’deki uygulamalar, aşağıda seçtiğiniz okuma boyutunu izler.',
+    textSizeAbout: 'YuTruck’deki uygulamalar, aşağıda seçtiğiniz okuma boyutunu izler.',
     wallpaper: 'Duvar Kağıdı',
     dashboard: 'Gösterge Paneli',
     widgets: 'Araç Takımları',

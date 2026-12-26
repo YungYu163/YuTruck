@@ -99,7 +99,7 @@ export const strings: Strings = {
     onJob: 'Lan batean zaudenean, helmuga lanak markatzen du',
     noAnswer: 'Jokoak ez du erantzuten',
     elevated:
-      'Jokoa administratzaile-baimenekin dabil, eta YestPlay-k ezin du haren ibilbidea irakurri. Ireki berriro baimen horiek gabe.',
+      'Jokoa administratzaile-baimenekin dabil, eta YuTruck-k ezin du haren ibilbidea irakurri. Ireki berriro baimen horiek gabe.',
     unsupported: 'Joko-bertsio honetarako laguntza ez da oraindik iritsi',
     failed: 'Jokoak ezin izan du hara ibilbiderik marraztu',
   },
@@ -468,11 +468,11 @@ export const strings: Strings = {
     automaticFooter: 'Ilunera pasatzen da iluntzean eta argiak piztuta daudenean, kamioiaren argi-sentsoreak bezala.',
     vehicleBar: 'Ibilgailuaren barra',
     vehicleBarFooter:
-      'Kamioiaren informazio-zerrenda erakusten du YestPlay-ren ondoan. Desaktibatu eta YestPlay-k kabinako pantaila osoa hartuko du.',
+      'Kamioiaren informazio-zerrenda erakusten du YuTruck-ren ondoan. Desaktibatu eta YuTruck-k kabinako pantaila osoa hartuko du.',
     textSize: 'Testuaren tamaina',
     reduceTransparency: 'Murriztu gardentasuna',
     brightness: 'Distira',
-    textSizeAbout: 'YestPlay-ko aplikazioek behean aukeratzen duzun irakurketa-tamaina jarraituko dute.',
+    textSizeAbout: 'YuTruck-ko aplikazioek behean aukeratzen duzun irakurketa-tamaina jarraituko dute.',
     wallpaper: 'Horma-papera',
     dashboard: 'Aginte-panela',
     widgets: 'Widgetak',

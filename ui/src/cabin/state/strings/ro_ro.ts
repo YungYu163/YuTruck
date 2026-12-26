@@ -105,7 +105,7 @@ export const strings: Strings = {
     onJob: 'În timpul unei curse, destinația vine din cursă',
     noAnswer: 'Niciun răspuns de la joc',
     elevated:
-      'Jocul rulează cu drepturi de administrator, așa că YestPlay nu îi poate citi traseul. Relansați-l fără ele.',
+      'Jocul rulează cu drepturi de administrator, așa că YuTruck nu îi poate citi traseul. Relansați-l fără ele.',
     unsupported: 'Suportul pentru această versiune de joc nu a sosit încă',
     failed: 'Jocul nu a putut trasa un traseu până acolo',
   },
@@ -475,11 +475,11 @@ export const strings: Strings = {
       'Trece la întunecat după lăsarea întunericului și cu farurile aprinse, oglindind senzorul de lumină al camionului.',
     vehicleBar: 'Bară vehicul',
     vehicleBarFooter:
-      'Afișează banda de informații a camionului alături de YestPlay. Opriți-o și YestPlay preia întregul ecran al cabinei.',
+      'Afișează banda de informații a camionului alături de YuTruck. Opriți-o și YuTruck preia întregul ecran al cabinei.',
     textSize: 'Dimensiune text',
     reduceTransparency: 'Reduceți transparența',
     brightness: 'Luminozitate',
-    textSizeAbout: 'Aplicațiile din YestPlay vor urma dimensiunea de citire aleasă mai jos.',
+    textSizeAbout: 'Aplicațiile din YuTruck vor urma dimensiunea de citire aleasă mai jos.',
     wallpaper: 'Fundal',
     dashboard: 'Tablou de bord',
     widgets: 'Widgeturi',

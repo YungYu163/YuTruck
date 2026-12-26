@@ -1,6 +1,6 @@
 # Third-party notices
 
-YestPlay uses or follows the work below. Each notice is reproduced as its licence requires.
+YuTruck uses or follows the work below. Each notice is reproduced as its licence requires.
 
 ## ts-map
 

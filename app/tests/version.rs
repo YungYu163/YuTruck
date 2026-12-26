@@ -1,4 +1,4 @@
-//! YestPlay 只有一個版本號：工作區的（Cargo.toml 的 workspace.package.version），發佈時改該處。
+//! YuTruck 只有一個版本號：工作區的（Cargo.toml 的 workspace.package.version），發佈時改該處。
 //! 必須重複寫同一版本號的地方（Tauri 設定，會寫入應用程式的檔案詳細資料；介面的 package.json）
 //! 須與它一致，更新記錄亦須有該版本的條目（或 Unreleased 段）。
 

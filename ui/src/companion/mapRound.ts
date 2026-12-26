@@ -1,7 +1,7 @@
 import type { HostStatus, MapStatus, ProfileMap } from './useHostStatus'
 
 /**
- * YestPlay 地圖準備「一輪」進度（companion 重寫，第 4 批地圖組）。
+ * YuTruck 地圖準備「一輪」進度（companion 重寫，第 4 批地圖組）。
  *
  * 一輪＝自準備開始起曾經等待或正在製作的地圖（以 mapKey 識別，
  * 共用同一張地圖的玩家檔案只計一份）。進度條與側欄共用同一

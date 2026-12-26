@@ -89,7 +89,7 @@ export interface Strings {
     full: string
     onJob: string
     noAnswer: string
-    /** The game runs as administrator: YestPlay can't see its route. */
+    /** The game runs as administrator: YuTruck can't see its route. */
     elevated: string
     unsupported: string
     failed: string
@@ -363,7 +363,7 @@ export interface Strings {
     mute: string
     unmute: string
   }
-  /** YouTube Music: YestPlay's own app, in the look of YouTube Music's tablet app. */
+  /** YouTube Music: YuTruck's own app, in the look of YouTube Music's tablet app. */
   youtubeMusic: {
     tabs: { home: string; explore: string; library: string; search: string }
     searchHint: string
@@ -440,7 +440,7 @@ export interface Strings {
     dark: string
     automatic: string
     automaticFooter: string
-    /** The truck's information bar beside YestPlay (the DAF's, the Scania Smart Dash's), and what it is. */
+    /** The truck's information bar beside YuTruck (the DAF's, the Scania Smart Dash's), and what it is. */
     vehicleBar: string
     vehicleBarFooter: string
     textSize: string

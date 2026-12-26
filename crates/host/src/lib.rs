@@ -667,7 +667,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
                 elevated_checked_pid = pid;
                 runs_elevated = is_elevated(pid);
                 if runs_elevated {
-                    log!("the game runs as administrator: YestPlay can't read its route or guidance");
+                    log!("the game runs as administrator: YuTruck can't read its route or guidance");
                 }
             }
             let under_truckersmp = if !running {
@@ -743,7 +743,7 @@ pub fn run(mut host_cfg: Config, stop_flag: Arc<AtomicBool>) -> Result<(), Error
                 health.game_connected = plugin_block.pid.load(Ordering::Relaxed) != 0 && alive && game_bridge.matches();
 
                 if !game_bridge.matches() && plugin_block.pid.load(Ordering::Relaxed) != 0 {
-                    health.error = Some("the game's YestPlay plugin is another version: restart the game".into());
+                    health.error = Some("the game's YuTruck plugin is another version: restart the game".into());
                 }
                 health.game = health
                     .game_connected
@@ -1709,7 +1709,7 @@ unsafe impl Send for Instance {}
 
 impl Instance {
     pub fn claim() -> Option<Self> {
-        Self::claim_named(windows::core::w!(r"Local\YestPlay.Instance"))
+        Self::claim_named(windows::core::w!(r"Local\YuTruck.Instance"))
     }
 
     fn claim_named(mutex_name: windows::core::PCWSTR) -> Option<Self> {
@@ -1747,8 +1747,8 @@ pub fn tell_already_running() {
     unsafe {
         MessageBoxW(
             None,
-            windows::core::w!("YestPlay is already running. Find it in the taskbar or the notification area."),
-            windows::core::w!("YestPlay"),
+            windows::core::w!("YuTruck is already running. Find it in the taskbar or the notification area."),
+            windows::core::w!("YuTruck"),
             MB_OK | MB_ICONINFORMATION,
         );
     }
@@ -1758,7 +1758,7 @@ pub fn tell_already_running() {
 pub fn ask_update(version: &str, notes: Option<&str>) -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_ICONINFORMATION, MB_YESNO, MessageBoxW};
     let mut text = format!(
-        "YestPlay 有新版本 {version}。\n是否前往官網下載更新？\n\nA new version of YestPlay ({version}) is available.\nOpen the download page now?"
+        "YuTruck 有新版本 {version}。\n是否前往官網下載更新？\n\nA new version of YuTruck ({version}) is available.\nOpen the download page now?"
     );
     if let Some(notes) = notes {
         text.push_str("\n\n");
@@ -1766,7 +1766,7 @@ pub fn ask_update(version: &str, notes: Option<&str>) -> bool {
     }
     let text = windows::core::HSTRING::from(text.as_str());
     // 安全：訊息文字為存活至呼叫結束的寬字串，無擁有者視窗。
-    unsafe { MessageBoxW(None, &text, windows::core::w!("YestPlay"), MB_YESNO | MB_ICONINFORMATION) == IDYES }
+    unsafe { MessageBoxW(None, &text, windows::core::w!("YuTruck"), MB_YESNO | MB_ICONINFORMATION) == IDYES }
 }
 
 // ---- 遊戲程序探測 ----
@@ -2114,7 +2114,7 @@ fn log_startup(game_bridge: &BridgeMapping, frame_pipe: Option<&Pipeline>, scree
     for (reached, stage) in [
         (connected, "game: connected"),
         (captured, "host: first frame captured"),
-        (drawing, "game: drawing YestPlay on the truck's screen"),
+        (drawing, "game: drawing YuTruck on the truck's screen"),
     ] {
         if reached {
             startup::mark(stage);
@@ -2601,7 +2601,7 @@ mod tests {
 
     #[test]
     fn 同一工作階段只容許一個實例 () {
-        let name = windows::core::w!(r"Local\YestPlay.Instance.Test");
+        let name = windows::core::w!(r"Local\YuTruck.Instance.Test");
         let first = super::Instance::claim_named(name).expect("the first claims it");
         assert!(super::Instance::claim_named(name).is_none(), "a second must not");
         drop(first);

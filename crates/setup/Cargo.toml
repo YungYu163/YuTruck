@@ -1,6 +1,6 @@
 [package]
 name = "yestplay-setup"
-description = "YestPlay 設定：在玩家電腦上找出遊戲、其設定檔與各設定檔使用的模組"
+description = "YuTruck 設定：在玩家電腦上找出遊戲、其設定檔與各設定檔使用的模組"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

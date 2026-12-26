@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Pokračovať',
   welcome: {
     title: 'CarPlay pre obrazovku v kabíne',
-    sub: 'S YestPlay dostanú Euro Truck Simulator 2 a American Truck Simulator poriadny CarPlay na obrazovku v kabíne. Táto sprievodná aplikácia vás prevedie nastavením za pár minút.',
+    sub: 'S YuTruck dostanú Euro Truck Simulator 2 a American Truck Simulator poriadny CarPlay na obrazovku v kabíne. Táto sprievodná aplikácia vás prevedie nastavením za pár minút.',
     start: 'Začať',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Ukážte nám hru',
     found: 'Našli sme ju — hra je nainštalovaná na tomto počítači.',
     foundMany: 'Objavila sa viac ako jedna inštalácia. Vyberte kópiu, s ktorou naozaj jazdíte.',
-    foundBoth: 'Obe hry sú na tomto počítači, takže YestPlay nastaví každú z nich.',
+    foundBoth: 'Obe hry sú na tomto počítači, takže YuTruck nastaví každú z nich.',
     missing: 'Zatiaľ po hre ani stopy. Vyberte priečinok jej inštalácie — ten so súborom base.scs.',
     chooseAnother: 'Vybrať iný priečinok…',
     chooseFolder: 'Vybrať priečinok…',
@@ -41,16 +41,16 @@ export const words: Words = {
     notYet: 'Podpora ešte prichádza',
     title: 'Čo sme našli',
     titleNotYet: 'Podpora ešte prichádza',
-    cantInstall: 'Táto verzia hry je zatiaľ mimo tých, ktoré YestPlay podporuje.',
+    cantInstall: 'Táto verzia hry je zatiaľ mimo tých, ktoré YuTruck podporuje.',
     version: 'Verzia',
     unknown: 'Neznáma',
     dlcs: 'DLC',
     mapDlcs: 'DLC s mapami',
     noMapDlcs: 'Žiadne',
-    untested: 'Nikto ešte túto verziu s YestPlay neoveril, hoci pravdepodobne pobeží dobre.',
+    untested: 'Nikto ešte túto verziu s YuTruck neoveril, hoci pravdepodobne pobeží dobre.',
     otherCarPlay: {
       title: 'Odstráňte YMN One',
-      text: 'YMN One, iný CarPlay mod, sedí vo vašej hre ako YamanDriveBridge.dll v priečinku plugins. Uchmatne si obrazovku v kabíne a nenechá miesto pre YestPlay, a displej zružovie, kým nebeží. Zavrite hru a odstráňte ten súbor.',
+      text: 'YMN One, iný CarPlay mod, sedí vo vašej hre ako YamanDriveBridge.dll v priečinku plugins. Uchmatne si obrazovku v kabíne a nenechá miesto pre YuTruck, a displej zružovie, kým nebeží. Zavrite hru a odstráňte ten súbor.',
     },
     trucks: 'Ťahače',
     truckNotYet: 'Podpora ešte prichádza',
@@ -59,7 +59,7 @@ export const words: Words = {
     notInGame: 'Vo vašej hre chýba',
     scania7: 'Scania S a R – 7" obrazovka',
     scaniaSmartDash: 'Scania S a R – Smart Dash',
-    anyTruckTablet: 'Každý ťahač – cez tablet YestPlay',
+    anyTruckTablet: 'Každý ťahač – cez tablet YuTruck',
     profiles: 'Profily hráča',
     profileCount: {
       one: '{n} profil hráča',
@@ -81,14 +81,14 @@ export const words: Words = {
       'Každý profil hráča dostane vlastnú prípravu mapy, po rade, počnúc tým, ktorý ste hrali naposledy. Všetko sa deje pri zatvorenej hre.',
   },
   install: {
-    title: 'Nainštalujte YestPlay',
+    title: 'Nainštalujte YuTruck',
     titleDone: 'Inštalácia hotová',
-    sub: 'Malý doplnok vojde do vašej hry a načíta obrazovky YestPlay v kabíne vždy, keď jazdíte — v Mod Manageri netreba nič prepínať. Nič zo samotnej hry sa nemení a odstránenie YestPlay všetko vyberie späť von.',
+    sub: 'Malý doplnok vojde do vašej hry a načíta obrazovky YuTruck v kabíne vždy, keď jazdíte — v Mod Manageri netreba nič prepínať. Nič zo samotnej hry sa nemení a odstránenie YuTruck všetko vyberie späť von.',
     install: 'Nainštalovať',
     tryAgain: 'Skúste znova',
     asAdministrator: 'Nainštalovať s právami správcu',
     plugin: 'Doplnok',
-    pluginDetail: 'Dá YestPlay na obrazovku v kabíne',
+    pluginDetail: 'Dá YuTruck na obrazovku v kabíne',
     banners: {
       installing: { title: 'Inštaluje sa…' },
       done: { title: 'Inštalácia hotová', text: 'Pripravené, keď poviete' },
@@ -111,8 +111,8 @@ export const words: Words = {
       text: 'Bez neho doplnok zostane vonku. Skúste znova a vyberte Áno.',
     },
     pluginFailed: 'Inštalovanie doplnku zlyhalo.',
-    modFailed: 'Vybudovanie obrazoviek YestPlay v kabíne z vašej hry zlyhalo.',
-    noPlugin: 'Doplnok v tejto kópii YestPlay chýba. Preinštalovanie YestPlay by to malo napraviť.',
+    modFailed: 'Vybudovanie obrazoviek YuTruck v kabíne z vašej hry zlyhalo.',
+    noPlugin: 'Doplnok v tejto kópii YuTruck chýba. Preinštalovanie YuTruck by to malo napraviť.',
     noDocuments: 'Priečinok Dokumenty sa nenašiel.',
   },
   speed: {
@@ -133,7 +133,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Najprv zavrite hru.',
-      text: 'Príprava mapy je hladná po pamäti, takže YestPlay počká, kým sa hra zavrie.',
+      text: 'Príprava mapy je hladná po pamäti, takže YuTruck počká, kým sa hra zavrie.',
     },
     stages: {
       reading: { now: 'Mapa sa číta z vašej hry', done: 'Mapa hry prečítaná' },
@@ -156,7 +156,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'Prihlásenie do YouTube',
-    sub: 'Úplne voliteľné. Prihlásenie prinesie vaše odporúčania, odbery a históriu pozerania na obrazovku v kabíne. Google prihlásenie vybaví vo vlastnom okne; údaje o vašom účte sa nikdy nedostanú k YestPlay.',
+    sub: 'Úplne voliteľné. Prihlásenie prinesie vaše odporúčania, odbery a históriu pozerania na obrazovku v kabíne. Google prihlásenie vybaví vo vlastnom okne; údaje o vašom účte sa nikdy nedostanú k YuTruck.',
     signIn: 'Prihlásiť sa',
     signOut: 'Odhlásiť sa',
     signedIn: 'Ste prihlásení',
@@ -167,13 +167,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Prihlásenie do Spotify',
-    sub: 'Úplne voliteľné. Prihlásenie dovolí Spotify hrať na obrazovke v kabíne, spolu so zoznamami a knižnicou. Spotify prihlásenie vybaví vo vlastnom okne; údaje o vašom účte sa nikdy nedostanú k YestPlay.',
+    sub: 'Úplne voliteľné. Prihlásenie dovolí Spotify hrať na obrazovke v kabíne, spolu so zoznamami a knižnicou. Spotify prihlásenie vybaví vo vlastnom okne; údaje o vašom účte sa nikdy nedostanú k YuTruck.',
     finishInWindow: 'Dokončite prihlásenie v okne Spotify',
     signingIn: { title: 'Prihlásenie do Spotify beží', text: 'Pokračujte v okne Spotify' },
   },
   appleMusic: {
     title: 'Prihlásenie do Apple Music',
-    sub: 'Úplne voliteľné. Prihlásenie dovolí Apple Music hrať na obrazovke v kabíne, spolu so zoznamami a knižnicou. Apple prihlásenie vybaví vo vlastnom okne; údaje o vašom účte sa nikdy nedostanú k YestPlay.',
+    sub: 'Úplne voliteľné. Prihlásenie dovolí Apple Music hrať na obrazovke v kabíne, spolu so zoznamami a knižnicou. Apple prihlásenie vybaví vo vlastnom okne; údaje o vašom účte sa nikdy nedostanú k YuTruck.',
     finishInWindow: 'Dokončite prihlásenie v okne Apple Music',
     signingIn: { title: 'Prihlásenie do Apple Music beží', text: 'Pokračujte v okne Apple Music' },
   },
@@ -183,11 +183,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Spustite hru',
-        text: 'Vyberte OK, keď vyskočí „Request to use advanced SDK features detected“ — tá otázka pochádza od YestPlay.',
+        text: 'Vyberte OK, keď vyskočí „Request to use advanced SDK features detected“ — tá otázka pochádza od YuTruck.',
       },
       {
         title: 'Nastúpte do svojho ťahača',
-        text: 'Zapnite elektriku a YestPlay sa objaví na obrazovke v kabíne. Nechajte YestPlay bežať celú jazdu.',
+        text: 'Zapnite elektriku a YuTruck sa objaví na obrazovke v kabíne. Nechajte YuTruck bežať celú jazdu.',
       },
       {
         title: 'Vyrazte',

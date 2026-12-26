@@ -166,7 +166,7 @@ function useSetupGate() {
   useEffect(() => {
     let alive = true
     const timeout = new Promise<never>((_, reject) =>
-      window.setTimeout(() => reject(new Error('YestPlay 主機無回應，請重試')), SETUP_WAIT_MS),
+      window.setTimeout(() => reject(new Error('YuTruck 主機無回應，請重試')), SETUP_WAIT_MS),
     )
     Promise.race([setupState(), timeout]).then(
       (loaded) => {
@@ -205,7 +205,7 @@ function LoadGate({ error, onRetry }: { error: string | null; onRetry: () => voi
           </button>
         </div>
       ) : (
-        'YestPlay 載入中…'
+        'YuTruck 載入中…'
       )}
     </div>
   )

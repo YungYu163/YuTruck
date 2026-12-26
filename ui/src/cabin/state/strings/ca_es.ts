@@ -93,7 +93,7 @@ export const strings: Strings = {
     onJob: 'Durant una feina, la destinació ve marcada per la feina',
     noAnswer: 'El joc no respon',
     elevated:
-      'El joc s’executa com a administrador i YestPlay no en pot llegir la ruta. Torna’l a obrir sense aquests permisos.',
+      'El joc s’executa com a administrador i YuTruck no en pot llegir la ruta. Torna’l a obrir sense aquests permisos.',
     unsupported: 'Encara no hi ha suport per a aquesta versió del joc',
     failed: 'El joc no ha pogut traçar una ruta fins allà',
   },
@@ -462,11 +462,11 @@ export const strings: Strings = {
     automaticFooter: 'Passa a fosc quan es fa fosc i amb els fars encesos, com el sensor de llum del camió.',
     vehicleBar: 'Barra del vehicle',
     vehicleBarFooter:
-      'Mostra la franja d’informació del camió al costat de YestPlay. Desactiva-la i YestPlay ocuparà tota la pantalla de la cabina.',
+      'Mostra la franja d’informació del camió al costat de YuTruck. Desactiva-la i YuTruck ocuparà tota la pantalla de la cabina.',
     textSize: 'Mida del text',
     reduceTransparency: 'Redueix la transparència',
     brightness: 'Brillantor',
-    textSizeAbout: 'Les aplicacions de YestPlay seguiran la mida de lectura que triïs a sota.',
+    textSizeAbout: 'Les aplicacions de YuTruck seguiran la mida de lectura que triïs a sota.',
     wallpaper: 'Fons de pantalla',
     dashboard: 'Tauler',
     widgets: 'Widgets',

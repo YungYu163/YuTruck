@@ -6,7 +6,7 @@ export const words: Words = {
   continue: '계속',
   welcome: {
     title: '운전석 화면용 CarPlay',
-    sub: 'Euro Truck Simulator 2와 American Truck Simulator는 YestPlay로 제대로 된 CarPlay 운전석 화면을 얻습니다. 이 컴패니언 앱이 몇 분 안에 설정을 안내합니다.',
+    sub: 'Euro Truck Simulator 2와 American Truck Simulator는 YuTruck로 제대로 된 CarPlay 운전석 화면을 얻습니다. 이 컴패니언 앱이 몇 분 안에 설정을 안내합니다.',
     start: '시작하기',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: '게임을 알려 주세요',
     found: '찾았습니다 — 게임이 이 PC에 설치되어 있습니다.',
     foundMany: '설치가 둘 이상 나왔습니다. 실제로 운전하는 복사본을 고르세요.',
-    foundBoth: '두 게임 모두 이 PC에서 나와서 YestPlay가 각각을 설정합니다.',
+    foundBoth: '두 게임 모두 이 PC에서 나와서 YuTruck가 각각을 설정합니다.',
     missing: '아직 게임 흔적이 없습니다. 설치 폴더 — base.scs가 들어 있는 폴더를 고르세요.',
     chooseAnother: '다른 폴더 고르기…',
     chooseFolder: '폴더 고르기…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: '지원이 아직 오고 있습니다',
     title: '찾은 항목',
     titleNotYet: '지원이 아직 오고 있습니다',
-    cantInstall: '이 게임 버전은 지금 YestPlay가 지원하는 범위 밖에 있습니다.',
+    cantInstall: '이 게임 버전은 지금 YuTruck가 지원하는 범위 밖에 있습니다.',
     version: '버전',
     unknown: '알 수 없음',
     dlcs: 'DLC',
     mapDlcs: '지도 DLC',
     noMapDlcs: '없음',
-    untested: '아직 아무도 이 버전을 YestPlay로 확인하지 않았지만, 아마 잘 실행될 것입니다.',
+    untested: '아직 아무도 이 버전을 YuTruck로 확인하지 않았지만, 아마 잘 실행될 것입니다.',
     otherCarPlay: {
       title: 'YMN One 제거',
-      text: 'YMN One은 또 다른 CarPlay 모드로, plugins 폴더 안 YamanDriveBridge.dll로 게임에 들어 있습니다. 운전석 화면을 자기 것으로 가져가 YestPlay가 나타날 곳을 없애고, 실행 중이 아닐 때는 화면이 분홍색이 됩니다. 게임을 닫고 그 파일을 제거하세요.',
+      text: 'YMN One은 또 다른 CarPlay 모드로, plugins 폴더 안 YamanDriveBridge.dll로 게임에 들어 있습니다. 운전석 화면을 자기 것으로 가져가 YuTruck가 나타날 곳을 없애고, 실행 중이 아닐 때는 화면이 분홍색이 됩니다. 게임을 닫고 그 파일을 제거하세요.',
     },
     trucks: '트럭',
     truckNotYet: '지원이 아직 오고 있습니다',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: '게임에 없음',
     scania7: 'Scania S와 R – 7인치 화면',
     scaniaSmartDash: 'Scania S와 R – Smart Dash',
-    anyTruckTablet: '어떤 트럭이든 – YestPlay 태블릿을 통해',
+    anyTruckTablet: '어떤 트럭이든 – YuTruck 태블릿을 통해',
     profiles: '플레이어 프로필',
     profileCount: { other: '플레이어 프로필 {n}개' },
     noProfiles: '아직 플레이어 프로필이 없습니다',
@@ -76,14 +76,14 @@ export const words: Words = {
       '각 플레이어 프로필은 자체 지도 준비를 받으며, 차례대로, 가장 최근에 플레이한 것부터 시작합니다. 모두 게임이 닫혀 있는 동안 일어납니다.',
   },
   install: {
-    title: 'YestPlay 설치',
+    title: 'YuTruck 설치',
     titleDone: '설치 완료',
-    sub: '작은 플러그인이 게임에 들어가 운전할 때마다 YestPlay 운전석 화면을 불러옵니다 — Mod Manager에서 스위치를 켤 필요가 없습니다. 게임 자체의 것은 아무것도 바뀌지 않으며, YestPlay를 제거하면 전부 다시 나옵니다.',
+    sub: '작은 플러그인이 게임에 들어가 운전할 때마다 YuTruck 운전석 화면을 불러옵니다 — Mod Manager에서 스위치를 켤 필요가 없습니다. 게임 자체의 것은 아무것도 바뀌지 않으며, YuTruck를 제거하면 전부 다시 나옵니다.',
     install: '설치',
     tryAgain: '다시 시도',
     asAdministrator: '관리자 권한으로 설치',
     plugin: '플러그인',
-    pluginDetail: 'YestPlay를 운전석 화면에 올립니다',
+    pluginDetail: 'YuTruck를 운전석 화면에 올립니다',
     banners: {
       installing: { title: '설치 중…' },
       done: { title: '설치 완료', text: '준비되면 시작하세요' },
@@ -109,8 +109,8 @@ export const words: Words = {
       text: '권한이 없으면 플러그인이 들어가지 않습니다. 다시 시도하고 예를 고르세요.',
     },
     pluginFailed: '플러그인 설치에 실패했습니다.',
-    modFailed: '게임에서 YestPlay 운전석 화면을 만드는 데 실패했습니다.',
-    noPlugin: '이 YestPlay 복사본에는 플러그인이 없습니다. YestPlay를 다시 설치하면 해결될 것입니다.',
+    modFailed: '게임에서 YuTruck 운전석 화면을 만드는 데 실패했습니다.',
+    noPlugin: '이 YuTruck 복사본에는 플러그인이 없습니다. YuTruck를 다시 설치하면 해결될 것입니다.',
     noDocuments: 'Documents 폴더를 찾을 수 없었습니다.',
   },
   speed: {
@@ -131,7 +131,7 @@ export const words: Words = {
     },
     waiting: {
       title: '먼저 게임을 닫으세요.',
-      text: '지도 준비는 메모리를 많이 원하므로 YestPlay는 게임이 닫힐 때까지 기다립니다.',
+      text: '지도 준비는 메모리를 많이 원하므로 YuTruck는 게임이 닫힐 때까지 기다립니다.',
     },
     stages: {
       reading: { now: '게임에서 지도 읽는 중', done: '게임 지도를 읽었습니다' },
@@ -154,7 +154,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'YouTube 로그인',
-    sub: '완전히 선택 사항입니다. 로그인하면 추천, 구독, 시청 기록이 운전석 화면에 옵니다. Google이 자체 창에서 로그인을 처리합니다. 계정 정보는 YestPlay에 절대 닿지 않습니다.',
+    sub: '완전히 선택 사항입니다. 로그인하면 추천, 구독, 시청 기록이 운전석 화면에 옵니다. Google이 자체 창에서 로그인을 처리합니다. 계정 정보는 YuTruck에 절대 닿지 않습니다.',
     signIn: '로그인',
     signOut: '로그아웃',
     signedIn: '로그인됨',
@@ -165,13 +165,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Spotify 로그인',
-    sub: '완전히 선택 사항입니다. 로그인하면 재생목록과 라이브러리를 포함해 Spotify가 운전석 화면에서 재생됩니다. Spotify가 자체 창에서 로그인을 처리합니다. 계정 정보는 YestPlay에 절대 닿지 않습니다.',
+    sub: '완전히 선택 사항입니다. 로그인하면 재생목록과 라이브러리를 포함해 Spotify가 운전석 화면에서 재생됩니다. Spotify가 자체 창에서 로그인을 처리합니다. 계정 정보는 YuTruck에 절대 닿지 않습니다.',
     finishInWindow: 'Spotify 창에서 로그인을 완료하세요',
     signingIn: { title: 'Spotify 로그인 중', text: 'Spotify 창에서 계속하세요' },
   },
   appleMusic: {
     title: 'Apple Music 로그인',
-    sub: '완전히 선택 사항입니다. 로그인하면 재생목록과 라이브러리를 포함해 Apple Music이 운전석 화면에서 재생됩니다. Apple이 자체 창에서 로그인을 처리합니다. 계정 정보는 YestPlay에 절대 닿지 않습니다.',
+    sub: '완전히 선택 사항입니다. 로그인하면 재생목록과 라이브러리를 포함해 Apple Music이 운전석 화면에서 재생됩니다. Apple이 자체 창에서 로그인을 처리합니다. 계정 정보는 YuTruck에 절대 닿지 않습니다.',
     finishInWindow: 'Apple Music 창에서 로그인을 완료하세요',
     signingIn: { title: 'Apple Music 로그인 중', text: 'Apple Music 창에서 계속하세요' },
   },
@@ -181,11 +181,11 @@ export const words: Words = {
     steps: [
       {
         title: '게임 실행',
-        text: '“Request to use advanced SDK features detected”가 뜨면 확인을 고르세요 — 그 알림은 YestPlay에서 옵니다.',
+        text: '“Request to use advanced SDK features detected”가 뜨면 확인을 고르세요 — 그 알림은 YuTruck에서 옵니다.',
       },
       {
         title: '트럭에 오르기',
-        text: '전원을 켜면 YestPlay가 운전석 화면에 나타납니다. 운전 내내 YestPlay를 실행한 채로 두세요.',
+        text: '전원을 켜면 YuTruck가 운전석 화면에 나타납니다. 운전 내내 YuTruck를 실행한 채로 두세요.',
       },
       {
         title: '출발',

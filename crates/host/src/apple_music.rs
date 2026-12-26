@@ -1,4 +1,4 @@
-//! Apple Music 駕駛室播放核心（YestPlay 自家實現）。
+//! Apple Music 駕駛室播放核心（YuTruck 自家實現）。
 //!
 //! 播放本身交給隱藏的 Apple Music 網頁播放器（music.apple.com）與其 MusicKit；
 //! 本模組只負責三件事：把駕駛室應用的指令轉交頁面、把頁面回報的狀態／答案／

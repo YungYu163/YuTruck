@@ -10,8 +10,8 @@ export const words: Words = {
     ...american.launch,
     steps: [
       {
-        title: 'Start the game',
-        text: 'When it says ‘Request to use advanced SDK features detected’, choose OK. That’s YestPlay.',
+        title: 'Launch the game',
+        text: 'Choose OK when ‘Request to use advanced SDK features detected’ pops up — that prompt comes from YuTruck.',
       },
       american.launch.steps[1],
       american.launch.steps[2],

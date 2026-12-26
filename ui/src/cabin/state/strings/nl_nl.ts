@@ -85,7 +85,7 @@ export const strings: Strings = {
     onJob: 'Tijdens een opdracht komt de bestemming van de opdracht',
     noAnswer: 'Geen antwoord van de game',
     elevated:
-      'De game draait met administratorrechten, dus YestPlay kan de route niet lezen. Start hem opnieuw zonder die rechten.',
+      'De game draait met administratorrechten, dus YuTruck kan de route niet lezen. Start hem opnieuw zonder die rechten.',
     unsupported: 'Deze gameversie wordt nog niet ondersteund',
     failed: 'De game kon geen route daarheen plannen',
   },
@@ -451,11 +451,11 @@ export const strings: Strings = {
       'Schakelt in het donker en met de koplampen aan naar donker, net als de lichtsensor van de vrachtwagen.',
     vehicleBar: 'Voertuigbalk',
     vehicleBarFooter:
-      'Toont de infobalk van de vrachtwagen naast YestPlay. Uitgeschakeld vult YestPlay het hele cabinescherm.',
+      'Toont de infobalk van de vrachtwagen naast YuTruck. Uitgeschakeld vult YuTruck het hele cabinescherm.',
     textSize: 'Tekstgrootte',
     reduceTransparency: 'Transparantie verminderen',
     brightness: 'Helderheid',
-    textSizeAbout: 'Apps in YestPlay volgen de leesgrootte die je hieronder kiest.',
+    textSizeAbout: 'Apps in YuTruck volgen de leesgrootte die je hieronder kiest.',
     wallpaper: 'Achtergrond',
     dashboard: 'Dashboard',
     widgets: 'Widgets',

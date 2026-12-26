@@ -1,6 +1,6 @@
-# YestPlay Windows installer build.
+# YuTruck Windows installer build.
 # Builds every native resource first, then the UI, then the Tauri NSIS installer.
-# All internal identifiers use the YestPlay name; the first launch after the
+# All internal identifiers use the YuTruck name; the first launch after the
 # rename starts with fresh settings, prepared maps and sign-ins.
 
 $ErrorActionPreference = 'Stop'
@@ -58,7 +58,7 @@ if (-not (Test-Path 'ui\dist\cabin.html')) {
 
 # tauri.release.conf.json enables NSIS, bundles the native resources and
 # licences, and keeps updater artifacts disabled.
-Invoke-Step 'Build YestPlay NSIS installer' {
+Invoke-Step 'Build YuTruck NSIS installer' {
     npx.cmd tauri build --config app/tauri.release.conf.json --bundles nsis
 }
 
@@ -71,9 +71,9 @@ if (-not $installer) { throw "No NSIS installer found in $bundleDir" }
 $dist = Join-Path $Root 'dist'
 New-Item -ItemType Directory -Force $dist | Out-Null
 $version = (Get-Content 'app\tauri.conf.json' -Raw | ConvertFrom-Json).version
-$copy = Join-Path $dist "YestPlay-$version-setup.exe"
+$copy = Join-Path $dist "YuTruck-$version-setup.exe"
 Copy-Item $installer.FullName $copy -Force
 
-Write-Host "`nYestPlay installer ready:" -ForegroundColor Green
+Write-Host "`nYuTruck installer ready:" -ForegroundColor Green
 Write-Host $copy
 Write-Host "Original Tauri output: $($installer.FullName)"

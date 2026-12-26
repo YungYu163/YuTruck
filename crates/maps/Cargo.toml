@@ -1,6 +1,6 @@
 [package]
 name = "yestplay-maps"
-description = "YestPlay 地圖建置子程序：按主程式要求，在獨立程序內建置單一設定檔的地圖"
+description = "YuTruck 地圖建置子程序：按主程式要求，在獨立程序內建置單一設定檔的地圖"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

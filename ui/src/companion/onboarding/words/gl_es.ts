@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Continuar',
   welcome: {
     title: 'CarPlay na pantalla da cabina',
-    sub: 'Euro Truck Simulator 2 e American Truck Simulator teñen unha pantalla de cabina CarPlay como cómpre con YestPlay. Esta aplicación complementaria guíate pola configuración nuns minutos.',
+    sub: 'Euro Truck Simulator 2 e American Truck Simulator teñen unha pantalla de cabina CarPlay como cómpre con YuTruck. Esta aplicación complementaria guíate pola configuración nuns minutos.',
     start: 'Comezar',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Indícanos onde está o xogo',
     found: 'Atopado: o xogo está instalado neste PC.',
     foundMany: 'Apareceu máis dunha instalación. Escolle a copia coa que conduces de verdade.',
-    foundBoth: 'Os dous xogos apareceron neste PC, así que YestPlay configurará cada un.',
+    foundBoth: 'Os dous xogos apareceron neste PC, así que YuTruck configurará cada un.',
     missing: 'Aínda non hai rastro do xogo. Escolle o cartafol de instalación, o que contén base.scs.',
     chooseAnother: 'Escolle outro cartafol…',
     chooseFolder: 'Escolle un cartafol…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'O soporte aínda ten que chegar',
     title: 'Que atopamos',
     titleNotYet: 'O soporte aínda ten que chegar',
-    cantInstall: 'Esta versión do xogo queda fóra do que YestPlay admite de momento.',
+    cantInstall: 'Esta versión do xogo queda fóra do que YuTruck admite de momento.',
     version: 'Versión',
     unknown: 'Descoñecida',
     dlcs: 'DLC',
     mapDlcs: 'DLC de mapa',
     noMapDlcs: 'Ningún',
-    untested: 'Aínda ninguén verificou esta versión con YestPlay, aínda que probablemente funcionará ben.',
+    untested: 'Aínda ninguén verificou esta versión con YuTruck, aínda que probablemente funcionará ben.',
     otherCarPlay: {
       title: 'Retira YMN One',
-      text: 'YMN One, outro mod de CarPlay, está no teu xogo como YamanDriveBridge.dll dentro do cartafol de plugins. Apodérase da pantalla da cabina e non deixa lugar para que YestPlay apareza, e a pantalla vólvese rosa mentres non se executa. Pecha o xogo e elimina ese ficheiro.',
+      text: 'YMN One, outro mod de CarPlay, está no teu xogo como YamanDriveBridge.dll dentro do cartafol de plugins. Apodérase da pantalla da cabina e non deixa lugar para que YuTruck apareza, e a pantalla vólvese rosa mentres non se executa. Pecha o xogo e elimina ese ficheiro.',
     },
     trucks: 'Camións',
     truckNotYet: 'O soporte aínda ten que chegar',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Ausente do teu xogo',
     scania7: 'Scania S e R – pantalla de 7"',
     scaniaSmartDash: 'Scania S e R – Smart Dash',
-    anyTruckTablet: 'Calquera camión – coa tableta YestPlay',
+    anyTruckTablet: 'Calquera camión – coa tableta YuTruck',
     profiles: 'Perfís de xogador',
     profileCount: { one: '{n} perfil de xogador', other: '{n} perfís de xogador' },
     noProfiles: 'Aínda non hai perfís de xogador',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Cada perfil de xogador ten a súa preparación do mapa, feita por quendas e comezando polo que xogaches máis recentemente. Todo pasa co xogo pechado.',
   },
   install: {
-    title: 'Instala YestPlay',
+    title: 'Instala YuTruck',
     titleDone: 'Instalación rematada',
-    sub: 'Un pequeno plugin entra no xogo e carga as pantallas de cabina de YestPlay sempre que conduces: non cómpre tocar ningún interruptor no Mod Manager. Non se modifica nada do xogo mesmo, e retirar YestPlay sácao todo.',
+    sub: 'Un pequeno plugin entra no xogo e carga as pantallas de cabina de YuTruck sempre que conduces: non cómpre tocar ningún interruptor no Mod Manager. Non se modifica nada do xogo mesmo, e retirar YuTruck sácao todo.',
     install: 'Instalar',
     tryAgain: 'Téntao de novo',
     asAdministrator: 'Instalar con permisos de administrador',
     plugin: 'Plugin',
-    pluginDetail: 'Pon YestPlay na pantalla da cabina',
+    pluginDetail: 'Pon YuTruck na pantalla da cabina',
     banners: {
       installing: { title: 'Instalando…' },
       done: { title: 'Instalación rematada', text: 'Listo cando ti o esteas' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'Sen permiso, o plugin queda fóra. Téntao de novo e escolle Si.',
     },
     pluginFailed: 'A instalación do plugin fallou.',
-    modFailed: 'A creación das pantallas de cabina de YestPlay desde o xogo fallou.',
-    noPlugin: 'Falta o plugin nesta copia de YestPlay. Reinstalar YestPlay debería arranxalo.',
+    modFailed: 'A creación das pantallas de cabina de YuTruck desde o xogo fallou.',
+    noPlugin: 'Falta o plugin nesta copia de YuTruck. Reinstalar YuTruck debería arranxalo.',
     noDocuments: 'Non se atopou ningún cartafol Documents.',
   },
   speed: {
@@ -132,7 +132,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Primeiro pecha o xogo.',
-      text: 'A preparación do mapa consome moita memoria, así que YestPlay agarda ata que o xogo peche.',
+      text: 'A preparación do mapa consome moita memoria, así que YuTruck agarda ata que o xogo peche.',
     },
     stages: {
       reading: { now: 'Lendo o mapa do xogo', done: 'Mapa do xogo lido' },
@@ -155,7 +155,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'Inicio de sesión en YouTube',
-    sub: 'Totalmente opcional. Iniciar sesión trae as túas recomendacións, subscricións e historial de visualización á pantalla da cabina. Google xestiona o inicio de sesión na súa xanela; os datos da conta non chegan nunca a YestPlay.',
+    sub: 'Totalmente opcional. Iniciar sesión trae as túas recomendacións, subscricións e historial de visualización á pantalla da cabina. Google xestiona o inicio de sesión na súa xanela; os datos da conta non chegan nunca a YuTruck.',
     signIn: 'Iniciar sesión',
     signOut: 'Pechar sesión',
     signedIn: 'Sesión iniciada',
@@ -166,13 +166,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Inicio de sesión en Spotify',
-    sub: 'Totalmente opcional. Iniciar sesión permite que Spotify soe na pantalla da cabina, con listas e biblioteca incluídas. Spotify xestiona o inicio de sesión na súa xanela; os datos da conta non chegan nunca a YestPlay.',
+    sub: 'Totalmente opcional. Iniciar sesión permite que Spotify soe na pantalla da cabina, con listas e biblioteca incluídas. Spotify xestiona o inicio de sesión na súa xanela; os datos da conta non chegan nunca a YuTruck.',
     finishInWindow: 'Remata de iniciar sesión na xanela de Spotify',
     signingIn: { title: 'Inicio de sesión en Spotify en curso', text: 'Continúa na xanela de Spotify' },
   },
   appleMusic: {
     title: 'Inicio de sesión en Apple Music',
-    sub: 'Totalmente opcional. Iniciar sesión permite que Apple Music soe na pantalla da cabina, con listas e biblioteca incluídas. Apple xestiona o inicio de sesión na súa xanela; os datos da conta non chegan nunca a YestPlay.',
+    sub: 'Totalmente opcional. Iniciar sesión permite que Apple Music soe na pantalla da cabina, con listas e biblioteca incluídas. Apple xestiona o inicio de sesión na súa xanela; os datos da conta non chegan nunca a YuTruck.',
     finishInWindow: 'Remata de iniciar sesión na xanela de Apple Music',
     signingIn: { title: 'Inicio de sesión en Apple Music en curso', text: 'Continúa na xanela de Apple Music' },
   },
@@ -182,11 +182,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Abre o xogo',
-        text: 'Escolle Aceptar cando apareza «Request to use advanced SDK features detected»: ese aviso vén de YestPlay.',
+        text: 'Escolle Aceptar cando apareza «Request to use advanced SDK features detected»: ese aviso vén de YuTruck.',
       },
       {
         title: 'Sobe ao camión',
-        text: 'Conecta a electricidade e YestPlay aparecerá na pantalla da cabina. Deixa YestPlay en marcha durante todo o traxecto.',
+        text: 'Conecta a electricidade e YuTruck aparecerá na pantalla da cabina. Deixa YuTruck en marcha durante todo o traxecto.',
       },
       {
         title: 'Imos',

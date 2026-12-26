@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Continua',
   welcome: {
     title: 'CarPlay sullo schermo della cabina',
-    sub: 'Con YestPlay, Euro Truck Simulator 2 e American Truck Simulator ottengono un vero schermo cabina CarPlay. Questa app complementare ti guida nell’installazione in pochi minuti.',
+    sub: 'Con YuTruck, Euro Truck Simulator 2 e American Truck Simulator ottengono un vero schermo cabina CarPlay. Questa app complementare ti guida nell’installazione in pochi minuti.',
     start: 'Inizia',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Indicaci il tuo gioco',
     found: 'Trovato: il tuo gioco è installato su questo PC.',
     foundMany: 'È stata trovata più di un’installazione. Scegli quella con cui guidi davvero.',
-    foundBoth: 'Entrambi i giochi sono su questo PC, quindi YestPlay li configurerà tutti e due.',
+    foundBoth: 'Entrambi i giochi sono su questo PC, quindi YuTruck li configurerà tutti e due.',
     missing: 'Ancora nessuna traccia del gioco. Scegli la sua cartella di installazione, quella che contiene base.scs.',
     chooseAnother: 'Scegli un’altra cartella…',
     chooseFolder: 'Scegli cartella…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Supporto in arrivo',
     title: 'Cosa abbiamo trovato',
     titleNotYet: 'Supporto in arrivo',
-    cantInstall: 'Questa versione del gioco è fuori da ciò che YestPlay supporta per ora.',
+    cantInstall: 'Questa versione del gioco è fuori da ciò che YuTruck supporta per ora.',
     version: 'Versione',
     unknown: 'Sconosciuta',
     dlcs: 'DLC',
     mapDlcs: 'DLC mappa',
     noMapDlcs: 'Nessuno',
-    untested: 'Nessuno ha ancora verificato questa versione con YestPlay, ma probabilmente funzionerà bene.',
+    untested: 'Nessuno ha ancora verificato questa versione con YuTruck, ma probabilmente funzionerà bene.',
     otherCarPlay: {
       title: 'Rimuovi YMN One',
-      text: 'YMN One, un’altra mod CarPlay, si trova nel tuo gioco come YamanDriveBridge.dll nella cartella plugins. Si prende lo schermo della cabina, senza lasciare spazio a YestPlay, e il display diventa rosa quando non è in esecuzione. Chiudi il gioco e rimuovi quel file.',
+      text: 'YMN One, un’altra mod CarPlay, si trova nel tuo gioco come YamanDriveBridge.dll nella cartella plugins. Si prende lo schermo della cabina, senza lasciare spazio a YuTruck, e il display diventa rosa quando non è in esecuzione. Chiudi il gioco e rimuovi quel file.',
     },
     trucks: 'Camion',
     truckNotYet: 'Supporto in arrivo',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Assente dal tuo gioco',
     scania7: 'Scania S e R – schermo da 7"',
     scaniaSmartDash: 'Scania S e R – Smart Dash',
-    anyTruckTablet: 'Qualsiasi camion – tramite il tablet YestPlay',
+    anyTruckTablet: 'Qualsiasi camion – tramite il tablet YuTruck',
     profiles: 'Profili giocatore',
     profileCount: { one: '{n} profilo giocatore', other: '{n} profili giocatore' },
     noProfiles: 'Ancora nessun profilo giocatore',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Ogni profilo giocatore ha la sua preparazione della mappa, gestita a turno a partire da quello giocato più di recente. Tutto avviene a gioco chiuso.',
   },
   install: {
-    title: 'Installa YestPlay',
+    title: 'Installa YuTruck',
     titleDone: 'Installazione completata',
-    sub: 'Un piccolo plugin entra nel tuo gioco e carica gli schermi cabina YestPlay ogni volta che guidi: nel Mod Manager non serve attivare nulla. Niente del gioco stesso viene modificato e disinstallare YestPlay rimuove tutto.',
+    sub: 'Un piccolo plugin entra nel tuo gioco e carica gli schermi cabina YuTruck ogni volta che guidi: nel Mod Manager non serve attivare nulla. Niente del gioco stesso viene modificato e disinstallare YuTruck rimuove tutto.',
     install: 'Installa',
     tryAgain: 'Riprova',
     asAdministrator: 'Installa con diritti di amministratore',
     plugin: 'Plugin',
-    pluginDetail: 'Mette YestPlay sullo schermo della cabina',
+    pluginDetail: 'Mette YuTruck sullo schermo della cabina',
     banners: {
       installing: { title: 'Installazione…' },
       done: { title: 'Installazione completata', text: 'Pronto quando vuoi' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'Senza, il plugin resta fuori. Riprova e scegli Sì.',
     },
     pluginFailed: 'Installazione del plugin non riuscita.',
-    modFailed: 'Creazione degli schermi cabina YestPlay dal tuo gioco non riuscita.',
-    noPlugin: 'Il plugin manca in questa copia di YestPlay. Reinstallare YestPlay dovrebbe risolvere.',
+    modFailed: 'Creazione degli schermi cabina YuTruck dal tuo gioco non riuscita.',
+    noPlugin: 'Il plugin manca in questa copia di YuTruck. Reinstallare YuTruck dovrebbe risolvere.',
     noDocuments: 'Non è stata trovata alcuna cartella Documenti.',
   },
   speed: {
@@ -135,7 +135,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Chiudi prima il gioco.',
-      text: 'La preparazione della mappa richiede molta memoria, quindi YestPlay attende che il gioco si chiuda.',
+      text: 'La preparazione della mappa richiede molta memoria, quindi YuTruck attende che il gioco si chiuda.',
     },
     stages: {
       reading: { now: 'Lettura della mappa dal tuo gioco', done: 'Mappa del gioco letta' },
@@ -158,7 +158,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'Accesso YouTube',
-    sub: 'Del tutto facoltativo. L’accesso porta consigli, iscrizioni e cronologia sullo schermo della cabina. Google gestisce l’accesso nella sua finestra; i tuoi dati non raggiungono mai YestPlay.',
+    sub: 'Del tutto facoltativo. L’accesso porta consigli, iscrizioni e cronologia sullo schermo della cabina. Google gestisce l’accesso nella sua finestra; i tuoi dati non raggiungono mai YuTruck.',
     signIn: 'Accedi',
     signOut: 'Esci',
     signedIn: 'Accesso effettuato',
@@ -169,13 +169,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Accesso Spotify',
-    sub: 'Del tutto facoltativo. L’accesso permette a Spotify di suonare sullo schermo della cabina, playlist e libreria incluse. Spotify gestisce l’accesso nella sua finestra; i tuoi dati non raggiungono mai YestPlay.',
+    sub: 'Del tutto facoltativo. L’accesso permette a Spotify di suonare sullo schermo della cabina, playlist e libreria incluse. Spotify gestisce l’accesso nella sua finestra; i tuoi dati non raggiungono mai YuTruck.',
     finishInWindow: 'Completa l’accesso nella finestra Spotify',
     signingIn: { title: 'Accesso Spotify in corso', text: 'Continua nella finestra Spotify' },
   },
   appleMusic: {
     title: 'Accesso Apple Music',
-    sub: 'Del tutto facoltativo. L’accesso permette ad Apple Music di suonare sullo schermo della cabina, playlist e libreria incluse. Apple gestisce l’accesso nella sua finestra; i tuoi dati non raggiungono mai YestPlay.',
+    sub: 'Del tutto facoltativo. L’accesso permette ad Apple Music di suonare sullo schermo della cabina, playlist e libreria incluse. Apple gestisce l’accesso nella sua finestra; i tuoi dati non raggiungono mai YuTruck.',
     finishInWindow: 'Completa l’accesso nella finestra Apple Music',
     signingIn: { title: 'Accesso Apple Music in corso', text: 'Continua nella finestra Apple Music' },
   },
@@ -185,11 +185,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Avvia il gioco',
-        text: 'Scegli OK quando compare “Request to use advanced SDK features detected”: quella richiesta viene da YestPlay.',
+        text: 'Scegli OK quando compare “Request to use advanced SDK features detected”: quella richiesta viene da YuTruck.',
       },
       {
         title: 'Sali sul tuo camion',
-        text: 'Accendi il quadro e YestPlay compare sullo schermo della cabina. Lascia YestPlay in esecuzione per tutto il viaggio.',
+        text: 'Accendi il quadro e YuTruck compare sullo schermo della cabina. Lascia YuTruck in esecuzione per tutto il viaggio.',
       },
       {
         title: 'Parti',

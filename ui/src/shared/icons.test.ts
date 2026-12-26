@@ -9,7 +9,7 @@ const FILES = Object.keys(import.meta.glob('../../public/icons/yestplay/*.svg'))
 const ROLES: AppIconRole[] = ['maps', 'music', 'spotify', 'podcasts', 'settings', 'youtube', 'youtubeMusic', 'reefer']
 
 describe('appIcon', () => {
-  it('gives every role YestPlay’s icon in the look asked for, and each file is there', () => {
+  it('gives every role YuTruck’s icon in the look asked for, and each file is there', () => {
     for (const role of ROLES) {
       for (const look of ['light', 'dark'] as const) {
         expect(FILES).toContain(appIcon(role, look))

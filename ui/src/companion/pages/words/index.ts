@@ -1,5 +1,5 @@
 /**
- * YestPlay 同伴程式在首次設定之後的文案：各分區、其頁面、教學與解除安裝，
+ * YuTruck 同伴程式在首次設定之後的文案：各分區、其頁面、教學與解除安裝，
  * 涵蓋遊戲的 43 種語言（用遊戲的代碼，同首次設定的文案），說遊戲的語言，
  * 跟駕駛室一致；遊戲沒有的語言用英文。每種語言稱呼「你」的方式（正式與否）
  * 與事物名稱（貨車、遊戲的模組管理員）都跟首次設定一致。
@@ -30,14 +30,14 @@ export interface ImeWords {
 
 export interface CompanionWords {
   sections: Record<SectionId, string>
-  /** YestPlay 的分支身分：標語、出處說明與原生冷藏功能。 */
+  /** YuTruck 的分支身分：標語、出處說明與原生冷藏功能。 */
   brand: { tagline: string; fork: string; reeferTitle: string; reeferText: string; edition: string }
-  /** 左欄名稱下的一行：YestPlay 目前的狀態。 */
+  /** 左欄名稱下的一行：YuTruck 目前的狀態。 */
   state: {
     starting: string
     stopped: string
     noGame: string
-    /** 玩家身處的貨車不支援顯示 YestPlay。 */
+    /** 玩家身處的貨車不支援顯示 YuTruck。 */
     unsupported: string
     notInCab: string
     live: string
@@ -87,10 +87,10 @@ export interface CompanionWords {
     truckScreen: string
     /** `{fps}` */
     screenLive: string
-    /** 貨車螢幕一行，身處不支援顯示 YestPlay 的貨車時。 */
+    /** 貨車螢幕一行，身處不支援顯示 YuTruck 的貨車時。 */
     screenUnsupported: string
     screenNotInView: string
-    /** 繪製螢幕所用的顯示卡（分組標題用 `about.gpu`）：YestPlay 挑選的，
+    /** 繪製螢幕所用的顯示卡（分組標題用 `about.gpu`）：YuTruck 挑選的，
      * 或玩家自選的。 */
     gpuAuto: string
     gpuAutoDetail: string
@@ -112,8 +112,8 @@ export interface CompanionWords {
     frameRate30Detail: string
     frameRate60: string
     frameRate60Detail: string
-    /** 遊戲以系統管理員身分執行：YestPlay 讀不到路線、導航與天氣
-     * （YestPlay 不伸入權限較高的遊戲程序；會告知玩家）。 */
+    /** 遊戲以系統管理員身分執行：YuTruck 讀不到路線、導航與天氣
+     * （YuTruck 不伸入權限較高的遊戲程序；會告知玩家）。 */
     elevated: { title: string; text: string }
     banners: {
       live: { title: string; text: string }
@@ -186,7 +186,7 @@ export interface CompanionWords {
     /** 等待記憶體釋放：頁面標題、螢幕橫幅與說明（`{needed}`、`{free}`
      * 以 GB 計）。 */
     memory: { title: string; banner: { title: string; text: string }; note: { title: string; text: string } }
-    /** YestPlay 的效能模式選擇器與共用基礎層說明。語言檔未翻譯前可省略；
+    /** YuTruck 的效能模式選擇器與共用基礎層說明。語言檔未翻譯前可省略；
      * `companionWords` 會以下面的英文補上，頁面不會顯示另一種語言的字。 */
     perf?: PerfWords
     baseLayer?: { title: string; detail: string }
@@ -206,7 +206,7 @@ export interface CompanionWords {
     closeGame: { title: string; text: string }
     checking: { title: string; text: string }
     checked: { title: string; text: string }
-    /** YestPlay 使用的語言（一行及其清單）：選定一種，或自動跟隨遊戲（`{name}`）。 */
+    /** YuTruck 使用的語言（一行及其清單）：選定一種，或自動跟隨遊戲（`{name}`）。 */
     language: string
     languageAutomatic: string
     languageAutomaticDetail: string
@@ -229,7 +229,7 @@ export interface CompanionWords {
     webview: string
     waitingForGame: string
     log: string
-    /** 程式自己的記錄檔（app.log）及其位置：文件資料夾，或文件資料夾拒絕時 YestPlay 的資料夾。 */
+    /** 程式自己的記錄檔（app.log）及其位置：文件資料夾，或文件資料夾拒絕時 YuTruck 的資料夾。 */
     appLog: string
     copy: string
     copied: { title: string; text: string }
@@ -284,13 +284,13 @@ export interface CompanionWords {
     banners: { updating: { title: string; text: string }; updated: { title: string; text: string } }
     finish: { title: string; text: string; button: string }
   }
-  /** 支援頁：支援 YestPlay 開發的說明與按鈕（在瀏覽器開啟）。 */
+  /** 支援頁：支援 YuTruck 開發的說明與按鈕（在瀏覽器開啟）。 */
   support: {
     title: string
     sub: string
     button: string
     note: string
-    /** YestPlay 的支援地區政策。語言檔未翻譯前可省略；
+    /** YuTruck 的支援地區政策。語言檔未翻譯前可省略；
      * `companionWords` 會以下面的英文補上。 */
     policy?: { title: string; text: string }
   }
@@ -345,7 +345,7 @@ const WORDS: Record<string, CompanionWords> = Object.fromEntries(
   ),
 )
 
-/** 地圖頁 YestPlay 專有文案的英文版，供尚未翻譯的語言使用。 */
+/** 地圖頁 YuTruck 專有文案的英文版，供尚未翻譯的語言使用。 */
 const PERF_ENGLISH: PerfWords = {
   title: 'Performance mode',
   low: { title: 'Low', detail: 'Fewer threads, 3D buildings off, 30fps — the game stays smooth first' },

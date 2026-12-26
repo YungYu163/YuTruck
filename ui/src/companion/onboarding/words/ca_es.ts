@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Continua',
   welcome: {
     title: 'CarPlay a la pantalla de la cabina',
-    sub: 'Euro Truck Simulator 2 i American Truck Simulator tenen una pantalla de cabina CarPlay com cal amb YestPlay. Aquesta aplicació complementària et guia per la configuració en pocs minuts.',
+    sub: 'Euro Truck Simulator 2 i American Truck Simulator tenen una pantalla de cabina CarPlay com cal amb YuTruck. Aquesta aplicació complementària et guia per la configuració en pocs minuts.',
     start: 'Comença',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Indica’ns on és el joc',
     found: 'Trobat: el joc és instal·lat en aquest PC.',
     foundMany: 'Ha aparegut més d’una instal·lació. Tria la còpia amb què condueixes de debò.',
-    foundBoth: 'Els dos jocs han aparegut en aquest PC, així que YestPlay configurarà cadascun.',
+    foundBoth: 'Els dos jocs han aparegut en aquest PC, així que YuTruck configurarà cadascun.',
     missing: 'Encara no hi ha rastre del joc. Tria la carpeta d’instal·lació, la que conté base.scs.',
     chooseAnother: 'Tria una altra carpeta…',
     chooseFolder: 'Tria una carpeta…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'El suport encara ha d’arribar',
     title: 'Què hem trobat',
     titleNotYet: 'El suport encara ha d’arribar',
-    cantInstall: 'Aquesta versió del joc queda fora del que YestPlay admet de moment.',
+    cantInstall: 'Aquesta versió del joc queda fora del que YuTruck admet de moment.',
     version: 'Versió',
     unknown: 'Desconeguda',
     dlcs: 'DLC',
     mapDlcs: 'DLC de mapa',
     noMapDlcs: 'Cap',
-    untested: 'Encara ningú ha verificat aquesta versió amb YestPlay, tot i que probablement funcionarà bé.',
+    untested: 'Encara ningú ha verificat aquesta versió amb YuTruck, tot i que probablement funcionarà bé.',
     otherCarPlay: {
       title: 'Retira YMN One',
-      text: 'YMN One, un altre mod de CarPlay, és al teu joc com a YamanDriveBridge.dll dins la carpeta de plugins. S’apodera de la pantalla de la cabina i no deixa lloc perquè YestPlay hi aparegui, i la pantalla es torna rosa mentre no s’executa. Tanca el joc i elimina aquest fitxer.',
+      text: 'YMN One, un altre mod de CarPlay, és al teu joc com a YamanDriveBridge.dll dins la carpeta de plugins. S’apodera de la pantalla de la cabina i no deixa lloc perquè YuTruck hi aparegui, i la pantalla es torna rosa mentre no s’executa. Tanca el joc i elimina aquest fitxer.',
     },
     trucks: 'Camions',
     truckNotYet: 'El suport encara ha d’arribar',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Absent del teu joc',
     scania7: 'Scania S i R – pantalla de 7"',
     scaniaSmartDash: 'Scania S i R – Smart Dash',
-    anyTruckTablet: 'Qualsevol camió – amb la tauleta YestPlay',
+    anyTruckTablet: 'Qualsevol camió – amb la tauleta YuTruck',
     profiles: 'Perfils de jugador',
     profileCount: { one: '{n} perfil de jugador', other: '{n} perfils de jugador' },
     noProfiles: 'Encara no hi ha perfils de jugador',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Cada perfil de jugador té la seva preparació del mapa, feta per torns i començant pel que has jugat més recentment. Tot passa amb el joc tancat.',
   },
   install: {
-    title: 'Instal·la YestPlay',
+    title: 'Instal·la YuTruck',
     titleDone: 'Instal·lació acabada',
-    sub: 'Un petit plugin entra al joc i carrega les pantalles de cabina de YestPlay sempre que condueixes: no cal tocar cap interruptor al Mod Manager. No es modifica res del joc mateix, i retirar YestPlay ho treu tot.',
+    sub: 'Un petit plugin entra al joc i carrega les pantalles de cabina de YuTruck sempre que condueixes: no cal tocar cap interruptor al Mod Manager. No es modifica res del joc mateix, i retirar YuTruck ho treu tot.',
     install: 'Instal·la',
     tryAgain: 'Torna-ho a provar',
     asAdministrator: 'Instal·la amb permisos d’administrador',
     plugin: 'Plugin',
-    pluginDetail: 'Posa YestPlay a la pantalla de la cabina',
+    pluginDetail: 'Posa YuTruck a la pantalla de la cabina',
     banners: {
       installing: { title: 'Instal·lant…' },
       done: { title: 'Instal·lació acabada', text: 'A punt quan tu ho estiguis' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'Sense permís, el plugin queda fora. Torna-ho a provar i tria Sí.',
     },
     pluginFailed: 'La instal·lació del plugin ha fallat.',
-    modFailed: 'La creació de les pantalles de cabina de YestPlay des del joc ha fallat.',
-    noPlugin: 'Falta el plugin en aquesta còpia de YestPlay. Reinstal·lar YestPlay ho hauria d’arreglar.',
+    modFailed: 'La creació de les pantalles de cabina de YuTruck des del joc ha fallat.',
+    noPlugin: 'Falta el plugin en aquesta còpia de YuTruck. Reinstal·lar YuTruck ho hauria d’arreglar.',
     noDocuments: 'No s’ha trobat cap carpeta Documents.',
   },
   speed: {
@@ -132,7 +132,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Primer tanca el joc.',
-      text: 'La preparació del mapa consumeix molta memòria, així que YestPlay espera fins que el joc es tanqui.',
+      text: 'La preparació del mapa consumeix molta memòria, així que YuTruck espera fins que el joc es tanqui.',
     },
     stages: {
       reading: { now: 'Llegint el mapa del joc', done: 'Mapa del joc llegit' },
@@ -155,7 +155,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'Inici de sessió a YouTube',
-    sub: 'Totalment opcional. Iniciar la sessió porta les teves recomanacions, subscripcions i historial de visualització a la pantalla de la cabina. Google gestiona l’inici de sessió a la seva finestra; les dades del compte no arriben mai a YestPlay.',
+    sub: 'Totalment opcional. Iniciar la sessió porta les teves recomanacions, subscripcions i historial de visualització a la pantalla de la cabina. Google gestiona l’inici de sessió a la seva finestra; les dades del compte no arriben mai a YuTruck.',
     signIn: 'Inicia la sessió',
     signOut: 'Tanca la sessió',
     signedIn: 'Sessió iniciada',
@@ -166,13 +166,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Inici de sessió a Spotify',
-    sub: 'Totalment opcional. Iniciar la sessió permet que Spotify soni a la pantalla de la cabina, amb llistes i biblioteca incloses. Spotify gestiona l’inici de sessió a la seva finestra; les dades del compte no arriben mai a YestPlay.',
+    sub: 'Totalment opcional. Iniciar la sessió permet que Spotify soni a la pantalla de la cabina, amb llistes i biblioteca incloses. Spotify gestiona l’inici de sessió a la seva finestra; les dades del compte no arriben mai a YuTruck.',
     finishInWindow: 'Acaba d’iniciar la sessió a la finestra de Spotify',
     signingIn: { title: 'Inici de sessió a Spotify en curs', text: 'Continua a la finestra de Spotify' },
   },
   appleMusic: {
     title: 'Inici de sessió a Apple Music',
-    sub: 'Totalment opcional. Iniciar la sessió permet que Apple Music soni a la pantalla de la cabina, amb llistes i biblioteca incloses. Apple gestiona l’inici de sessió a la seva finestra; les dades del compte no arriben mai a YestPlay.',
+    sub: 'Totalment opcional. Iniciar la sessió permet que Apple Music soni a la pantalla de la cabina, amb llistes i biblioteca incloses. Apple gestiona l’inici de sessió a la seva finestra; les dades del compte no arriben mai a YuTruck.',
     finishInWindow: 'Acaba d’iniciar la sessió a la finestra d’Apple Music',
     signingIn: { title: 'Inici de sessió a Apple Music en curs', text: 'Continua a la finestra d’Apple Music' },
   },
@@ -182,11 +182,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Obre el joc',
-        text: 'Tria D’acord quan aparegui «Request to use advanced SDK features detected»: aquest avís ve de YestPlay.',
+        text: 'Tria D’acord quan aparegui «Request to use advanced SDK features detected»: aquest avís ve de YuTruck.',
       },
       {
         title: 'Puja al camió',
-        text: 'Connecta l’electricitat i YestPlay apareixerà a la pantalla de la cabina. Deixa YestPlay en marxa durant tot el trajecte.',
+        text: 'Connecta l’electricitat i YuTruck apareixerà a la pantalla de la cabina. Deixa YuTruck en marxa durant tot el trajecte.',
       },
       {
         title: 'Som-hi',

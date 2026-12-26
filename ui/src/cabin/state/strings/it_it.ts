@@ -88,7 +88,7 @@ export const strings: Strings = {
     onJob: 'Durante un lavoro, la destinazione è quella del lavoro',
     noAnswer: 'Nessuna risposta dal gioco',
     elevated:
-      'Il gioco è in esecuzione con diritti di amministratore, quindi YestPlay non può leggerne il percorso. Riavvialo senza quei diritti.',
+      'Il gioco è in esecuzione con diritti di amministratore, quindi YuTruck non può leggerne il percorso. Riavvialo senza quei diritti.',
     unsupported: 'Questa versione del gioco non è ancora supportata',
     failed: 'Il gioco non è riuscito a tracciare un percorso fin lì',
   },
@@ -454,11 +454,11 @@ export const strings: Strings = {
     automaticFooter: 'Passa allo scuro dopo il tramonto e con i fari accesi, come il sensore di luce del camion.',
     vehicleBar: 'Barra del veicolo',
     vehicleBarFooter:
-      'Mostra la striscia informativa del camion accanto a YestPlay. Disattivala e YestPlay occupa tutto lo schermo della cabina.',
+      'Mostra la striscia informativa del camion accanto a YuTruck. Disattivala e YuTruck occupa tutto lo schermo della cabina.',
     textSize: 'Dimensione testo',
     reduceTransparency: 'Riduci trasparenza',
     brightness: 'Luminosità',
-    textSizeAbout: 'Le app in YestPlay seguiranno la dimensione di lettura scelta qui sotto.',
+    textSizeAbout: 'Le app in YuTruck seguiranno la dimensione di lettura scelta qui sotto.',
     wallpaper: 'Sfondo',
     dashboard: 'Dashboard',
     widgets: 'Widget',

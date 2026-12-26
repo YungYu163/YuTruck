@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Folytatás',
   welcome: {
     title: 'CarPlay a fülkekijelzőre',
-    sub: 'Az Euro Truck Simulator 2 és az American Truck Simulator rendes CarPlay-fülkekijelzőt kap a YestPlayval. Ez a kísérőalkalmazás néhány perc alatt végigvezeti a beállításon.',
+    sub: 'Az Euro Truck Simulator 2 és az American Truck Simulator rendes CarPlay-fülkekijelzőt kap a YuTruckval. Ez a kísérőalkalmazás néhány perc alatt végigvezeti a beállításon.',
     start: 'Kezdés',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Mutassa meg a játékát',
     found: 'Megvan — a játéka telepítve van ezen a számítógépen.',
     foundMany: 'Egynél több telepítés került elő. Válassza azt a példányt, amellyel ténylegesen vezet.',
-    foundBoth: 'Mindkét játék előkerült ezen a számítógépen, így a YestPlay mindegyiket beállítja.',
+    foundBoth: 'Mindkét játék előkerült ezen a számítógépen, így a YuTruck mindegyiket beállítja.',
     missing: 'Eddig semmi jele a játéknak. Válassza a telepítési mappáját — azt, amelyik a base.scs fájlt tartalmazza.',
     chooseAnother: 'Másik mappa választása…',
     chooseFolder: 'Mappa választása…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'A támogatás még érkezik',
     title: 'Amit találtunk',
     titleNotYet: 'A támogatás még érkezik',
-    cantInstall: 'Ez a játékverzió egyelőre kívül esik azon, amit a YestPlay támogat.',
+    cantInstall: 'Ez a játékverzió egyelőre kívül esik azon, amit a YuTruck támogat.',
     version: 'Verzió',
     unknown: 'Ismeretlen',
     dlcs: 'DLC-k',
     mapDlcs: 'Térkép-DLC-k',
     noMapDlcs: 'Nincs',
-    untested: 'Még senki sem ellenőrizte ezt a verziót a YestPlayval, bár valószínűleg rendben fut.',
+    untested: 'Még senki sem ellenőrizte ezt a verziót a YuTruckval, bár valószínűleg rendben fut.',
     otherCarPlay: {
       title: 'Távolítsa el az YMN One-t',
-      text: 'Az YMN One, egy másik CarPlay-mod, YamanDriveBridge.dll néven ül a játékában a plugins mappa belsejében. Magának foglalja a fülkekijelzőt, nem hagyva helyet a YestPlay megjelenésének, és a kijelző rózsaszínűvé válik, amíg nem fut. Zárja be a játékot, és távolítsa el azt a fájlt.',
+      text: 'Az YMN One, egy másik CarPlay-mod, YamanDriveBridge.dll néven ül a játékában a plugins mappa belsejében. Magának foglalja a fülkekijelzőt, nem hagyva helyet a YuTruck megjelenésének, és a kijelző rózsaszínűvé válik, amíg nem fut. Zárja be a játékot, és távolítsa el azt a fájlt.',
     },
     trucks: 'Kamionok',
     truckNotYet: 'A támogatás még érkezik',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Hiányzik a játékából',
     scania7: 'Scania S és R – 7 hüvelykes kijelző',
     scaniaSmartDash: 'Scania S és R – Smart Dash',
-    anyTruckTablet: 'Bármely kamion – a YestPlay tableten keresztül',
+    anyTruckTablet: 'Bármely kamion – a YuTruck tableten keresztül',
     profiles: 'Játékosprofilok',
     profileCount: { one: '{n} játékosprofil', other: '{n} játékosprofil' },
     noProfiles: 'Még nincsenek játékosprofilok',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Minden játékosprofil saját térkép-előkészítést kap, sorban kezelve és a legutóbb játszottjával kezdve. Mindez a játék zárva tartása közben történik.',
   },
   install: {
-    title: 'YestPlay telepítése',
+    title: 'YuTruck telepítése',
     titleDone: 'Telepítés kész',
-    sub: 'Egy kis bővítmény kerül a játékába, és betölti a YestPlay fülkekijelzőit minden vezetéskor — a Mod Managerben nem kell kapcsolót átállítani. Semmi, ami magához a játékhoz tartozik, nem változik, és a YestPlay eltávolítása mindent kivesz újra.',
+    sub: 'Egy kis bővítmény kerül a játékába, és betölti a YuTruck fülkekijelzőit minden vezetéskor — a Mod Managerben nem kell kapcsolót átállítani. Semmi, ami magához a játékhoz tartozik, nem változik, és a YuTruck eltávolítása mindent kivesz újra.',
     install: 'Telepítés',
     tryAgain: 'Újrapróbálkozás',
     asAdministrator: 'Telepítés rendszergazdai jogokkal',
     plugin: 'Bővítmény',
-    pluginDetail: 'A YestPlayt a fülkekijelzőre teszi',
+    pluginDetail: 'A YuTruckt a fülkekijelzőre teszi',
     banners: {
       installing: { title: 'Telepítés…' },
       done: { title: 'Telepítés kész', text: 'Készen áll, amikor Ön is' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'Nélküle a bővítmény kint marad. Próbálja újra, és válassza az Igent.',
     },
     pluginFailed: 'A bővítmény telepítése sikertelen.',
-    modFailed: 'A YestPlay fülkekijelzőinek felépítése a játékából sikertelen.',
-    noPlugin: 'A bővítmény hiányzik ebből a YestPlay-példányból. A YestPlay újratelepítése rendbe kellene, hogy hozza.',
+    modFailed: 'A YuTruck fülkekijelzőinek felépítése a játékából sikertelen.',
+    noPlugin: 'A bővítmény hiányzik ebből a YuTruck-példányból. A YuTruck újratelepítése rendbe kellene, hogy hozza.',
     noDocuments: 'Nem található Dokumentumok mappa.',
   },
   speed: {
@@ -132,7 +132,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Először zárja be a játékot.',
-      text: 'A térkép-előkészítés memóriaéhes, így a YestPlay visszafogja magát a játék bezárásáig.',
+      text: 'A térkép-előkészítés memóriaéhes, így a YuTruck visszafogja magát a játék bezárásáig.',
     },
     stages: {
       reading: { now: 'A térkép kiolvasása a játékából', done: 'Játéktérkép kiolvasva' },
@@ -155,7 +155,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'YouTube-bejelentkezés',
-    sub: 'Teljesen opcionális. A bejelentkezés ajánlásait, feliratkozásait és nézési előzményeit a fülkekijelzőre hozza. A Google saját ablakában kezeli a bejelentkezést; fiókadatai sosem érik el a YestPlayt.',
+    sub: 'Teljesen opcionális. A bejelentkezés ajánlásait, feliratkozásait és nézési előzményeit a fülkekijelzőre hozza. A Google saját ablakában kezeli a bejelentkezést; fiókadatai sosem érik el a YuTruckt.',
     signIn: 'Bejelentkezés',
     signOut: 'Kijelentkezés',
     signedIn: 'Bejelentkezve',
@@ -166,13 +166,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Spotify-bejelentkezés',
-    sub: 'Teljesen opcionális. A bejelentkezés engedi a Spotifyt a fülkekijelzőn szólni, lejátszási listákkal és könyvtárral együtt. A Spotify saját ablakában kezeli a bejelentkezést; fiókadatai sosem érik el a YestPlayt.',
+    sub: 'Teljesen opcionális. A bejelentkezés engedi a Spotifyt a fülkekijelzőn szólni, lejátszási listákkal és könyvtárral együtt. A Spotify saját ablakában kezeli a bejelentkezést; fiókadatai sosem érik el a YuTruckt.',
     finishInWindow: 'Fejezze be a bejelentkezést a Spotify-ablakban',
     signingIn: { title: 'Spotify-bejelentkezés folyamatban', text: 'Folytassa a Spotify-ablakban' },
   },
   appleMusic: {
     title: 'Apple Music-bejelentkezés',
-    sub: 'Teljesen opcionális. A bejelentkezés engedi az Apple Musicot a fülkekijelzőn szólni, lejátszási listákkal és könyvtárral együtt. Az Apple saját ablakában kezeli a bejelentkezést; fiókadatai sosem érik el a YestPlayt.',
+    sub: 'Teljesen opcionális. A bejelentkezés engedi az Apple Musicot a fülkekijelzőn szólni, lejátszási listákkal és könyvtárral együtt. Az Apple saját ablakában kezeli a bejelentkezést; fiókadatai sosem érik el a YuTruckt.',
     finishInWindow: 'Fejezze be a bejelentkezést az Apple Music-ablakban',
     signingIn: { title: 'Apple Music-bejelentkezés folyamatban', text: 'Folytassa az Apple Music-ablakban' },
   },
@@ -182,11 +182,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Indítsa el a játékot',
-        text: 'Válassza az OK-t, amikor a „Request to use advanced SDK features detected” felugrik — az a kérés a YestPlaytól származik.',
+        text: 'Válassza az OK-t, amikor a „Request to use advanced SDK features detected” felugrik — az a kérés a YuTrucktól származik.',
       },
       {
         title: 'Másszon be a kamionjába',
-        text: 'Kapcsolja be az elektromosságot, és a YestPlay megjelenik a fülkekijelzőn. Hagyja a YestPlayt futni az egész út alatt.',
+        text: 'Kapcsolja be az elektromosságot, és a YuTruck megjelenik a fülkekijelzőn. Hagyja a YuTruckt futni az egész út alatt.',
       },
       {
         title: 'Guruljon ki',

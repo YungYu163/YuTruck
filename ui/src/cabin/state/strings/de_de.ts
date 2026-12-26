@@ -85,7 +85,7 @@ export const strings: Strings = {
     onJob: 'Während eines Auftrags kommt das Ziel vom Auftrag',
     noAnswer: 'Keine Antwort vom Spiel',
     elevated:
-      'Das Spiel läuft mit Administratorrechten, daher kann YestPlay seine Route nicht lesen. Starte es ohne diese Rechte neu.',
+      'Das Spiel läuft mit Administratorrechten, daher kann YuTruck seine Route nicht lesen. Starte es ohne diese Rechte neu.',
     unsupported: 'Diese Spielversion wird noch nicht unterstützt',
     failed: 'Das Spiel konnte keine Route dorthin berechnen',
   },
@@ -448,11 +448,11 @@ export const strings: Strings = {
     automaticFooter: 'Schaltet bei Dunkelheit und eingeschaltetem Licht auf Dunkel – wie der Lichtsensor des Lkw.',
     vehicleBar: 'Fahrzeugleiste',
     vehicleBarFooter:
-      'Zeigt die Lkw-Infoleiste neben YestPlay. Ausgeschaltet füllt YestPlay den ganzen Bildschirm im Fahrerhaus.',
+      'Zeigt die Lkw-Infoleiste neben YuTruck. Ausgeschaltet füllt YuTruck den ganzen Bildschirm im Fahrerhaus.',
     textSize: 'Textgröße',
     reduceTransparency: 'Transparenz reduzieren',
     brightness: 'Helligkeit',
-    textSizeAbout: 'Die Apps in YestPlay folgen der unten gewählten Lesegröße.',
+    textSizeAbout: 'Die Apps in YuTruck folgen der unten gewählten Lesegröße.',
     wallpaper: 'Hintergrundbild',
     dashboard: 'Dashboard',
     widgets: 'Widgets',

@@ -11,14 +11,14 @@ export const words: Words = {
   ...polish,
   install: {
     ...polish.install,
-    sub: 'Mała wtyczka trafia do Twojej gry i wczytuje ekrany YestPlay w kabinie przy każdej jeździe — w menu „Mynedżer modōw” nie trzeba niczego włączać. Nic należącego do samej gry nie jest zmieniane, a usunięcie YestPlay wycofuje wszystko.',
+    sub: 'Mała wtyczka trafia do Twojej gry i wczytuje ekrany YuTruck w kabinie przy każdej jeździe — w menu „Mynedżer modōw” nie trzeba niczego włączać. Nic należącego do samej gry nie jest zmieniane, a usunięcie YuTruck wycofuje wszystko.',
   },
   launch: {
     ...polish.launch,
     steps: [
       {
         title: polish.launch.steps[0].title,
-        text: 'Wybierz „Ok”, gdy pojawi się komunikat „Wykrytŏ prōbã skorzistaniŏ ze zaawansowanych nŏczyniōw deweloperskich.” — ten komunikat pochodzi od YestPlay.',
+        text: 'Wybierz „Ok”, gdy pojawi się komunikat „Wykrytŏ prōbã skorzistaniŏ ze zaawansowanych nŏczyniōw deweloperskich.” — ten komunikat pochodzi od YuTruck.',
       },
       polish.launch.steps[1],
       polish.launch.steps[2],

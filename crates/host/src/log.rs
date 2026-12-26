@@ -1,5 +1,5 @@
 //! 應用程式日誌：每一行同時印出（開發時的主控台）並寫入
-//! `Documents\YestPlay\logs\app.log`，與插件的 `plugin.log` 並列，每次啟動重新建立。
+//! `Documents\YuTruck\logs\app.log`，與插件的 `plugin.log` 並列，每次啟動重新建立。
 //! 正式版沒有主控台，沒有這個檔案的話，主機的訊息（服務失敗、找不到遊戲記憶體等）
 //! 便會遺失。Documents 拒絕寫入時改存自家資料夾，並在日誌中說明原因。
 //! 上一次執行的日誌保留為 `app.old.log`，避免玩家在程式關閉後重新開啟，
@@ -29,9 +29,9 @@ static CRASH_HANDLE: AtomicIsize = AtomicIsize::new(0);
 
 const PREVIOUS_LOG: &str = "app.old.log";
 
-/// 日誌存放位置：`Documents\YestPlay\logs`；找不到 Documents 時為 `None`。
+/// 日誌存放位置：`Documents\YuTruck\logs`；找不到 Documents 時為 `None`。
 pub fn dir() -> Option<PathBuf> {
-    Some(yestplay_setup::places::documents()?.join("YestPlay").join("logs"))
+    Some(yestplay_setup::places::documents()?.join("YuTruck").join("logs"))
 }
 
 /// Documents 拒絕寫入時的後備位置：自家資料夾（`%LOCALAPPDATA%\app.yestplay`），
@@ -55,7 +55,7 @@ pub fn init() {
     let handle = file.as_raw_handle() as isize;
     *lock_log() = Some(file);
     let _ = LOG_PLACE.set(path);
-    write(&format!("YestPlay {}", env!("CARGO_PKG_VERSION")));
+    write(&format!("YuTruck {}", env!("CARGO_PKG_VERSION")));
     if let Some(refused) = refused {
         write(&format!("the log is kept here, as {refused}"));
     }
@@ -95,7 +95,7 @@ unsafe extern "system" fn crash_filter(info: *const EXCEPTION_POINTERS) -> i32 {
         let mut line = crash::Line::new();
         let _ = write!(
             line,
-            "{:02}:{:02}:{:02}.{:03}  YestPlay crashed: ",
+            "{:02}:{:02}:{:02}.{:03}  YuTruck crashed: ",
             now.wHour, now.wMinute, now.wSecond, now.wMilliseconds
         );
         crash::describe(&*(*info).ExceptionRecord, &mut line);
@@ -184,7 +184,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("yestplay-log-crash-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let ways = [
-            ("access", "YestPlay crashed: access violation (0xC0000005) at "),
+            ("access", "YuTruck crashed: access violation (0xC0000005) at "),
             ("overflow", "has overflowed its stack"),
             ("memory", "memory allocation of 70368744177664 bytes failed"),
         ];

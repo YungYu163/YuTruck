@@ -1,11 +1,11 @@
 //! 遊戲模組組裝：以玩家本機遊戲內的畫面腳本為素材，逐個版面補上
-//! YestPlay 的畫面圖層、紋理與材質，再打包成插件掛載的 `.scs` 檔。
+//! YuTruck 的畫面圖層、紋理與材質，再打包成插件掛載的 `.scs` 檔。
 //!
 //! 每種版面的紋理高度以版面序號區分，插件憑尺寸辨認畫面種類；紋理
 //! 起始為全透明，未填入畫面時遊戲原有畫面會透出。遊戲未安裝的
 //! DLC 版面直接略過，不寫入半成品。
 //!
-//! 產物寫入 YestPlay 自家資料夾，由插件以最高優先掛入遊戲，不進
+//! 產物寫入 YuTruck 自家資料夾，由插件以最高優先掛入遊戲，不進
 //! 遊戲的 mod 資料夾與 Mod Manager；駕駛室標記與停車鏡頭標記亦
 //! 隨此模組一併交付。打包格式為一般 zip，副檔名沿用 `.scs`。
 
@@ -70,7 +70,7 @@ impl std::error::Error for BuildError {}
 /// 模組內畫面材質與紋理在遊戲檔案系統中的目錄。
 const SCREEN_DIR: &str = "material/ui/yestplay";
 
-/// YestPlay 畫面的繪製層級，壓在遊戲元素之上、停車鏡頭之下。
+/// YuTruck 畫面的繪製層級，壓在遊戲元素之上、停車鏡頭之下。
 const SCREEN_LAYER: u32 = 100;
 
 /// GPS 腳本中「畫面開啟」群組的 id。
@@ -153,7 +153,7 @@ const MARK_SHARE: f64 = 64.0;
 
 // ===== 公開入口 =====
 
-/// 指定遊戲種類的模組檔名，寫入 YestPlay 自家資料夾。
+/// 指定遊戲種類的模組檔名，寫入 YuTruck 自家資料夾。
 pub fn file_name(kind: Kind) -> &'static str {
     yestplay_shared::mod_file(kind.sdk_id())
 }
@@ -167,7 +167,7 @@ pub fn build(
 ) -> Result<(Vec<u8>, Built), BuildError> {
     let mut files: Vec<(String, Vec<u8>)> = vec![
         ("manifest.sii".into(), mod_manifest_text().into_bytes()),
-        ("description.txt".into(), b"YestPlay screens. Requires the YestPlay app and plugin.\n".to_vec()),
+        ("description.txt".into(), b"YuTruck screens. Requires the YuTruck app and plugin.\n".to_vec()),
     ];
     let mut built = Built::default();
     for (index, layout) in screen_layouts().iter().enumerate() {
@@ -306,7 +306,7 @@ pub fn texture_name(layout: &ScreenLayout) -> String {
     format!("screen_{}", layout.id.replace('-', "_"))
 }
 
-/// 在 GPS 腳本「畫面開啟」群組的最上層加入 YestPlay 畫面圖層。
+/// 在 GPS 腳本「畫面開啟」群組的最上層加入 YuTruck 畫面圖層。
 /// 圖層只覆蓋顯示器露出的範圍，紋理多出的列落在範圍下方。
 pub fn patch_gps_script(text: &str, texture: &str, shown: Option<&ShownPart>, rows: u32) -> Result<String, String> {
     let lifted = raise_parking_camera_layers(text)?;
@@ -374,7 +374,7 @@ pub fn patch_dashboard_script(text: &str, texture: &str) -> Result<String, Strin
     Ok(patched)
 }
 
-/// 在裸視窗腳本上加入 YestPlay 畫面圖層，
+/// 在裸視窗腳本上加入 YuTruck 畫面圖層，
 /// 邊界向外取整並多留一單位，避免露出底層畫面。
 pub fn patch_window_script(text: &str, texture: &str, shown: &ShownPart, rows: u32) -> Result<String, String> {
     if text.contains("_nameless.yestplay.screen") {
@@ -404,7 +404,7 @@ pub fn patch_window_script(text: &str, texture: &str, shown: &ShownPart, rows: u
 /// 有無此模組的玩家仍可互相加入。
 fn mod_manifest_text() -> String {
     format!(
-        "SiiNunit\n{{\nmod_package : .package_name\n{{\n\tpackage_version: \"{}\"\n\tdisplay_name: \"YestPlay\"\n\tauthor: \"YUX2004\"\n\tcategory[]: \"ui\"\n\tdescription_file: \"description.txt\"\n\tmp_mod_optional: true\n}}\n}}\n",
+        "SiiNunit\n{{\nmod_package : .package_name\n{{\n\tpackage_version: \"{}\"\n\tdisplay_name: \"YuTruck\"\n\tauthor: \"YUX2004\"\n\tcategory[]: \"ui\"\n\tdescription_file: \"description.txt\"\n\tmp_mod_optional: true\n}}\n}}\n",
         env!("CARGO_PKG_VERSION")
     )
 }
@@ -622,7 +622,7 @@ fn corner_mark_rect([left, right, top, bottom]: [f64; 4]) -> [f64; 4] {
     [left, left + side(right - left), bottom + inward * side(top - bottom), bottom]
 }
 
-/// 把停車鏡頭及其子元素整體抬到 YestPlay 畫面之上，
+/// 把停車鏡頭及其子元素整體抬到 YuTruck 畫面之上，
 /// 各元素原有相對層級次序不變；無鏡頭的腳本原樣回傳。
 fn raise_parking_camera_layers(text: &str) -> Result<String, String> {
     let newline = newline_of(text);

@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Jarraitu',
   welcome: {
     title: 'CarPlay kabinako pantailan',
-    sub: 'Euro Truck Simulator 2 eta American Truck Simulator-ek CarPlay kabina-pantaila egokia dute YestPlay-rekin. Aplikazio laguntzaile honek konfigurazioan gidatuko zaitu minutu gutxitan.',
+    sub: 'Euro Truck Simulator 2 eta American Truck Simulator-ek CarPlay kabina-pantaila egokia dute YuTruck-rekin. Aplikazio laguntzaile honek konfigurazioan gidatuko zaitu minutu gutxitan.',
     start: 'Hasi',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Esan iezaguzu non dagoen jokoa',
     found: 'Aurkitu dugu: jokoa PC honetan instalatuta dago.',
     foundMany: 'Instalazio bat baino gehiago agertu da. Aukeratu benetan gidatzeko erabiltzen duzun kopia.',
-    foundBoth: 'Bi jokoak PC honetan agertu dira, beraz YestPlay-k bakoitza konfiguratuko du.',
+    foundBoth: 'Bi jokoak PC honetan agertu dira, beraz YuTruck-k bakoitza konfiguratuko du.',
     missing: 'Oraindik ez dago jokoaren arrastorik. Aukeratu instalazio-karpeta, base.scs duena.',
     chooseAnother: 'Aukeratu beste karpeta bat…',
     chooseFolder: 'Aukeratu karpeta…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Laguntza oraindik iritsi behar da',
     title: 'Zer aurkitu dugun',
     titleNotYet: 'Laguntza oraindik iritsi behar da',
-    cantInstall: 'Joko-bertsio hau YestPlay-k oraingoz onartzen duenetik kanpo dago.',
+    cantInstall: 'Joko-bertsio hau YuTruck-k oraingoz onartzen duenetik kanpo dago.',
     version: 'Bertsioa',
     unknown: 'Ezezaguna',
     dlcs: 'DLCak',
     mapDlcs: 'Mapa-DLCak',
     noMapDlcs: 'Bat ere ez',
-    untested: 'Oraindik inork ez du bertsio hau YestPlay-rekin egiaztatu, nahiz eta ziurrenik ondo ibiliko den.',
+    untested: 'Oraindik inork ez du bertsio hau YuTruck-rekin egiaztatu, nahiz eta ziurrenik ondo ibiliko den.',
     otherCarPlay: {
       title: 'Kendu YMN One',
-      text: 'YMN One, beste CarPlay mod bat, zure jokoan dago YamanDriveBridge.dll gisa plugins karpetan. Kabinako pantailaz jabetzen da eta ez du lekurik uzten YestPlay agertzeko, eta pantaila arrosa bihurtzen da martxan ez dagoenean. Itxi jokoa eta ezabatu fitxategi hori.',
+      text: 'YMN One, beste CarPlay mod bat, zure jokoan dago YamanDriveBridge.dll gisa plugins karpetan. Kabinako pantailaz jabetzen da eta ez du lekurik uzten YuTruck agertzeko, eta pantaila arrosa bihurtzen da martxan ez dagoenean. Itxi jokoa eta ezabatu fitxategi hori.',
     },
     trucks: 'Kamioiak',
     truckNotYet: 'Laguntza oraindik iritsi behar da',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Ez dago zure jokoan',
     scania7: 'Scania S eta R – 7"-ko pantaila',
     scaniaSmartDash: 'Scania S eta R – Smart Dash',
-    anyTruckTablet: 'Edozein kamioi – YestPlay tabletarekin',
+    anyTruckTablet: 'Edozein kamioi – YuTruck tabletarekin',
     profiles: 'Jokalari-profilak',
     profileCount: { one: '{n} jokalari-profil', other: '{n} jokalari-profil' },
     noProfiles: 'Oraindik ez dago jokalari-profilik',
@@ -77,14 +77,14 @@ export const words: Words = {
       'Jokalari-profil bakoitzak bere mapa-prestaketa du, txandaka egina eta berriki jolastu duzunarekin hasita. Dena jokoa itxita dagoenean gertatzen da.',
   },
   install: {
-    title: 'Instalatu YestPlay',
+    title: 'Instalatu YuTruck',
     titleDone: 'Instalazioa amaituta',
-    sub: 'Plugin txiki bat jokoan sartzen da eta YestPlay-ren kabina-pantailak kargatzen ditu gidatzen duzun bakoitzean: ez da Mod Manager-en etengailurik ukitu behar. Jokoarena den ezer ez da aldatzen, eta YestPlay kentzeak dena ateratzen du.',
+    sub: 'Plugin txiki bat jokoan sartzen da eta YuTruck-ren kabina-pantailak kargatzen ditu gidatzen duzun bakoitzean: ez da Mod Manager-en etengailurik ukitu behar. Jokoarena den ezer ez da aldatzen, eta YuTruck kentzeak dena ateratzen du.',
     install: 'Instalatu',
     tryAgain: 'Saiatu berriro',
     asAdministrator: 'Instalatu administratzaile-baimenekin',
     plugin: 'Plugina',
-    pluginDetail: 'YestPlay kabinako pantailan jartzen du',
+    pluginDetail: 'YuTruck kabinako pantailan jartzen du',
     banners: {
       installing: { title: 'Instalatzen…' },
       done: { title: 'Instalazioa amaituta', text: 'Prest zaudenean prest' },
@@ -110,8 +110,8 @@ export const words: Words = {
       text: 'Baimenik gabe, plugina kanpoan geratzen da. Saiatu berriro eta aukeratu Bai.',
     },
     pluginFailed: 'Plugina instalatzeak huts egin du.',
-    modFailed: 'YestPlay-ren kabina-pantailak jokotik sortzeak huts egin du.',
-    noPlugin: 'Plugina falta da YestPlay-ren kopia honetan. YestPlay berriro instalatzeak konpondu beharko luke.',
+    modFailed: 'YuTruck-ren kabina-pantailak jokotik sortzeak huts egin du.',
+    noPlugin: 'Plugina falta da YuTruck-ren kopia honetan. YuTruck berriro instalatzeak konpondu beharko luke.',
     noDocuments: 'Ez da Documents karpetarik aurkitu.',
   },
   speed: {
@@ -132,7 +132,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Itxi jokoa lehenik.',
-      text: 'Mapa prestatzeak memoria asko kontsumitzen du, beraz YestPlay-k jokoa itxi arte itxaroten du.',
+      text: 'Mapa prestatzeak memoria asko kontsumitzen du, beraz YuTruck-k jokoa itxi arte itxaroten du.',
     },
     stages: {
       reading: { now: 'Jokoaren mapa irakurtzen', done: 'Jokoaren mapa irakurrita' },
@@ -155,7 +155,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'YouTube-n saioa hastea',
-    sub: 'Guztiz aukerakoa. Saioa hasteak zure gomendioak, harpidetzak eta ikusitakoen historia kabinako pantailara ekartzen ditu. Google-k saio-hasiera bere leihoan kudeatzen du; kontuaren datuak ez dira inoiz YestPlay-ra iristen.',
+    sub: 'Guztiz aukerakoa. Saioa hasteak zure gomendioak, harpidetzak eta ikusitakoen historia kabinako pantailara ekartzen ditu. Google-k saio-hasiera bere leihoan kudeatzen du; kontuaren datuak ez dira inoiz YuTruck-ra iristen.',
     signIn: 'Hasi saioa',
     signOut: 'Amaitu saioa',
     signedIn: 'Saioa hasita',
@@ -166,13 +166,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Spotify-n saioa hastea',
-    sub: 'Guztiz aukerakoa. Saioa hasteak Spotify kabinako pantailan entzutea ahalbidetzen du, zerrendak eta liburutegia barne. Spotify-k saio-hasiera bere leihoan kudeatzen du; kontuaren datuak ez dira inoiz YestPlay-ra iristen.',
+    sub: 'Guztiz aukerakoa. Saioa hasteak Spotify kabinako pantailan entzutea ahalbidetzen du, zerrendak eta liburutegia barne. Spotify-k saio-hasiera bere leihoan kudeatzen du; kontuaren datuak ez dira inoiz YuTruck-ra iristen.',
     finishInWindow: 'Amaitu saioa hastea Spotify-ren leihoan',
     signingIn: { title: 'Spotify-n saioa hasten ari da', text: 'Jarraitu Spotify-ren leihoan' },
   },
   appleMusic: {
     title: 'Apple Music-en saioa hastea',
-    sub: 'Guztiz aukerakoa. Saioa hasteak Apple Music kabinako pantailan entzutea ahalbidetzen du, zerrendak eta liburutegia barne. Apple-k saio-hasiera bere leihoan kudeatzen du; kontuaren datuak ez dira inoiz YestPlay-ra iristen.',
+    sub: 'Guztiz aukerakoa. Saioa hasteak Apple Music kabinako pantailan entzutea ahalbidetzen du, zerrendak eta liburutegia barne. Apple-k saio-hasiera bere leihoan kudeatzen du; kontuaren datuak ez dira inoiz YuTruck-ra iristen.',
     finishInWindow: 'Amaitu saioa hastea Apple Music-en leihoan',
     signingIn: { title: 'Apple Music-en saioa hasten ari da', text: 'Jarraitu Apple Music-en leihoan' },
   },
@@ -182,11 +182,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Ireki jokoa',
-        text: 'Aukeratu Ados «Request to use advanced SDK features detected» agertzen denean: abisu hori YestPlay-rengandik dator.',
+        text: 'Aukeratu Ados «Request to use advanced SDK features detected» agertzen denean: abisu hori YuTruck-rengandik dator.',
       },
       {
         title: 'Igo kamioira',
-        text: 'Piztu elektrizitatea eta YestPlay kabinako pantailan agertuko da. Utzi YestPlay martxan ibilbide osoan.',
+        text: 'Piztu elektrizitatea eta YuTruck kabinako pantailan agertuko da. Utzi YuTruck martxan ibilbide osoan.',
       },
       {
         title: 'Goazen',

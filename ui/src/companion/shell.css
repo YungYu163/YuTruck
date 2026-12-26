@@ -1,4 +1,4 @@
-/* YestPlay companion 主外殼專屬樣式（第 7 批收尾，獨立重寫）。
+/* YuTruck companion 主外殼專屬樣式（第 7 批收尾，獨立重寫）。
    只負責載入失敗卡與設定錯誤橫幅；左欄、頁面欄、視窗框
    在 companion.css，各頁卡片在 pages/*.css。
    色彩分工：琥珀只表示異常狀態，冰青只表示可按，

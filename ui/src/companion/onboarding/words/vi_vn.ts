@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Tiếp tục',
   welcome: {
     title: 'CarPlay cho màn hình cabin',
-    sub: 'Euro Truck Simulator 2 và American Truck Simulator có màn hình cabin CarPlay đúng nghĩa với YestPlay. Ứng dụng đồng hành này hướng dẫn bạn thiết lập trong vài phút.',
+    sub: 'Euro Truck Simulator 2 và American Truck Simulator có màn hình cabin CarPlay đúng nghĩa với YuTruck. Ứng dụng đồng hành này hướng dẫn bạn thiết lập trong vài phút.',
     start: 'Bắt đầu',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Chỉ cho chúng tôi trò chơi của bạn',
     found: 'Đã tìm thấy — trò chơi của bạn đã cài trên PC này.',
     foundMany: 'Có hơn một bản cài xuất hiện. Chọn bản bạn thực sự lái.',
-    foundBoth: 'Cả hai trò chơi đều xuất hiện trên PC này nên YestPlay sẽ thiết lập từng trò.',
+    foundBoth: 'Cả hai trò chơi đều xuất hiện trên PC này nên YuTruck sẽ thiết lập từng trò.',
     missing: 'Chưa thấy dấu hiệu của trò chơi. Chọn thư mục cài đặt của nó — thư mục chứa base.scs.',
     chooseAnother: 'Chọn thư mục khác…',
     chooseFolder: 'Chọn thư mục…',
@@ -44,16 +44,16 @@ export const words: Words = {
     notYet: 'Hỗ trợ vẫn đang đến',
     title: 'Những gì chúng tôi tìm thấy',
     titleNotYet: 'Hỗ trợ vẫn đang đến',
-    cantInstall: 'Phiên bản trò chơi này nằm ngoài phạm vi YestPlay hỗ trợ lúc này.',
+    cantInstall: 'Phiên bản trò chơi này nằm ngoài phạm vi YuTruck hỗ trợ lúc này.',
     version: 'Phiên bản',
     unknown: 'Không rõ',
     dlcs: 'DLC',
     mapDlcs: 'DLC bản đồ',
     noMapDlcs: 'Không có',
-    untested: 'Chưa ai xác minh phiên bản này với YestPlay, dù nó có lẽ sẽ chạy tốt.',
+    untested: 'Chưa ai xác minh phiên bản này với YuTruck, dù nó có lẽ sẽ chạy tốt.',
     otherCarPlay: {
       title: 'Gỡ YMN One',
-      text: 'YMN One, một mod CarPlay khác, đang nằm trong trò chơi của bạn dưới dạng YamanDriveBridge.dll trong thư mục plugins. Nó chiếm màn hình cabin cho riêng mình, không để chỗ nào cho YestPlay xuất hiện, và màn hình chuyển hồng khi nó không chạy. Đóng trò chơi và gỡ tệp đó.',
+      text: 'YMN One, một mod CarPlay khác, đang nằm trong trò chơi của bạn dưới dạng YamanDriveBridge.dll trong thư mục plugins. Nó chiếm màn hình cabin cho riêng mình, không để chỗ nào cho YuTruck xuất hiện, và màn hình chuyển hồng khi nó không chạy. Đóng trò chơi và gỡ tệp đó.',
     },
     trucks: 'Xe tải',
     truckNotYet: 'Hỗ trợ vẫn đang đến',
@@ -62,7 +62,7 @@ export const words: Words = {
     notInGame: 'Vắng mặt trong trò chơi của bạn',
     scania7: 'Scania S và R – màn hình 7"',
     scaniaSmartDash: 'Scania S và R – Smart Dash',
-    anyTruckTablet: 'Bất kỳ xe tải nào – qua máy tính bảng YestPlay',
+    anyTruckTablet: 'Bất kỳ xe tải nào – qua máy tính bảng YuTruck',
     profiles: 'Hồ sơ người chơi',
     profileCount: { other: '{n} hồ sơ người chơi' },
     noProfiles: 'Chưa có hồ sơ người chơi',
@@ -76,14 +76,14 @@ export const words: Words = {
       'Mỗi hồ sơ người chơi có phần chuẩn bị bản đồ riêng, xử lý lần lượt và bắt đầu với hồ sơ bạn chơi gần nhất. Tất cả diễn ra khi trò chơi đóng.',
   },
   install: {
-    title: 'Cài đặt YestPlay',
+    title: 'Cài đặt YuTruck',
     titleDone: 'Cài đặt xong',
-    sub: 'Một plugin nhỏ đi vào trò chơi của bạn và tải màn hình cabin YestPlay mỗi khi bạn lái — Mod Manager không cần bật công tắc nào. Không thứ gì thuộc về chính trò chơi bị thay đổi, và gỡ YestPlay sẽ lấy mọi thứ ra lại.',
+    sub: 'Một plugin nhỏ đi vào trò chơi của bạn và tải màn hình cabin YuTruck mỗi khi bạn lái — Mod Manager không cần bật công tắc nào. Không thứ gì thuộc về chính trò chơi bị thay đổi, và gỡ YuTruck sẽ lấy mọi thứ ra lại.',
     install: 'Cài đặt',
     tryAgain: 'Thử lại',
     asAdministrator: 'Cài đặt với quyền quản trị viên',
     plugin: 'Plugin',
-    pluginDetail: 'Đưa YestPlay lên màn hình cabin',
+    pluginDetail: 'Đưa YuTruck lên màn hình cabin',
     banners: {
       installing: { title: 'Đang cài đặt…' },
       done: { title: 'Cài đặt xong', text: 'Sẵn sàng khi bạn sẵn sàng' },
@@ -109,8 +109,8 @@ export const words: Words = {
       text: 'Không có nó, plugin ở ngoài. Thử lại và chọn Có.',
     },
     pluginFailed: 'Cài đặt plugin thất bại.',
-    modFailed: 'Dựng màn hình cabin YestPlay từ trò chơi của bạn thất bại.',
-    noPlugin: 'Plugin thiếu trong bản YestPlay này. Cài lại YestPlay sẽ xử lý được.',
+    modFailed: 'Dựng màn hình cabin YuTruck từ trò chơi của bạn thất bại.',
+    noPlugin: 'Plugin thiếu trong bản YuTruck này. Cài lại YuTruck sẽ xử lý được.',
     noDocuments: 'Không tìm thấy thư mục Documents.',
   },
   speed: {
@@ -131,7 +131,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Đóng trò chơi trước.',
-      text: 'Chuẩn bị bản đồ đói bộ nhớ nên YestPlay chờ đến khi trò chơi đóng.',
+      text: 'Chuẩn bị bản đồ đói bộ nhớ nên YuTruck chờ đến khi trò chơi đóng.',
     },
     stages: {
       reading: { now: 'Đang đọc bản đồ từ trò chơi của bạn', done: 'Đã đọc bản đồ trò chơi' },
@@ -154,7 +154,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'Đăng nhập YouTube',
-    sub: 'Hoàn toàn tùy chọn. Đăng nhập đưa đề xuất, kênh đăng ký và lịch sử xem của bạn lên màn hình cabin. Google xử lý đăng nhập trong cửa sổ riêng; chi tiết tài khoản của bạn không bao giờ đến YestPlay.',
+    sub: 'Hoàn toàn tùy chọn. Đăng nhập đưa đề xuất, kênh đăng ký và lịch sử xem của bạn lên màn hình cabin. Google xử lý đăng nhập trong cửa sổ riêng; chi tiết tài khoản của bạn không bao giờ đến YuTruck.',
     signIn: 'Đăng nhập',
     signOut: 'Đăng xuất',
     signedIn: 'Đã đăng nhập',
@@ -165,13 +165,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Đăng nhập Spotify',
-    sub: 'Hoàn toàn tùy chọn. Đăng nhập cho Spotify phát trên màn hình cabin, gồm danh sách phát và thư viện. Spotify xử lý đăng nhập trong cửa sổ riêng; chi tiết tài khoản của bạn không bao giờ đến YestPlay.',
+    sub: 'Hoàn toàn tùy chọn. Đăng nhập cho Spotify phát trên màn hình cabin, gồm danh sách phát và thư viện. Spotify xử lý đăng nhập trong cửa sổ riêng; chi tiết tài khoản của bạn không bao giờ đến YuTruck.',
     finishInWindow: 'Hoàn tất đăng nhập trong cửa sổ Spotify',
     signingIn: { title: 'Đang đăng nhập Spotify', text: 'Tiếp tục trong cửa sổ Spotify' },
   },
   appleMusic: {
     title: 'Đăng nhập Apple Music',
-    sub: 'Hoàn toàn tùy chọn. Đăng nhập cho Apple Music phát trên màn hình cabin, gồm danh sách phát và thư viện. Apple xử lý đăng nhập trong cửa sổ riêng; chi tiết tài khoản của bạn không bao giờ đến YestPlay.',
+    sub: 'Hoàn toàn tùy chọn. Đăng nhập cho Apple Music phát trên màn hình cabin, gồm danh sách phát và thư viện. Apple xử lý đăng nhập trong cửa sổ riêng; chi tiết tài khoản của bạn không bao giờ đến YuTruck.',
     finishInWindow: 'Hoàn tất đăng nhập trong cửa sổ Apple Music',
     signingIn: { title: 'Đang đăng nhập Apple Music', text: 'Tiếp tục trong cửa sổ Apple Music' },
   },
@@ -181,11 +181,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Khởi chạy trò chơi',
-        text: 'Chọn OK khi “Request to use advanced SDK features detected” hiện lên — lời nhắc đó đến từ YestPlay.',
+        text: 'Chọn OK khi “Request to use advanced SDK features detected” hiện lên — lời nhắc đó đến từ YuTruck.',
       },
       {
         title: 'Lên xe tải của bạn',
-        text: 'Bật điện và YestPlay xuất hiện trên màn hình cabin. Để YestPlay chạy suốt chuyến lái.',
+        text: 'Bật điện và YuTruck xuất hiện trên màn hình cabin. Để YuTruck chạy suốt chuyến lái.',
       },
       {
         title: 'Lên đường',

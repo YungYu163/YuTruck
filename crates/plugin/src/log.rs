@@ -1,4 +1,4 @@
-//! 外掛程式自己的檔案日誌，落在 `Documents\YestPlay\logs`。
+//! 外掛程式自己的檔案日誌，落在 `Documents\YuTruck\logs`。
 //!
 //! SCS 的日誌回呼只能在遊戲主執行緒、SDK 回呼期間使用，渲染執行緒等其他位置
 //! 產生的訊息因此一律走這裏。遊戲執行緒只負責把一行文字排進佇列，真正碰
@@ -387,9 +387,9 @@ unsafe extern "system" fn unhandled_exception_entry(info: *const EXCEPTION_POINT
 // 日誌目錄
 // ---------------------------------------------------------------------------
 
-/// 日誌目錄（`Documents\YestPlay\logs`），首次呼叫時解析並快取。
+/// 日誌目錄（`Documents\YuTruck\logs`），首次呼叫時解析並快取。
 pub fn log_dir() -> &'static PathBuf {
-    CACHED_LOG_DIR.get_or_init(|| documents_dir().join("YestPlay").join("logs"))
+    CACHED_LOG_DIR.get_or_init(|| documents_dir().join("YuTruck").join("logs"))
 }
 
 /// 玩家的「文件」資料夾（以 Windows 的記錄為準，不論它被搬到哪裏）。

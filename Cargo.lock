@@ -4642,7 +4642,7 @@ dependencies = [
 
 [[package]]
 name = "yestplay-app"
-version = "2.6.0-yux2004"
+version = "2.6.1-yux2004"
 dependencies = [
  "serde",
  "serde_json",
@@ -4656,7 +4656,7 @@ dependencies = [
 
 [[package]]
 name = "yestplay-host"
-version = "2.6.0-yux2004"
+version = "2.6.1-yux2004"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -4675,7 +4675,7 @@ dependencies = [
 
 [[package]]
 name = "yestplay-mapdata"
-version = "2.6.0-yux2004"
+version = "2.6.1-yux2004"
 dependencies = [
  "aes",
  "cbc",
@@ -4687,7 +4687,7 @@ dependencies = [
 
 [[package]]
 name = "yestplay-maps"
-version = "2.6.0-yux2004"
+version = "2.6.1-yux2004"
 dependencies = [
  "mimalloc",
  "serde_json",
@@ -4699,7 +4699,7 @@ dependencies = [
 
 [[package]]
 name = "yestplay-plugin"
-version = "2.6.0-yux2004"
+version = "2.6.1-yux2004"
 dependencies = [
  "iced-x86",
  "minhook",
@@ -4709,7 +4709,7 @@ dependencies = [
 
 [[package]]
 name = "yestplay-probe"
-version = "2.6.0-yux2004"
+version = "2.6.1-yux2004"
 dependencies = [
  "windows",
  "yestplay-shared",
@@ -4717,7 +4717,7 @@ dependencies = [
 
 [[package]]
 name = "yestplay-setup"
-version = "2.6.0-yux2004"
+version = "2.6.1-yux2004"
 dependencies = [
  "flate2",
  "png 0.18.1",
@@ -4731,7 +4731,7 @@ dependencies = [
 
 [[package]]
 name = "yestplay-shared"
-version = "2.6.0-yux2004"
+version = "2.6.1-yux2004"
 dependencies = [
  "serde",
  "windows",

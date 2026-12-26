@@ -6,7 +6,7 @@ export const words: Words = {
   continue: 'Nastavi',
   welcome: {
     title: 'CarPlay za zaslon u kabini',
-    sub: 'S YestPlayom Euro Truck Simulator 2 i American Truck Simulator dobivaju pravi CarPlay na zaslonu u kabini. Ova prateća aplikacija provest će vas kroz postavljanje za nekoliko minuta.',
+    sub: 'S YuTruckom Euro Truck Simulator 2 i American Truck Simulator dobivaju pravi CarPlay na zaslonu u kabini. Ova prateća aplikacija provest će vas kroz postavljanje za nekoliko minuta.',
     start: 'Započnite',
   },
   summary: {
@@ -23,7 +23,7 @@ export const words: Words = {
     titleMissing: 'Pokažite nam igru',
     found: 'Pronašli smo je — igra je instalirana na ovom računalu.',
     foundMany: 'Pojavila se više od jedne instalacije. Odaberite primjerak s kojim zaista vozite.',
-    foundBoth: 'Obje su igre na ovom računalu, pa će YestPlay postaviti svaku od njih.',
+    foundBoth: 'Obje su igre na ovom računalu, pa će YuTruck postaviti svaku od njih.',
     missing: 'Za sada nema traga igri. Odaberite mapu njezine instalacije — onu s datotekom base.scs.',
     chooseAnother: 'Odaberite drugu mapu…',
     chooseFolder: 'Odaberite mapu…',
@@ -41,16 +41,16 @@ export const words: Words = {
     notYet: 'Podrška još dolazi',
     title: 'Što smo pronašli',
     titleNotYet: 'Podrška još dolazi',
-    cantInstall: 'Ova je verzija igre za sada izvan onih koje YestPlay podržava.',
+    cantInstall: 'Ova je verzija igre za sada izvan onih koje YuTruck podržava.',
     version: 'Verzija',
     unknown: 'Nepoznata',
     dlcs: 'DLC-ovi',
     mapDlcs: 'DLC-ovi s kartama',
     noMapDlcs: 'Nema',
-    untested: 'Nitko još nije provjerio ovu verziju s YestPlayom, iako će vjerojatno raditi dobro.',
+    untested: 'Nitko još nije provjerio ovu verziju s YuTruckom, iako će vjerojatno raditi dobro.',
     otherCarPlay: {
       title: 'Uklonite YMN One',
-      text: 'YMN One, drugi CarPlay mod, sjedi u vašoj igri kao YamanDriveBridge.dll u mapi plugins. Grabi zaslon u kabini za sebe i ne ostavlja mjesta za YestPlay, a zaslon postaje ružičast dok ne radi. Zatvorite igru i uklonite tu datoteku.',
+      text: 'YMN One, drugi CarPlay mod, sjedi u vašoj igri kao YamanDriveBridge.dll u mapi plugins. Grabi zaslon u kabini za sebe i ne ostavlja mjesta za YuTruck, a zaslon postaje ružičast dok ne radi. Zatvorite igru i uklonite tu datoteku.',
     },
     trucks: 'Kamioni',
     truckNotYet: 'Podrška još dolazi',
@@ -59,7 +59,7 @@ export const words: Words = {
     notInGame: 'Nema ga u vašoj igri',
     scania7: 'Scania S i R – zaslon od 7"',
     scaniaSmartDash: 'Scania S i R – Smart Dash',
-    anyTruckTablet: 'Svaki kamion – putem tableta YestPlay',
+    anyTruckTablet: 'Svaki kamion – putem tableta YuTruck',
     profiles: 'Profili igrača',
     profileCount: { one: '{n} profil igrača', few: '{n} profila igrača', other: '{n} profila igrača' },
     noProfiles: 'Još nema profila igrača',
@@ -75,14 +75,14 @@ export const words: Words = {
       'Svaki profil igrača dobiva svoju pripremu karte, redom, počevši od onoga koji ste zadnje igrali. Sve se događa uz zatvorenu igru.',
   },
   install: {
-    title: 'Instalirajte YestPlay',
+    title: 'Instalirajte YuTruck',
     titleDone: 'Instalacija završena',
-    sub: 'Mali dodatak ulazi u vašu igru i učitava zaslone YestPlaya u kabini kad god vozite — u Mod Manageru ne treba dirati ništa. Ništa od same igre se ne mijenja, a uklanjanje YestPlaya sve vraća van.',
+    sub: 'Mali dodatak ulazi u vašu igru i učitava zaslone YuTrucka u kabini kad god vozite — u Mod Manageru ne treba dirati ništa. Ništa od same igre se ne mijenja, a uklanjanje YuTrucka sve vraća van.',
     install: 'Instaliraj',
     tryAgain: 'Pokušajte ponovno',
     asAdministrator: 'Instaliraj s administratorskim pravima',
     plugin: 'Dodatak',
-    pluginDetail: 'Stavlja YestPlay na zaslon u kabini',
+    pluginDetail: 'Stavlja YuTruck na zaslon u kabini',
     banners: {
       installing: { title: 'Instalira se…' },
       done: { title: 'Instalacija završena', text: 'Spremno kad vi kažete' },
@@ -105,8 +105,8 @@ export const words: Words = {
       text: 'Bez njega dodatak ostaje vani. Pokušajte ponovno i odaberite Da.',
     },
     pluginFailed: 'Instaliranje dodatka nije uspjelo.',
-    modFailed: 'Izgradnja zaslona YestPlaya u kabini iz vaše igre nije uspjela.',
-    noPlugin: 'Dodatak nedostaje u ovom primjerku YestPlaya. Ponovna instalacija YestPlaya trebala bi to srediti.',
+    modFailed: 'Izgradnja zaslona YuTrucka u kabini iz vaše igre nije uspjela.',
+    noPlugin: 'Dodatak nedostaje u ovom primjerku YuTrucka. Ponovna instalacija YuTrucka trebala bi to srediti.',
     noDocuments: 'Mapa Dokumenti nije se mogla pronaći.',
   },
   speed: {
@@ -127,7 +127,7 @@ export const words: Words = {
     },
     waiting: {
       title: 'Najprije zatvorite igru.',
-      text: 'Priprema karte gladna je memorije, pa YestPlay čeka da se igra zatvori.',
+      text: 'Priprema karte gladna je memorije, pa YuTruck čeka da se igra zatvori.',
     },
     stages: {
       reading: { now: 'Karta se čita iz vaše igre', done: 'Karta igre pročitana' },
@@ -150,7 +150,7 @@ export const words: Words = {
   },
   accounts: {
     title: 'Prijava u YouTube',
-    sub: 'Posve neobavezno. Prijava donosi vaše preporuke, pretplate i povijest gledanja na zaslon u kabini. Google prijavu obavlja u svom prozoru; podaci o vašem računu nikad ne stižu do YestPlaya.',
+    sub: 'Posve neobavezno. Prijava donosi vaše preporuke, pretplate i povijest gledanja na zaslon u kabini. Google prijavu obavlja u svom prozoru; podaci o vašem računu nikad ne stižu do YuTrucka.',
     signIn: 'Prijava',
     signOut: 'Odjava',
     signedIn: 'Prijavljeni ste',
@@ -161,13 +161,13 @@ export const words: Words = {
   },
   spotify: {
     title: 'Prijava u Spotify',
-    sub: 'Posve neobavezno. Prijava omogućuje Spotifyju da svira na zaslonu u kabini, zajedno s popisima i knjižnicom. Spotify prijavu obavlja u svom prozoru; podaci o vašem računu nikad ne stižu do YestPlaya.',
+    sub: 'Posve neobavezno. Prijava omogućuje Spotifyju da svira na zaslonu u kabini, zajedno s popisima i knjižnicom. Spotify prijavu obavlja u svom prozoru; podaci o vašem računu nikad ne stižu do YuTrucka.',
     finishInWindow: 'Dovršite prijavu u prozoru Spotifyja',
     signingIn: { title: 'Prijava u Spotify je u tijeku', text: 'Nastavite u prozoru Spotifyja' },
   },
   appleMusic: {
     title: 'Prijava u Apple Music',
-    sub: 'Posve neobavezno. Prijava omogućuje Apple Musicu da svira na zaslonu u kabini, zajedno s popisima i knjižnicom. Apple prijavu obavlja u svom prozoru; podaci o vašem računu nikad ne stižu do YestPlaya.',
+    sub: 'Posve neobavezno. Prijava omogućuje Apple Musicu da svira na zaslonu u kabini, zajedno s popisima i knjižnicom. Apple prijavu obavlja u svom prozoru; podaci o vašem računu nikad ne stižu do YuTrucka.',
     finishInWindow: 'Dovršite prijavu u prozoru Apple Musica',
     signingIn: { title: 'Prijava u Apple Music je u tijeku', text: 'Nastavite u prozoru Apple Musica' },
   },
@@ -177,11 +177,11 @@ export const words: Words = {
     steps: [
       {
         title: 'Pokrenite igru',
-        text: 'Odaberite OK kad iskoči „Request to use advanced SDK features detected“ — taj upit dolazi od YestPlaya.',
+        text: 'Odaberite OK kad iskoči „Request to use advanced SDK features detected“ — taj upit dolazi od YuTrucka.',
       },
       {
         title: 'Popnite se u svoj kamion',
-        text: 'Uključite elektriku i YestPlay se pojavljuje na zaslonu u kabini. Ostavite YestPlay da radi cijelu vožnju.',
+        text: 'Uključite elektriku i YuTruck se pojavljuje na zaslonu u kabini. Ostavite YuTruck da radi cijelu vožnju.',
       },
       {
         title: 'Krenite',

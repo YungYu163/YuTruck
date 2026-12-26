@@ -1,4 +1,4 @@
-//! 遊戲運行期間，YestPlay 本身的開銷記錄：每 10 秒往日誌寫一行，方便低配電腦的玩家回報時，
+//! 遊戲運行期間，YuTruck 本身的開銷記錄：每 10 秒往日誌寫一行，方便低配電腦的玩家回報時，
  //! 與在高配電腦上量到的數字用同一格式直接對照。窗口刻意短，幾秒的卡頓才不會被平均掉
 //! （2026-10-27 曾有玩家畫面只有數 fps，卻被一分鐘平均掩蓋）。
 //!
@@ -7,7 +7,7 @@
 //! 全程忙碌即 1.0），以及 Chromium 用甚麼繪製駕駛室（顯卡，或因不信任驅動而用處理器
 //! 軟件繪製）。頁面幀與擷取幀並列，畫面慢時便能分清是頁面本身慢，還是擷取慢。
 //!
-//! 另外按工作管理員的口徑記錄顯卡 3D 引擎的忙碌程度，以及其中遊戲與 YestPlay 各佔
+//! 另外按工作管理員的口徑記錄顯卡 3D 引擎的忙碌程度，以及其中遊戲與 YuTruck 各佔
 //! 多少：頁面在等、遊戲把顯卡佔滿的情況（2026-11-09 有玩家地圖只有 5-15 fps、頁面
 //! 幾乎不用處理器）要看得出來。還記頁面當時顯示哪個畫面、多少幀遲到。
 //!
@@ -66,7 +66,7 @@ pub enum Profile {
 pub struct Sample {
     /// 遊戲至今呈現的幀數（插件的心跳計數）。
     pub game_frames: u64,
-    /// 遊戲近日有否繪製 YestPlay 的畫面。
+    /// 遊戲近日有否繪製 YuTruck 的畫面。
     pub in_view: bool,
     /// 至今送進遊戲的幀數。
     pub sent: u64,
@@ -231,9 +231,9 @@ impl Meter {
         #[allow(non_snake_case)]
         let PAGE = PAGE_SLOT;
         format!(
-            "performance, the last {seconds:.0} s: the game {game:.0} fps; YestPlay's screen in view {in_view}% of \
+            "performance, the last {seconds:.0} s: the game {game:.0} fps; YuTruck's screen in view {in_view}% of \
              the time, {PAGE}{sent:.0} frames a second sent ({captured:.0} captured, {waited:.0} waited for the game); \
-             YestPlay used {total:.2} of {threads} processor threads ({each}){system}{gpu}; the cab is drawn with \
+             YuTruck used {total:.2} of {threads} processor threads ({each}){system}{gpu}; the cab is drawn with \
              {renderer}"
         )
     }
@@ -508,7 +508,7 @@ fn engine_clause_text(used: &HashMap<u32, f64>, games: &[u32], ours: &[u32]) -> 
     let all: f64 = used.values().sum();
     let of = |pids: &[u32]| pids.iter().filter_map(|pid| used.get(pid)).sum::<f64>();
     format!(
-        "; the graphics card's 3D engine busy {:.0}% of the time (the game {:.0}%, YestPlay {:.0}%)",
+        "; the graphics card's 3D engine busy {:.0}% of the time (the game {:.0}%, YuTruck {:.0}%)",
         all.min(100.0),
         of(games),
         of(ours)
@@ -665,7 +665,7 @@ fn role_of(
     browsers: &[u32],
 ) -> &'static str {
     if pid == ours {
-        return "YestPlay app";
+        return "YuTruck app";
     }
     if let Some(part) = named.get(&pid) {
         return part;
@@ -775,7 +775,7 @@ mod tests {
         let parents = [(1, 0), (2, 1), (3, 2), (4, 2), (5, 1), (6, 5), (7, 6), (9, 8)];
         let named = HashMap::from([(2, "browser"), (3, "cab page")]);
         let part = |pid| role_of(pid, 1, &parents, &named, &[2]);
-        assert_eq!(part(1), "YestPlay app");
+        assert_eq!(part(1), "YuTruck app");
         assert_eq!(part(3), "cab page");
         assert_eq!(part(4), "other");
         assert_eq!([part(5), part(6), part(7)], ["companion"; 3]);
@@ -806,7 +806,7 @@ mod tests {
         let used = HashMap::from([(10, 80.0), (20, 6.5), (21, 2.0), (30, 4.0)]);
         assert_eq!(
             engine_clause_text(&used, &[10], &[20, 21]),
-            "; the graphics card's 3D engine busy 92% of the time (the game 80%, YestPlay 8%)"
+            "; the graphics card's 3D engine busy 92% of the time (the game 80%, YuTruck 8%)"
         );
     }
 
@@ -892,11 +892,11 @@ mod tests {
         let used = HashMap::from([(10, 90.0), (20, 30.0)]);
         assert_eq!(
             engine_clause_text(&used, &[10], &[20]),
-            "; the graphics card's 3D engine busy 100% of the time (the game 90%, YestPlay 30%)"
+            "; the graphics card's 3D engine busy 100% of the time (the game 90%, YuTruck 30%)"
         );
         assert_eq!(
             engine_clause_text(&HashMap::new(), &[], &[]),
-            "; the graphics card's 3D engine busy 0% of the time (the game 0%, YestPlay 0%)"
+            "; the graphics card's 3D engine busy 0% of the time (the game 0%, YuTruck 0%)"
         );
     }
 

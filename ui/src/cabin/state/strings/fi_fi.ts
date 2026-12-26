@@ -101,7 +101,7 @@ export const strings: Strings = {
     onJob: 'Työn aikana määränpää tulee työstä',
     noAnswer: 'Ei vastausta peliltä',
     elevated:
-      'Peli on käynnissä järjestelmänvalvojan oikeuksilla, joten YestPlay ei voi lukea sen reittiä. Käynnistä se uudelleen ilman niitä.',
+      'Peli on käynnissä järjestelmänvalvojan oikeuksilla, joten YuTruck ei voi lukea sen reittiä. Käynnistä se uudelleen ilman niitä.',
     unsupported: 'Tämän peliversion tukea ei ole vielä saapunut',
     failed: 'Peli ei voinut piirtää reittiä sinne',
   },
@@ -470,11 +470,11 @@ export const strings: Strings = {
       'Vaihtuu tummaan pimeän tultua ja ajovalojen ollessa päällä, kuorma-auton omaa valotunnistinta mukaillen.',
     vehicleBar: 'Ajoneuvopalkki',
     vehicleBarFooter:
-      'Näyttää kuorma-auton tietopalkin YestPlayn vieressä. Kytke se pois, niin YestPlay ottaa koko ohjaamon näytön.',
+      'Näyttää kuorma-auton tietopalkin YuTruckn vieressä. Kytke se pois, niin YuTruck ottaa koko ohjaamon näytön.',
     textSize: 'Tekstin koko',
     reduceTransparency: 'Vähennä läpinäkyvyyttä',
     brightness: 'Kirkkaus',
-    textSizeAbout: 'YestPlayn sovellukset noudattavat alla valitsemaasi lukukokoa.',
+    textSizeAbout: 'YuTruckn sovellukset noudattavat alla valitsemaasi lukukokoa.',
     wallpaper: 'Taustakuva',
     dashboard: 'Kojelauta',
     widgets: 'Widgetit',

@@ -99,7 +99,7 @@ export const strings: Strings = {
     onJob: 'Vykdant darbą tikslą nurodo darbas',
     noAnswer: 'Žaidimas neatsako',
     elevated:
-      'Žaidimas veikia administratoriaus teisėmis, todėl YestPlay negali nuskaityti jo maršruto. Paleiskite jį iš naujo be jų.',
+      'Žaidimas veikia administratoriaus teisėmis, todėl YuTruck negali nuskaityti jo maršruto. Paleiskite jį iš naujo be jų.',
     unsupported: 'Šios žaidimo versijos palaikymas dar neatėjo',
     failed: 'Žaidimas negalėjo nubrėžti maršruto ten',
   },
@@ -479,11 +479,11 @@ export const strings: Strings = {
     automaticFooter: 'Persijungia į tamsią sutemus ir įjungus žibintus, kaip paties sunkvežimio šviesos jutiklis.',
     vehicleBar: 'Transporto priemonės juosta',
     vehicleBarFooter:
-      'Rodo sunkvežimio informacijos juostą šalia YestPlay. Išjunkite ją ir YestPlay užims visą kabinos ekraną.',
+      'Rodo sunkvežimio informacijos juostą šalia YuTruck. Išjunkite ją ir YuTruck užims visą kabinos ekraną.',
     textSize: 'Teksto dydis',
     reduceTransparency: 'Mažinti skaidrumą',
     brightness: 'Ryškumas',
-    textSizeAbout: 'YestPlay programos laikysis žemiau pasirinkto skaitymo dydžio.',
+    textSizeAbout: 'YuTruck programos laikysis žemiau pasirinkto skaitymo dydžio.',
     wallpaper: 'Fono paveikslėlis',
     dashboard: 'Prietaisų skydelis',
     widgets: 'Valdikliai',

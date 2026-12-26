@@ -51,7 +51,7 @@ const FADE_TIME: Duration = Duration::from_millis(600);
 const SHRINK_TIME: Duration = Duration::from_millis(120);
 const TONE_TIME: Duration = Duration::from_millis(260);
 
-/// Apple 的曲線，YestPlay 所有轉場都按它走（`shell.css` 的 `--motion-ease`：
+/// Apple 的曲線，YuTruck 所有轉場都按它走（`shell.css` 的 `--motion-ease`：
 /// 臨界阻尼彈簧 `1 - (1 + wt)e^-wt`，在終點安頓），取樣相同，取樣之間直線
 /// 連接，如 CSS 的 `linear()`。
 const MOTION_SAMPLES: [f32; 25] = [
@@ -551,7 +551,7 @@ mod tests {
         let start = Instant::now();
         let later = |ms| start + Duration::from_millis(ms);
         let mut cursor = Cursor::new(start);
-        // 從未拿起過（YestPlay 剛啟動）：甚麼時候都沒有。
+        // 從未拿起過（YuTruck 剛啟動）：甚麼時候都沒有。
         cursor.follow(Mouse::default(), start);
         assert_eq!(cursor.look(start), None);
         cursor.follow(mouse(100.0, 50.0, true, true), later(10));

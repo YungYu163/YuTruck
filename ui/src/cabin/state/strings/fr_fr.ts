@@ -103,7 +103,7 @@ export const strings: Strings = {
     onJob: 'Pendant une mission, la destination est celle de la mission',
     noAnswer: 'Le jeu ne répond pas',
     elevated:
-      'Le jeu tourne avec les droits d’administrateur, YestPlay ne peut donc pas lire son itinéraire. Relancez-le sans ces droits.',
+      'Le jeu tourne avec les droits d’administrateur, YuTruck ne peut donc pas lire son itinéraire. Relancez-le sans ces droits.',
     unsupported: 'Cette version du jeu n’est pas encore prise en charge',
     failed: 'Le jeu n’a pas pu tracer d’itinéraire jusque-là',
   },
@@ -473,11 +473,11 @@ export const strings: Strings = {
     automaticFooter: 'Passe en sombre à la tombée de la nuit et phares allumés, comme le capteur de lumière du camion.',
     vehicleBar: 'Barre du véhicule',
     vehicleBarFooter:
-      'Affiche la bande d’infos du camion à côté de YestPlay. Désactivez-la et YestPlay occupe tout l’écran de cabine.',
+      'Affiche la bande d’infos du camion à côté de YuTruck. Désactivez-la et YuTruck occupe tout l’écran de cabine.',
     textSize: 'Taille du texte',
     reduceTransparency: 'Réduire la transparence',
     brightness: 'Luminosité',
-    textSizeAbout: 'Les apps de YestPlay suivront la taille de lecture choisie ci-dessous.',
+    textSizeAbout: 'Les apps de YuTruck suivront la taille de lecture choisie ci-dessous.',
     wallpaper: 'Fond d’écran',
     dashboard: 'Tableau de bord',
     widgets: 'Widgets',

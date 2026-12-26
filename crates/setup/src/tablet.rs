@@ -1,4 +1,4 @@
-//! 平板配件組裝：為沒有 YestPlay 畫面的貨車提供一台可購買的平板，
+//! 平板配件組裝：為沒有 YuTruck 畫面的貨車提供一台可購買的平板，
 //! 放在懸掛物品位置或自成一組的儀表組合位置，螢幕顯示平板版面
 //! 的紋理，貨車本身的畫面維持遊戲導航。
 //!
@@ -380,7 +380,7 @@ pub fn mod_trucks_and_marks(mods: &[PathBuf]) -> (Vec<Spot>, Vec<u64>) {
     (spots, collect_apart_marks(&apart))
 }
 
-/// 把排除標記寫入 YestPlay 自家資料夾，
+/// 把排除標記寫入 YuTruck 自家資料夾，
 /// 先寫暫存檔再改名覆蓋，避免插件讀到半成品。
 pub fn write_apart(marks: &[u64], dir: &Path, kind: crate::game::Kind) -> std::io::Result<()> {
     let file = yestplay_shared::tablet_apart_file(kind.sdk_id());
@@ -478,7 +478,7 @@ fn vehicle_is_set_apart(truck: &str) -> bool {
 fn accessory_definition(spot: &Spot, model: &str) -> String {
     let (truck, slot) = (&spot.truck, spot.slot.folder());
     format!(
-        "SiiNunit\n{{\naccessory_addon_data : {UNIT}.{truck}.{slot}\n{{\n\tname: \"YestPlay tablet\"\n\tprice: 1\n\tunlock: 0\n\ticon: \"{NAME}\"\n\tpart_type: aftermarket\n\n\tinterior_model: \"/{DIR}/{model}.pmd\"\n}}\n}}\n"
+        "SiiNunit\n{{\naccessory_addon_data : {UNIT}.{truck}.{slot}\n{{\n\tname: \"YuTruck tablet\"\n\tprice: 1\n\tunlock: 0\n\ticon: \"{NAME}\"\n\tpart_type: aftermarket\n\n\tinterior_model: \"/{DIR}/{model}.pmd\"\n}}\n}}\n"
     )
 }
 
@@ -489,7 +489,7 @@ fn hookup_definition() -> String {
 {{
 accessory_hookup_int_data : {UNIT}.addon_hookup
 {{
-	name: \"YestPlay tablet\"
+	name: \"YuTruck tablet\"
 	price: 1
 	unlock: 0
 	icon: \"{NAME}\"
