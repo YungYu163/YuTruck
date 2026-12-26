@@ -1,0 +1,56 @@
+YuTruck 優卡 — 版權與修改聲明 / Copyright and Modification Notices
+================================================================
+
+YuTruck is a modified version of WestPlay 2.4.1.
+YuTruck 是 WestPlay 2.4.1 的修改版。
+
+Original work / 原作
+--------------------
+WestPlay
+Copyright (C) enes-less
+Licensed under the GNU General Public License, version 3 or later
+(GPL-3.0-or-later).
+Project: https://github.com/enes-less/WestPlay
+
+Modifications / 修改
+--------------------
+YuTruck 優卡
+Copyright (C) 2026 Yu (YUX2004), for the modifications.
+Modified from WestPlay 2.4.1 between 2026-12-17 and 2026-12-26,
+with further modifications after that date as recorded in the
+commit history of this repository.
+修改自 WestPlay 2.4.1，修改日期為 2026-12-17 至 2026-12-26，
+其後修改見本倉庫 commit 歷史。
+
+No code, assets, or text from WestPlay 3.0 or later (closed source)
+have been used in YuTruck.
+YuTruck 未使用 WestPlay 3.0 或之後版本（閉源）的任何程式碼、
+素材或文字。
+
+Licence / 授權
+--------------
+YuTruck as a whole is distributed under the GNU General Public
+License, version 3 (GPL-3.0). See the LICENSE file in this
+repository for the full licence text.
+YuTruck 整體以 GNU 通用公共授權第 3 版（GPL-3.0）分發，
+全文見本倉庫 LICENSE 檔案。
+
+Third-party components / 第三方組件
+-----------------------------------
+Third-party libraries and components retain their own copyrights
+and licences. See THIRD_PARTY_LICENSES.md and
+THIRD_PARTY_NOTICES.md in this repository for the full list and
+licence texts.
+第三方函式庫與組件保留其各自的版權與授權，完整清單與授權
+文本見本倉庫 THIRD_PARTY_LICENSES.md 與 THIRD_PARTY_NOTICES.md。
+
+Trademarks / 商標
+-----------------
+YuTruck 優卡 and 優途 Yutopia are names used by Yu for this
+project. The GPL licence covers the code; it does not grant
+trademark rights in these names or logos. Forks distributed to
+the public should use a different name and logo to avoid
+confusing players.
+YuTruck 優卡與優途 Yutopia 為 Yu 本專案使用的名稱。GPL 授權
+涵蓋程式碼，不授予這些名稱或標誌的商標權。向公眾分發的
+衍生版本應使用不同名稱與標誌，以免玩家混淆。
