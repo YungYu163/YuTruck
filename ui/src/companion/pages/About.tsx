@@ -5,7 +5,7 @@ import { diagnosticReport, downloadDiagnosticReport } from '../diagnostics'
 import { Button, Panel } from '../room/parts'
 import { banner } from '../room/room'
 import { GLOW, useScreenAt } from '../room/screen'
-import { appLogPlace, hostStatusAgeMs } from '../useHostStatus'
+import { appLogPlace, hostStatusAgeMs, openCreditPage } from '../useHostStatus'
 import { type PageProps, screenState } from './page'
 import './About.css'
 
@@ -108,6 +108,14 @@ export function About({ status, setup, settings, cw }: PageProps) {
           </div>
           <p className="cp-about-build">{BRAND.version}</p>
           <p>{cw.brand.fork}</p>
+          <p className="cp-about-credit-links">
+            <button type="button" onClick={() => void openCreditPage('westplay')}>
+              WestPlay: github.com/enes-less/WestPlay
+            </button>
+            <button type="button" onClick={() => void openCreditPage('source')}>
+              YuTruck source code: github.com/YungYu163/YuTruck
+            </button>
+          </p>
         </section>
 
         <section className="cp-about-card" aria-label={cw.brand.reeferTitle}>

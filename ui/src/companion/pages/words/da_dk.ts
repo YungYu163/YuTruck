@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Ny vej til kabinen',
-    fork: 'YuTruck er et uafhængigt projekt af YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Kølestyring, indbygget',
     reeferText:
       'Tjek temperaturer og sætpunkter, og styr strøm, tilstand, afrimning og forkøling direkte fra Hjem — indbygget i førerhuset.',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Støt YuTruck',
-    sub: 'YuTruck er et uafhængigt projekt af YUX2004. Din støtte hjælper med at holde udviklingen i gang.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Din støtte hjælper med at holde udviklingen i gang.',
     button: 'Lær YuTruck at kende',
     note: 'YuTruck by YUX2004.',
   },

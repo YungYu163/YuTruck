@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: '為駕駛室螢幕開另一條路',
-    fork: 'YuTruck 是 YUX2004 的獨立作品。',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: '冷藏直接進中控',
     reeferText: '冷藏控制原生內置於中控：在主畫面即可查看溫度與設定值，並直接操作電源、模式、除霜及預冷，駕駛途中一目了然、隨手可調。',
     edition: 'YUX2004 製作版本',
@@ -366,7 +366,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: '支持 YuTruck',
-    sub: 'YuTruck 是 YUX2004 的獨立作品，你的支持有助推動持續開發。',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. 你的支持有助推動持續開發。',
     button: '了解 YuTruck',
     note: 'YuTruck by YUX2004.',
     policy: {

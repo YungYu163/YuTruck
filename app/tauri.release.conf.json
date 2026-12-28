@@ -13,7 +13,8 @@
       "../target/release/yestplay-maps.exe": "yestplay-maps.exe",
       "../LICENSE": "LICENSE.txt",
       "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
-      "../THIRD_PARTY_LICENSES.md": "THIRD_PARTY_LICENSES.md"
+      "../THIRD_PARTY_LICENSES.md": "THIRD_PARTY_LICENSES.md",
+      "../NOTICE": "NOTICE.txt"
     },
     "windows": {
       "nsis": {

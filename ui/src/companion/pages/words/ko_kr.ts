@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: '운전석으로 새 길',
-    fork: 'YuTruck는 YUX2004의 독립 프로젝트입니다.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: '냉동기 제어, 내장',
     reeferText:
       '온도와 설정값을 확인하고 전원, 모드, 제상, 예냉을 홈에서 바로 조작하세요 — 운전실에 내장.',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'YuTruck 후원',
-    sub: 'YuTruck는 YUX2004의 독립 프로젝트입니다. 여러분의 후원이 개발을 이어가는 데 도움이 됩니다.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. 여러분의 후원이 개발을 이어가는 데 도움이 됩니다.',
     button: 'YuTruck 알아보기',
     note: 'YuTruck by YUX2004.',
   },

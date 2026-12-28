@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Kabin için yeni yol',
-    fork: 'YuTruck, YUX2004’ün bağımsız bir projesidir.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Soğutucu kontrolü, yerleşik',
     reeferText:
       'Sıcaklıkları ve ayar noktalarını görün; gücü, modu, buz çözmeyi ve ön soğutmayı doğrudan Ana Sayfadan çalıştırın — kabine yerleşik.',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'YuTruck’i Destekleyin',
-    sub: 'YuTruck, YUX2004’ün bağımsız bir projesidir. Desteğiniz gelişimin sürmesine yardımcı olur.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Desteğiniz gelişimin sürmesine yardımcı olur.',
     button: 'YuTruck’i Tanıyın',
     note: 'YuTruck by YUX2004.',
   },

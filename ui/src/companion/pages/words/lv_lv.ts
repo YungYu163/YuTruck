@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Ceļš uz kabīni',
-    fork: 'YuTruck ir YUX2004 neatkarīgs projekts.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Iebūvēta dzesēšanas iekārtas vadība',
     reeferText:
       'Pārbaudiet temperatūras un iestatījumus un vadiet barošanu, režīmu, atkausēšanu un priekšdzesēšanu tieši no Sākuma – iebūvēts kabīnē.',
@@ -377,7 +377,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Atbalstīt YuTruck',
-    sub: 'YuTruck ir YUX2004 neatkarīgs projekts. Jūsu atbalsts palīdz turpināt attīstību.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Jūsu atbalsts palīdz turpināt attīstību.',
     button: 'Uzzināt vairāk par YuTruck',
     note: 'YuTruck by YUX2004.',
   },

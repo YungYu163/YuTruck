@@ -517,6 +517,13 @@ const handlers = new Map<string, Handler>([
     },
   ],
   [
+    'open_credit_page',
+    (args) => {
+      console.info('YuTruck 預覽：出處連結', args?.page)
+      return respond(undefined)
+    },
+  ],
+  [
     'open_social',
     (args) => {
       console.info('YuTruck 預覽：社群連結未設定', args?.site)

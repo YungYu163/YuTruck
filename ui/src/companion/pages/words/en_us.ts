@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'A new way into the cab',
-    fork: 'YuTruck is an independent project by YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Reefer control, built in',
     reeferText:
       'Reefer control is native to the cab screen: check temperatures and setpoints and run power, mode, defrost and pre-cool right from Home, without leaving the drive.',
@@ -365,7 +365,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Support YuTruck',
-    sub: 'YuTruck is an independent project by YUX2004. Your support helps keep development going.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Your support helps keep development going.',
     button: 'Learn more about YuTruck',
     note: 'YuTruck by YUX2004.',
     policy: {

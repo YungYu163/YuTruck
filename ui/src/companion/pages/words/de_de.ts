@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Ein Weg ins Fahrerhaus',
-    fork: 'YuTruck ist ein unabhängiges Projekt von YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Kühlsteuerung, eingebaut',
     reeferText:
       'Temperaturen und Sollwerte prüfen und Strom, Modus, Abtauen und Vorkühlen direkt von Start aus bedienen – nativ im Cockpit.',
@@ -378,7 +378,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'YuTruck unterstützen',
-    sub: 'YuTruck ist ein unabhängiges Projekt von YUX2004. Deine Unterstützung hilft, die Entwicklung fortzusetzen.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Deine Unterstützung hilft, die Entwicklung fortzusetzen.',
     button: 'Mehr über YuTruck erfahren',
     note: 'YuTruck by YUX2004.',
   },

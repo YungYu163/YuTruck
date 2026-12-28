@@ -181,3 +181,21 @@
   font-size: 13px;
   font-weight: 500;
 }
+
+.cp-about .cp-about-credit-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.cp-about .cp-about-credit-links button {
+  padding: 6px 12px;
+  border: 1px solid rgba(143, 231, 245, 0.45);
+  border-radius: 999px;
+  background: transparent;
+  color: #8fe7f5;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}

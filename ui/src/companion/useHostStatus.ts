@@ -145,6 +145,12 @@ export function openSocial(site: Social): Promise<void> {
   return call('open_social', { site })
 }
 
+export type CreditPage = 'westplay' | 'source'
+
+export function openCreditPage(page: CreditPage): Promise<void> {
+  return call('open_credit_page', { page })
+}
+
 export function appLogPlace(): Promise<string | null> {
   return call('app_log_place')
 }

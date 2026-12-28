@@ -1,7 +1,9 @@
 # YuTruck Windows packaging
 
-YuTruck is developed by YUX2004. The installer includes the YuTruck
-`LICENSE`, third-party notices and third-party licences. Updater artifacts
+YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed
+under GPL-3.0, with modifications by Yu (YUX2004). The installer includes
+the GPL-3.0 `LICENSE`, the `NOTICE` file, third-party notices and
+third-party licences. Updater artifacts
 are disabled: YuTruck never updates itself automatically, it only notifies
 the player when the official website publishes a newer version.
 
@@ -24,9 +26,9 @@ The script builds, in order:
 
 Expected outputs:
 
-- `target\release\bundle\nsis\YuTruck_2.6.1_x64-setup.exe`
+- `target\release\bundle\nsis\YuTruck_2.6.2_x64-setup.exe`
   (exact Tauri file name may vary slightly by CLI version)
-- `dist\YuTruck-2.6.1-setup.exe` (stable copy made by the script)
+- `dist\YuTruck-2.6.2-setup.exe` (stable copy made by the script)
 
 ## Install and run
 

@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Ny väg in i hytten',
-    fork: 'YuTruck är ett oberoende projekt av YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Kylstyrning, inbyggd',
     reeferText:
       'Kontrollera temperaturer och börvärden och styr ström, läge, avfrostning och förkylning direkt från Hem — inbyggt i hytten.',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Stötta YuTruck',
-    sub: 'YuTruck är ett oberoende projekt av YUX2004. Ditt stöd hjälper utvecklingen att fortsätta.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Ditt stöd hjälper utvecklingen att fortsätta.',
     button: 'Lär känna YuTruck',
     note: 'YuTruck by YUX2004.',
   },

@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Νέα οδός καμπίνας',
-    fork: 'Το YuTruck είναι ανεξάρτητο έργο του YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Έλεγχος ψυγείου, ενσωματωμένος',
     reeferText:
       'Ελέγξτε θερμοκρασίες και σημεία ρύθμισης και χειριστείτε ισχύ, λειτουργία, απόψυξη και προψύξη κατευθείαν από την Αρχική — ενσωματωμένο στην καμπίνα.',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Στήριξη του YuTruck',
-    sub: 'Το YuTruck είναι ανεξάρτητο έργο του YUX2004. Η υποστήριξή σας βοηθά να συνεχιστεί η ανάπτυξή του.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Η υποστήριξή σας βοηθά να συνεχιστεί η ανάπτυξή του.',
     button: 'Μάθετε περισσότερα για το YuTruck',
     note: 'YuTruck by YUX2004.',
   },

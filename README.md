@@ -26,6 +26,16 @@ have been used; the base is WestPlay 2.4.1 (GPL-3.0-or-later).
 See NOTICE for copyright and modification notices, and LICENSE for the
 full licence text.
 
+
+v2.6.1 標籤（tag）保留當時分發時的原始檔案，其中 LICENSE 為舊專有文本；
+該版本同樣以 GPL-3.0 授權，舊 LICENSE 文本不適用。現行授權全文見本倉庫
+根目錄 LICENSE，版權與修改聲明見 NOTICE。
+The v2.6.1 tag preserves the files exactly as distributed at the time,
+including its old proprietary LICENSE text. Version 2.6.1 is also licensed
+under GPL-3.0; that old LICENSE text does not apply. See LICENSE in the
+repository root for the current licence text and NOTICE for copyright and
+modification notices.
+
 ## 功能概覽 / Features
 
 1. 地圖導航：自家地圖解析與圖磚管線、藍線路線引導、車道引導、

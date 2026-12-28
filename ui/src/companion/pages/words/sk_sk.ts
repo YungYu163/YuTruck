@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Nová cesta v kabíne',
-    fork: 'YuTruck je nezávislý projekt autora YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Ovládanie chladiarenského návesu, zabudované',
     reeferText:
       'Kontrolujte teploty a nastavené hodnoty a ovládajte napájanie, režim, odmrazovanie a predchladenie priamo z Domova — vstavané v kabíne.',
@@ -369,7 +369,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Podporte YuTruck',
-    sub: 'YuTruck je nezávislý projekt autora YUX2004. Vaša podpora pomáha pokračovať vo vývoji.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Vaša podpora pomáha pokračovať vo vývoji.',
     button: 'Zistiť viac o YuTruck',
     note: 'YuTruck by YUX2004.',
   },

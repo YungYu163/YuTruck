@@ -4,6 +4,7 @@ description = "YuTruck 地圖建置子程序：按主程式要求，在獨立程
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "yestplay-maps"

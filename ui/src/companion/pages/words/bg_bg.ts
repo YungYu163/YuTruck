@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Нов път в кабината',
-    fork: 'YuTruck е независим проект на YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Управление на хладилника, вградено',
     reeferText:
       'Проверявайте температури и зададени стойности и управлявайте захранването, режима, размразяването и предварителното охлаждане направо от „Начало“ — вградено в кабината.',
@@ -373,7 +373,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Подкрепете YuTruck',
-    sub: 'YuTruck е независим проект на YUX2004. Вашата подкрепа помага развитието да продължи.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Вашата подкрепа помага развитието да продължи.',
     button: 'Научете повече за YuTruck',
     note: 'YuTruck by YUX2004.',
   },

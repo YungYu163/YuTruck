@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Lối mới vào cabin',
-    fork: 'YuTruck là dự án độc lập của YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Điều khiển lạnh, tích hợp sẵn',
     reeferText:
       'Kiểm tra nhiệt độ và điểm đặt rồi chạy nguồn, chế độ, rã đông và làm lạnh trước ngay từ Trang chủ — tích hợp trong cabin.',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Ủng hộ YuTruck',
-    sub: 'YuTruck là dự án độc lập của YUX2004. Sự ủng hộ của bạn giúp việc phát triển tiếp tục.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Sự ủng hộ của bạn giúp việc phát triển tiếp tục.',
     button: 'Tìm hiểu về YuTruck',
     note: 'YuTruck by YUX2004.',
   },

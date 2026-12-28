@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Uusi tie ohjaamoon',
-    fork: 'YuTruck on YUX2004:n itsenäinen projekti.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Kylmäohjaus, sisäänrakennettu',
     reeferText:
       'Tarkista lämpötilat ja asetusarvot ja käytä virtaa, tilaa, sulatusta ja esijäähdytystä suoraan Kodista — ohjaamoon rakennettuna.',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Tue YuTruckta',
-    sub: 'YuTruck on YUX2004:n itsenäinen projekti. Tukesi auttaa jatkamaan kehitystä.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Tukesi auttaa jatkamaan kehitystä.',
     button: 'Tutustu YuTruckhin',
     note: 'YuTruck by YUX2004.',
   },

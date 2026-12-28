@@ -4,6 +4,7 @@ description = "YuTruck 共享協議：遊戲外掛程式與主程式之間的共
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [features]
 serde = ["dep:serde"]

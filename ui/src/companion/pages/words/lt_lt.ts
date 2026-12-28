@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Kelias į kabiną',
-    fork: 'YuTruck yra nepriklausomas YUX2004 projektas.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Integruotas šaldymo įrenginio valdymas',
     reeferText:
       'Tikrinkite temperatūras ir nustatytas vertes bei valdykite maitinimą, režimą, atitirpinimą ir išankstinį atvėsinimą tiesiai iš Pradžios – įmontuota kabinoje.',
@@ -373,7 +373,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Palaikyti YuTruck',
-    sub: 'YuTruck yra nepriklausomas YUX2004 projektas. Jūsų palaikymas padeda tęsti kūrimą.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Jūsų palaikymas padeda tęsti kūrimą.',
     button: 'Sužinoti daugiau apie YuTruck',
     note: 'YuTruck by YUX2004.',
   },

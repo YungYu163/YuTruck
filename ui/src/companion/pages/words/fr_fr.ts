@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Une entrée en cabine',
-    fork: 'YuTruck est un projet indépendant de YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Frigo intégré',
     reeferText:
       'Températures, consigne, marche, mode, dégivrage et pré-refroidissement depuis l’Accueil, intégré à la cabine.',
@@ -375,7 +375,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Soutenir YuTruck',
-    sub: 'YuTruck est un projet indépendant de YUX2004. Votre soutien aide à poursuivre son développement.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Votre soutien aide à poursuivre son développement.',
     button: 'Découvrir YuTruck',
     note: 'YuTruck by YUX2004.',
   },

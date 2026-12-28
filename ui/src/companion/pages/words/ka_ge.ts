@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'გზა კაბინისკენ',
-    fork: 'YuTruck არის YUX2004-ის დამოუკიდებელი პროექტი.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'მაცივრის მართვა, ჩაშენებული',
     reeferText:
       'შეამოწმეთ ტემპერატურები და დაყენებული მნიშვნელობები და მართეთ კვება, რეჟიმი, გალღობა და წინასწარი გაგრილება პირდაპირ მთავარიდან — ჩაშენებულია კაბინაში.',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'YuTruck-ის მხარდაჭერა',
-    sub: 'YuTruck არის YUX2004-ის დამოუკიდებელი პროექტი. თქვენი მხარდაჭერა განვითარების გაგრძელებას ეხმარება.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. თქვენი მხარდაჭერა განვითარების გაგრძელებას ეხმარება.',
     button: 'გაიგეთ მეტი YuTruck-ის შესახებ',
     note: 'YuTruck by YUX2004.',
   },

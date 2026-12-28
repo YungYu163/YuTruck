@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Drum nou în cabină',
-    fork: 'YuTruck este un proiect independent al lui YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Control frigorific, încorporat',
     reeferText:
       'Verificați temperaturile și valorile setate și gestionați alimentarea, modul, dezghețarea și prerăcirea chiar din Acasă — integrat în cabină.',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Susțineți YuTruck',
-    sub: 'YuTruck este un proiect independent al lui YUX2004. Sprijinul dumneavoastră ajută la continuarea dezvoltării.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Sprijinul dumneavoastră ajută la continuarea dezvoltării.',
     button: 'Aflați mai multe despre YuTruck',
     note: 'YuTruck by YUX2004.',
   },

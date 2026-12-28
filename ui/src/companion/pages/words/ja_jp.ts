@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'キャビンへの新しい道',
-    fork: 'YuTruckはYUX2004による独立したプロジェクトです。',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: '冷凍機制御、内蔵',
     reeferText:
       '温度と設定値を確認し、電源、モード、除霜、予冷をホームから直接操作できます — キャビン画面に内蔵。',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'YuTruckを支援',
-    sub: 'YuTruckはYUX2004による独立したプロジェクトです。あなたの支援が開発の継続を支えます。',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. あなたの支援が開発の継続を支えます。',
     button: 'YuTruckについて詳しく見る',
     note: 'YuTruck by YUX2004.',
   },

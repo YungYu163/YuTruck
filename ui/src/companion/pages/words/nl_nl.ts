@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Een weg naar de cabine',
-    fork: 'YuTruck is een onafhankelijk project van YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Koelbediening, ingebouwd',
     reeferText:
       'Bekijk temperaturen en instelpunten en bedien stroom, modus, ontdooien en voorkoelen direct vanuit Home – ingebouwd in de cabine.',
@@ -369,7 +369,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Steun YuTruck',
-    sub: 'YuTruck is een onafhankelijk project van YUX2004. Jouw steun helpt de ontwikkeling voort te zetten.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Jouw steun helpt de ontwikkeling voort te zetten.',
     button: 'Ontdek YuTruck',
     note: 'YuTruck by YUX2004.',
   },

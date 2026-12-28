@@ -4,6 +4,7 @@ description = "YuTruck 主機：在離屏 WebView2 渲染駕駛室介面，並�
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 base64 = "0.22"

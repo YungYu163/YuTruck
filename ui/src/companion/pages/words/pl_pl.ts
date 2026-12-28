@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Nowa droga do kabiny',
-    fork: 'YuTruck to niezależny projekt autora YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Chłodnia wbudowana',
     reeferText:
       'Sprawdzaj temperatury i nastawy oraz steruj zasilaniem, trybem, odszranianiem i wstępnym chłodzeniem prosto z ekranu głównego — wbudowane w kabinę.',
@@ -380,7 +380,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Wesprzyj YuTruck',
-    sub: 'YuTruck to niezależny projekt autora YUX2004. Twoje wsparcie pomaga kontynuować rozwój.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Twoje wsparcie pomaga kontynuować rozwój.',
     button: 'Poznaj YuTruck',
     note: 'YuTruck by YUX2004.',
   },

@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Új út a fülkébe',
-    fork: 'A YuTruck YUX2004 független projektje.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Hűtővezérlés, beépítve',
     reeferText:
       'Ellenőrizze a hőmérsékleteket és alapértékeket, és kezelje a tápellátást, üzemmódot, leolvasztást és előhűtést közvetlenül a Kezdőlapról — a fülkébe építve.',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'A YuTruck támogatása',
-    sub: 'A YuTruck YUX2004 független projektje. Az Ön támogatása segít folytatni a fejlesztést.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Az Ön támogatása segít folytatni a fejlesztést.',
     button: 'Ismerje meg a YuTruckt',
     note: 'YuTruck by YUX2004.',
   },

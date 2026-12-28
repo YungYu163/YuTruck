@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Новий шлях у кабіну',
-    fork: 'YuTruck — незалежний проєкт YUX2004.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Керування холодильною установкою — вбудовано',
     reeferText:
       'Дивіться температури й уставки та керуйте живленням, режимом, відтаюванням і попереднім охолодженням просто з головного екрана — вбудовано в кабіну.',
@@ -364,7 +364,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Підтримати YuTruck',
-    sub: 'YuTruck — незалежний проєкт YUX2004. Ваша підтримка допомагає продовжувати розробку.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Ваша підтримка допомагає продовжувати розробку.',
     button: 'Дізнатися більше про YuTruck',
     note: 'YuTruck by YUX2004.',
   },

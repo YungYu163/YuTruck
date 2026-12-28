@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Bide berri kabinara',
-    fork: 'YuTruck YUX2004-ren proiektu independentea da.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Hozkailuaren kontrol integratua',
     reeferText:
       'Kontsultatu tenperaturak eta kontsignak eta erabili elikadura, modua, desizoztea eta aurrehoztea Hasieratik, kabinan integratuta.',
@@ -378,7 +378,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Babestu YuTruck',
-    sub: 'YuTruck YUX2004-ren proiektu independentea da. Zure laguntzak garapena aurrera eramaten laguntzen du.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Zure laguntzak garapena aurrera eramaten laguntzen du.',
     button: 'Ezagutu YuTruck',
     note: 'YuTruck by YUX2004.',
   },

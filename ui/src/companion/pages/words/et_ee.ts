@@ -13,7 +13,7 @@ export const words: CompanionWords = {
   },
   brand: {
     tagline: 'Uus tee kabiini',
-    fork: 'YuTruck on YUX2004 iseseisev projekt.',
+    fork: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0.',
     reeferTitle: 'Sisseehitatud külmseadme juhtimine',
     reeferText:
       'Kontrolli temperatuure ja seadeväärtusi ning juhi toidet, režiimi, sulatust ja eeljahutust Avalehelt, kabiini ekraani osana.',
@@ -369,7 +369,7 @@ export const words: CompanionWords = {
   },
   support: {
     title: 'Toeta YuTruckd',
-    sub: 'YuTruck on YUX2004 iseseisev projekt. Sinu toetus aitab arendust jätkata.',
+    sub: 'YuTruck is a modified version of WestPlay 2.4.1 by enes-less, licensed under GPL-3.0. Sinu toetus aitab arendust jätkata.',
     button: 'Tutvu YuTruckga',
     note: 'YuTruck by YUX2004.',
   },

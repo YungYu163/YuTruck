@@ -261,6 +261,24 @@ impl Social {
     }
 }
 
+/// 關於頁面的出處連結種類（小寫字串與介面約定）。
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum CreditPage {
+    Westplay,
+    Source,
+}
+
+/// 以玩家瀏覽器開啟出處連結：WestPlay 原作與 YuTruck 原始碼。
+#[tauri::command]
+fn open_credit_page(page: CreditPage) {
+    let url = match page {
+        CreditPage::Westplay => "https://github.com/enes-less/WestPlay",
+        CreditPage::Source => "https://github.com/YungYu163/YuTruck",
+    };
+    yestplay_host::browser::open(url);
+}
+
 /// 以玩家瀏覽器開啟其中一個外部頁面；地址未定（空字串）時不做任何事。
 #[tauri::command]
 fn open_social(site: Social) {
@@ -336,6 +354,7 @@ fn main() {
             apple_music_check,
             open_support_page,
             open_social,
+            open_credit_page,
             app_log_place,
             customize::customize_list,
             customize::add_wallpapers,

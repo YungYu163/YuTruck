@@ -4,6 +4,7 @@ description = "YuTruck 地圖資料：讀取玩家自有 ETS2/ATS 的地圖（se
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 yestplay-shared = { path = "../shared" }
